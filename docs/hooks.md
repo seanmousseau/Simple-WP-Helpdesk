@@ -357,7 +357,7 @@ add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscr
 }, 10, 4 );
 ```
 
-**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). It fires once per delivery, after the last attempt, not for every attempt.
+**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). It fires at most once per delivery, after the last attempt, not for every attempt. If PHP stops just after the failure was stored, it does not fire.
 
 | Reason | Meaning |
 |---|---|

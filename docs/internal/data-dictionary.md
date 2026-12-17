@@ -75,7 +75,7 @@ Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the on
 | `_swh_webhook_next_attempt_at` | int (unix ts) | Earliest time of the next attempt. A missing or impossible value counts as due |
 | `_swh_webhook_code` | int | HTTP status of the last attempt, 0 for none |
 | `_swh_webhook_duration_ms` | int | Duration of the last attempt |
-| `_swh_webhook_error` | string | Short code only, such as `http_503`, `queue_full`, `interrupted` or `subscription_paused`. Empty after a success. Response text is never stored |
+| `_swh_webhook_error` | string | Short code only, such as `http_503`, `queue_full`, `interrupted` or `subscription_paused`. Empty after a success. `subscription_paused` on a delivery that is still `swh_sending` means it must not be tried again; see `Deliveries::abandon()`. Response text is never stored |
 
 A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. One left in `swh_sending` for five minutes returns to the queue with the error `interrupted`. It fails for good when its attempts are used up, or when it is three days old, because a database that cannot store the attempt count would otherwise cycle it forever. A subscription's secret is never stored in a delivery. A test ping stays `swh_sending` while it is sent and is never queued.
 

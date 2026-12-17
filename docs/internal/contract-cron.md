@@ -125,14 +125,16 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Trigger:** every minute, on the plugin's own `swh_every_minute` schedule.
 
-**When it is scheduled:** while at least one subscription has its stored `enabled` flag on. An auto-paused subscription counts, because deliveries left by a crash still have to be reclaimed. `Dispatcher::sync_schedule()` adds or clears the event. It runs on `admin_init`, so a plugin update needs no reactivation. Code that saves or deletes a subscription must call it too.
+**When it is scheduled:** while at least one subscription has its stored `enabled` flag on. An auto-paused subscription counts, because deliveries left by a crash still have to be reclaimed. `Dispatcher::sync_schedule()` adds or clears the event. It runs on `admin_init`, so a plugin update needs no reactivation. Code that saves or deletes a subscription must call it too. When the subscriptions cannot be read, it changes nothing.
+
+**Enabling and pausing:** only through `Dispatcher::set_enabled()`, never `Subscriptions::update()` directly. Nothing stored before a pause is sent after it. Pausing fails the queue. A crash can still leave deliveries behind, so enabling a subscription that is not active first fails what is queued and marks what is `swh_sending` with the error `subscription_paused`. A marked delivery still counts as delivered if its request succeeds, but is never tried again. If this cannot be done, the subscription stays paused and `set_enabled()` returns false.
 
 `Dispatcher::boot()` registers the schedule on **every** request. WordPress reschedules a recurring event only while its schedule exists, and cron requests are not admin requests.
 
 **Behavior:**
 1. Return deliveries stuck in `swh_sending` for five minutes to the queue, or fail them when their attempts are used up.
 2. List up to 50 due deliveries, earliest first.
-3. For each one, read the subscription from the database again. If it is paused or disabled, fail its queue with `subscription_paused`. If it is gone, delete its deliveries. If the read fails, leave the delivery for the next run.
+3. For each one, read the subscription from the database again. If it is paused or disabled, fail its queue with `subscription_paused`. If it is gone, delete its deliveries. If the read fails, leave the delivery for the next run. Read it once more after claiming, so that a pause at that moment counts too.
 4. Claim the delivery, sign the stored body with the current secret and time, and send it.
 5. Store the result:
 
@@ -144,7 +146,9 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 A delivery that fails for good counts once toward auto-pause, however many attempts it took, and fires `swh_webhook_failed`. An auto-pause fails everything else the subscription has queued, without firing the hook.
 
-**Batching:** **50 deliveries per tick**, and none is *started* once 30 seconds have passed since the run began. One that is already being sent may finish.
+**Batching:** **50 deliveries per tick**, and none is *started* once 30 seconds have passed since the run began. One that is already being sent may finish. So a run can last about 60 seconds with a slow DNS server and a slow receiver, and longer with several DNS servers, because the 30 seconds cover reclaiming and starting deliveries but not the last one.
+
+**Receivers that do not answer.** After a DNS failure, timeout or connection error, the run starts no more deliveries for that subscription. They stay queued, no attempt is counted, and the run lists due deliveries again without them, so a backlog cannot fill the batch. An HTTP error is an answer and skips nothing. **Limit:** each silent receiver still takes up to 10 seconds of every run, so three or more at the same time use up the 30 seconds and delay the other webhooks, until auto-pause or an admin pauses them.
 
 **No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
 
@@ -195,7 +199,8 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | WordPress cron not firing | Jobs simply don't run. Documented in end-user troubleshooting (set a real cron via `curl wp-cron.php`). |
 | Setting at 0 | Job ticks but no-ops. |
 | Cron runs less than once a minute | Webhooks wait for the next run. Retries come later than scheduled, never earlier. |
-| Last webhook disabled while a crashed delivery is still `swh_sending` | Nothing reclaims it until a webhook is enabled again. The log shows it as sending until then. |
+| Last webhook disabled while a crashed delivery is still `swh_sending` | Nothing reclaims it until a webhook is enabled again. The log shows it as sending until then. If its own webhook is enabled, it then fails as `subscription_paused`, uncounted and without the hook. It is not sent. |
+| PHP dies between saving a pause and failing the queue | The queued deliveries fail as `subscription_paused` in the next run, or when the webhook is enabled again. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
 | Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |
