@@ -98,6 +98,11 @@ final class Dispatcher {
 		}
 		$scheduled = false !== wp_next_scheduled( self::HOOK );
 		if ( $enabled && ! $scheduled ) {
+			// Activation runs before anything else has added the schedule on this request, and
+			// WordPress refuses to schedule an event on a schedule it does not know.
+			if ( false === has_filter( 'cron_schedules', array( self::class, 'add_schedule' ) ) ) {
+				add_filter( 'cron_schedules', array( self::class, 'add_schedule' ) ); // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- One minute; each run is bounded.
+			}
 			wp_schedule_event( self::now(), self::SCHEDULE, self::HOOK );
 		} elseif ( ! $enabled && $scheduled ) {
 			wp_clear_scheduled_hook( self::HOOK );

@@ -55,8 +55,14 @@ final class DispatcherTest extends TestCase {
 		WP_Mock::userFunction( 'did_action', array( 'return' => 1 ) );
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => fn( $hook ) => 'swh_webhook_dispatch' === $hook ? $this->scheduled : false ) );
 		WP_Mock::userFunction( 'wp_schedule_event', array( 'return' => function ( ...$args ) {
-			$this->cron[]    = array( 'schedule', ...$args );
-			$this->scheduled = $args[0];
+			// Like core, which refuses a schedule that no cron_schedules filter has added.
+			if ( 'swh_every_minute' === ( $args[1] ?? '' ) && empty( $this->bus->listeners['cron_schedules'] ) ) {
+				return false;
+			}
+			$this->cron[] = array( 'schedule', ...$args );
+			if ( 'swh_webhook_dispatch' === ( $args[2] ?? '' ) ) {
+				$this->scheduled = $args[0];
+			}
 			return true;
 		} ) );
 		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => function ( ...$args ) {
@@ -793,6 +799,44 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 'clear', 'swh_webhook_dispatch' ), $this->cron[1] );
 		Dispatcher::sync_schedule();
 		$this->assertCount( 2, $this->cron, 'Nothing to clear.' );
+	}
+
+	/**
+	 * Activating the plugin restores the event: it was cleared on deactivation, and a site that only uses
+	 * system cron has no admin request to bring it back (#37). The one-minute schedule must exist by then.
+	 */
+	public function test_activation_restores_the_schedule(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
+		$dir = sys_get_temp_dir() . '/swh-activate-' . getmypid();
+		$role = new class() {
+			public function has_cap( string $cap ): bool {
+				return true;
+			}
+		};
+		WP_Mock::userFunction( 'get_role', array( 'return' => $role ) );
+		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => array( 'basedir' => $dir ) ) );
+		WP_Mock::userFunction( 'wp_mkdir_p', array( 'return' => fn( $d ) => is_dir( $d ) || mkdir( $d, 0755, true ) ) );
+		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $p ) => rtrim( (string) $p, '/' ) . '/' ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
+		$this->store->seed( 'swh_db_version', SWH_VERSION );
+		$this->store->seed( 'swh_comment_type_v2', '1' );
+		$this->store->seed( 'swh_labels_repaired_v1', '1' );
+		$this->store->seed( 'swh_tech_caps_v2', '1' );
+		$this->assertEmpty( $this->bus->listeners['cron_schedules'] ?? array(), 'Boot has not run in this process.' );
+
+		try {
+			swh_activate();
+		} finally {
+			foreach ( array( '.htaccess', 'index.php' ) as $file ) {
+				is_file( "$dir/swh-helpdesk/$file" ) && unlink( "$dir/swh-helpdesk/$file" );
+			}
+			is_dir( "$dir/swh-helpdesk" ) && rmdir( "$dir/swh-helpdesk" );
+			is_dir( $dir ) && rmdir( $dir );
+		}
+
+		$ours = array_values( array_filter( $this->cron, fn( $c ) => 'swh_webhook_dispatch' === ( $c[3] ?? '' ) ) );
+		$this->assertSame( array( array( 'schedule', $this->now, 'swh_every_minute', 'swh_webhook_dispatch' ) ), $ours );
 	}
 
 	public function test_failed_read_does_not_remove_the_cron_event(): void {

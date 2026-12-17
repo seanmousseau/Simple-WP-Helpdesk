@@ -40,6 +40,9 @@ function swh_activate() {
 		}
 	}
 	swh_ensure_cron_events();
+	// Deactivation cleared the webhook dispatch event. Bring it back now: a site that
+	// only uses system cron has no admin request to do it.
+	\SWH\Webhooks\Dispatcher::sync_schedule();
 	swh_run_upgrade_routine();
 	swh_ensure_upload_protection();
 }
