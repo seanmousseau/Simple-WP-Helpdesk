@@ -42,12 +42,14 @@ final class DrawerPatchVersionTest extends TestCase {
 	}
 
 	/** @param array<string,mixed> $patch Drawer patch. */
-	private function patch( array $patch ): void {
+	private function patch( array $patch ): \WP_REST_Response {
 		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
-		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'expected_version', $this->post_meta[42]['_swh_version'] );
 		$req->set_param( 'patch', $patch );
-		( new TicketController() )->update_item( $req );
+		$response = ( new TicketController() )->update_item( $req );
+		$this->assertSame( 200, $response->get_status(), 'A version conflict would hide what this test checks.' );
+		return $response;
 	}
 
 	public function test_priority_change_bumps_once(): void {
@@ -84,11 +86,7 @@ final class DrawerPatchVersionTest extends TestCase {
 	}
 
 	public function test_response_carries_the_current_version(): void {
-		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
-		$req->set_param( 'id', 42 );
-		$req->set_param( 'expected_version', 5 );
-		$req->set_param( 'patch', array( 'priority' => 'High' ) );
-		$data = ( new TicketController() )->update_item( $req )->get_data();
+		$data = $this->patch( array( 'priority' => 'High' ) )->get_data();
 		$this->assertSame( 6, $data['version'] );
 	}
 
