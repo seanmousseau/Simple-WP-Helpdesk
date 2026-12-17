@@ -343,6 +343,16 @@ final class MergeTicketsTest extends TestCase {
 		// — implicit in the absence of exceptions thrown by the email primitives.
 	}
 
+	public function test_a_ticket_cannot_be_merged_into_itself(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta( 1, 1, array(), array( '_ticket_attachments' => array( 'https://example.com/a.pdf' ) ) );
+		$this->assertFalse( swh_merge_tickets( 1, 1 ) );
+		$this->assertSame( array(), $this->meta_deletes );
+		$this->assertSame( array(), $this->meta_writes );
+		$this->assertSame( array(), $this->inserted_comments );
+	}
+
 	public function test_source_keeps_its_attachments_when_the_target_cannot_be_updated(): void {
 		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
 		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );

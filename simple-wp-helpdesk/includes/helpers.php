@@ -876,9 +876,12 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
  * @since 3.0.0
  * @param int $source_id Ticket to merge from (will be closed).
  * @param int $target_id Ticket to merge into (receives all conversation).
- * @return bool True on success, false if either post is invalid.
+ * @return bool True on success, false if either post is invalid or both are the same.
  */
 function swh_merge_tickets( int $source_id, int $target_id ): bool {
+	if ( $source_id === $target_id ) {
+		return false;
+	}
 	$source = get_post( $source_id );
 	$target = get_post( $target_id );
 	if ( ! $source || ! $target || 'helpdesk_ticket' !== $source->post_type || 'helpdesk_ticket' !== $target->post_type ) {
