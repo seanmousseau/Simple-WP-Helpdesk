@@ -245,6 +245,8 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 
 **Line-number allow-lists break on unrelated edits.** Removing one line from `frontend/class-portal.php` shifted the `RateLimitKeyInvariantTest` and `TokenComparisonInvariantTest` allow-lists and failed the gate. Update them in the same commit.
 
+**The Semgrep gate could not fail.** `make semgrep` piped into `tail -5` (Make saw tail's exit code), and in a git worktree the git-aware scan covered 0 files yet printed success. **Lesson:** never pipe a gate's command into a filter; capture output, keep the exit code, and treat "scanned 0 files" as a failure.
+
 **PRs into `release/**` ran no PHP checks.** `php-tests.yml` only triggered on PRs into `main` and `dev`. It now includes `release/**`.
 
 ---
