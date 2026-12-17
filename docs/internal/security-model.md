@@ -63,6 +63,7 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | SQL injection | All raw SQL is parameterised through `$wpdb->prepare()`. The plugin runs no string-concatenated queries; direct queries (e.g. the comment-type migration at `class-installer.php:94-103` and the uninstall sweeps at `class-installer.php:228-229`) use `prepare()` or static string literals with no user input. | `class-installer.php:94-103, 228-229, 119`. |
 | Misconfigured anti-spam | Fails **closed**. Missing reCAPTCHA Enterprise credentials, invalid JSON response, or missing success flag all return `true` (i.e. "block submission"). | `helpers.php:392-393, 404, 421-422, 435-437, 453-455`. |
 | SSRF through an outbound webhook URL | HTTPS only, every resolved address must be public, the connection is pinned to a checked address, redirects are never followed. See [Outbound webhook requests](#outbound-webhook-requests-v420-374). | `src/Webhooks/UrlGuard.php`, `src/Webhooks/Transport.php`. |
+| Script changed on someone else's server | Scripts and styles ship with the plugin. Only the CAPTCHA widgets load from their provider. | `ScriptOriginInvariantTest` |
 | Side-channel timing on token compare | `hash_equals()` is used everywhere portal tokens are compared. | Portal handlers. |
 
 ## Capability matrix
