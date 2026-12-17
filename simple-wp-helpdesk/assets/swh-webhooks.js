@@ -653,13 +653,17 @@
 					return;
 				}
 				// The copy, or what stopped it, is in the log now. The one result is announced once, after it.
-				return loadLog( id, true ).then( function () {
+				// A failed reload shows the log's own error state with Retry. It must not hide this result: the
+				// admin would resend a copy that was already queued.
+				return loadLog( id, true ).catch( function () {
+					return false;
+				} ).then( function ( loaded ) {
 					if ( ok ) {
 						notifyOk( text );
 					} else {
 						notifyError( text );
 					}
-					focusLogControl( id, selector.slice( 1 ) );
+					focusLogControl( id, loaded ? selector.slice( 1 ) : 'swh-webhook-log-retry' );
 				} );
 			} );
 		} );

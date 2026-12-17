@@ -82,6 +82,7 @@ These don't ship with the plugin but are required for the test suites:
 | Python 3.11+ | E2E test runner | system |
 | Playwright (Python) | E2E suite | `pip install -r testing/requirements.txt` |
 | MailHog | Email assertions in E2E | container (`docker-compose.test.yml`) |
+| Mock webhook receiver | Outbound webhook E2E (sections 83–86) | container `webhook-receiver` (`docker-compose.test.yml`, `php:8.2.36-cli-alpine3.23`, the gate image's pinned tag; code in `docker/webhook-receiver/`) |
 | Semgrep | SAST gate | `make semgrep` / Semgrep MCP server |
 | `wp-cli` | Inside the test container | container |
 
