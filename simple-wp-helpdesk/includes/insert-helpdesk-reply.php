@@ -34,6 +34,9 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 *   `wp_kses_post()`. An empty body is allowed only when at least one
 	 *   `attachments` / `attachment_urls` entry is supplied (mirrors the
 	 *   admin "Attached file(s)" fallback).
+	 * - `body_is_plain_text` (bool, optional, default false) — `body` is text,
+	 *   not HTML (portal forms). Sanitised with `sanitize_textarea_field()`
+	 *   instead of `wp_kses_post()`, which would store `&` as `&amp;`.
 	 * - `is_internal_note` (bool, optional, default false) — When true, sets
 	 *   `_is_internal_note=1` on the comment meta and suppresses outgoing
 	 *   email to the requester.
@@ -56,15 +59,19 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 * - `dispatch_email` (bool, optional, default true) — When false, suppress
 	 *   the helper's email dispatch. The admin save-post path passes false so
 	 *   its composite "reply + status change" branching can emit the email
-	 *   itself; the REST v1 controller, the internal REST drawer, and the
-	 *   portal all leave it on.
+	 *   itself. The internal REST drawer, the portal and ticket merge also
+	 *   pass false and send their own emails; the REST v1 controller leaves
+	 *   it on.
 	 * - `is_system` (bool, optional, default false) — System-generated note
 	 *   (e.g. a status-change line). Skips the ticket version bump, the
 	 *   unread flag, the `_swh_last_activity_at` update and the first-response
 	 *   stamp, and allows an empty author name (no "Client"/"Staff" fallback).
 	 * - `is_status_marker` (bool, optional, default false) — Stores comment
 	 *   meta `_swh_status_marker='1'` before `swh_ticket_replied` fires, so
-	 *   webhook listeners can skip status-change lines.
+	 *   webhook listeners can skip status-change lines. Also skips the version
+	 *   bump: the status change the marker describes has already bumped it
+	 *   through `swh_set_ticket_status()`, and a second bump would leave webhook
+	 *   receivers with a stale version.
 	 * - `mark_unread` (bool, optional) — Overrides whether `_swh_unread` is
 	 *   set. Default: set for client replies (no `author_user_id`) that are
 	 *   neither internal notes nor system notes. `true` also applies to
@@ -77,12 +84,14 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 * - Updates `_swh_last_activity_at = time()` so inbox ordering refreshes.
 	 * - For client-authored replies (no `author_user_id`), sets
 	 *   `_swh_unread=1` so the inbox surfaces the new message, and deletes the
-	 *   `swh_unread_count` transient (invariant #17). Client replies that
-	 *   carry a non-empty author email also store comment meta
-	 *   `_is_user_reply='1'`; API-key replies (no user, no email) do not, so
-	 *   the admin thread keeps labelling them as technician replies.
-	 * - Bumps the ticket version (not for system notes) BEFORE firing the hook,
-	 *   so webhook payloads built inside the hook carry the new version.
+	 *   `swh_unread_count` transient (invariant #17). They also store comment
+	 *   meta `_is_user_reply='1'`, with or without an author email. The one
+	 *   exception is a REST v1 reply authenticated by API key (`$context`
+	 *   `source` is `rest_v1` and `api_key_id` is set), so the admin thread
+	 *   keeps labelling it as a technician reply.
+	 * - Bumps the ticket version (not for system notes or status markers) BEFORE
+	 *   firing the hook, so webhook payloads built inside the hook carry the new
+	 *   version.
 	 * - All comment meta is written before `swh_ticket_replied` fires.
 	 * - For staff-authored replies, updates `_ticket_first_response_at` if
 	 *   the staff email differs from the requester email and no first
@@ -97,12 +106,13 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 * @param array<string,mixed> $data      Reply payload (see above).
 	 * @param array<string,mixed> $context   Optional caller hints. Recognised keys:
 	 *                                       - `source` (string): `admin_form`, `rest_v1`,
-	 *                                         `rest_internal`, `portal`. Phase 9 audit
-	 *                                         log consumes this.
+	 *                                         `rest_internal` (inbox drawer), `portal`,
+	 *                                         `merge` (ticket-merge notes).
 	 *                                       - `actor_id` (int): WP user id of the actor.
 	 *                                       - `api_key_id` (string|null): When `source`
 	 *                                         is `rest_v1` and the request authenticated
-	 *                                         via API key.
+	 *                                         via API key. Such replies are not marked
+	 *                                         as client replies.
 	 * @return int|false New comment ID on success, false on validation /
 	 *                   insert failure. On attachment-validation failure the
 	 *                   function returns false WITHOUT inserting a comment;
@@ -110,8 +120,6 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 *                   {@see swh_insert_helpdesk_reply_last_error()}.
 	 */
 	function swh_insert_helpdesk_reply( int $ticket_id, array $data, array $context = array() ) {
-		unset( $context ); // Phase 9 audit consumer; currently unused.
-
 		// Reset the last-error slot — see swh_insert_helpdesk_reply_last_error().
 		$GLOBALS['_swh_insert_reply_last_error'] = array();
 
@@ -153,7 +161,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 
 		// --- body sanitisation -------------------------------------------------
 		$body_raw = isset( $data['body'] ) && is_string( $data['body'] ) ? $data['body'] : '';
-		$body     = wp_kses_post( $body_raw );
+		$body     = empty( $data['body_is_plain_text'] ) ? wp_kses_post( $body_raw ) : sanitize_textarea_field( $body_raw );
 
 		// --- attachment validation --------------------------------------------
 		$attachment_urls  = array();
@@ -250,7 +258,9 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		}
 
 		$is_internal_note = ! empty( $data['is_internal_note'] );
+		$is_status_marker = ! empty( $data['is_status_marker'] );
 		$is_client_reply  = 0 === $author_user_id && ! $is_internal_note && ! $is_system;
+		$is_api_key_reply = 'rest_v1' === ( $context['source'] ?? '' ) && ! empty( $context['api_key_id'] );
 		$comment_content  = '' !== trim( $body ) ? $body : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 
 		$comment_args = array(
@@ -277,13 +287,12 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			update_comment_meta( $comment_id, '_is_internal_note', '1' );
 		} elseif ( $author_user_id > 0 ) {
 			// Mirrors the legacy admin reply branch (`_is_user_reply='0'`
-			// marks staff/system replies that are NOT internal notes;
-			// portal client replies use a different writer path).
+			// marks staff replies that are NOT internal notes).
 			update_comment_meta( $comment_id, '_is_user_reply', '0' );
-		} elseif ( $is_client_reply && '' !== $author_email ) {
+		} elseif ( $is_client_reply && ! $is_api_key_reply ) {
 			update_comment_meta( $comment_id, '_is_user_reply', '1' );
 		}
-		if ( ! empty( $data['is_status_marker'] ) ) {
+		if ( $is_status_marker ) {
 			update_comment_meta( $comment_id, '_swh_status_marker', '1' );
 		}
 		if ( ! empty( $attachment_urls ) ) {
@@ -318,8 +327,9 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		// Concurrency: bump the optimistic-locking version so any open editor
 		// surfaces a conflict on the next save. Done BEFORE the hook so webhook
 		// payloads built inside `swh_ticket_replied` carry the new version.
-		// System notes are not user-visible changes (invariant #18).
-		if ( ! $is_system && class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
+		// System notes are not user-visible changes (invariant #18), and a status
+		// marker's change was already bumped by swh_set_ticket_status().
+		if ( ! $is_system && ! $is_status_marker && class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
 			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
 		}
 

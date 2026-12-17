@@ -120,6 +120,9 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		/** @var array<string,string> */
 		private array $headers = array();
 
+		/** @var array<string,mixed> */
+		private array $file_params = array();
+
 		/** @var string */
 		private string $method;
 
@@ -159,6 +162,24 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		 */
 		public function get_param( string $key ) {
 			return $this->params[ $key ] ?? null;
+		}
+
+		/**
+		 * Mirrors WP core's WP_REST_Request::set_file_params().
+		 *
+		 * @param array<string,mixed> $params `$_FILES`-shaped array.
+		 */
+		public function set_file_params( array $params ): void {
+			$this->file_params = $params;
+		}
+
+		/**
+		 * Mirrors WP core's WP_REST_Request::get_file_params().
+		 *
+		 * @return array<string,mixed>
+		 */
+		public function get_file_params(): array {
+			return $this->file_params;
 		}
 
 		/**

@@ -20,7 +20,12 @@ namespace SWH\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use WP_Mock;
 
+use SWH\Tests\Support\ReplyPathHarness;
+
+require_once dirname( __DIR__ ) . '/Support/ReplyPathHarness.php';
+
 final class MergeTicketsTest extends TestCase {
+	use ReplyPathHarness;
 
 	/** @var array<string, mixed> Captured update_post_meta calls keyed "post_id:meta_key". */
 	private array $meta_writes = array();
@@ -41,6 +46,7 @@ final class MergeTicketsTest extends TestCase {
 		WP_Mock::setUp();
 		$this->meta_writes       = array();
 		$this->inserted_comments = array();
+		$this->comment_meta      = array();
 		$this->updated_comments  = array();
 		$this->status_calls      = array();
 		$this->email_calls       = array();
@@ -48,8 +54,7 @@ final class MergeTicketsTest extends TestCase {
 		if ( ! function_exists( 'absint' ) ) {
 			require_once __DIR__ . '/_csat_absint_stub.php';
 		}
-		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
-		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		$this->load_reply_path_files();
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return_arg' => 1 ) );
 
 		WP_Mock::userFunction(
@@ -65,6 +70,17 @@ final class MergeTicketsTest extends TestCase {
 				},
 			)
 		);
+		WP_Mock::userFunction(
+			'update_comment_meta',
+			array(
+				'return' => function ( $comment_id, $key, $value ) {
+					$this->comment_meta[ $comment_id ][ $key ] = $value;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction( 'wp_kses_post', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => 1 ) );
 		WP_Mock::userFunction(
 			'wp_insert_comment',
 			array(
@@ -282,12 +298,12 @@ final class MergeTicketsTest extends TestCase {
 		$target_note = $this->inserted_comments[0];
 		$this->assertSame( 22, $target_note['comment_post_ID'] );
 		$this->assertStringContainsString( 'TKT-0001', $target_note['comment_content'], 'Target note must reference the SOURCE uid.' );
-		$this->assertSame( '1', $target_note['comment_meta']['_is_internal_note'] ?? null );
+		$this->assertSame( '1', $this->comment_meta[1001]['_is_internal_note'] ?? null );
 
 		$source_note = $this->inserted_comments[1];
 		$this->assertSame( 1, $source_note['comment_post_ID'] );
 		$this->assertStringContainsString( 'TKT-0022', $source_note['comment_content'], 'Source note must reference the TARGET uid.' );
-		$this->assertSame( '1', $source_note['comment_meta']['_is_internal_note'] ?? null );
+		$this->assertSame( '1', $this->comment_meta[1002]['_is_internal_note'] ?? null );
 
 		// Source closed via the lifecycle mutator. swh_set_ticket_status is loaded
 		// from helpers.php (we can't intercept it directly via WP_Mock); detect the
@@ -351,5 +367,36 @@ final class MergeTicketsTest extends TestCase {
 			'Missing target must short-circuit before any writes.'
 		);
 		$this->assertEmpty( $this->status_calls, 'No status change must fire if merge fails the guard.' );
+	}
+
+	public function test_merge_notes_are_internal_and_do_not_bump_version(): void {
+		// Fresh mocks: this test runs on the recording fake, not on setUp()'s stubs.
+		WP_Mock::tearDown();
+		WP_Mock::setUp();
+		$this->fake_wordpress(
+			array(
+				1  => array( '_ticket_uid' => 'TKT-0001', '_ticket_status' => 'Open', '_swh_version' => 3 ),
+				22 => array( '_ticket_uid' => 'TKT-0022', '_ticket_status' => 'Open', '_swh_version' => 8 ),
+			)
+		);
+
+		$this->assertTrue( swh_merge_tickets( 1, 22 ) );
+
+		$inserts = $this->events_of( 'insert' );
+		$this->assertSame(
+			array( array( 22, 'Merged from ticket TKT-0001.', '' ), array( 1, 'Merged into ticket TKT-0022.', '' ) ),
+			array_map( fn( $e ) => array( $e[2]['comment_post_ID'], $e[2]['comment_content'], $e[2]['comment_author'] ), $inserts )
+		);
+		$replied = $this->events_of( 'replied' );
+		$this->assertCount( 2, $replied );
+		foreach ( $replied as $event ) {
+			$this->assertFalse( $event[2], 'System notes are not staff replies.' );
+			$this->assertSame( array( '_is_internal_note' => '1' ), $event[3], 'Marked internal before the event fires.' );
+		}
+		$this->assertSame( 0, $this->version_bumps( 22 ), 'System notes never bump (invariant #18).' );
+		$this->assertSame( 1, $this->version_bumps( 1 ), 'Closing the source bumps it once.' );
+		$this->assertArrayNotHasKey( '_swh_last_activity_at', $this->post_meta[22] );
+		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[22] );
+		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[1] );
 	}
 }

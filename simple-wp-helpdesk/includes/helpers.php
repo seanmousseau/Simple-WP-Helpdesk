@@ -925,28 +925,27 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	}
 
 	// Add system notes.
-	$source_uid        = swh_get_string_meta( $source_id, '_ticket_uid' );
-	$target_uid        = swh_get_string_meta( $target_id, '_ticket_uid' );
-	$target_comment_id = wp_insert_comment(
-		array(
-			'comment_post_ID'  => $target_id,
-			'comment_type'     => 'helpdesk_reply',
-			'comment_content'  => sprintf( 'Merged from ticket %s.', $source_uid ),
-			'comment_approved' => 1,
-			'comment_meta'     => array( '_is_internal_note' => '1' ),
-		)
+	$source_uid = swh_get_string_meta( $source_id, '_ticket_uid' );
+	$target_uid = swh_get_string_meta( $target_id, '_ticket_uid' );
+	$notes      = array(
+		$target_id => sprintf( 'Merged from ticket %s.', $source_uid ),
+		$source_id => sprintf( 'Merged into ticket %s.', $target_uid ),
 	);
-	swh_fire_ticket_replied( $target_id, $target_comment_id, 0 );
-	$source_comment_id = wp_insert_comment(
-		array(
-			'comment_post_ID'  => $source_id,
-			'comment_type'     => 'helpdesk_reply',
-			'comment_content'  => sprintf( 'Merged into ticket %s.', $target_uid ),
-			'comment_approved' => 1,
-			'comment_meta'     => array( '_is_internal_note' => '1' ),
-		)
-	);
-	swh_fire_ticket_replied( $source_id, $source_comment_id, 0 );
+	foreach ( $notes as $note_ticket_id => $note ) {
+		swh_insert_helpdesk_reply(
+			$note_ticket_id,
+			array(
+				'body'             => $note,
+				'is_internal_note' => true,
+				'is_system'        => true,
+				'dispatch_email'   => false,
+			),
+			array(
+				'source'   => 'merge',
+				'actor_id' => get_current_user_id(),
+			)
+		);
+	}
 
 	// Close the source ticket.
 	$defs          = swh_get_defaults();

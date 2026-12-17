@@ -1,0 +1,255 @@
+<?php
+/**
+ * In-memory WordPress fake for tests that run a whole reply path (drawer,
+ * portal, merge) against the real helpers.
+ *
+ * Every side effect is appended to `$this->events` in the order it happens, so
+ * tests assert on what was recorded. Mockery `times` expectations are avoided on
+ * purpose: an exhausted expectation falls through to any permissive stub for the
+ * same function and silently passes.
+ *
+ * @package Simple_WP_Helpdesk
+ */
+
+declare(strict_types=1);
+
+namespace SWH\Tests\Support;
+
+use WP_Mock;
+
+/**
+ * Thrown where WordPress would end the request (redirect, wp_die, JSON response).
+ */
+final class RequestEnded extends \RuntimeException {
+	public string $how;
+	public int $status;
+	/** @var mixed */
+	public $payload;
+
+	/**
+	 * @param string $how     'redirect', 'die', 'json_success' or 'json_error'.
+	 * @param mixed  $payload URL, message or JSON data.
+	 * @param int    $status  HTTP status.
+	 */
+	public function __construct( string $how, $payload, int $status ) {
+		parent::__construct( $how );
+		$this->how     = $how;
+		$this->payload = $payload;
+		$this->status  = $status;
+	}
+}
+
+trait ReplyPathHarness {
+
+	/** @var array<int, array<string, mixed>> Post meta by post ID. */
+	private array $post_meta = array();
+
+	/** @var array<int, array<string, mixed>> Comment meta by comment ID. */
+	private array $comment_meta = array();
+
+	/** @var array<string, mixed> */
+	private array $options = array();
+
+	/** @var array<int, array<int, mixed>> Ordered side effects: [ type, ...details ]. */
+	private array $events = array();
+
+	/** When true, wp_insert_comment() returns false. */
+	private bool $insert_fails = false;
+
+	private int $next_comment_id = 1001;
+
+	/** Load the real plugin files before any same-named stub can be registered. */
+	private function load_reply_path_files(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
+		require_once SWH_PLUGIN_DIR . 'includes/insert-helpdesk-reply.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $tickets Post meta per ticket ID.
+	 */
+	private function fake_wordpress( array $tickets ): void {
+		$this->post_meta    = $tickets;
+		$this->comment_meta = array();
+		$this->events       = array();
+		$this->insert_fails = false;
+		$this->options      = array( 'swh_settings_email' => array( 'email_format' => 'text' ), 'admin_email' => 'admin@example.com' );
+
+		$stubs = array(
+			'get_post'              => fn( $id = 0 ) => isset( $this->post_meta[ $id ] )
+				? new \WP_Post( array( 'ID' => (int) $id, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject', 'post_content' => 'Body' ) )
+				: null,
+			'get_post_meta'         => fn( $id, $key = '', $single = false ) => $this->post_meta[ $id ][ $key ] ?? '',
+			'update_post_meta'      => function ( $id, $key, $value ) {
+				$this->post_meta[ $id ][ $key ] = $value;
+				$this->events[]                 = array( 'post_meta', $id, $key, $value );
+				return true;
+			},
+			'delete_post_meta'      => function ( $id, $key ) {
+				unset( $this->post_meta[ $id ][ $key ] );
+				$this->events[] = array( 'delete_post_meta', $id, $key );
+				return true;
+			},
+			'get_comment_meta'      => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
+			'update_comment_meta'   => function ( $id, $key, $value ) {
+				$this->comment_meta[ $id ][ $key ] = $value;
+				return true;
+			},
+			'wp_insert_comment'     => function ( $args ) {
+				if ( $this->insert_fails ) {
+					return false;
+				}
+				$id             = $this->next_comment_id++;
+				$this->events[] = array( 'insert', $id, $args );
+				$this->watch_replied( (int) $args['comment_post_ID'], $id );
+				return $id;
+			},
+			'delete_transient'      => function ( $key ) {
+				$this->events[] = array( 'delete_transient', $key );
+				return true;
+			},
+			'get_option'            => function ( $key, $fallback = false ) {
+				// Email templates: the subject is its own option key and the body
+				// exposes the data the client or admin would see.
+				if ( 1 === preg_match( '/^swh_em_.+_sub$/', $key ) ) {
+					return $key;
+				}
+				if ( 1 === preg_match( '/^swh_em_.+_body$/', $key ) ) {
+					return 'status={status};message={message}';
+				}
+				return $this->options[ $key ] ?? $fallback;
+			},
+			'update_option'         => function ( $key, $value ) {
+				$this->options[ $key ] = $value;
+				return true;
+			},
+			'wp_mail'               => function ( $to, $subject, $body ) {
+				$this->events[] = array( 'mail', $to, $subject, $body );
+				return true;
+			},
+			// Like core: entity-normalises `&` and a lone `>`, strips <script>.
+			'wp_kses_post'          => fn( $v ) => (string) preg_replace(
+				array( '#<script.*?</script>#is', '/&(?!(?:amp|lt|gt|quot|#\d+);)/', '/(?<![a-z\/"])>/i' ),
+				array( '', '&amp;', '&gt;' ),
+				(string) $v
+			),
+			'sanitize_textarea_field' => fn( $v ) => trim( strip_tags( (string) $v ) ),
+			'sanitize_text_field'   => fn( $v ) => trim( strip_tags( (string) $v ) ),
+			'sanitize_email'        => fn( $v ) => trim( (string) $v ),
+			'wp_unslash'            => fn( $v ) => $v,
+			'get_userdata'          => fn( $id ) => (object) array( 'display_name' => 'Tech', 'user_email' => 'tech@example.com' ),
+			'wp_get_current_user'   => fn() => (object) array( 'ID' => 7, 'display_name' => 'Tech', 'user_email' => 'tech@example.com' ),
+			'get_current_user_id'   => fn() => 7,
+			'user_can'              => fn() => true,
+			'current_user_can'      => fn() => true,
+			'get_comments'          => fn() => array(),
+			'wp_get_post_terms'     => fn() => array(),
+			'apply_filters_deprecated' => fn( $tag, $args ) => $args[0],
+			'has_filter'            => fn() => false,
+			'admin_url'             => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path,
+			'site_url'              => fn( $path = '' ) => 'https://example.com' . $path,
+			'add_query_arg'         => fn( $args, $url ) => $url . '?' . http_build_query( $args ),
+			'wp_parse_url'          => fn( $url, $component = -1 ) => parse_url( $url, $component ),
+			'trailingslashit'       => fn( $path ) => rtrim( (string) $path, '/' ) . '/',
+			'remove_filter'         => fn() => true,
+			'wp_mkdir_p'            => fn() => true,
+			'wp_upload_dir'         => fn() => $this->upload_dirs(),
+			'wp_get_upload_dir'     => fn() => $this->upload_dirs(),
+			// The URL comes from the plugin's real upload_dir filter callback.
+			'wp_handle_upload'      => function ( $file ) {
+				$dirs           = swh_custom_upload_dir( $this->upload_dirs() );
+				$url            = $dirs['url'] . '/' . str_replace( ' ', '-', $file['name'] );
+				$this->events[] = array( 'upload', $url );
+				return array( 'url' => $url, 'file' => '/dev/null', 'type' => $file['type'] );
+			},
+			'wp_verify_nonce'       => fn() => true,
+			'is_wp_error'           => fn( $v ) => $v instanceof \WP_Error,
+			'wp_safe_redirect'      => function ( $url ) {
+				throw new RequestEnded( 'redirect', $url, 302 );
+			},
+			'wp_die'                => function ( $message = '', $status = 500 ) {
+				throw new RequestEnded( 'die', $message, (int) $status );
+			},
+			'wp_send_json_success'  => function ( $data = null, $status = 200 ) {
+				throw new RequestEnded( 'json_success', $data, (int) $status );
+			},
+			'wp_send_json_error'    => function ( $data = null, $status = 200 ) {
+				throw new RequestEnded( 'json_error', $data, (int) $status );
+			},
+		);
+		foreach ( $stubs as $name => $callback ) {
+			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
+		}
+		if ( ! is_dir( sys_get_temp_dir() . '/swh-helpdesk' ) ) {
+			mkdir( sys_get_temp_dir() . '/swh-helpdesk', 0755, true );
+		}
+		if ( ! function_exists( 'absint' ) ) {
+			require_once dirname( __DIR__ ) . '/Unit/_csat_absint_stub.php';
+		}
+	}
+
+	/** @return array<string, string> */
+	private function upload_dirs(): array {
+		return array(
+			'basedir' => sys_get_temp_dir(),
+			'baseurl' => 'https://example.com/wp-content/uploads',
+			'subdir'  => '/2026/12',
+			'path'    => sys_get_temp_dir() . '/2026/12',
+			'url'     => 'https://example.com/wp-content/uploads/2026/12',
+		);
+	}
+
+	/** Record swh_ticket_replied with the comment meta a listener would see. */
+	private function watch_replied( int $ticket_id, int $comment_id ): void {
+		foreach ( array( true, false ) as $is_staff ) {
+			WP_Mock::onAction( 'swh_ticket_replied' )->with( $ticket_id, $comment_id, $is_staff )->perform(
+				function () use ( $ticket_id, $comment_id, $is_staff ) {
+					$this->events[] = array( 'replied', $ticket_id, $is_staff, $this->comment_meta[ $comment_id ] ?? array() );
+				}
+			);
+		}
+	}
+
+	/**
+	 * A `$_FILES` sub-array holding one small text file.
+	 *
+	 * @return array<string, array<int, mixed>>
+	 */
+	private function one_file( string $name = 'My File.txt' ): array {
+		return array(
+			'name'     => array( $name ),
+			'type'     => array( 'text/plain' ),
+			'tmp_name' => array( '/tmp/phpXXXX' ),
+			'error'    => array( 0 ),
+			'size'     => array( 100 ),
+		);
+	}
+
+	/** @return array<int, array<int, mixed>> */
+	private function events_of( string $type ): array {
+		return array_values( array_filter( $this->events, fn( $e ) => $type === $e[0] ) );
+	}
+
+	/** @return string[] "recipient subject-key" for each email, in order. */
+	private function mails(): array {
+		return array_map( fn( $e ) => $e[1] . ' ' . $e[2], $this->events_of( 'mail' ) );
+	}
+
+	private function version_bumps( int $ticket_id ): int {
+		return count( array_filter( $this->events, fn( $e ) => 'post_meta' === $e[0] && $ticket_id === $e[1] && '_swh_version' === $e[2] ) );
+	}
+
+	/** Position of the first matching event, or -1. */
+	private function position( string $type, string $meta_key = '' ): int {
+		foreach ( $this->events as $i => $e ) {
+			if ( $type === $e[0] && ( '' === $meta_key || $meta_key === $e[2] ) ) {
+				return $i;
+			}
+		}
+		return -1;
+	}
+}

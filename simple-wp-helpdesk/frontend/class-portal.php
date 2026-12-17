@@ -189,21 +189,16 @@ function swh_render_client_portal() {
 	if ( $is_post_action && isset( $_POST['swh_user_close_ticket_submit'], $_POST['swh_close_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_close_nonce'] ) ? $_POST['swh_close_nonce'] : '' ) ), 'swh_user_close' ) ) {
 		swh_set_ticket_status( $ticket_id, $closed_status );
 		delete_post_meta( $ticket_id, '_resolved_timestamp' );
-		$comment_id = wp_insert_comment(
+		swh_portal_insert_reply(
+			$ticket_id,
+			$data['name'],
+			$data['email'],
 			array(
-				'comment_post_ID'      => $ticket_id,
-				'comment_author'       => $data['name'],
-				'comment_author_email' => $data['email'],
-				'comment_content'      => __( 'TICKET CLOSED BY CLIENT', 'simple-wp-helpdesk' ),
-				'comment_approved'     => 1,
-				'comment_type'         => 'helpdesk_reply',
+				'body'             => __( 'TICKET CLOSED BY CLIENT', 'simple-wp-helpdesk' ),
+				'is_status_marker' => true,
+				'mark_unread'      => false,
 			)
 		);
-		if ( $comment_id ) {
-			update_comment_meta( $comment_id, '_is_user_reply', '1' );
-			update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-		}
-		swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 		$admin_email = swh_get_admin_email( $ticket_id );
 		swh_send_email( $admin_email, 'swh_em_admin_closed_sub', 'swh_em_admin_closed_body', $data );
 		swh_send_email( $data['email'], 'swh_em_user_closed_sub', 'swh_em_user_closed_body', $data );
@@ -253,29 +248,18 @@ function swh_render_client_portal() {
 			} else {
 				$comment_content = __( 'TICKET RE-OPENED BY CLIENT', 'simple-wp-helpdesk' );
 			}
-			$comment_id = wp_insert_comment(
+			$has_message = $reply_text || $has_files;
+			$comment_id  = swh_portal_insert_reply(
+				$ticket_id,
+				$data['name'],
+				$data['email'],
 				array(
-					'comment_post_ID'      => $ticket_id,
-					'comment_author'       => $data['name'],
-					'comment_author_email' => $data['email'],
-					'comment_content'      => $comment_content,
-					'comment_approved'     => 1,
-					'comment_type'         => 'helpdesk_reply',
+					'body'             => $comment_content,
+					'attachment_urls'  => $attach_urls,
+					'attachment_names' => is_array( $reopen_orignames ) ? $reopen_orignames : array(),
+					'is_status_marker' => ! $has_message,
 				)
 			);
-			swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
-			if ( $comment_id ) {
-				update_comment_meta( $comment_id, '_is_user_reply', '1' );
-				update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-				if ( ! empty( $attach_urls ) ) {
-					update_comment_meta( $comment_id, '_attachments', $attach_urls );
-					if ( ! empty( $reopen_orignames ) ) {
-						update_comment_meta( $comment_id, '_swh_reply_orignames', $reopen_orignames );
-					}
-				}
-				update_post_meta( $ticket_id, '_swh_unread', '1' );
-				delete_transient( 'swh_unread_count' );
-			}
 			// phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText -- dynamic fallback intentional
 			$data['message'] = $reply_text ? $reply_text : ( $has_files ? __( 'Attached file(s)', 'simple-wp-helpdesk' ) : '' );
 			$admin_email     = swh_get_admin_email( $ticket_id );
@@ -287,7 +271,12 @@ function swh_render_client_portal() {
 			);
 			swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
 			swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
-			echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reopen', is_string( $defs['swh_msg_success_reopen'] ) ? $defs['swh_msg_success_reopen'] : '' ) ) . '</div>';
+			if ( $comment_id || ! $has_message ) {
+				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reopen', is_string( $defs['swh_msg_success_reopen'] ) ? $defs['swh_msg_success_reopen'] : '' ) ) . '</div>';
+			} else {
+				// The ticket is open again and the admin email carries the message.
+				echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your ticket was re-opened, but your message could not be saved. Please send it again as a reply.', 'simple-wp-helpdesk' ) . '</div>';
+			}
 			if ( $reopen_skipped > 0 ) {
 				$max_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
 				echo '<div class="swh-alert swh-alert-warning" role="status">' . esc_html(
@@ -316,30 +305,16 @@ function swh_render_client_portal() {
 					delete_post_meta( $ticket_id, '_resolved_timestamp' );
 				}
 				$comment_content = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
-				$comment_id      = wp_insert_comment(
+				$comment_id      = swh_portal_insert_reply(
+					$ticket_id,
+					$data['name'],
+					$data['email'],
 					array(
-						'comment_post_ID'      => $ticket_id,
-						'comment_author'       => $data['name'],
-						'comment_author_email' => $data['email'],
-						'comment_content'      => $comment_content,
-						'comment_approved'     => 1,
-						'comment_type'         => 'helpdesk_reply',
+						'body'             => $comment_content,
+						'attachment_urls'  => $attach_urls,
+						'attachment_names' => is_array( $reply_orignames ) ? $reply_orignames : array(),
 					)
 				);
-				swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
-				if ( $comment_id ) {
-					update_comment_meta( $comment_id, '_is_user_reply', '1' );
-					update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-					if ( ! empty( $attach_urls ) ) {
-						update_comment_meta( $comment_id, '_attachments', $attach_urls );
-						if ( ! empty( $reply_orignames ) ) {
-							update_comment_meta( $comment_id, '_swh_reply_orignames', $reply_orignames );
-						}
-					}
-					update_post_meta( $ticket_id, '_swh_unread', '1' );
-					delete_transient( 'swh_unread_count' );
-					\SWH\Concurrency\TicketVersion::bump( $ticket_id );
-				}
 				$data['message'] = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 				$admin_email     = swh_get_admin_email( $ticket_id );
 				$proxy_urls      = array_map(
@@ -349,7 +324,12 @@ function swh_render_client_portal() {
 					$attach_urls
 				);
 				swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
-				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reply', is_string( $defs['swh_msg_success_reply'] ) ? $defs['swh_msg_success_reply'] : '' ) ) . '</div>';
+				if ( $comment_id ) {
+					echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reply', is_string( $defs['swh_msg_success_reply'] ) ? $defs['swh_msg_success_reply'] : '' ) ) . '</div>';
+				} else {
+					// The admin email above carries the message, so the text is not lost.
+					echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' ) . '</div>';
+				}
 				if ( $reply_skipped > 0 ) {
 					$max_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
 					echo '<div class="swh-alert swh-alert-warning" role="status">' . esc_html(
@@ -501,6 +481,36 @@ function swh_render_portal_no_token() {
 	echo '</div>';
 }
 
+/**
+ * Inserts a client reply or status marker from the portal.
+ *
+ * Thin wrapper around `swh_insert_helpdesk_reply()` (invariant #20) with the
+ * values every portal action shares. Portal forms post plain text, and the
+ * portal sends its own emails.
+ *
+ * @since 4.2.0
+ * @param int                 $ticket_id Ticket post ID.
+ * @param string              $name      Client display name.
+ * @param string              $email     Client email; may be empty.
+ * @param array<string,mixed> $data      Helper data for this action (`body`, attachments, flags).
+ * @return int|false New comment ID, or false when the reply was not saved.
+ */
+function swh_portal_insert_reply( int $ticket_id, string $name, string $email, array $data ) {
+	return swh_insert_helpdesk_reply(
+		$ticket_id,
+		array_merge(
+			array(
+				'author_name'        => $name,
+				'author_email'       => $email,
+				'body_is_plain_text' => true,
+				'dispatch_email'     => false,
+			),
+			$data
+		),
+		array( 'source' => 'portal' )
+	);
+}
+
 // ── admin-post.php handlers for portal v2 actions ────────────────────────────
 // These are registered as nopriv so unauthenticated portal visitors can
 // submit without being redirected to wp-login.php.
@@ -571,42 +581,32 @@ function swh_handle_portal_v2_reply() {
 		delete_post_meta( $ticket_id, '_resolved_timestamp' );
 	}
 
-	$comment_id = wp_insert_comment(
+	// Process attachments from the portal v2 composer (input name="attachments[]").
+	// Upload first so the helper stores the files before it fires the event.
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+	$attach_files = isset( $_FILES['attachments'] ) && is_array( $_FILES['attachments'] ) ? $_FILES['attachments'] : array();
+	$attach_names = null;
+	$attach_urls  = array();
+	$skipped      = 0;
+	if ( isset( $attach_files['name'] ) && is_array( $attach_files['name'] ) && ! empty( $attach_files['name'][0] ) ) {
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$attach_urls = swh_handle_multiple_uploads( $attach_files, $attach_names, $skipped );
+	}
+
+	$client_name = $ticket_name ? $ticket_name : 'Client';
+	$comment_id  = swh_portal_insert_reply(
+		$ticket_id,
+		$client_name,
+		$meta_email,
 		array(
-			'comment_post_ID'      => $ticket_id,
-			'comment_author'       => $ticket_name ? $ticket_name : 'Client',
-			'comment_author_email' => $meta_email,
-			'comment_content'      => $reply_text,
-			'comment_approved'     => 1,
-			'comment_type'         => 'helpdesk_reply',
+			'body'             => $reply_text,
+			'attachment_urls'  => $attach_urls,
+			'attachment_names' => is_array( $attach_names ) ? $attach_names : array(),
 		)
 	);
-	if ( $comment_id && ! is_wp_error( $comment_id ) ) {
-		update_comment_meta( (int) $comment_id, '_is_user_reply', '1' );
-		// Process attachments from the portal v2 composer (input name="attachments[]").
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		$attach_files = isset( $_FILES['attachments'] ) && is_array( $_FILES['attachments'] ) ? $_FILES['attachments'] : array();
-		$attach_names = null;
-		$skipped      = 0;
-		if ( isset( $attach_files['name'] ) && is_array( $attach_files['name'] ) && ! empty( $attach_files['name'][0] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-			$attach_urls = swh_handle_multiple_uploads( $attach_files, $attach_names, $skipped );
-			if ( ! empty( $attach_urls ) ) {
-				update_comment_meta( (int) $comment_id, '_attachments', $attach_urls );
-				if ( ! empty( $attach_names ) ) {
-					update_comment_meta( (int) $comment_id, '_swh_reply_orignames', $attach_names );
-				}
-			}
-		}
-		update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-		update_post_meta( $ticket_id, '_swh_unread', '1' );
-		delete_transient( 'swh_unread_count' );
-		\SWH\Concurrency\TicketVersion::bump( $ticket_id );
-	}
-	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 
 	$data        = array(
-		'name'       => $ticket_name ? $ticket_name : 'Client',
+		'name'       => $client_name,
 		'email'      => $meta_email,
 		'ticket_id'  => swh_get_string_meta( $ticket_id, '_ticket_uid' ),
 		'title'      => $post->post_title,
@@ -628,11 +628,20 @@ function swh_handle_portal_v2_reply() {
 		? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_REQUESTED_WITH'] ) )
 		: '';
 	$wants_json    = ( false !== strpos( $accept_header, 'application/json' ) ) || ( 'XMLHttpRequest' === $xhr_header );
+	if ( ! $comment_id ) {
+		// The admin email above carries the message, so the text is not lost. The
+		// portal script restores it in the composer on an error response.
+		$error = __( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' );
+		if ( $wants_json ) {
+			wp_send_json_error( array( 'message' => $error ), 500 );
+		}
+		wp_die( esc_html( $error ), 500 );
+	}
 	if ( $wants_json ) {
 		wp_send_json_success(
 			array(
 				'ticket_id'  => $ticket_id,
-				'comment_id' => (int) $comment_id,
+				'comment_id' => $comment_id,
 			)
 		);
 	}
@@ -689,24 +698,20 @@ function swh_handle_portal_v2_close() {
 	swh_set_ticket_status( $ticket_id, $closed_status );
 	delete_post_meta( $ticket_id, '_resolved_timestamp' );
 
-	$comment_id = wp_insert_comment(
+	$client_name = $ticket_name ? $ticket_name : 'Client';
+	swh_portal_insert_reply(
+		$ticket_id,
+		$client_name,
+		$meta_email,
 		array(
-			'comment_post_ID'      => $ticket_id,
-			'comment_author'       => $ticket_name ? $ticket_name : 'Client',
-			'comment_author_email' => $meta_email,
-			'comment_content'      => __( 'TICKET CLOSED BY CLIENT', 'simple-wp-helpdesk' ),
-			'comment_approved'     => 1,
-			'comment_type'         => 'helpdesk_reply',
+			'body'             => __( 'TICKET CLOSED BY CLIENT', 'simple-wp-helpdesk' ),
+			'is_status_marker' => true,
+			'mark_unread'      => false,
 		)
 	);
-	if ( $comment_id && ! is_wp_error( $comment_id ) ) {
-		update_comment_meta( (int) $comment_id, '_is_user_reply', '1' );
-		update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-	}
-	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 
 	$data        = array(
-		'name'       => $ticket_name ? $ticket_name : 'Client',
+		'name'       => $client_name,
 		'email'      => $meta_email,
 		'ticket_id'  => swh_get_string_meta( $ticket_id, '_ticket_uid' ),
 		'title'      => $post->post_title,
@@ -773,26 +778,19 @@ function swh_handle_portal_v2_reopen() {
 	swh_set_ticket_status( $ticket_id, $reopened_status );
 	delete_post_meta( $ticket_id, '_resolved_timestamp' );
 
-	$comment_id = wp_insert_comment(
+	$client_name = $ticket_name ? $ticket_name : 'Client';
+	swh_portal_insert_reply(
+		$ticket_id,
+		$client_name,
+		$meta_email,
 		array(
-			'comment_post_ID'      => $ticket_id,
-			'comment_author'       => $ticket_name ? $ticket_name : 'Client',
-			'comment_author_email' => $meta_email,
-			'comment_content'      => __( 'TICKET RE-OPENED BY CLIENT', 'simple-wp-helpdesk' ),
-			'comment_approved'     => 1,
-			'comment_type'         => 'helpdesk_reply',
+			'body'             => __( 'TICKET RE-OPENED BY CLIENT', 'simple-wp-helpdesk' ),
+			'is_status_marker' => true,
 		)
 	);
-	if ( $comment_id && ! is_wp_error( $comment_id ) ) {
-		update_comment_meta( (int) $comment_id, '_is_user_reply', '1' );
-		update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-		update_post_meta( $ticket_id, '_swh_unread', '1' );
-		delete_transient( 'swh_unread_count' );
-	}
-	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 
 	$data        = array(
-		'name'       => $ticket_name ? $ticket_name : 'Client',
+		'name'       => $client_name,
 		'email'      => $meta_email,
 		'ticket_id'  => swh_get_string_meta( $ticket_id, '_ticket_uid' ),
 		'title'      => $post->post_title,

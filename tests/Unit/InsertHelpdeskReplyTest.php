@@ -428,11 +428,65 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$id = swh_insert_helpdesk_reply( 42, array(
 			'body'           => 'From the API',
 			'dispatch_email' => false,
+		), array(
+			'source'     => 'rest_v1',
+			'actor_id'   => 0,
+			'api_key_id' => 'k_test',
 		) );
 		$this->assertSame( 5013, $id );
 		$this->assertNotContains( '_is_user_reply', $rec->comment, 'API-key replies keep the technician label.' );
 		$this->assertSame( 1, count( array_keys( $rec->post, '_swh_unread', true ) ), 'Unread flag still set.' );
 		$this->assertSame( array( 'swh_unread_count' ), $rec->transients );
+	}
+
+	public function test_portal_reply_without_email_stores_is_user_reply_meta(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5014 ) );
+		$rec = $this->record_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'No address on this ticket',
+			'author_email'   => '',
+			'dispatch_email' => false,
+		), array( 'source' => 'portal' ) );
+		$this->assertSame( 5014, $id );
+		$this->assertContains( '_is_user_reply', $rec->comment, 'The client label must not depend on an email.' );
+	}
+
+	public function test_status_marker_does_not_bump_version(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5015 ) );
+		$rec = $this->record_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'             => 'TICKET CLOSED BY CLIENT',
+			'author_email'     => 'client@example.com',
+			'is_status_marker' => true,
+			'dispatch_email'   => false,
+		), array( 'source' => 'portal' ) );
+		$this->assertSame( 5015, $id );
+		$this->assertNotContains( \SWH\Concurrency\TicketVersion::META_KEY, $rec->post, 'The status change already bumped it.' );
+		$this->assertContains( '_swh_last_activity_at', $rec->post, 'Markers still count as activity.' );
+	}
+
+	public function test_plain_text_body_is_stored_without_entity_encoding(): void {
+		$this->stub_ticket( 42 );
+		$stored = array();
+		WP_Mock::userFunction( 'wp_insert_comment', array(
+			'return' => function ( $args ) use ( &$stored ) {
+				$stored[] = $args['comment_content'];
+				return 5016;
+			},
+		) );
+		WP_Mock::userFunction( 'sanitize_textarea_field', array( 'return' => fn( $v ) => trim( strip_tags( $v ) ) ) );
+		$this->record_writes();
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'               => 'Tom & Jerry <b>bold</b>',
+			'body_is_plain_text' => true,
+			'dispatch_email'     => false,
+		), array( 'source' => 'portal' ) );
+		$this->assertSame( array( 'Tom & Jerry bold' ), $stored, 'Plain text is sanitised as text, never as HTML.' );
 	}
 
 	public function test_status_marker_meta_is_stored_before_replied_hook_fires(): void {
