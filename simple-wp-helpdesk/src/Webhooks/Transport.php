@@ -10,10 +10,15 @@ namespace SWH\Webhooks;
  * a moment later (DNS rebinding) cannot redirect the request. If the pin cannot
  * be applied, nothing is sent.
  *
- * Each send marks its own request with a random token in the HTTP API arguments.
- * The hooks below are global, and the token keeps them off every other request
- * that runs while they are attached. They run last, so they also undo looser
- * settings from other code.
+ * Each send marks its own request with a random fragment on the URL, which is
+ * never sent to the receiver. The hooks below are global, and the mark keeps them
+ * off every other request that runs while they are attached. WordPress passes the
+ * URL to each hook itself, so a filter that rebuilds the arguments cannot remove it.
+ *
+ * The hooks run last. They put back the request limits and the cURL options that
+ * decide where the connection goes and whether TLS is checked. They are no defence
+ * against code that sets out to defeat them, such as a later hook or a plugin that
+ * sends the request itself.
  *
  * Functions are called unqualified and not imported, so that unit tests can
  * stand in for cURL and the HTTP API from inside this namespace.
@@ -24,15 +29,16 @@ final class Transport {
 
 	private const TIMEOUT       = 10;
 	private const MAX_RESPONSE  = 1048576;
-	private const TOKEN_ARG     = 'swh_webhook_token';
+	private const MAX_HEADERS   = 262144;
 	private const LAST          = PHP_INT_MAX;
 	private const PIN_ERROR     = 'pin_unavailable';
+	private const REDIRECTED    = 'redirect_refused';
 	private const CURL_CLASSES  = array( 'WpOrg\Requests\Transport\Curl', 'Requests_Transport_cURL' );
 	private const CURL_RESOLVE  = 0x071503; // 7.21.3 added CURLOPT_RESOLVE.
 	private const CURL_BRACKETS = 0x073900; // 7.57.0 added [IPv6] addresses; older versions skip the entry.
 
 	/**
-	 * Checked URL, exactly as passed to the HTTP API.
+	 * Checked URL.
 	 *
 	 * @var string
 	 */
@@ -53,18 +59,11 @@ final class Transport {
 	private bool $proxied;
 
 	/**
-	 * Marks the HTTP API arguments of this request.
+	 * URL fragment that marks this request.
 	 *
 	 * @var string
 	 */
-	private string $token;
-
-	/**
-	 * Whether this request has passed the final gate at least once.
-	 *
-	 * @var bool
-	 */
-	private bool $seen = false;
+	private string $mark;
 
 	/**
 	 * Whether one trip to the network is allowed. Used up by the pin.
@@ -73,18 +72,11 @@ final class Transport {
 	 */
 	private bool $armed = false;
 
-	/**
-	 * Whether the request was stopped because it could not be pinned.
-	 *
-	 * @var bool
-	 */
-	private bool $refused = false;
-
 	private function __construct( string $url, string $pin, bool $proxied ) {
 		$this->url     = $url;
 		$this->pin     = $pin;
 		$this->proxied = $proxied;
-		$this->token   = bin2hex( random_bytes( 16 ) );
+		$this->mark    = '#swh-' . bin2hex( random_bytes( 16 ) );
 	}
 
 	/**
@@ -107,18 +99,18 @@ final class Transport {
 			return self::result( 'dns_failure' === $check['error'] ? 'retry' : 'failed', 0, $started, $check['error'] );
 		}
 
-		$proxied = self::uses_proxy( $target );
-		if ( ! $proxied && ! self::can_pin( $check['host'], $check['ip'] ) ) {
+		if ( ! self::can_pin( $check['host'], $check['ip'] ) ) {
 			return self::result( 'failed', 0, $started, self::PIN_ERROR );
 		}
 
-		$request  = new self( $target, self::pin_entry( $check['host'], $check['port'], $check['ip'] ), $proxied );
+		$pin      = self::pin_entry( $check['host'], $check['port'], $check['ip'] );
+		$request  = new self( $target, $pin, self::uses_proxy( $target ) );
 		$response = $request->post( $body, $headers );
-		if ( $request->refused ) {
-			return self::result( 'failed', 0, $started, self::PIN_ERROR );
-		}
 		if ( is_wp_error( $response ) ) {
-			return self::result( 'retry', 0, $started, self::error_code( $response ) );
+			// A refusal is read from this request's own response, so refusing a copy of it cannot hide the real result.
+			$error   = self::error_code( $response );
+			$refused = in_array( $error, array( self::PIN_ERROR, self::REDIRECTED ), true );
+			return self::result( $refused ? 'failed' : 'retry', 0, $started, $error );
 		}
 
 		$code = self::status_code( $response );
@@ -137,16 +129,16 @@ final class Transport {
 	 * @return array<mixed>|\WP_Error
 	 */
 	private function post( string $body, array $headers ) {
-		$args            = $this->settings();
+		$args            = self::settings();
 		$args['body']    = $body;
 		$args['headers'] = $headers;
 
-		add_filter( 'http_request_args', array( $this, 'lock_args' ), self::LAST );
+		add_filter( 'http_request_args', array( $this, 'lock_args' ), self::LAST, 2 );
 		add_filter( 'pre_http_request', array( $this, 'gate' ), self::LAST, 3 );
 		add_filter( 'https_ssl_verify', array( $this, 'lock_tls' ), self::LAST, 2 );
 		add_action( 'http_api_curl', array( $this, 'pin' ), self::LAST, 3 );
 		try {
-			return wp_remote_post( $this->url, $args );
+			return wp_remote_post( $this->url . $this->mark, $args );
 		} finally {
 			remove_filter( 'http_request_args', array( $this, 'lock_args' ), self::LAST );
 			remove_filter( 'pre_http_request', array( $this, 'gate' ), self::LAST );
@@ -159,14 +151,15 @@ final class Transport {
 	 * Put back this request's settings after other `http_request_args` filters ran.
 	 *
 	 * @param mixed $args HTTP API arguments.
+	 * @param mixed $url  Request URL.
 	 * @return mixed
 	 */
-	public function lock_args( $args ) {
-		return is_array( $args ) && $this->owns( $args ) ? array_merge( $args, $this->settings() ) : $args;
+	public function lock_args( $args, $url ) {
+		return is_array( $args ) && $this->owns( $url ) ? array_merge( $args, self::settings() ) : $args;
 	}
 
 	/**
-	 * Last stop before WordPress picks a transport: refuse what cannot be pinned.
+	 * Last stop before WordPress picks a transport: refuse one that cannot be pinned.
 	 *
 	 * @param mixed $pre  Response from another filter, or false.
 	 * @param mixed $args HTTP API arguments.
@@ -174,16 +167,11 @@ final class Transport {
 	 * @return mixed
 	 */
 	public function gate( $pre, $args, $url ) {
-		if ( ! $this->owns( $args ) ) {
-			// Same URL before ours was seen: a filter rebuilt the arguments and dropped the token.
-			return ! $this->seen && $url === $this->url ? $this->refuse() : $pre;
+		if ( ! $this->owns( $url ) || false !== $pre ) {
+			return $pre;
 		}
-		$this->seen = true;
-		if ( $url !== $this->url ) {
-			return $this->refuse();
-		}
-		if ( ! $this->proxied && ! self::wordpress_uses_curl( $this->url ) ) {
-			return $this->refuse();
+		if ( ! self::wordpress_uses_curl( $this->url ) ) {
+			return new \WP_Error( self::PIN_ERROR, self::PIN_ERROR );
 		}
 		$this->armed = true;
 		return $pre;
@@ -197,7 +185,7 @@ final class Transport {
 	 * @return mixed
 	 */
 	public function lock_tls( $verify, $url ) {
-		if ( ! $this->armed || $url !== $this->url || ! empty( $verify ) ) {
+		if ( ! $this->owns( $url ) || ! empty( $verify ) ) {
 			return $verify;
 		}
 		return ABSPATH . 'wp-includes/certificates/ca-bundle.crt';
@@ -206,49 +194,71 @@ final class Transport {
 	/**
 	 * Pin this request's cURL handle to the checked address.
 	 *
-	 * Requests reports the original URL and arguments again when it follows a
-	 * redirect, so each send is allowed one trip only.
+	 * Requests reports the original URL again when it follows a redirect, so each
+	 * pass through the gate allows one trip only.
 	 *
 	 * @param mixed $handle cURL handle.
 	 * @param mixed $args   HTTP API arguments.
 	 * @param mixed $url    Request URL.
 	 * @return void
-	 * @throws \Exception Requests' own exception, when the request cannot be pinned.
+	 * @throws \Exception Requests' own exception, when the request must not be sent.
 	 */
 	public function pin( $handle, $args, $url ) {
-		if ( ! $this->owns( $args ) ) {
+		if ( ! $this->owns( $url ) ) {
 			return;
 		}
-		$pinned      = $this->armed && $url === $this->url && $handle instanceof \CurlHandle && $this->apply_pin( $handle );
+		if ( ! $this->armed ) {
+			throw self::stop( self::REDIRECTED ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Constant code.
+		}
 		$this->armed = false;
-		if ( $pinned ) {
-			return;
+		if ( ! $handle instanceof \CurlHandle || ! $this->apply_pin( $handle ) ) {
+			throw self::stop( self::PIN_ERROR ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Constant code.
 		}
-
-		$this->refused = true;
-		throw self::pin_exception();
 	}
 
 	/**
 	 * Build the exception that stops a request inside Requests. WP_Http only
 	 * catches the library's own class, which was renamed in WordPress 6.2.
+	 *
+	 * @param string $code Error code.
 	 */
-	private static function pin_exception(): \Exception {
+	private static function stop( string $code ): \Exception {
 		/** @var class-string<\Exception> $class */ // phpcs:ignore Generic.Commenting.DocComment.MissingShort
 		$class = class_exists( 'WpOrg\Requests\Exception' ) ? 'WpOrg\Requests\Exception' : 'Requests_Exception';
-		return ( new \ReflectionClass( $class ) )->newInstance( self::PIN_ERROR, 'swh_' . self::PIN_ERROR );
+		return ( new \ReflectionClass( $class ) )->newInstance( $code, 'swh_' . $code );
 	}
 
-	// phpcs:disable WordPress.WP.AlternativeFunctions.curl_curl_setopt, WordPress.WP.AlternativeFunctions.curl_curl_version -- The HTTP API has no way to pin an address.
+	// phpcs:disable WordPress.WP.AlternativeFunctions.curl_curl_setopt, WordPress.WP.AlternativeFunctions.curl_curl_version, WordPress.WP.AlternativeFunctions.curl_curl_getinfo -- The HTTP API has no way to pin an address.
 
 	private function apply_pin( \CurlHandle $handle ): bool {
-		$options = array( CURLOPT_FOLLOWLOCATION => false );
+		$options = array(
+			// Where the connection goes. Earlier hooks may have changed any of these.
+			CURLOPT_URL              => $this->url,
+			CURLOPT_PORT             => 0,
+			CURLOPT_FOLLOWLOCATION   => false,
+			CURLOPT_UNIX_SOCKET_PATH => null,
+			CURLOPT_SSL_VERIFYPEER   => true,
+			CURLOPT_SSL_VERIFYHOST   => 2,
+			// Drop the body as it arrives. Requests would decompress a kept body with no size limit, so a few
+			// kilobytes could exhaust memory. Dropping it also makes cURL's own decoding pointless: null turns that off.
+			CURLOPT_ENCODING         => null,
+			CURLOPT_WRITEFUNCTION    => static fn ( $curl, string $data ): int => strlen( $data ),
+			// Requests keeps every header, and libcurl before 8.3 has no limit on their total size.
+			CURLOPT_NOPROGRESS       => false,
+			CURLOPT_PROGRESSFUNCTION => static fn ( $curl ): int => curl_getinfo( $curl, CURLINFO_HEADER_SIZE ) > self::MAX_HEADERS ? 1 : 0,
+		);
+		if ( defined( 'CURLOPT_CONNECT_TO' ) ) {
+			$options[ CURLOPT_CONNECT_TO ] = array();
+		}
 		if ( '' !== $this->pin ) {
 			$options[ CURLOPT_RESOLVE ] = array( $this->pin );
 		}
 		if ( ! $this->proxied ) {
 			// cURL also reads proxies from the environment, and a proxy does its own DNS lookup.
 			$options[ CURLOPT_PROXY ] = '';
+			if ( defined( 'CURLOPT_PRE_PROXY' ) ) {
+				$options[ CURLOPT_PRE_PROXY ] = '';
+			}
 		}
 		foreach ( $options as $option => $value ) {
 			if ( ! curl_setopt( $handle, $option, $value ) ) {
@@ -265,7 +275,7 @@ final class Transport {
 	 * @param string $ip   Checked address.
 	 */
 	private static function can_pin( string $host, string $ip ): bool {
-		foreach ( array( 'curl_init', 'curl_exec', 'curl_setopt', 'curl_version' ) as $name ) {
+		foreach ( array( 'curl_init', 'curl_exec', 'curl_setopt', 'curl_getinfo', 'curl_version' ) as $name ) {
 			if ( ! function_exists( $name ) ) {
 				return false;
 			}
@@ -318,7 +328,8 @@ final class Transport {
 
 	/**
 	 * Whether a WordPress HTTP proxy handles this URL. The proxy then does the DNS
-	 * lookup, so the pin cannot protect the request. See security-model.md.
+	 * lookup, so the pin is still set but cannot protect the request. See
+	 * security-model.md.
 	 *
 	 * @param string $url Request URL.
 	 */
@@ -333,11 +344,10 @@ final class Transport {
 	/**
 	 * Settings that other code must not change.
 	 *
-	 * @return array{method: string, timeout: int, redirection: int, _redirection: int, limit_response_size: int, sslverify: bool, blocking: bool, stream: bool, swh_webhook_token: string}
+	 * @return array{timeout: int, redirection: int, _redirection: int, limit_response_size: int, sslverify: bool, blocking: bool, stream: bool}
 	 */
-	private function settings(): array {
+	private static function settings(): array {
 		return array(
-			'method'              => 'POST',
 			'timeout'             => self::TIMEOUT,
 			'redirection'         => 0,
 			'_redirection'        => 0,
@@ -345,22 +355,16 @@ final class Transport {
 			'sslverify'           => true,
 			'blocking'            => true,
 			'stream'              => false,
-			self::TOKEN_ARG       => $this->token,
 		);
 	}
 
 	/**
-	 * Whether these HTTP API arguments belong to this request.
+	 * Whether a URL passed to one of the hooks carries this request's mark.
 	 *
-	 * @param mixed $args HTTP API arguments.
+	 * @param mixed $url Request URL.
 	 */
-	private function owns( $args ): bool {
-		return is_array( $args ) && ( $args[ self::TOKEN_ARG ] ?? null ) === $this->token;
-	}
-
-	private function refuse(): \WP_Error {
-		$this->refused = true;
-		return new \WP_Error( self::PIN_ERROR, self::PIN_ERROR );
+	private function owns( $url ): bool {
+		return is_string( $url ) && false !== strpos( $url, $this->mark );
 	}
 
 	private static function is_ipv6( string $ip ): bool {
@@ -373,7 +377,11 @@ final class Transport {
 	 * @param \WP_Error $error Error from the HTTP API.
 	 */
 	private static function error_code( \WP_Error $error ): string {
-		$known = preg_match( '/\AcURL error (\d{1,3}):/', $error->get_error_message(), $match );
+		$message = $error->get_error_message();
+		if ( in_array( $message, array( self::PIN_ERROR, self::REDIRECTED ), true ) ) {
+			return $message;
+		}
+		$known = preg_match( '/\AcURL error (\d{1,3}):/', $message, $match );
 		return 1 === $known ? 'curl_error_' . $match[1] : 'transport_error';
 	}
 

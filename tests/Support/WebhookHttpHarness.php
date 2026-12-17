@@ -51,17 +51,20 @@ namespace SWH\Tests\Support {
 
 		public static ?self $active = null;
 
-		/** @var array<string, array<int, array<int, callable>>> Hook => priority => callbacks. */
+		/** @var array<string, array<int, array<int, array{0: callable, 1: int}>>> Hook => priority => callback and accepted_args. */
 		public array $hooks = array();
 
 		/** @var array<int, array{url: string, args: array<string, mixed>}> Every wp_remote_post() call. */
 		public array $posts = array();
 
-		/** @var array<int, array{url: string, args: array<string, mixed>, curl: array<int, mixed>, verify: mixed}> Every request that reached the wire. */
+		/** @var array<int, array{url: string, args: array<string, mixed>, curl: array<int, mixed>, verify: mixed, kept: string}> Every request that reached the wire. */
 		public array $sent = array();
 
 		/** @var mixed Response, or a callable( self ): mixed. */
 		public $response = array( 'response' => array( 'code' => 200 ) );
+
+		/** Response body on the wire. Sent to CURLOPT_WRITEFUNCTION, or kept as Requests would. */
+		public string $wire_body = '';
 
 		/** @var array<string, array{0: list<string>|false, 1: mixed}> Host => gethostbynamel() and dns_get_record() results. */
 		public array $dns = array();
@@ -81,6 +84,9 @@ namespace SWH\Tests\Support {
 			'features'       => CURL_VERSION_SSL,
 		);
 
+		/** What curl_getinfo() reports for CURLINFO_HEADER_SIZE. */
+		public int $header_size = 0;
+
 		/** @var array<int, mixed> Options set on the handle of the request in progress. */
 		private array $curl_options = array();
 
@@ -97,14 +103,14 @@ namespace SWH\Tests\Support {
 			\WpOrg\Requests\Requests::$transport = array();
 		}
 
-		public function add( string $hook, callable $callback, int $priority ): bool {
-			$this->hooks[ $hook ][ $priority ][] = $callback;
+		public function add( string $hook, callable $callback, int $priority, int $accepted_args = 1 ): bool {
+			$this->hooks[ $hook ][ $priority ][] = array( $callback, $accepted_args );
 			return true;
 		}
 
 		public function remove( string $hook, callable $callback, int $priority ): bool {
 			foreach ( $this->hooks[ $hook ][ $priority ] ?? array() as $i => $candidate ) {
-				if ( $candidate === $callback ) {
+				if ( $candidate[0] === $callback ) {
 					unset( $this->hooks[ $hook ][ $priority ][ $i ] );
 					return true;
 				}
@@ -120,13 +126,13 @@ namespace SWH\Tests\Support {
 			return $count;
 		}
 
-		/** Run a filter in priority order, like WP_Hook. */
+		/** Run a filter in priority order, with each callback's accepted_args, like WP_Hook. */
 		public function filter( string $hook, $value, ...$rest ) {
 			$priorities = $this->hooks[ $hook ] ?? array();
 			ksort( $priorities );
 			foreach ( $priorities as $callbacks ) {
-				foreach ( $callbacks as $callback ) {
-					$value = $callback( $value, ...$rest );
+				foreach ( $callbacks as list( $callback, $accepted_args ) ) {
+					$value = $callback( ...array_slice( array( $value, ...$rest ), 0, $accepted_args ) );
 				}
 			}
 			return $value;
@@ -161,11 +167,20 @@ namespace SWH\Tests\Support {
 		public function exchange( string $url, array $args, $verify = 'ca-bundle' ): void {
 			$this->curl_options = array();
 			$this->filter( 'http_api_curl', curl_init(), $args, $url );
+			$kept  = $this->wire_body;
+			$write = $this->curl_options[ CURLOPT_WRITEFUNCTION ] ?? null;
+			if ( null !== $write ) {
+				$kept = '';
+				if ( strlen( $this->wire_body ) !== $write( null, $this->wire_body ) ) {
+					throw new \LogicException( 'cURL would stop, and Requests would send the request again' );
+				}
+			}
 			$this->sent[] = array(
 				'url'    => $url,
 				'args'   => $args,
 				'curl'   => $this->curl_options,
 				'verify' => $verify,
+				'kept'   => $kept,
 			);
 		}
 
@@ -192,10 +207,10 @@ namespace SWH\Webhooks {
 	use SWH\Tests\Support\WebhookHttpHarness as Harness;
 
 	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {
-		return Harness::$active ? Harness::$active->add( $hook, $callback, $priority ) : \add_filter( $hook, $callback, $priority, $args );
+		return Harness::$active ? Harness::$active->add( $hook, $callback, $priority, $args ) : \add_filter( $hook, $callback, $priority, $args );
 	}
 	function add_action( $hook, $callback, $priority = 10, $args = 1 ) {
-		return Harness::$active ? Harness::$active->add( $hook, $callback, $priority ) : \add_action( $hook, $callback, $priority, $args );
+		return Harness::$active ? Harness::$active->add( $hook, $callback, $priority, $args ) : \add_action( $hook, $callback, $priority, $args );
 	}
 	function remove_filter( $hook, $callback, $priority = 10 ) {
 		return Harness::$active ? Harness::$active->remove( $hook, $callback, $priority ) : \remove_filter( $hook, $callback, $priority );
@@ -220,6 +235,9 @@ namespace SWH\Webhooks {
 	}
 	function curl_version() {
 		return Harness::$active ? Harness::$active->curl_version : \curl_version();
+	}
+	function curl_getinfo( $handle, $option = null ) {
+		return Harness::$active ? Harness::$active->header_size : \curl_getinfo( $handle, $option );
 	}
 	function curl_setopt( $handle, $option, $value ) {
 		return Harness::$active ? Harness::$active->curl_setopt( $option, $value ) : \curl_setopt( $handle, $option, $value );

@@ -122,6 +122,9 @@ final class UrlGuard {
 		$default = 'https' === $parts['scheme'] ? 443 : 80;
 		$port    = $default === $parts['port'] ? '' : ':' . $parts['port'];
 		$rest    = '' === $parts['rest'] || '/' !== $parts['rest'][0] ? '/' . $parts['rest'] : $parts['rest'];
+
+		// Characters that a URL may not contain. Encoding them here means the HTTP client has nothing to rewrite.
+		$rest = (string) preg_replace_callback( '/["<>^`{|}]/', static fn ( array $m ): string => rawurlencode( $m[0] ), $rest );
 		return $parts['scheme'] . '://' . $host . $port . $rest;
 	}
 
@@ -226,7 +229,10 @@ final class UrlGuard {
 		$out   = array();
 		foreach ( is_array( $hosts ) ? $hosts : array() as $host ) {
 			if ( is_string( $host ) ) {
-				$out[] = self::strip_trailing_dot( strtolower( $host ) );
+				$host = self::strip_trailing_dot( strtolower( $host ) );
+				// parse() gives IPv6 hosts in one canonical spelling, so do the same here.
+				$ipv6  = 1 === preg_match( '/\A\[([^\[\]]+)\]\z/', $host, $match ) ? $match[1] : $host;
+				$out[] = false === filter_var( $ipv6, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ? $host : self::canonical_ip( $ipv6 );
 			}
 		}
 		return $out;

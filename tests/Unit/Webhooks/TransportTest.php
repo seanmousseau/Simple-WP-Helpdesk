@@ -71,7 +71,8 @@ final class TransportTest extends TestCase {
 
 	public function test_sends_the_url_that_was_checked(): void {
 		$this->assertSame( 'delivered', $this->send( 'HTTPS://HOOK.example.:443/in?x=1' )['outcome'] );
-		$this->assertSame( 'https://hook.example/in?x=1', $this->http->posts[0]['url'] );
+		$this->assertSame( 'https://hook.example/in?x=1', strtok( $this->http->posts[0]['url'], '#' ) );
+		$this->assertSame( 'https://hook.example/in?x=1', $this->http->sent[0]['curl'][ CURLOPT_URL ] );
 		$this->assertSame( array( 'hook.example', 'hook.example' ), $this->http->lookups, 'one A and one AAAA lookup' );
 		$this->assertSame( '{"a":1}', $this->http->posts[0]['args']['body'] );
 		$this->assertSame( array( 'X-Test' => 'yes' ), $this->http->posts[0]['args']['headers'] );
@@ -93,7 +94,6 @@ final class TransportTest extends TestCase {
 			static fn ( array $args ) => array_merge(
 				$args,
 				array(
-					'method'              => 'GET',
 					'timeout'             => 600,
 					'redirection'         => 5,
 					'_redirection'        => 5,
@@ -111,7 +111,6 @@ final class TransportTest extends TestCase {
 		$this->assertSame( 'delivered', $this->send()['outcome'] );
 
 		$sent = $this->http->sent[0];
-		$this->assertSame( 'POST', $sent['args']['method'] );
 		$this->assertSame( 10, $sent['args']['timeout'] );
 		$this->assertSame( 0, $sent['args']['redirection'] );
 		$this->assertSame( 0, $sent['args']['_redirection'] );
@@ -171,7 +170,7 @@ final class TransportTest extends TestCase {
 
 		$this->assertSame( 'delivered', $this->send()['outcome'] );
 
-		$this->assertSame( array( 'https://api.example/', self::URL, self::URL ), array_column( $this->http->sent, 'url' ) );
+		$this->assertSame( array( 'https://api.example/', self::URL, self::URL ), array_map( static fn ( $sent ) => strtok( $sent['url'], '#' ), $this->http->sent ) );
 		$this->assertSame( array( 'redirection' => 3, 'sslverify' => false ), $this->http->sent[0]['args'] );
 		$this->assertSame( array(), $this->http->sent[0]['curl'] );
 		$this->assertFalse( $this->http->sent[0]['verify'] );
@@ -192,7 +191,8 @@ final class TransportTest extends TestCase {
 			'WP has no transport'     => array( static fn () => \WpOrg\Requests\Requests::$transport[ serialize( array( 'ssl' => true ) ) ] = '' ),
 			'RESOLVE refused'         => array( static fn ( $h ) => $h->refused_options = array( CURLOPT_RESOLVE ) ),
 			'PROXY refused'           => array( static fn ( $h ) => $h->refused_options = array( CURLOPT_PROXY ) ),
-			'token stripped'          => array( static fn ( $h ) => $h->add( 'http_request_args', static fn ( $args ) => array( 'body' => $args['body'] ), 10 ) ),
+			'WRITEFUNCTION refused'   => array( static fn ( $h ) => $h->refused_options = array( CURLOPT_WRITEFUNCTION ) ),
+			'VERIFYPEER refused'      => array( static fn ( $h ) => $h->refused_options = array( CURLOPT_SSL_VERIFYPEER ) ),
 		);
 	}
 
@@ -224,29 +224,124 @@ final class TransportTest extends TestCase {
 
 	public function test_followed_redirect_is_stopped_before_it_is_sent(): void {
 		// If something turns redirects back on inside Requests, the second trip
-		// carries the original URL and args, so only the trip count gives it away.
+		// reports the original URL and args, so only the trip count gives it away.
 		$this->http->response = static function ( WebhookHttpHarness $http ) {
-			$http->exchange( self::URL, $http->sent[0]['args'] );
+			try {
+				$http->exchange( $http->sent[0]['url'], $http->sent[0]['args'] );
+			} catch ( \WpOrg\Requests\Exception $e ) {
+				return new WP_Error( 'http_request_failed', $e->getMessage() );
+			}
 			return array( 'response' => array( 'code' => 200 ) );
 		};
-		try {
-			$this->send();
-			$this->fail( 'second trip was allowed' );
-		} catch ( \WpOrg\Requests\Exception $e ) { // The harness only converts it around the first trip.
-			$this->assertCount( 1, $this->http->sent );
-		}
+		$this->assert_result( 'failed', 0, 'redirect_refused', $this->send() );
+		$this->assertCount( 1, $this->http->sent );
 	}
 
-	public function test_own_args_cannot_be_replayed_to_another_url(): void {
-		$replay               = null;
-		$this->http->response = static function ( WebhookHttpHarness $http ) use ( &$replay ) {
-			$replay = $http->request( 'https://elsewhere.example/', $http->sent[0]['args'] );
+	public function test_rebuilt_args_cannot_shake_off_the_pin(): void {
+		$this->http->add( 'http_request_args', static fn () => array( 'method' => 'POST', 'redirection' => 5 ), 10 );
+		$this->assertSame( 'delivered', $this->send()['outcome'] );
+		$this->assertSame( array( '93.184.216.34:443:93.184.216.34' ), $this->http->sent[0]['curl'][ CURLOPT_RESOLVE ] );
+		$this->assertSame( 0, $this->http->sent[0]['args']['redirection'] );
+	}
+
+	public function test_refusal_of_a_copy_does_not_hide_the_real_result(): void {
+		// A plugin repeats our request after it was answered, when cURL is no longer the transport.
+		$copy                 = null;
+		$this->http->response = static function ( WebhookHttpHarness $http ) use ( &$copy ) {
+			\WpOrg\Requests\Requests::$transport[ serialize( array( 'ssl' => true ) ) ] = 'WpOrg\Requests\Transport\Fsockopen';
+			$copy = $http->request( $http->sent[0]['url'], $http->sent[0]['args'] );
 			return array( 'response' => array( 'code' => 200 ) );
 		};
-		$this->send();
-		$this->assertInstanceOf( WP_Error::class, $replay );
-		$this->assertSame( 'pin_unavailable', $replay->get_error_code(), 'stopped at the gate, before a transport is chosen' );
+		$this->assert_result( 'delivered', 200, '', $this->send() );
+		$this->assertInstanceOf( WP_Error::class, $copy );
 		$this->assertCount( 1, $this->http->sent );
+	}
+
+	/** @return array<string, array{0: string}> */
+	public function other_request_moments(): array {
+		return array(
+			'before ours is prepared' => array( 'http_request_args' ),
+			'before ours is sent'     => array( 'pre_http_request' ),
+			'while ours is pinned'    => array( 'http_api_curl' ),
+		);
+	}
+
+	/** @dataProvider other_request_moments */
+	public function test_another_request_to_the_same_url_is_left_alone( string $hook ): void {
+		$args   = array( 'method' => 'GET', 'redirection' => 3, 'sslverify' => false );
+		$done   = false;
+		$answer = null;
+		$nested = function ( $value ) use ( &$done, &$answer, $args ) {
+			if ( ! $done ) {
+				$done   = true;
+				$answer = $this->http->request( self::URL, $args );
+			}
+			return $value;
+		};
+		$this->http->add( $hook, $nested, 1 );
+
+		$this->assert_result( 'delivered', 200, '', $this->send() );
+
+		$this->assertIsArray( $answer, 'the other request was answered' );
+		$this->assertCount( 2, $this->http->sent );
+		$this->assertSame( $args, $this->http->sent[0]['args'] );
+		$this->assertFalse( $this->http->sent[0]['verify'] );
+		$this->assertArrayNotHasKey( CURLOPT_RESOLVE, $this->http->sent[0]['curl'] );
+		$this->assertArrayHasKey( CURLOPT_RESOLVE, $this->http->sent[1]['curl'] );
+	}
+
+	public function test_earlier_curl_options_are_put_back(): void {
+		$this->http->add(
+			'http_api_curl',
+			function ( $handle ) {
+				foreach ( array(
+					CURLOPT_URL              => 'https://10.0.0.1/',
+					CURLOPT_PORT             => 8443,
+					CURLOPT_CONNECT_TO       => array( '::10.0.0.1:' ),
+					CURLOPT_UNIX_SOCKET_PATH => '/run/docker.sock',
+					CURLOPT_PROXY            => 'http://10.0.0.1',
+					CURLOPT_PRE_PROXY        => 'socks5://10.0.0.1',
+					CURLOPT_FOLLOWLOCATION   => true,
+					CURLOPT_SSL_VERIFYPEER   => false,
+					CURLOPT_SSL_VERIFYHOST   => 0,
+				) as $option => $value ) {
+					$this->http->curl_setopt( $option, $value );
+				}
+				return $handle;
+			},
+			10
+		);
+		$this->send();
+		$curl = $this->http->sent[0]['curl'];
+		$this->assertSame( self::URL, $curl[ CURLOPT_URL ] );
+		$this->assertSame( 0, $curl[ CURLOPT_PORT ] );
+		$this->assertSame( array(), $curl[ CURLOPT_CONNECT_TO ] );
+		$this->assertNull( $curl[ CURLOPT_UNIX_SOCKET_PATH ] );
+		$this->assertSame( '', $curl[ CURLOPT_PROXY ] );
+		$this->assertSame( '', $curl[ CURLOPT_PRE_PROXY ] );
+		$this->assertFalse( $curl[ CURLOPT_FOLLOWLOCATION ] );
+		$this->assertTrue( $curl[ CURLOPT_SSL_VERIFYPEER ] );
+		$this->assertSame( 2, $curl[ CURLOPT_SSL_VERIFYHOST ] );
+	}
+
+	public function test_response_body_is_never_kept_or_decoded(): void {
+		// Requests decodes whatever it keeps, with no size limit (gzip, deflate and compress).
+		$this->http->wire_body = (string) gzencode( (string) gzencode( str_repeat( "\0", 100000 ) ) );
+		$this->send();
+		$this->assertSame( '', $this->http->sent[0]['kept'] );
+		$curl = $this->http->sent[0]['curl'];
+		$this->assertArrayHasKey( CURLOPT_ENCODING, $curl );
+		$this->assertNull( $curl[ CURLOPT_ENCODING ], 'cURL neither asks for compression nor decodes it' );
+	}
+
+	public function test_oversized_response_headers_stop_the_transfer(): void {
+		$this->send();
+		$curl = $this->http->sent[0]['curl'];
+		$this->assertFalse( $curl[ CURLOPT_NOPROGRESS ] );
+		$this->http->header_size = 262144;
+		$this->assertSame( 0, $curl[ CURLOPT_PROGRESSFUNCTION ]( curl_init(), 0, 0, 0, 0 ) );
+		$this->http->header_size = 262145;
+		$this->assertSame( 1, $curl[ CURLOPT_PROGRESSFUNCTION ]( curl_init(), 0, 0, 0, 0 ) );
 	}
 
 	public function test_short_circuit_by_another_plugin_is_respected(): void {
@@ -255,15 +350,39 @@ final class TransportTest extends TestCase {
 		$this->assertSame( array(), $this->http->sent );
 	}
 
-	public function test_proxy_does_not_need_curl_but_keeps_the_address_check(): void {
-		\WP_HTTP_Proxy::$applies       = true;
-		$this->http->missing_functions = array( 'curl_init' );
+	public function test_gate_judges_only_our_own_unanswered_request(): void {
+		\WpOrg\Requests\Requests::$transport[ serialize( array( 'ssl' => true ) ) ] = 'WpOrg\Requests\Transport\Fsockopen';
+
+		$other = null;
+		$this->http->add(
+			'pre_http_request',
+			function ( $pre, $args, $url ) use ( &$other ) {
+				if ( null === $other ) {
+					$other = false;
+					$other = $this->http->request( self::URL, array( 'method' => 'GET' ) );
+				}
+				// Another plugin answers our request, so no transport is needed.
+				return false === strpos( $url, '#' ) ? $pre : array( 'response' => array( 'code' => 202 ) );
+			},
+			10,
+			3
+		);
+
+		$this->assert_result( 'delivered', 202, '', $this->send() );
+		$this->assertIsArray( $other, 'a request that is not ours may use fsockopen' );
+		$this->assertCount( 1, $this->http->sent );
+	}
+
+	public function test_proxy_keeps_the_address_check_and_still_needs_curl(): void {
+		\WP_HTTP_Proxy::$applies = true;
 		$this->assertSame( 'delivered', $this->send( 'https://hook.example/' )['outcome'] );
-		$this->assertCount( 1, $this->http->posts );
 		$this->assertSame( 0, $this->http->posts[0]['args']['redirection'] );
 
 		$this->assertSame( 'blocked_address', $this->send( 'https://inner.example/' )['error'] );
 		$this->assertSame( 'blocked_address', $this->send( 'https://10.0.0.1/' )['error'] );
+
+		$this->http->missing_functions = array( 'curl_init' );
+		$this->assertSame( 'pin_unavailable', $this->send( 'https://hook.example/' )['error'] );
 		$this->assertCount( 1, $this->http->posts );
 	}
 
@@ -271,6 +390,7 @@ final class TransportTest extends TestCase {
 		\WP_HTTP_Proxy::$applies = true;
 		$this->send( 'https://hook.example/' );
 		$this->assertArrayNotHasKey( CURLOPT_PROXY, $this->http->sent[0]['curl'] );
+		$this->assertArrayNotHasKey( CURLOPT_PRE_PROXY, $this->http->sent[0]['curl'] );
 	}
 
 	public function test_redirect_response_is_failed(): void {

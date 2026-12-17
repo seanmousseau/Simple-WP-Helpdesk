@@ -295,6 +295,36 @@ final class UrlGuardTest extends TestCase {
 		$this->assert_rejected( 'blocked_address', $this->check( 'http://hook.test/', array( 'junk' ) ) );
 	}
 
+	/** @return array<string, array{0: string, 1: bool}> Entry, and whether it allows fd00::1. */
+	public function ipv6_allowed_hosts(): array {
+		return array(
+			'canonical'         => array( 'fd00::1', true ),
+			'long form'         => array( 'FD00:0::1', true ),
+			'brackets'          => array( '[fd00:0::1]', true ),
+			'neighbour'         => array( 'fd00::2', false ),
+			'prefix'            => array( 'fd00::', false ),
+			'CIDR'              => array( 'fd00::/8', false ),
+			'zone ID'           => array( 'fd00::1%eth0', false ),
+			'one bracket'       => array( '[fd00::1', false ),
+			'with port'         => array( '[fd00::1]:443', false ),
+			'double brackets'   => array( '[[fd00::1]]', false ),
+		);
+	}
+
+	/** @dataProvider ipv6_allowed_hosts */
+	public function test_allowed_ipv6_host_matches_in_any_spelling( string $entry, bool $matches ): void {
+		WP_Mock::onFilter( 'swh_webhook_allowed_hosts' )->with( array() )->reply( array( $entry ) );
+		$this->assertSame( $matches, $this->check( 'http://[fd00:0:0::1]/' )['ok'] );
+		$this->assertFalse( $this->check( 'https://[fd00::3]/' )['ok'] );
+	}
+
+	public function test_allowed_ipv4_and_names_are_not_reinterpreted(): void {
+		WP_Mock::onFilter( 'swh_webhook_allowed_hosts' )->with( array() )->reply( array( '[10.0.0.1]', '[hook.test]', '::ffff:10.0.0.1' ) );
+		$this->assertFalse( $this->check( 'https://10.0.0.1/' )['ok'] );
+		$this->assertFalse( $this->check( 'https://hook.test/', array( '10.0.0.1' ) )['ok'] );
+		$this->assertTrue( $this->check( 'https://[::ffff:a00:1]/' )['ok'] );
+	}
+
 	/** @return array<string, array{0: mixed}> */
 	public function bad_allowed_hosts(): array {
 		return array(
@@ -361,6 +391,7 @@ final class UrlGuardTest extends TestCase {
 		$this->assertSame( 'https://hook.example:80/', UrlGuard::normalize( 'https://hook.example:80' ) );
 		$this->assertSame( 'https://hook.example/?x=1', UrlGuard::normalize( 'https://hook.example?x=1' ) );
 		$this->assertSame( 'https://[2606:4700::1111]:8443/', UrlGuard::normalize( 'https://[2606:4700:0::1111]:8443/' ) );
+		$this->assertSame( 'https://hook.example/%22%3C%3E%5E%60%7B%7C%7D/%41', UrlGuard::normalize( 'https://hook.example/"<>^`{|}/%41' ) );
 		$this->assertSame( '', UrlGuard::normalize( 'https://user@hook.example/' ) );
 	}
 
