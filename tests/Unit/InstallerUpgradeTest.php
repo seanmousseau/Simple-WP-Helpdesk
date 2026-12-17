@@ -142,4 +142,30 @@ final class InstallerUpgradeTest extends TestCase {
 		swh_ensure_technician_caps();
 		$this->assertSame( $first, $this->added_caps, 'A second call adds no capability.' );
 	}
+
+	public function test_missing_hourly_events_are_scheduled_by_the_upgrade_routine(): void {
+		swh_run_upgrade_routine(); // swh_db_version missing: the version-gated part runs.
+		$hooks = array_column( $this->schedule_calls, 0 );
+		sort( $hooks );
+		$this->assertSame( array( 'swh_autoclose_event', 'swh_retention_attachments_event', 'swh_retention_tickets_event', 'swh_sla_check_event' ), $hooks );
+	}
+
+	public function test_events_are_not_doubled_and_existing_schedules_are_untouched(): void {
+		$this->scheduled = array( 'swh_sla_check_event' => 12345 );
+		swh_ensure_cron_events();
+		swh_ensure_cron_events();
+		swh_ensure_cron_events();
+		$hooks = array_column( $this->schedule_calls, 0 );
+		$this->assertCount( 3, $hooks, 'Three events were missing, one each.' );
+		$this->assertCount( 3, array_unique( $hooks ) );
+		$this->assertNotContains( 'swh_sla_check_event', $hooks );
+		$this->assertSame( 12345, $this->scheduled['swh_sla_check_event'] );
+	}
+
+	public function test_up_to_date_site_does_not_schedule_in_the_routine(): void {
+		$this->options->seed( 'swh_db_version', '99' );
+		$this->options->seed( 'swh_comment_type_v2', '1' );
+		swh_run_upgrade_routine();
+		$this->assertSame( array(), $this->schedule_calls );
+	}
 }

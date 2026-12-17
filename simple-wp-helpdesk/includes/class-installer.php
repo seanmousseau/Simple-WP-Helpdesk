@@ -39,20 +39,33 @@ function swh_activate() {
 			}
 		}
 	}
-	if ( ! wp_next_scheduled( 'swh_autoclose_event' ) ) {
-		wp_schedule_event( time(), 'hourly', 'swh_autoclose_event' );
-	}
-	if ( ! wp_next_scheduled( 'swh_retention_tickets_event' ) ) {
-		wp_schedule_event( time() + 1800, 'hourly', 'swh_retention_tickets_event' );
-	}
-	if ( ! wp_next_scheduled( 'swh_retention_attachments_event' ) ) {
-		wp_schedule_event( time() + 3600, 'hourly', 'swh_retention_attachments_event' );
-	}
-	if ( ! wp_next_scheduled( 'swh_sla_check_event' ) ) {
-		wp_schedule_event( time() + 5400, 'hourly', 'swh_sla_check_event' );
-	}
+	swh_ensure_cron_events();
 	swh_run_upgrade_routine();
 	swh_ensure_upload_protection();
+}
+
+/**
+ * Schedules the plugin's hourly events when they are missing.
+ *
+ * Called on activation and by the upgrade routine, so that a site that was updated
+ * without ever being reactivated (an update does not run the activation hook) still
+ * gets them. An event that is already scheduled is left as it is.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_ensure_cron_events(): void {
+	$events = array(
+		'swh_autoclose_event'             => 0,
+		'swh_retention_tickets_event'     => 1800,
+		'swh_retention_attachments_event' => 3600,
+		'swh_sla_check_event'             => 5400,
+	);
+	foreach ( $events as $hook => $delay ) {
+		if ( ! wp_next_scheduled( $hook ) ) {
+			wp_schedule_event( time() + $delay, 'hourly', $hook );
+		}
+	}
 }
 
 /**
@@ -177,6 +190,9 @@ function swh_run_upgrade_routine() {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned'" );
 	}
+
+	// 4.2.0: sites that were never reactivated since before 3.0 have none of these events.
+	swh_ensure_cron_events();
 
 	update_option( 'swh_db_version', SWH_VERSION );
 }
