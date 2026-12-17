@@ -443,9 +443,10 @@ function swh_ticket_save_states(): array {
  *
  * Core writes the title, content and categories before `save_post_helpdesk_ticket`
  * runs, so only this earlier hook can see what they were. It does nothing unless
- * the request is an editor save or Quick Edit of this very ticket: a REST PATCH, a
- * merge or other code that calls `wp_update_post()` raises the version itself.
- * It does not fire for a new post, which starts at version 1.
+ * the request is an editor save, Quick Edit or Bulk Edit of this very ticket: a REST
+ * PATCH, a merge or other code that calls `wp_update_post()` raises the version itself.
+ * It does not fire for a new post, which starts at version 1. When another plugin saves
+ * the ticket again inside `save_post`, the values from before the first write are kept.
  *
  * @since 4.2.0
  * @param int $post_id Ticket post ID.
@@ -453,9 +454,17 @@ function swh_ticket_save_states(): array {
  */
 function swh_capture_ticket_before_save( $post_id ) {
 	$post_id = (int) $post_id;
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only compares the ID; nothing is stored from it.
-	$posted = isset( $_POST['post_ID'] ) && is_scalar( $_POST['post_ID'] ) ? (int) $_POST['post_ID'] : 0;
-	if ( $post_id <= 0 || $posted !== $post_id || 'helpdesk_ticket' !== get_post_type( $post_id ) ) {
+	// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- Only compares IDs; nothing is stored from them.
+	$edited = isset( $_POST['post_ID'] ) && is_scalar( $_POST['post_ID'] ) ? array( (int) $_POST['post_ID'] ) : array();
+	if ( isset( $_REQUEST['bulk_edit'], $_REQUEST['post'] ) && is_array( $_REQUEST['post'] ) ) {
+		// Core's Bulk Edit sends the selected tickets in `post[]` and no `post_ID`.
+		$edited = array_merge( $edited, array_map( 'intval', array_filter( $_REQUEST['post'], 'is_scalar' ) ) );
+	}
+	// phpcs:enable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput
+	if ( $post_id <= 0 || ! in_array( $post_id, $edited, true ) || 'helpdesk_ticket' !== get_post_type( $post_id ) ) {
+		return;
+	}
+	if ( isset( swh_ticket_save_states()[ $post_id ] ) ) {
 		return;
 	}
 	// The first save of a new ticket turns an auto-draft into a ticket. It is not an edit.
@@ -475,7 +484,7 @@ function swh_capture_ticket_before_save( $post_id ) {
 add_action( 'pre_post_update', 'swh_capture_ticket_before_save', 10, 1 );
 
 /**
- * Raise the version once when an editor save or Quick Edit changed the ticket.
+ * Raise the version once when an editor save, Quick Edit or Bulk Edit changed the ticket.
  *
  * Runs after `swh_save_ticket_data()` so that the status, priority, assignee and
  * requester changes made there count too. A save that changed nothing, an

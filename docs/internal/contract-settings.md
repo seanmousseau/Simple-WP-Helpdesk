@@ -200,7 +200,7 @@ Three actions, each behind a confirmation dialog, all sharing the `swh_danger_ac
 | Action | Effect |
 |---|---|
 | Purge All Tickets | Deletes every ticket, attachment, and reply, in every post status including Trash. No recovery. |
-| GDPR Email Purge | Deletes all tickets, replies, and files of one client email address, in every post status including Trash. The address must match exactly, except for upper and lower case. The notice shows the number of tickets deleted. A staff member whose internal note could not be saved sees an error notice after the redirect (`swh_note_failed`). When files could not be deleted, the notice says so and does not claim that all files are gone (`swh_render_settings_notices()`). |
+| GDPR Email Purge | Deletes all tickets, replies, and files of one client email address, in every post status including Trash. The address must match exactly, except for upper and lower case. The notice shows the number of tickets deleted. When files could not be deleted, the notice says so and does not claim that all files are gone (`swh_render_settings_notices()`). |
 | Factory Reset | Does what Purge All Tickets does, then deletes every setting (API keys, inbound secret and shared views included) and restores the defaults. |
 
 Each requires `manage_options`. Each must be approved by the user in the operator UI via a JS confirm prompt before the form submits.

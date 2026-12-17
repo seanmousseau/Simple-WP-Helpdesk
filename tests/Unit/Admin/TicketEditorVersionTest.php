@@ -62,7 +62,8 @@ final class TicketEditorVersionTest extends TestCase {
 
 	public function tearDown(): void {
 		unset( $GLOBALS['swh_ticket_save_state'] );
-		$_POST = array();
+		$_POST    = array();
+		$_REQUEST = array();
 		parent::tearDown();
 	}
 
@@ -95,6 +96,43 @@ final class TicketEditorVersionTest extends TestCase {
 		$this->boot();
 		$this->admin_save( array(), function (): void {
 			$this->inserted[80] = array( 'post_title' => 'Renamed in Quick Edit' );
+		}, false );
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	/** Bulk Edit in the ticket list sends `bulk_edit` and `post[]`, but no `post_ID`. */
+	public function test_bulk_edit_bumps_only_the_tickets_it_changed(): void {
+		$this->boot();
+		$this->post_meta[81] = array( '_swh_version' => 3 ) + $this->post_meta[80];
+		$this->terms[81]     = array( 12 );
+		$_REQUEST            = array( 'bulk_edit' => 'Update', 'post' => array( '80', '81' ) );
+
+		foreach ( array( 80, 81 ) as $id ) {
+			swh_capture_ticket_before_save( $id );
+			$this->terms[ $id ] = array( 12 );
+			swh_finish_ticket_save( $id );
+		}
+
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+		$this->assertSame( 0, $this->version_bumps( 81 ) );
+	}
+
+	public function test_bulk_edit_ignores_a_ticket_that_was_not_selected(): void {
+		$this->boot();
+		$_REQUEST = array( 'bulk_edit' => 'Update', 'post' => array( '81' ) );
+		swh_capture_ticket_before_save( 80 );
+		$this->inserted[80] = array( 'post_title' => 'Changed by other code' );
+		swh_finish_ticket_save( 80 );
+		$this->assertSame( 0, $this->version_bumps( 80 ) );
+	}
+
+	/** Another plugin saves the ticket again inside save_post: the first values still count. */
+	public function test_nested_save_keeps_the_first_values(): void {
+		$this->boot();
+		$this->admin_save( array(), function (): void {
+			$this->inserted[80] = array( 'post_title' => 'A new subject' );
+			swh_capture_ticket_before_save( 80 );
+			swh_finish_ticket_save( 80 );
 		}, false );
 		$this->assertSame( 1, $this->version_bumps( 80 ) );
 	}
