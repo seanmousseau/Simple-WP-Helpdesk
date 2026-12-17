@@ -693,11 +693,6 @@ function swh_handle_portal_v2_reply() {
 	}
 	$reply_body = '' !== $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 
-	if ( $resolved_status === $meta_status ) {
-		swh_set_ticket_status( $ticket_id, $reopened_status );
-		delete_post_meta( $ticket_id, '_resolved_timestamp' );
-	}
-
 	$client_name = $ticket_name ? $ticket_name : 'Client';
 	$comment_id  = swh_portal_insert_reply(
 		$ticket_id,
@@ -709,6 +704,13 @@ function swh_handle_portal_v2_reply() {
 			'attachment_names' => is_array( $attach_names ) ? $attach_names : array(),
 		)
 	);
+
+	// A reply to a resolved ticket re-opens it, but only once the reply is saved: a
+	// request that saves nothing must leave the ticket as it was (#50).
+	if ( $comment_id && $resolved_status === $meta_status ) {
+		swh_set_ticket_status( $ticket_id, $reopened_status );
+		delete_post_meta( $ticket_id, '_resolved_timestamp' );
+	}
 
 	$data        = array(
 		'name'       => $client_name,
