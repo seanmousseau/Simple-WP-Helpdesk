@@ -139,6 +139,9 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Multisite activation | N/A | N/A | R | R | N/A |
 | Auto-updater (plugin-update-checker) | N/A | N/A | R | R | N/A |
 | Uninstall — option cleanup honors `swh_delete_on_uninstall` | N/A | N/A | R | R | N/A |
+| Outbound webhooks — subscriptions, secrets, auto-pause, state | N/A | N/A | ✓ `SubscriptionsTest` (secret shown once, validation, corrupt options, autoload off, no recreate after delete, auto-pause at the threshold, delivery results never write the subscriptions option, stale-cache races), `UninstallTest` (webhook options removed; factory-reset wiring is not unit tested) | R (queue and sender land later in 4.2) | N/A |
+| Outbound webhooks — event body, ticket data, signing | N/A | N/A | ✓ `PayloadTest` (round trip, determinism, internal notes never returned, ping), `SignerTest` (openssl fixture, seven headers) | R | N/A |
+| Webhook secrets never in public settings | ✓ `PublicSettingsAllowlistTest::test_webhook_options_are_not_in_public_settings` | N/A | N/A | N/A | N/A |
 | Public hooks (`swh_ticket_*`, `swh_csat_submitted`, `swh_sla_breached`) fire with documented payloads | ✓ `PublicHookContractInvariantTest` (presence + typo guards) | N/A | P `LifecycleActionsTest` (lifecycle subset only) | R | N/A |
 | Public filters (`swh_ticket_priorities`, `swh_ticket_statuses`, `swh_sla_open_statuses`) honor return values | R (25) | N/A | R | R | N/A |
 | i18n — string extraction, RTL render | N/A | N/A | R | R | R (RTL snapshot of inbox + drawer + portal) |

@@ -196,6 +196,7 @@ The drift-detector suite also asserts that **none** of the following option keys
 
 - `swh_inbound_secret` / `inbound_webhook_secret` — bearer token for the inbound email webhook.
 - `api_keys` — v4.1.0 API key entries (Phase 6 surface).
+- `swh_webhook_subscriptions` — v4.2.0 outbound webhook subscriptions; every entry holds a signing secret. The per-subscription `swh_webhook_state_{id}` options and `swh_webhook_pause_threshold` are never read by the public endpoint either; `test_webhook_options_are_not_in_public_settings` fails if a webhook option is read or its content appears in the response.
 - `smtp_password`, `smtp_user`, `smtp_host` — third-party SMTP-plugin patterns.
 - `swh_recaptcha_secret_key`, `swh_recaptcha_api_key`, `swh_turnstile_secret_key` — anti-spam provider secrets.
 - `swh_em_user_new_body`, `swh_em_admin_new_body`, etc. — operator-authored email template bodies, which may contain internal phrasing, signed URLs, or workflow details.
@@ -206,6 +207,17 @@ If a future PR adds any of these to the allowlist, `test_known_secrets_are_not_i
 
 `test_no_wildcard_or_prefix_match` reads the `PublicSettingsAllowlist` source file and asserts it contains **none** of: `preg_match`, `preg_match_all`, `fnmatch`, `str_starts_with`, `str_ends_with`, `wp_load_alloptions`, or a `foreach` over `$wpdb`. The allowlist must remain an explicit array of named keys. Anyone trying to introduce "expose all `swh_settings_general` keys" fails CI.
 
+### Outbound webhook secrets (v4.2.0, #371)
+
+Each subscription has a signing secret, `swhs_` plus 40 letters and digits, drawn with `random_int()` (IDs use `random_bytes()`). It is stored recoverably in `swh_webhook_subscriptions`, because signing needs it. This matches the inbound secret and differs from API keys, which store only a hash.
+
+- **Shown once.** `Subscriptions::create()` and `regenerate_secret()` return it; nothing else does. `find()` and `all()` include it for server-side code, and `Subscriptions::redact()` strips it before anything is serialised to a REST response.
+- **Never logged.** Exception messages are short codes (`invalid_label`, `invalid_url`, `invalid_events`, `invalid_secret`); none contains a secret or a ticket's content.
+- **Regenerating** replaces the secret immediately, including for queued retries.
+- **Delivery results cannot undo it.** `record_success()` and `record_failure()` write only the state option. An auto-pause is a flag in the state, not a rewrite of the subscription, so a delivery that runs for minutes cannot restore a secret the admin has since regenerated. These two methods read past WordPress's per-process options cache, and the admin writers read fresh just before writing. A small window remains between a check and a write; the worst outcome is one stray state update, not an overwrite of settings.
+- **Internal notes are never sent.** `Payload::ticket_data()` throws for a reply whose `_is_internal_note` meta is anything other than empty or zero, so an unexpected value fails closed.
+- **URL checks are not here.** `Subscriptions` checks only that a URL is well formed http or https. The caller must run the network check before saving, and the sender checks again before every attempt.
+- **Cleanup.** Uninstall and the factory reset delete the subscriptions, their state and the threshold.
 ### Related privacy lever
 
 `GET /swh/v1/users/technicians` (also v4.1.0 Phase 5) is gated by `read` scope but the email field can be a privacy concern for some operators. The `swh_hide_staff_email` filter, when it returns `true`, OMITS the `email` key from every object in the response. Default is `false` (email exposed to authenticated `read`-scope callers).

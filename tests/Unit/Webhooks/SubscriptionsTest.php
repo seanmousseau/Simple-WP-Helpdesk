@@ -497,9 +497,10 @@ final class SubscriptionsTest extends TestCase {
 		$this->store->external_write( 'swh_webhook_subscriptions', array() );
 		$this->store->calls = array();
 
-		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		$this->assertFalse( Subscriptions::is_active( $id ), 'is_active() reads past the stale cache.' );
+		$this->assertSame( array(), $this->store->calls_to( 'update_option' ) );
+		$this->assertFalse( Subscriptions::record_failure( $id ), 'record_failure() reads past the stale cache too.' );
 		Subscriptions::record_success( $id, false );
-		$this->assertFalse( Subscriptions::is_active( $id ) );
 		$this->assertSame( array(), $this->store->calls_to( 'update_option' ), 'No write for a subscription another process deleted.' );
 	}
 
@@ -560,9 +561,16 @@ final class SubscriptionsTest extends TestCase {
 		$labels = array_column( $this->store->options['swh_webhook_subscriptions'], 'label' );
 		$this->assertSame( array( 'A2', 'Other' ), $labels, 'The other process\'s subscription must survive an edit.' );
 
-		$this->store->external_write( 'swh_webhook_subscriptions', array_merge( $this->store->options['swh_webhook_subscriptions'], array() ) );
+		// Another process adds one more; create() and delete() must not drop it.
+		$extra = array_merge( $this->store->options['swh_webhook_subscriptions'][0], array( 'id' => '55555555-5555-4555-8555-555555555555', 'label' => 'Extra' ) );
+		$this->store->external_write( 'swh_webhook_subscriptions', array_merge( $this->store->options['swh_webhook_subscriptions'], array( $extra ) ) );
 		$this->make( 'C' );
-		$this->assertCount( 3, $this->store->options['swh_webhook_subscriptions'] );
+		$this->assertSame( array( 'A2', 'Other', 'Extra', 'C' ), array_column( $this->store->options['swh_webhook_subscriptions'], 'label' ) );
+
+		$more = array_merge( $extra, array( 'id' => '66666666-6666-4666-8666-666666666666', 'label' => 'More' ) );
+		$this->store->external_write( 'swh_webhook_subscriptions', array_merge( $this->store->options['swh_webhook_subscriptions'], array( $more ) ) );
+		$this->assertTrue( Subscriptions::delete( $a ) );
+		$this->assertSame( array( 'Other', 'Extra', 'C', 'More' ), array_column( $this->store->options['swh_webhook_subscriptions'], 'label' ) );
 	}
 
 	// ---- Uninstall / reset -------------------------------------------------
