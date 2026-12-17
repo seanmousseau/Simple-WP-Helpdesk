@@ -381,6 +381,56 @@ function swh_get_all_option_keys() {
 }
 
 /**
+ * Normalizes a status or priority label for comparison.
+ *
+ * Lower case (multibyte aware, so `Открыт`, `Élevée` and `Überfällig` work), and every
+ * run of spaces, hyphens and underscores becomes one underscore. The inbox JavaScript
+ * builds the same key (`toLowerCase()` and `/[\s_-]+/g`). Text that is not valid UTF-8
+ * gives an empty string, which matches nothing.
+ *
+ * @since 4.2.0
+ * @param string $label Label, key or token.
+ * @return string Normalized form, or '' when empty or not valid UTF-8.
+ */
+function swh_normalize_label( string $label ): string {
+	if ( '' === $label || 1 !== preg_match( '//u', $label ) ) {
+		return '';
+	}
+	// Without mbstring only ASCII capitals are lowered; the rest must then match exactly.
+	$lower      = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	$normalized = preg_replace( '/[\s_-]+/u', '_', $lower );
+	return is_string( $normalized ) ? $normalized : '';
+}
+
+/**
+ * Finds the configured label a status or priority value stands for.
+ *
+ * An exact label always wins. Otherwise exactly one label must have the same
+ * normalized form (see swh_normalize_label()); two labels that normalize alike
+ * make the value ambiguous and nothing matches.
+ *
+ * @since 4.2.0
+ * @param string   $value  Label or token from a client.
+ * @param string[] $labels Configured labels.
+ * @return string The configured label, or '' when none or more than one matches.
+ */
+function swh_resolve_label( string $value, array $labels ): string {
+	if ( '' === $value ) {
+		return '';
+	}
+	$labels = array_values( array_filter( $labels, static fn( $label ): bool => is_string( $label ) && '' !== $label ) );
+	if ( in_array( $value, $labels, true ) ) {
+		return $value;
+	}
+	$wanted = swh_normalize_label( $value );
+	if ( '' === $wanted ) {
+		return '';
+	}
+	$matches = array_values( array_unique( array_filter( $labels, static fn( string $label ): bool => swh_normalize_label( $label ) === $wanted ) ) );
+	return 1 === count( $matches ) ? $matches[0] : '';
+}
+
+/**
  * Returns the configured list of ticket statuses.
  *
  * @return string[] Trimmed status label strings.
@@ -392,7 +442,7 @@ function swh_get_statuses() {
 	/**
 	 * Filters the list of available ticket statuses.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $statuses Array of status label strings.
 	 */
@@ -401,7 +451,7 @@ function swh_get_statuses() {
 		array( $statuses ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -417,7 +467,7 @@ function swh_get_priorities() {
 	/**
 	 * Filters the list of available ticket priorities.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $priorities Array of priority label strings.
 	 */
@@ -426,7 +476,7 @@ function swh_get_priorities() {
 		array( $priorities ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -899,6 +949,48 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		)
 	);
 	$comments = is_array( $comments ) ? $comments : array();
+
+	// The source ticket's old link must keep opening the files it had, and only those
+	// exact files. Record, before anything moves, a grant for each public file about to
+	// move: its name, a fingerprint of the file as it is now, and the ID of the reply it
+	// belongs to (0 for the ticket's own list). Internal notes never get a grant.
+	// swh_merged_grant_holds() checks the grant again on every request.
+	$grants    = array();
+	$own_files = get_post_meta( $source_id, '_ticket_attachments', true );
+	foreach ( is_array( $own_files ) ? $own_files : array() as $url ) {
+		$grants[] = swh_make_file_grant( is_string( $url ) ? $url : '', 0 );
+	}
+	foreach ( $comments as $comment ) {
+		if ( ! $comment instanceof WP_Comment ) {
+			continue;
+		}
+		$comment_id = (int) $comment->comment_ID;
+		$internal   = get_comment_meta( $comment_id, '_is_internal_note', true );
+		if ( is_scalar( $internal ) && ! in_array( (string) $internal, array( '', '0' ), true ) ) {
+			continue;
+		}
+		$reply_files = get_comment_meta( $comment_id, '_attachments', true );
+		foreach ( is_array( $reply_files ) ? $reply_files : array() as $url ) {
+			$grants[] = swh_make_file_grant( is_string( $url ) ? $url : '', $comment_id );
+		}
+		$legacy_file = get_comment_meta( $comment_id, '_attachment_url', true );
+		if ( is_string( $legacy_file ) ) {
+			$grants[] = swh_make_file_grant( $legacy_file, $comment_id );
+		}
+	}
+	$grants = array_values( array_filter( $grants ) );
+	if ( array() !== $grants ) {
+		$kept = get_post_meta( $source_id, '_swh_merged_files', true );
+		update_post_meta( $source_id, '_swh_merged_files', array_merge( is_array( $kept ) ? $kept : array(), $grants ) );
+	}
+	// Where the ticket went. A ticket merged again (chain) keeps the earlier targets.
+	$targets = get_post_meta( $source_id, '_swh_merged_into', true );
+	$targets = is_array( $targets ) ? $targets : array();
+	if ( ! in_array( $target_id, $targets, true ) ) {
+		$targets[] = $target_id;
+		update_post_meta( $source_id, '_swh_merged_into', $targets );
+	}
+
 	foreach ( $comments as $comment ) {
 		if ( ! $comment instanceof WP_Comment ) {
 			continue;
@@ -1052,7 +1144,7 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	/**
 	 * Filters the rate-limit TTL (in seconds) for a given action.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param int    $ttl    Lock duration in seconds.
 	 * @param string $action The action identifier being rate-limited.
@@ -1062,7 +1154,7 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 		array( $ttl, $action ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$ttl          = is_scalar( $filtered_ttl ) ? intval( $filtered_ttl ) : $ttl;
 	$key          = 'swh_rl_' . md5( $action . '_' . swh_get_client_ip() );
@@ -1322,6 +1414,8 @@ function swh_fire_ticket_created( int $ticket_id, array $data = array() ): void 
 	 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
 	 *
 	 * Fires once per ticket from the public form, the admin editor and the REST API.
+	 * A ticket first saved as a draft in wp-admin fires at that first save, not when it
+	 * is published later (see docs/hooks.md).
 	 *
 	 * @since 2.1.0
 	 * @since 4.2.0 Also fires for tickets created in wp-admin and through REST v1.

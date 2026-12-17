@@ -45,7 +45,7 @@ function swh_process_autoclose() {
 	/**
 	 * Filters the number of days before a resolved ticket is automatically closed.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param int $days Number of inactivity days. 0 disables auto-close.
 	 */
@@ -54,7 +54,7 @@ function swh_process_autoclose() {
 		array( $days ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$days          = is_scalar( $filtered_days ) ? intval( $filtered_days ) : $days;
 	if ( $days <= 0 ) {
@@ -347,7 +347,9 @@ add_action( 'swh_sla_check_event', 'swh_process_sla_check' );
  *
  * Processes up to 20 tickets per run (micro-batched to avoid long-running cron jobs).
  * On sites with many open tickets, subsequent hourly runs will eventually process all.
- * The meta_query excludes tickets already marked 'breach', so each ticket is only alerted once.
+ * The meta_query excludes tickets that cannot change any more (already 'breach'; also 'warn' when
+ * breach is off), so each ticket is only alerted once and finished tickets do not fill the batch.
+ * Oldest tickets come first, and dates are compared in UTC.
  *
  * @since 3.0.0
  * @return void
@@ -377,12 +379,19 @@ function swh_process_sla_check() {
 	$warn_time      = $warn_hours > 0 ? $now - ( $warn_hours * HOUR_IN_SECONDS ) : 0;
 	$breach_count   = 0;
 	$newly_breached = array();
+	// Levels a ticket cannot leave: breach always; warn too when breach is switched off.
+	// Such tickets are left out of the query so they never fill a batch.
+	$final_levels = $breach_time > 0 ? array( 'breach' ) : array( 'warn', 'breach' );
 
 	// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 	$tickets = get_posts(
 		array(
 			'post_type'      => 'helpdesk_ticket',
 			'posts_per_page' => 20,
+			// Oldest first: the tickets closest to (or past) breach come first, so a
+			// full batch of newer tickets cannot hold back an old one.
+			'orderby'        => 'date',
+			'order'          => 'ASC',
 			'meta_query'     => array(
 				'relation' => 'AND',
 				array(
@@ -398,14 +407,16 @@ function swh_process_sla_check() {
 					),
 					array(
 						'key'     => '_ticket_sla_status',
-						'value'   => 'breach',
-						'compare' => '!=',
+						'value'   => $final_levels,
+						'compare' => 'NOT IN',
 					),
 				),
 			),
 			'date_query'     => array(
 				array(
-					'column' => 'post_date',
+					// The limits are UTC times; `post_date` is site time and east of UTC
+					// it runs ahead, so a breach would be found hours late.
+					'column' => 'post_date_gmt',
 					'before' => gmdate( 'Y-m-d H:i:s', $warn_time > 0 ? $warn_time : $breach_time ),
 				),
 			),

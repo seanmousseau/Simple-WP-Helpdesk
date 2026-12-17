@@ -75,7 +75,7 @@ Validation sequence:
 
 1. All three query params (`swh_file`, `swh_ticket`, `token`) must be present and non-empty.
 2. Sanitize filename via `sanitize_file_name()`.
-3. Confirm ticket exists and is `helpdesk_ticket`.
+3. Confirm ticket exists and is `helpdesk_ticket`. A missing file and a file that belongs to another ticket both answer 404 "File not found."
 4. Confirm caller authority:
    - Logged-in staff with the `edit_posts` capability → allowed.
    - Anonymous → verify `token` against the ticket's `_ticket_token` meta with `hash_equals()`.
@@ -148,6 +148,7 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 2. **All serving goes through `swh_serve_file()`**; no direct `wp-content/uploads/swh-helpdesk/` URLs are valid.
 3. **Anonymous access requires a valid portal token** (constant-time compared).
 4. **Staff access requires `edit_posts` on the parent ticket** — not just `read_post`.
+5. **A token opens only that ticket's files** (4.2.0, `swh_resolve_file_request()`): files in its own list, in the list of a reply a client can see (approved or pending, not trashed, spam or internal notes — the portal thread's rule), or moved by a merge into a ticket in an intact chain (grant in `_swh_merged_files`). Anything damaged or unreadable is refused.
 5. **Files of tickets and replies are deleted only through `swh_delete_ticket_file()`.** `swh_delete_file_by_url()` is only for a file that the same request uploaded.
 6. **Retention runs in micro-batches** (no whole-table scans inside a single cron tick).
 

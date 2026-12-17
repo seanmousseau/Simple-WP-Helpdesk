@@ -22,6 +22,7 @@ use function register_rest_route;
 use function sanitize_key;
 use function admin_url;
 use function swh_get_int_option;
+use function swh_normalize_label;
 use function swh_get_secure_ticket_link;
 use function swh_get_defaults;
 use function swh_get_string_option;
@@ -222,13 +223,13 @@ class TicketController extends WP_REST_Controller {
 	 * to a phantom option key.
 	 *
 	 * @param string $label Configured label, possibly mixed-case with spaces.
-	 * @return string Lowercase key, spaces and hyphens collapsed to underscores.
+	 * @return string Lowercase key; runs of spaces, hyphens and underscores become one underscore (see swh_normalize_label()).
 	 */
 	private static function label_to_key( string $label ): string {
 		if ( '' === $label ) {
 			return $label;
 		}
-		return strtolower( str_replace( array( ' ', '-' ), '_', $label ) );
+		return swh_normalize_label( $label );
 	}
 
 	/**

@@ -573,6 +573,20 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assert_nothing_happened();
 	}
 
+	/** @return array<string, array{string}> */
+	public static function v2_actions(): array {
+		return array( 'reply' => array( 'reply' ), 'close' => array( 'close' ), 'reopen' => array( 'reopen' ) );
+	}
+
+	/** @dataProvider v2_actions */
+	public function test_v2_expired_link_is_refused_for_every_action( string $action ): void {
+		$this->post_meta[ self::TICKET ]['_ticket_token_created'] = time() - 100 * 86400;
+		$end = $this->v2( $action, 'Hello' );
+		$this->assertSame( array( 'die', 403, 'This link has expired. Please request a new link.' ), array( $end->how, $end->status, $end->payload ) );
+		$this->assertSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'], 'Nothing changed.' );
+		$this->assert_nothing_happened();
+	}
+
 	// ---------- Portal replies need no CAPTCHA: neither portal page shows one ---------- //
 
 	/** @return array<string, array{string, string, string}> */

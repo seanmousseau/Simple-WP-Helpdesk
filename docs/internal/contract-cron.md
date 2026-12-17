@@ -8,7 +8,7 @@ Every recurring job the plugin runs, what it does, what it touches, and how it's
 
 ## Job inventory
 
-Four jobs are registered in `swh_activate()` (`simple-wp-helpdesk/includes/class-installer.php`) and cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
+Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
 
 | Hook | First-fire offset | Handler | Purpose |
 |---|---|---|---|
@@ -103,7 +103,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Behavior:**
 1. If both warn and breach are 0, exit.
 2. Query open tickets (status in `swh_sla_open_statuses`).
-3. For each ticket, compute age = now − `post_date`.
+3. For each ticket, compute age = now − `post_date_gmt` (UTC, so a site east of UTC is not late). Tickets are taken oldest first, and tickets already at the final level (`breach`, or `warn` and `breach` when no breach threshold is set) are left out of the query so they do not fill the batch.
 4. Compare age against thresholds; update `_ticket_sla_status` meta:
    - **absent** (under warn threshold — no meta is written)
    - `warn` (between warn and breach)

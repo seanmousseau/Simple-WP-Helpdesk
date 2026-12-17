@@ -1,5 +1,37 @@
 // util/bulk-action.js
 import apiFetch from '@wordpress/api-fetch';
+import { __ } from '@wordpress/i18n';
+
+/**
+ * Text for the alert shown when some tickets were skipped. Tickets refused
+ * for an invalid value carry a server message; the rest were concurrent edits.
+ *
+ * @param {Array<{id: number, error?: string, message?: string}>} conflicts Skipped tickets.
+ * @return {string} Alert text.
+ */
+export const describeSkipped = ( conflicts ) => {
+	const refused = conflicts.filter( ( c ) => c.message );
+	const concurrent = conflicts.filter( ( c ) => ! c.message );
+	const parts = [];
+	if ( concurrent.length ) {
+		parts.push(
+			__(
+				'Some tickets had concurrent updates and were skipped.',
+				'simple-wp-helpdesk'
+			) +
+				'\n' +
+				concurrent.map( ( c ) => `#${ c.id }` ).join( ', ' )
+		);
+	}
+	if ( refused.length ) {
+		parts.push(
+			__( 'Some tickets were not changed:', 'simple-wp-helpdesk' ) +
+				'\n' +
+				refused.map( ( c ) => `#${ c.id }: ${ c.message }` ).join( '\n' )
+		);
+	}
+	return parts.join( '\n\n' );
+};
 
 /**
  * Dispatch a bulk action across selected tickets. Server applies optimistic

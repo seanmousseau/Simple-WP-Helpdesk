@@ -39,20 +39,133 @@ function swh_activate() {
 			}
 		}
 	}
-	if ( ! wp_next_scheduled( 'swh_autoclose_event' ) ) {
-		wp_schedule_event( time(), 'hourly', 'swh_autoclose_event' );
-	}
-	if ( ! wp_next_scheduled( 'swh_retention_tickets_event' ) ) {
-		wp_schedule_event( time() + 1800, 'hourly', 'swh_retention_tickets_event' );
-	}
-	if ( ! wp_next_scheduled( 'swh_retention_attachments_event' ) ) {
-		wp_schedule_event( time() + 3600, 'hourly', 'swh_retention_attachments_event' );
-	}
-	if ( ! wp_next_scheduled( 'swh_sla_check_event' ) ) {
-		wp_schedule_event( time() + 5400, 'hourly', 'swh_sla_check_event' );
-	}
+	swh_ensure_cron_events();
 	swh_run_upgrade_routine();
 	swh_ensure_upload_protection();
+}
+
+/**
+ * Repairs ticket statuses and priorities that were stored in the wrong form.
+ *
+ * Before 4.2.0 the inbox bulk actions and command palette wrote tokens such as `closed`,
+ * `in_progress` or `high` instead of the configured labels (`Closed`, `In Progress`,
+ * `High`). A stored value is rewritten only when it is not a configured label and exactly
+ * one configured label equals it once both are lower-cased and spaces, hyphens and
+ * underscores are treated as the same. Anything else is left as it is; in particular
+ * `closed` is not mapped to a renamed closed status.
+ *
+ * DELIBERATE EXCEPTION to invariants #1 and #19: this writes `_ticket_status` and
+ * `_ticket_priority` with SQL, so no lifecycle hook, webhook or email fires, the ticket
+ * version is not bumped and no status note is added. It also does not set
+ * `_resolved_timestamp`. See docs/internal/design-document.md.
+ *
+ * Values are compared with BINARY: MySQL's default collation treats `closed` and
+ * `Closed` as equal, which would also hit correct rows and merge them in DISTINCT.
+ * One UPDATE runs for each wrong value, not one per ticket.
+ *
+ * @since 4.2.0
+ * @return bool True when the repair finished; false after a database error (try again later).
+ */
+function swh_repair_stored_ticket_labels(): bool {
+	global $wpdb;
+	$lists   = array(
+		'_ticket_status'   => swh_get_statuses(),
+		'_ticket_priority' => swh_get_priorities(),
+	);
+	$changed = false;
+	try {
+		foreach ( $lists as $meta_key => $configured ) {
+			$labels = array_values( array_unique( array_filter( is_array( $configured ) ? $configured : array(), static fn( $label ): bool => is_string( $label ) && '' !== $label ) ) );
+			$stored = swh_deletion_query(
+				(string) $wpdb->prepare(
+					"SELECT DISTINCT BINARY m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s",
+					$meta_key
+				)
+			);
+			foreach ( $stored as $value ) {
+				if ( in_array( $value, $labels, true ) ) {
+					continue;
+				}
+				$target = swh_resolve_label( $value, $labels );
+				if ( '' === $target ) {
+					continue; // None, or more than one label with the same normalized form.
+				}
+				$ids = swh_deletion_query(
+					(string) $wpdb->prepare(
+						"SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						$meta_key,
+						$value
+					)
+				);
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A single set-based UPDATE; the meta cache is cleared below.
+				$done = $wpdb->query(
+					$wpdb->prepare(
+						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						$target,
+						$meta_key,
+						$value
+					)
+				);
+				if ( false === $done ) {
+					swh_log_label_repair_failure();
+					return false;
+				}
+				$changed = $changed || $done > 0;
+				foreach ( $ids as $id ) {
+					wp_cache_delete( (int) $id, 'post_meta' );
+				}
+			}
+		}
+	} catch ( RuntimeException $e ) {
+		swh_log_label_repair_failure();
+		return false;
+	}
+	if ( $changed && function_exists( 'wp_cache_set_posts_last_changed' ) ) {
+		// Cached ticket queries must not keep the old values.
+		wp_cache_set_posts_last_changed();
+	}
+	return true;
+}
+
+/**
+ * Logs a failed label repair, at most once an hour (the repair runs again on every admin request until it works).
+ *
+ * Never includes ticket data.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_log_label_repair_failure(): void {
+	if ( get_transient( 'swh_labels_repair_failed' ) ) {
+		return;
+	}
+	set_transient( 'swh_labels_repair_failed', '1', HOUR_IN_SECONDS );
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+	error_log( 'Simple WP Helpdesk: the one-time repair of ticket statuses and priorities failed and will be tried again.' );
+}
+
+/**
+ * Schedules the plugin's hourly events when they are missing.
+ *
+ * Called on activation and by the upgrade routine, so that a site that was updated
+ * without ever being reactivated (an update does not run the activation hook) still
+ * gets them. An event that is already scheduled is left as it is.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_ensure_cron_events(): void {
+	$events = array(
+		'swh_autoclose_event'             => 0,
+		'swh_retention_tickets_event'     => 1800,
+		'swh_retention_attachments_event' => 3600,
+		'swh_sla_check_event'             => 5400,
+	);
+	foreach ( $events as $hook => $delay ) {
+		if ( ! wp_next_scheduled( $hook ) ) {
+			wp_schedule_event( time() + $delay, 'hourly', $hook );
+		}
+	}
 }
 
 /**
@@ -86,11 +199,19 @@ add_action( 'admin_init', 'swh_run_upgrade_routine' );
  * @return void
  */
 function swh_run_upgrade_routine() {
+	// One-time repair of statuses and priorities stored in a wrong form (4.2.0).
+	// Before the version gate on purpose: a repair that failed must be retried on
+	// the next request, and the gate would already be closed.
+	if ( ! get_option( 'swh_labels_repaired_v1' ) && swh_repair_stored_ticket_labels() ) {
+		update_option( 'swh_labels_repaired_v1', '1' );
+	}
+
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.
 	// Uses a fresh flag name (v2) so previous broken migration flags don't block it.
 	// No WHERE on comment_type — catches NULL, empty, 'comment', or any other value.
-	// Group 'tools' — installer/migration operational flag, catch-all for admin ops.
-	if ( ! swh_get_option( 'tools', 'comment_type_v2' ) ) {
+	// The flag is the flat option written below. Reading the grouped setting
+	// instead never finds it, and the UPDATE would run on every admin request.
+	if ( ! get_option( 'swh_comment_type_v2' ) ) {
 		global $wpdb;
 		$wpdb->query(
 			$wpdb->prepare(
@@ -177,6 +298,9 @@ function swh_run_upgrade_routine() {
 		$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned'" );
 	}
 
+	// 4.2.0: sites that were never reactivated since before 3.0 have none of these events.
+	swh_ensure_cron_events();
+
 	update_option( 'swh_db_version', SWH_VERSION );
 }
 
@@ -194,8 +318,8 @@ add_action( 'admin_init', 'swh_ensure_technician_caps' );
  * @return void
  */
 function swh_ensure_technician_caps() {
-	// Group 'tools' — installer/migration operational flag, catch-all for admin ops.
-	if ( swh_get_option( 'tools', 'tech_caps_v2' ) ) {
+	// The flag is the flat option written below (see swh_run_upgrade_routine()).
+	if ( get_option( 'swh_tech_caps_v2' ) ) {
 		return;
 	}
 	$tech = get_role( 'technician' );
@@ -221,7 +345,7 @@ function swh_delete_all_settings(): void {
 	// Found by prefix, so a group added later is never left behind.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$grouped = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_settings_' ) . '%' ) );
-	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version' ) ) as $opt ) {
+	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_labels_repaired_v1' ) ) as $opt ) {
 		if ( is_string( $opt ) ) {
 			delete_option( $opt );
 		}

@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-17T12:59:04+00:00\n"
+"POT-Creation-Date: 2026-12-17T17:09:54+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -502,7 +502,7 @@ msgstr ""
 
 #: admin/class-settings.php:603
 #: admin/class-ticket-list.php:110
-#: includes/class-installer.php:392
+#: includes/class-installer.php:492
 msgid "Category"
 msgstr ""
 
@@ -1316,8 +1316,8 @@ msgstr ""
 #: admin/class-webhooks-ui.php:330
 #: assets/dist/admin-inbox.js:5
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/BulkBar.jsx:125
-#: assets/src/admin-inbox/components/CommandPalette.jsx:139
+#: assets/src/admin-inbox/components/BulkBar.jsx:116
+#: assets/src/admin-inbox/components/CommandPalette.jsx:142
 msgid "Close"
 msgstr ""
 
@@ -1435,7 +1435,7 @@ msgid "Conversation & Reply"
 msgstr ""
 
 #: admin/class-ticket-editor.php:163
-#: includes/class-installer.php:354
+#: includes/class-installer.php:454
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/TicketDrawer.jsx:89
 msgid "Ticket"
@@ -1672,14 +1672,14 @@ msgstr ""
 #: admin/class-webhooks-ui.php:141
 #: admin/class-webhooks-ui.php:259
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/BulkBar.jsx:104
+#: assets/src/admin-inbox/components/BulkBar.jsx:95
 #: assets/src/admin-inbox/components/MetaRow.jsx:72
 msgid "Status"
 msgstr ""
 
 #: admin/class-ticket-list.php:107
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/BulkBar.jsx:113
+#: assets/src/admin-inbox/components/BulkBar.jsx:104
 #: assets/src/admin-inbox/components/MetaRow.jsx:80
 msgid "Priority"
 msgstr ""
@@ -1714,7 +1714,7 @@ msgid "All Statuses"
 msgstr ""
 
 #: admin/class-ticket-list.php:523
-#: includes/class-installer.php:393
+#: includes/class-installer.php:493
 msgid "All Categories"
 msgstr ""
 
@@ -2197,16 +2197,16 @@ msgstr ""
 
 #: frontend/class-portal.php:185
 #: frontend/class-portal.php:671
-#: frontend/class-portal.php:800
-#: frontend/class-portal.php:881
-#: frontend/class-portal.php:968
+#: frontend/class-portal.php:805
+#: frontend/class-portal.php:891
+#: frontend/class-portal.php:978
 #: frontend/class-shortcode.php:163
 #: frontend/class-shortcode.php:299
 msgid "Please wait a moment before submitting again."
 msgstr ""
 
 #: frontend/class-portal.php:198
-#: frontend/class-portal.php:815
+#: frontend/class-portal.php:820
 msgid "TICKET CLOSED BY CLIENT"
 msgstr ""
 
@@ -2228,7 +2228,7 @@ msgid "TICKET RE-OPENED:"
 msgstr ""
 
 #: frontend/class-portal.php:252
-#: frontend/class-portal.php:897
+#: frontend/class-portal.php:907
 msgid "TICKET RE-OPENED BY CLIENT"
 msgstr ""
 
@@ -2286,14 +2286,16 @@ msgstr ""
 
 #: frontend/class-portal.php:649
 #: frontend/class-portal.php:789
-#: frontend/class-portal.php:870
-#: frontend/class-portal.php:944
-#: frontend/class-portal.php:951
-#: includes/class-ticket.php:41
+#: frontend/class-portal.php:875
+#: frontend/class-portal.php:954
+#: frontend/class-portal.php:961
+#: includes/class-ticket.php:329
 msgid "Invalid request."
 msgstr ""
 
 #: frontend/class-portal.php:653
+#: frontend/class-portal.php:794
+#: frontend/class-portal.php:880
 msgid "This link has expired. Please request a new link."
 msgstr ""
 
@@ -2307,30 +2309,30 @@ msgstr ""
 msgid "Reply sent."
 msgstr ""
 
-#: frontend/class-portal.php:840
+#: frontend/class-portal.php:845
 msgid "Ticket closed."
 msgstr ""
 
-#: frontend/class-portal.php:921
+#: frontend/class-portal.php:931
 msgid "Ticket re-opened."
 msgstr ""
 
-#: frontend/class-portal.php:1029
+#: frontend/class-portal.php:1039
 msgid "Enter your email address to receive links to your open tickets."
 msgstr ""
 
-#: frontend/class-portal.php:1033
+#: frontend/class-portal.php:1043
 #: frontend/class-shortcode.php:470
 msgid "Your Email Address:"
 msgstr ""
 
-#: frontend/class-portal.php:1037
+#: frontend/class-portal.php:1047
 #: frontend/class-shortcode.php:425
 #: frontend/class-shortcode.php:474
 msgid "Leave this empty"
 msgstr ""
 
-#: frontend/class-portal.php:1040
+#: frontend/class-portal.php:1050
 #: frontend/class-shortcode.php:477
 msgid "Send My Ticket Links"
 msgstr ""
@@ -2377,7 +2379,7 @@ msgstr ""
 
 #. translators: 1: number of skipped files, 2: upload size limit in MB
 #: frontend/class-shortcode.php:276
-#: includes/class-ticket.php:313
+#: includes/class-ticket.php:576
 #, php-format
 msgid "%1$d file was not uploaded because it exceeds the %2$dMB size limit."
 msgid_plural "%1$d files were not uploaded because they exceed the %2$dMB size limit."
@@ -2434,49 +2436,49 @@ msgstr ""
 msgid "Already submitted a ticket? Resend my ticket links"
 msgstr ""
 
-#: frontend/templatesortal-v2/composer.php:14
+#: frontend/templates/portal-v2/composer.php:14
 msgid "Your reply could not be sent. Please try again."
 msgstr ""
 
-#: frontend/templatesortal-v2/composer.php:21
+#: frontend/templates/portal-v2/composer.php:21
 #: assets/dist/admin-inbox.js:5
 #: assets/src/admin-inbox/components/Composer.jsx:102
 msgid "Reply"
 msgstr ""
 
-#: frontend/templatesortal-v2/composer.php:22
+#: frontend/templates/portal-v2/composer.php:22
 msgid "Type your reply… (Cmd+Enter to send)"
 msgstr ""
 
 #. translators: 1: max megabytes, 2: max file count
-#: frontend/templatesortal-v2/composer.php:31
+#: frontend/templates/portal-v2/composer.php:31
 #, php-format
 msgid "JPG, PNG, GIF, PDF, DOC, DOCX, TXT — up to %1$dMB each, max %2$d files"
 msgstr ""
 
-#: frontend/templatesortal-v2/composer.php:44
+#: frontend/templates/portal-v2/composer.php:44
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/Composer.jsx:183
 msgid "Send reply"
 msgstr ""
 
-#: frontend/templatesortal-v2/header.php:28
+#: frontend/templates/portal-v2/header.php:28
 msgid "Ticket actions"
 msgstr ""
 
-#: frontend/templatesortal-v2/header.php:33
+#: frontend/templates/portal-v2/header.php:33
 msgid "Close ticket"
 msgstr ""
 
-#: frontend/templatesortal-v2/header.php:35
+#: frontend/templates/portal-v2/header.php:35
 msgid "Reopen ticket"
 msgstr ""
 
-#: frontend/templatesortal-v2/thread.php:14
+#: frontend/templates/portal-v2/thread.php:14
 msgid "Conversation thread"
 msgstr ""
 
-#: frontend/templatesortal-v2/_message.php:26
+#: frontend/templates/portal-v2/_message.php:26
 msgid "staff"
 msgstr ""
 
@@ -2524,95 +2526,96 @@ msgstr ""
 msgid "Unauthorized."
 msgstr ""
 
-#: includes/class-installer.php:270
+#: includes/class-installer.php:370
 msgid "A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:353
-#: includes/class-installer.php:357
-#: includes/class-installer.php:362
+#: includes/class-installer.php:453
+#: includes/class-installer.php:457
+#: includes/class-installer.php:462
 #: assets/dist/admin-inbox.js:1
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:176
+#: assets/dist/admin-inbox.js:10
+#: assets/src/admin-inbox/components/CommandPalette.jsx:172
 #: assets/src/admin-inbox/components/TopBar.jsx:6
 msgid "Tickets"
 msgstr ""
 
-#: includes/class-installer.php:355
+#: includes/class-installer.php:455
 msgid "Add New Ticket"
 msgstr ""
 
-#: includes/class-installer.php:356
+#: includes/class-installer.php:456
 msgid "Edit Ticket"
 msgstr ""
 
-#: includes/class-installer.php:358
+#: includes/class-installer.php:458
 msgid "View Ticket"
 msgstr ""
 
-#: includes/class-installer.php:359
+#: includes/class-installer.php:459
 msgid "Search Tickets"
 msgstr ""
 
-#: includes/class-installer.php:360
+#: includes/class-installer.php:460
 msgid "No tickets found."
 msgstr ""
 
-#: includes/class-installer.php:361
+#: includes/class-installer.php:461
 msgid "No tickets found in Trash."
 msgstr ""
 
-#: includes/class-installer.php:391
-#: includes/class-installer.php:401
+#: includes/class-installer.php:491
+#: includes/class-installer.php:501
 msgid "Categories"
 msgstr ""
 
-#: includes/class-installer.php:394
+#: includes/class-installer.php:494
 msgid "Edit Category"
 msgstr ""
 
-#: includes/class-installer.php:395
+#: includes/class-installer.php:495
 msgid "View Category"
 msgstr ""
 
-#: includes/class-installer.php:396
+#: includes/class-installer.php:496
 msgid "Update Category"
 msgstr ""
 
-#: includes/class-installer.php:397
+#: includes/class-installer.php:497
 msgid "Add New Category"
 msgstr ""
 
-#: includes/class-installer.php:398
+#: includes/class-installer.php:498
 msgid "New Category Name"
 msgstr ""
 
-#: includes/class-installer.php:399
+#: includes/class-installer.php:499
 msgid "Search Categories"
 msgstr ""
 
-#: includes/class-installer.php:400
+#: includes/class-installer.php:500
 msgid "No categories found."
 msgstr ""
 
-#: includes/class-ticket.php:46
+#: includes/class-ticket.php:270
 msgid "Invalid ticket."
 msgstr ""
 
-#: includes/class-ticket.php:58
+#: includes/class-ticket.php:277
 msgid "Access denied."
 msgstr ""
 
-#: includes/class-ticket.php:62
+#: includes/class-ticket.php:280
 msgid "This link has expired."
 msgstr ""
 
-#: includes/class-ticket.php:73
+#: includes/class-ticket.php:283
+#: includes/class-ticket.php:295
 msgid "File not found."
 msgstr ""
 
 #. translators: 1: number of skipped files, 2: maximum number of files per message
-#: includes/class-ticket.php:321
+#: includes/class-ticket.php:584
 #, php-format
 msgid "%1$d file was not uploaded because the limit is %2$d files per message."
 msgid_plural "%1$d files were not uploaded because the limit is %2$d files per message."
@@ -2620,14 +2623,14 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of refused files
-#: includes/class-ticket.php:329
+#: includes/class-ticket.php:592
 #, php-format
 msgid "%d file could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgid_plural "%d files could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-ticket.php:850
+#: includes/class-ticket.php:1113
 msgid "Ticket is not closed."
 msgstr ""
 
@@ -2996,7 +2999,7 @@ msgid "You can resend %1$d deliveries a minute. Try again in %2$d seconds."
 msgstr ""
 
 #: src/Admin/WebhooksAjax.php:295
-msgid "Could not queue the delivery again. Nothing was sent. Try again."
+msgid "Could not confirm that the delivery was queued again. Check the delivery log first: a copy may already be queued."
 msgstr ""
 
 #: src/Admin/WebhooksAjax.php:299
@@ -3240,6 +3243,10 @@ msgstr ""
 msgid "Rate limit exceeded. Try again later."
 msgstr ""
 
+#: src/Rest/BulkController.php:235
+msgid "The ticket could not be updated."
+msgstr ""
+
 #: src/Rest/TicketController.php:366
 msgid "Write a reply or attach a file before sending."
 msgstr ""
@@ -3351,8 +3358,8 @@ msgid "Set as default view"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:1
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:208
+#: assets/dist/admin-inbox.js:10
+#: assets/src/admin-inbox/components/CommandPalette.jsx:204
 #: assets/src/admin-inbox/components/LeftRail.jsx:111
 #: assets/src/admin-inbox/components/LeftRail.jsx:132
 msgid "Saved views"
@@ -3387,19 +3394,22 @@ msgid "Select ticket #%d"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/BulkBar.jsx:74
-#: assets/src/admin-inbox/components/CommandPalette.jsx:85
+#: assets/src/admin-inbox/util/bulk-action.js:18
 msgid "Some tickets had concurrent updates and were skipped."
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/BulkBar.jsx:96
+#: assets/src/admin-inbox/util/bulk-action.js:28
+msgid "Some tickets were not changed:"
+msgstr ""
+
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/BulkBar.jsx:87
 msgid "Bulk actions"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/BulkBar.jsx:100
+#: assets/src/admin-inbox/components/BulkBar.jsx:91
 msgid "selected"
 msgstr ""
 
@@ -3414,7 +3424,7 @@ msgid "Priority…"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/BulkBar.jsx:128
+#: assets/src/admin-inbox/components/BulkBar.jsx:119
 msgid "Esc to deselect · ⌘K for more"
 msgstr ""
 
@@ -3424,9 +3434,9 @@ msgid "No tickets match this view."
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/dist/admin-inbox.js:9
+#: assets/dist/admin-inbox.js:10
 #: assets/dist/views-settings.js:1
-#: assets/src/admin-inbox/components/CommandPalette.jsx:180
+#: assets/src/admin-inbox/components/CommandPalette.jsx:176
 #: assets/src/admin-inbox/components/TicketList.jsx:31
 #: assets/src/views-settings/ViewsSettingsPage.jsx:102
 msgid "Loading…"
@@ -3538,47 +3548,44 @@ msgid "Loading ticket…"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:105
+#: assets/src/admin-inbox/components/CommandPalette.jsx:108
 msgid "Command palette"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:115
+#: assets/src/admin-inbox/components/CommandPalette.jsx:118
 msgid "Type a ticket, view, or command…"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:128
+#: assets/src/admin-inbox/components/CommandPalette.jsx:131
 msgid "Bulk commands"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:141
+#: assets/src/admin-inbox/components/CommandPalette.jsx:144
 msgid "selected tickets"
 msgstr ""
 
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:152
-msgid "Mark selected as Resolved"
+#. translators: %s: configured ticket status label, e.g. Resolved
+#: assets/dist/admin-inbox.js:10
+#: assets/src/admin-inbox/components/CommandPalette.jsx:159
+#, js-format
+msgid "Mark selected as %s"
 msgstr ""
 
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:166
-msgid "Mark selected as In Progress"
-msgstr ""
-
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:221
+#: assets/dist/admin-inbox.js:10
+#: assets/src/admin-inbox/components/CommandPalette.jsx:217
 msgid "Switch to view:"
 msgstr ""
 
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:234
+#: assets/dist/admin-inbox.js:10
+#: assets/src/admin-inbox/components/CommandPalette.jsx:230
 msgid "↑↓ navigate · ↵ select · esc close"
 msgstr ""
 
-#: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:242
+#: assets/dist/admin-inbox.js:10
+#: assets/src/admin-inbox/components/CommandPalette.jsx:238
 msgid "tickets selected"
 msgstr ""
 

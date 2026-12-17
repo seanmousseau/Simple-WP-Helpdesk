@@ -180,6 +180,7 @@ UI: Settings → Portal tab. Groups frontend portal appearance and CSAT widget c
 | `swh_db_version` | `class-installer.php:147`. Used by `swh_run_upgrade_routine()` to gate upgrade work. Not in `swh_get_all_option_keys()`. |
 | `swh_comment_type_v2` | One-time migration flag (set at `class-installer.php:104`; deleted at uninstall). |
 | `swh_tech_caps_v2` | One-time migration flag (set at `class-installer.php:176`; deleted at uninstall). |
+| `swh_labels_repaired_v1` | One-time flag for the 4.2.0 repair of wrongly stored status and priority labels (set by `swh_run_upgrade_routine()` after an error-free run; deleted at uninstall and factory reset). |
 | `swh_rl_<hash>` | Rate-limit locks from `swh_is_rate_limited()`, stored as options. Deleted at uninstall. v4.1.0 Phase 7 (#367) adds two more transient families with the same prefix: `swh_rl_api_<key_id>` (per-API-key) and `swh_rl_ip_<hmac>` (per-IP) — all expire on a 60s TTL and need no explicit cleanup. |
 | `_swh_rl_<bucket>` | v4.1.0 Phase 7 (#367) `wp_options` floor for `SWH\Rest\RateLimiter` — written alongside the transient so the counter survives sites whose persistent cache evicts under memory pressure. No TTL on the option row, but the floor is window-validated on read (`now < window_start + 60`) so stale entries cannot block a fresh request. Operators on cache-less sites may see these rows accumulate slowly. Deleted at uninstall. |
 

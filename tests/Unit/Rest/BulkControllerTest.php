@@ -28,59 +28,39 @@ final class BulkControllerTest extends TestCase {
 		$this->addToAssertionCount( 1 );
 	}
 
-	public function test_bulk_action_applies_status_to_all_matching_versions(): void {
+	/**
+	 * Real helpers on in-memory meta/options (the apply path now runs
+	 * swh_update_ticket_fields()).
+	 *
+	 * @param int[] $ids Ticket ids to create.
+	 */
+	private function stack( array $ids, array $versions ): \SWH\Tests\Support\MetaStore {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
+		$options = new \SWH\Tests\Support\OptionStore();
+		$options->install();
+		$options->seed( 'swh_ticket_statuses', 'Open, In Progress, Resolved, Closed' );
+		$options->seed( 'swh_resolved_status', 'Resolved' );
+		$store = new \SWH\Tests\Support\MetaStore();
+		$store->install();
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
-		// Per-ticket auth in BulkController::bulk_action() calls get_post() to verify
-		// post existence and post_type before processing.
-		$make_post = static function ( int $id ): \WP_Post {
-			$p            = \Mockery::mock( \WP_Post::class );
-			$p->ID        = $id;
-			$p->post_type = 'helpdesk_ticket';
-			return $p;
-		};
-		WP_Mock::userFunction( 'get_post', array( 'args' => array( 10 ), 'return' => $make_post( 10 ) ) );
-		WP_Mock::userFunction( 'get_post', array( 'args' => array( 11 ), 'return' => $make_post( 11 ) ) );
-		WP_Mock::userFunction( 'get_post', array( 'args' => array( 12 ), 'return' => $make_post( 12 ) ) );
-		// _swh_version reads for TicketVersion::current() — all match.
-		WP_Mock::userFunction(
-			'get_post_meta',
-			array(
-				'args'   => array( 10, '_swh_version', true ),
-				'return' => '1',
-			)
-		);
-		WP_Mock::userFunction(
-			'get_post_meta',
-			array(
-				'args'   => array( 11, '_swh_version', true ),
-				'return' => '2',
-			)
-		);
-		WP_Mock::userFunction(
-			'get_post_meta',
-			array(
-				'args'   => array( 12, '_swh_version', true ),
-				'return' => '3',
-			)
-		);
-		// Catch-all for any other get_post_meta calls (swh_set_ticket_status internals).
-		WP_Mock::userFunction( 'get_post_meta', array( 'return' => '' ) );
-		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
-		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
-		WP_Mock::userFunction( 'swh_set_ticket_status', array( 'return' => null ) );
+		foreach ( $ids as $i => $id ) {
+			$store->posts[ $id ]                    = 'helpdesk_ticket';
+			$store->meta[ $id ]['_ticket_status']   = 'Open';
+			$store->meta[ $id ]['_swh_version']     = $versions[ $i ];
+		}
+		return $store;
+	}
+
+	public function test_bulk_action_applies_status_to_all_matching_versions(): void {
+		$store = $this->stack( array( 10, 11, 12 ), array( 1, 2, 3 ) );
 
 		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
 		$req->set_param( 'action', 'status' );
 		$req->set_param( 'params', array( 'status' => 'resolved' ) );
 		$req->set_param( 'ticket_ids', array( 10, 11, 12 ) );
-		$req->set_param(
-			'version_map',
-			array(
-				10 => 1,
-				11 => 2,
-				12 => 3,
-			)
-		);
+		$req->set_param( 'version_map', array( 10 => 1, 11 => 2, 12 => 3 ) );
 
 		$response = ( new BulkController() )->bulk_action( $req );
 		$data     = $response->get_data();
@@ -88,61 +68,19 @@ final class BulkControllerTest extends TestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( array( 10, 11, 12 ), $data['succeeded'] );
 		$this->assertSame( array(), $data['conflicts'] );
+		foreach ( array( 10, 11, 12 ) as $id ) {
+			$this->assertSame( 'Resolved', $store->meta[ $id ]['_ticket_status'] );
+		}
 	}
 
 	public function test_bulk_action_separates_conflicts(): void {
-		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
-		// Per-ticket auth in BulkController::bulk_action() calls get_post() to verify
-		// post existence and post_type before processing.
-		$make_post = static function ( int $id ): \WP_Post {
-			$p            = \Mockery::mock( \WP_Post::class );
-			$p->ID        = $id;
-			$p->post_type = 'helpdesk_ticket';
-			return $p;
-		};
-		WP_Mock::userFunction( 'get_post', array( 'args' => array( 10 ), 'return' => $make_post( 10 ) ) );
-		WP_Mock::userFunction( 'get_post', array( 'args' => array( 11 ), 'return' => $make_post( 11 ) ) );
-		WP_Mock::userFunction( 'get_post', array( 'args' => array( 12 ), 'return' => $make_post( 12 ) ) );
-		// id 10: version matches (1); id 11: version mismatch (99 != 2); id 12: version matches (3).
-		WP_Mock::userFunction(
-			'get_post_meta',
-			array(
-				'args'   => array( 10, '_swh_version', true ),
-				'return' => '1',
-			)
-		);
-		WP_Mock::userFunction(
-			'get_post_meta',
-			array(
-				'args'   => array( 11, '_swh_version', true ),
-				'return' => '99',
-			)
-		);
-		WP_Mock::userFunction(
-			'get_post_meta',
-			array(
-				'args'   => array( 12, '_swh_version', true ),
-				'return' => '3',
-			)
-		);
-		// Catch-all for internals.
-		WP_Mock::userFunction( 'get_post_meta', array( 'return' => '' ) );
-		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
-		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
-		WP_Mock::userFunction( 'swh_set_ticket_status', array( 'return' => null ) );
+		$store = $this->stack( array( 10, 11, 12 ), array( 1, 99, 3 ) );
 
 		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
 		$req->set_param( 'action', 'status' );
 		$req->set_param( 'params', array( 'status' => 'resolved' ) );
 		$req->set_param( 'ticket_ids', array( 10, 11, 12 ) );
-		$req->set_param(
-			'version_map',
-			array(
-				10 => 1,
-				11 => 2,
-				12 => 3,
-			)
-		);
+		$req->set_param( 'version_map', array( 10 => 1, 11 => 2, 12 => 3 ) );
 
 		$response = ( new BulkController() )->bulk_action( $req );
 		$data     = $response->get_data();
@@ -151,6 +89,7 @@ final class BulkControllerTest extends TestCase {
 		$this->assertCount( 1, $data['conflicts'] );
 		$this->assertSame( 11, $data['conflicts'][0]['id'] );
 		$this->assertSame( 99, $data['conflicts'][0]['version_now'] );
+		$this->assertSame( 'Open', $store->meta[11]['_ticket_status'], 'A conflicting ticket is not changed.' );
 	}
 
 	public function test_bulk_action_rejects_over_200_tickets(): void {
