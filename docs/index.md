@@ -11,7 +11,7 @@ permalink: /
 
 A lightweight, full-featured ticketing system built natively for WordPress. No third-party services, no subscriptions, no custom database tables — all data stays on your server.
 
-**Version:** 4.0.6 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
+**Version:** 4.2.0 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
 
 [Download Latest Release](https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/latest){: .btn .btn-primary .mr-2 }
 [View on GitHub](https://github.com/seanmousseau/Simple-WP-Helpdesk){: .btn }
@@ -41,6 +41,7 @@ See the [Installation Guide](installation) for full details and the [Configurati
 | **Secure client portal** | Token-based access — clients view history, reply, upload files, close and reopen |
 | **10-tab settings panel** | General · Assignment & Routing · Portal · Email Templates · Messages · Anti-Spam · Integrations · Canned Responses · Templates · Tools |
 | **16 email templates** | Fully customizable HTML + plain-text, dynamic placeholders, conditional `{if}` blocks |
+| **Outbound webhooks** | Send signed JSON requests to your own service when tickets are created, replied to, assigned, closed and more. Retries, a delivery log and Resend. See [Receiving webhooks](developer/webhooks) |
 | **Inbound email webhook** | Accept replies from Mailgun, SendGrid, Postmark or any provider via `POST /wp-json/swh/v1/inbound-email` with HMAC bearer auth |
 | **Anti-spam** | Honeypot, Google reCAPTCHA v2, Cloudflare Turnstile |
 | **Rate limiting** | CDN/proxy-aware, persistent, per-action keys, survives cache flushes |
@@ -94,6 +95,7 @@ See the [Installation Guide](installation) for full details and the [Configurati
 |-------|-------------|
 | [Development Guide](development) | Architecture, conventions, and release process |
 | [Hooks Reference](hooks) | PHP actions and filters for customization |
+| [Receiving Webhooks](developer/webhooks) | Verify the signature of an outbound webhook, with PHP, Node.js and Python examples |
 | [Deprecation Policy](developer/deprecations) | How and when hooks are deprecated |
 
 ---

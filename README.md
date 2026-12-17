@@ -4,7 +4,7 @@
 
 A lightweight, full-featured ticketing system built natively for WordPress. No third-party services required — all data stays on your server.
 
-**Version:** 4.1.1 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
+**Version:** 4.2.0 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
 
 ## Features
 
@@ -34,6 +34,7 @@ A lightweight, full-featured ticketing system built natively for WordPress. No t
 - **Unified design token system** — shadow, z-index, and easing scales in `swh-shared.css`
 - **CSAT satisfaction prompt** — optional 1–5 star rating after ticket closure
 - **GDPR tools** — per-email data purge, retention policies, full uninstall cleanup
+- **Outbound webhooks** — signed JSON requests to your own service on ticket events, with retries, a delivery log and Resend. Receiver guide with PHP, Node.js and Python examples: [Receiving webhooks](https://seanmousseau.github.io/Simple-WP-Helpdesk/developer/webhooks)
 - **Inbound email webhook** — `POST /wp-json/swh/v1/inbound-email` with Bearer auth — see [end-user guide](https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook)
 - **Public REST API v1** (`swh/v1`) — tickets CRUD, replies, technicians, categories, public-settings allowlist. Scoped, bcrypt-hashed, revocable API keys with per-key rate-limit override. OpenAPI 3.1 spec + admin Redoc viewer. See [API keys](https://seanmousseau.github.io/Simple-WP-Helpdesk/api-keys) and [API reference](https://seanmousseau.github.io/Simple-WP-Helpdesk/api-reference).
 - **Accessibility (WCAG 2.2 AA)** — semantic fieldsets, ARIA labels, focus rings in both themes

@@ -140,6 +140,8 @@ If cron works and webhooks still do not arrive:
 
 A delivery can arrive twice if the server crashes at the wrong moment. Use the `X-SWH-Delivery-ID` header to ignore repeats.
 
+If you write the receiving service, read [Receiving webhooks](developer/webhooks): it covers verifying the signature, the retry schedule, and the mistakes that make every signature fail.
+
 ---
 
 ## Rate limiting is blocking legitimate users
@@ -154,7 +156,7 @@ Use the [`swh_rate_limit_ttl`](hooks#swh_rate_limit_ttl) filter to reduce the TT
 
 Report data is cached for one hour. On a fresh install with no tickets, the charts will be empty. Once tickets exist and the cache expires, data will appear.
 
-If data is present but charts are blank, check the browser console for JavaScript errors — Chart.js may have failed to load.
+If data is present but charts are blank, check the browser console for JavaScript errors. Chart.js is part of the plugin (`assets/vendor/chartjs/chart.umd.min.js`), so it does not come from another server. A blank chart can mean that the file was blocked or did not upload completely. Possible causes are a security plugin, a cache or minify plugin, or a copy of the plugin that is missing files. Reinstall the plugin, and exclude it from minify and combine settings.
 
 ---
 

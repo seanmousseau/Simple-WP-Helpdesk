@@ -61,7 +61,7 @@ Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the on
 | Post field | Holds |
 |---|---|
 | `post_parent` | Ticket ID, or 0 for a test ping |
-| `post_content` | The JSON body, base64-encoded. **Contains personal data from the ticket** |
+| `post_content` | The JSON body, base64-encoded. **Contains personal data from the ticket**: name, email, reply text. Kept until trimmed (newest 100 finished per webhook), or deleted with its ticket, its webhook, a factory reset or an uninstall that deletes data |
 | `post_name` | The delivery UUID |
 | `post_modified_gmt` | Time of the last status change. While sending, this is the claim time |
 | `post_status` | `swh_queued`, `swh_sending`, `swh_delivered` or `swh_failed` |

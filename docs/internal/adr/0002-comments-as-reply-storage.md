@@ -33,7 +33,7 @@ The plugin filters `helpdesk_reply` comments out of theme-level comment listings
 
 - **Threading, authorship, metadata are free.** Every comment has author, email, date, content, parent — everything a reply needs.
 - **`comment_meta`** gives us the same per-row state we'd get with a custom table.
-- **GDPR data-export and data-erasure** work natively — comments are first-class in the WP framework.
+- **Personal data is easy to find.** Replies are comments with the client's name and email on them, so **Delete Client Data** removes them with the ticket. The plugin registers no personal data exporter or eraser; do not assume that WordPress's privacy tools cover tickets.
 - **Reply count, latest-reply, unread tracking** can leverage WP's existing comment infrastructure (with custom queries scoped to `comment_type`).
 - **Akismet integration** is a one-liner for the (rare) case where a public reply form is exposed without anti-spam.
 - **Audit trail** — comments are immutable in WP's UX; edits leave an audit. Reply history is naturally append-only.

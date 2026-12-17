@@ -17,7 +17,7 @@ If your question isn't here, check [Troubleshooting](troubleshooting) for issue-
 
 No. Simple WP Helpdesk uses WordPress core data structures exclusively — custom post types, comments, post meta, comment meta, options, and transients. This is a deliberate design decision documented in [ADR-0001](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/adr/0001-no-custom-db-tables.md).
 
-Practical implications: your existing WP backup plugin backs up SWH data. Search-and-replace tools work. Multisite migrators work. WP-CLI works. The data export framework works.
+Practical implications: your existing WP backup plugin backs up SWH data. Search-and-replace tools work. Multisite migrators work. WP-CLI works. The plugin does not add itself to WordPress's personal data exporter and eraser (**Tools → Export Personal Data** and **Erase Personal Data**). To remove everything about one client, use **Delete Client Data**; see below.
 
 ### Does it work with multisite?
 
@@ -108,7 +108,7 @@ Yes. Open the source ticket → scroll to the **Merge Ticket** section → enter
 
 ### How do I do GDPR data purges?
 
-**Settings → Tools → GDPR Email Purge** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash.
+**Settings → Tools → Danger Zone → Delete Client Data** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash. The webhook deliveries stored for those tickets are deleted with them. WordPress's own privacy tools do not cover tickets.
 
 For broader retention: **Settings → Tools** also exposes **Ticket Retention Days** and **Attachment Retention Days** for automated cleanup. A ticket with a recent reply is kept.
 

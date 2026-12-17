@@ -2,7 +2,7 @@
 
 Major lane. **Breaking changes allowed.** Raises minimums (PHP 8.0, WP 6.0), introduces a new admin paradigm, and lays the integration foundation for everything downstream.
 
-Last updated: 2026-05-25
+Last updated: 2026-12-17
 
 ---
 
@@ -124,18 +124,18 @@ Theme: Public REST API v1, scoped API keys, OpenAPI spec, per-key rate limiting.
 
 ## v4.2.0 — Outbound Webhooks & Signing
 
-Milestone: [#20](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/20) — 0/8 closed
+Milestone: [#20](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/20) — built on `release/v4.2.0`; the issues close when the release is tagged
 Theme: HMAC-SHA256 signed outbound webhooks consuming the v3.7 lifecycle action hooks via v4.1's REST surface.
 **Depends on:** v3.7 lifecycle action hooks ([#361](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/361)) + v4.1 REST API ([#362](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/362)).
 
-- [ ] [#371](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/371) — Subscription UI (per-event checkboxes, secret, target URL)
-- [ ] [#372](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/372) — HMAC-SHA256 payload signing (`X-SWH-Signature`, timestamp, delivery ID)
-- [ ] [#373](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/373) — Delivery queue with exponential backoff (WP-Cron, 5 attempts)
-- [ ] [#374](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/374) — SSRF gate: block private IPs, https-only (except localhost), 10s timeout, 1MB cap
-- [ ] [#375](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/375) — Delivery log UI (last 100 per subscription, redeliver button)
-- [ ] [#376](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/376) — Per-subscription test event + ping endpoint validation
-- [ ] [#377](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/377) — Receiver verification docs (PHP, Node, Python examples)
-- [ ] [#378](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/378) — Playwright: 4 new sections (UI, signing, retry, SSRF)
+- [x] [#371](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/371) — Subscription UI (per-event checkboxes, secret, target URL)
+- [x] [#372](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/372) — HMAC-SHA256 payload signing (`X-SWH-Signature`, timestamp, delivery ID)
+- [x] [#373](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/373) — Delivery queue with retries after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours (WP-Cron, 6 attempts in all)
+- [x] [#374](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/374) — SSRF gate: block private IPs, https-only (except localhost), 10s timeout, 1MB cap
+- [x] [#375](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/375) — Delivery log UI (last 100 per subscription, redeliver button)
+- [x] [#376](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/376) — Per-subscription test event + ping endpoint validation
+- [x] [#377](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/377) — Receiver guide `docs/developer/webhooks.md`, with PHP, Node.js and Python examples that CI runs against one signed fixture
+- [ ] [#378](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/378) — Playwright: 4 new sections (UI, signing, retry, SSRF), sections 83–86, with a receiver container in the Docker stack
 
 ---
 
