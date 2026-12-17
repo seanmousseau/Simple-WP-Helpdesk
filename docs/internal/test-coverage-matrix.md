@@ -67,10 +67,10 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 
 | Feature | L1 | L2 | L3 | L4 | L5 |
 |---|---|---|---|---|---|
-| Ticket create — admin | N/A | R (no admin-create REST) | R | P test_06 | R (drawer) |
-| Ticket create — frontend shortcode | N/A | N/A | R (`swh_ticket_frontend` direct test) | ✓ test_03 | R |
+| Ticket create — admin | N/A | R (no admin-create REST) | ✓ `LifecycleActionsTest` (event once, email only with the checkbox, REST ticket without UID, no nonce, auto-draft) | P test_06 | R (drawer) |
+| Ticket create — frontend shortcode | N/A | N/A | ✓ `LifecycleActionsTest` (event once with the form's data, form page URL kept) | ✓ test_03 | R |
 | Ticket create — email-to-ticket | N/A | ✓ `InboundEmailTest` (REST) | ✓ `InboundEmailTest` | R (14) | N/A |
-| Ticket create — REST | N/A | R (no POST endpoint — confirm intentional) | N/A | N/A | N/A |
+| Ticket create — REST | N/A | ✓ `TicketsControllerTest` (201, defaults, event once with UID and portal link, rollback fires nothing and leaves no meta) | N/A | N/A | N/A |
 | Reply — admin via drawer | ✓ `ReplyInsertInvariantTest` | ✓ `TicketControllerTest` (200, `empty_reply` 400, `comment_insert_failed` and `resolve_failed` 500), `TicketControllerContractTest` (404/409) | ✓ `TicketControllerTest` (event, files, resolve, internal note, emails) | ✓ test_66 (reply + resolve → auto-close) | R |
 | Reply — portal | ✓ `ReplyInsertInvariantTest` | N/A (portal posts to admin-post.php) | ✓ `PortalReplyPathsTest` (classic + v2, insert failure) | P test_08, test_72 (attachment in admin thread) | R |
 | Reply — inbound email | R (15) | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R | N/A |

@@ -54,7 +54,7 @@ Listed in `docs/hooks.md`. Enumerated for reference:
 | Hook | Signature | Since |
 |---|---|---|
 | `swh_pre_ticket_create` | `(array $data)` | 2.1.0 |
-| `swh_ticket_created` | `(int $ticket_id, array $data)` | 2.1.0 |
+| `swh_ticket_created` | `(int $ticket_id, array $data)` | 2.1.0 (fires from the form, the admin editor and REST v1 since 4.2.0) |
 | `swh_ticket_status_changed` | `(int $ticket_id, string $old_status, string $new_status)` | 3.7.0 |
 | `swh_ticket_closed` | `(int $ticket_id, string $previous_status)` | 3.7.0 |
 | `swh_ticket_reopened` | `(int $ticket_id, string $previous_status)` | 3.7.0 |

@@ -35,7 +35,7 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 | `_ticket_token` | string | yes | Random token for portal access. Compared with `hash_equals`. | 1.0 |
 | `_ticket_token_created` | int (unix ts) | no (grandfathered) | When the token was generated. Absence on a pre-v1.9.0 ticket means "never expire". | 1.9.0 |
 | `_ticket_url` | string | optional | Stored permalink of the submission page; fallback for `swh_get_secure_ticket_link()` when `swh_ticket_page_id` is unset. | 1.0 |
-| `_ticket_uid` | string | yes | Human-readable ticket UID (`TKT-XXXX`). Used in subjects, merge breadcrumbs, inbound webhook subject parsing. | 1.0 |
+| `_ticket_uid` | string | yes | Human-readable ticket UID (`TKT-XXXX`). Used in subjects, merge breadcrumbs, inbound webhook subject parsing. Written by `swh_bootstrap_ticket_identity()` for every source; tickets created through REST before 4.2.0 have none until their first admin save. | 1.0 |
 | `_ticket_assigned_to` | int (user id) | no | Assignee user ID. `0` = unassigned. Set by `swh_apply_assignment_rules()` or manual admin edit. | 1.0 |
 | `_ticket_attachments` | string[] (URLs) | no | URLs of root-level attachments (uploaded with the new ticket). | 1.0 |
 | `_ticket_attachment_url` | string | legacy | Pre-v2 single-attachment field. Still referenced for migration. | 1.0 |

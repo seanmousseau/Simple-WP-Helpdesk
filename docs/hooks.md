@@ -175,9 +175,13 @@ add_action( 'swh_pre_ticket_create', function ( array $data ) {
 
 ### `swh_ticket_created`
 
-*Since 2.1.0.*
+*Since 2.1.0. Fires for every source since 4.2.0.*
 
-Fires after a new ticket has been fully created — meta written, attachments stored, assignment rules applied, and confirmation emails dispatched.
+Fires once for each new ticket, whether it comes from the public form, the wp-admin editor or `POST /swh/v1/tickets`. It fires after the ticket's identity (UID, portal token) and default status and priority are saved. For the public form it also fires after attachments are stored, assignment rules applied and confirmation emails sent.
+
+Before 4.2.0 only the public form fired it. Listeners now also receive admin-created and REST-created tickets. A ticket that was created through REST in v4.1 and is saved in wp-admin for the first time does not fire it.
+
+A REST create that is rolled back because a field was invalid fires nothing.
 
 ```php
 add_action( 'swh_ticket_created', function ( int $ticket_id, array $data ) {
@@ -185,7 +189,17 @@ add_action( 'swh_ticket_created', function ( int $ticket_id, array $data ) {
 }, 10, 2 );
 ```
 
-**Args:** `$ticket_id` (int) — the new ticket post ID; `$data` (array) — submission data including `ticket_id` (UID), `ticket_url`, `email`.
+**Args:** `$ticket_id` (int) — the new ticket post ID; `$data` (array) — ticket data with these keys:
+
+| Key | Value |
+|---|---|
+| `name`, `email`, `title`, `message` | Client name, client email, subject and body. |
+| `status`, `priority` | The saved values. |
+| `ticket_id` | The ticket UID (`TKT-0042`), not the post ID. |
+| `ticket_url` | The client portal link, or an empty string when none can be built. |
+| `admin_url` | The wp-admin link to the ticket. |
+
+Tickets from the public form pass the submission data as before, so extra keys added by `swh_submission_data` are still present.
 
 ---
 
