@@ -30,7 +30,7 @@ final class DataDeletionTest extends TestCase {
 	/** @var int[] Media Library items deleted through core. */
 	private array $deleted_items = array();
 
-	/** @var array<string, true> Objects whose meta cache is stale: `post:ID` or `comment:ID`. */
+	/** @var array<string, true> Stale meta cache entries, by core cache group: `post_meta:ID` or `comment_meta:ID`. */
 	private array $stale_meta = array();
 
 	/** @var array<string, true> Transients that are set. */
@@ -69,10 +69,10 @@ final class DataDeletionTest extends TestCase {
 			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
-				unset( $this->stale_meta[ str_replace( '_meta', '', (string) $group ) . ':' . $id ] );
+				unset( $this->stale_meta[ $group . ':' . $id ] );
 				return true;
 			},
-			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . ':' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
+			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . '_meta:' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
 			'delete_post_meta'        => fn( $id, $key ) => $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
 			'update_comment_meta'     => fn( $id, $key, $value ) => $this->set_meta( 'comment', $id, $key, $value ),
@@ -801,7 +801,7 @@ final class DataDeletionTest extends TestCase {
 		$this->add_post( 2, self::OLD );
 		$reply = $this->add_reply( 2 );
 		$this->set_meta( 'comment', $reply, '_attachment_url', $this->file( 'swh-helpdesk/stale-reply.txt' ) );
-		$this->stale_meta = array( 'post:1' => true, 'comment:' . $reply => true );
+		$this->stale_meta = array( 'post_meta:1' => true, 'comment_meta:' . $reply => true );
 
 		$this->run_retention( 'attachments' );
 

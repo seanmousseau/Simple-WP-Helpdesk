@@ -457,7 +457,7 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 
 ### 8.6.2 — Real system cron delivers a ticket event
 
-- **Do:** First check that a system cron is configured for the site (WP-Cron alone runs only when someone visits). Submit a ticket through the public form. Wait for the next cron run (one minute with a system cron).
+- **Do:** First check that a system cron is configured for the site, and that `DISABLE_WP_CRON` is `true` in `wp-config.php`. Otherwise a page visit can deliver the event and the test proves nothing about the system cron. Submit a ticket through the public form. Wait for the next cron run (one minute with a system cron).
 - **Expect:** One `ticket.created` request arrives. Its `X-SWH-Delivery-ID` matches `delivery_id` in the body.
 
 ### 8.6.3 — Clean up

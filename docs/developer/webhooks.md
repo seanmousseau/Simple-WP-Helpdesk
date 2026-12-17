@@ -115,7 +115,7 @@ signature = the X-SWH-Signature header
 6. If expected and signature are not equal in a constant-time comparison, reject.
 7. Only now parse the body as JSON.
 8. If delivery_id was handled before, answer 2xx and do nothing else.
-9. Store the work durably, then remember delivery_id.
+9. Store the work and delivery_id together, in one transaction. If delivery_id is already stored, do nothing.
 10. Answer 2xx.
 ```
 
@@ -1094,7 +1094,7 @@ The test event. `data` is not a ticket. `X-SWH-Event` is `ping`.
 
 **Deactivating the plugin.** Deliveries that are still queued when the plugin is deactivated are not lost. They are sent after the plugin is activated again, so a delivery can arrive long after the event that caused it. Use `timestamp` to tell how old it is.
 
-**Order is not guaranteed.** Events are sent as they become due, and a retry can arrive after events that happened later. Do not assume that `ticket.created` arrives before `ticket.replied`. Use `data.version`, `data.updated_at` or the body `timestamp` to decide which copy of the ticket is newer, and keep that newer copy. Never drop a `ticket.replied` event because its `version` is lower than one you have: a reply that arrives late is still a reply. Use the delivery ID to find repeats. Changes to SLA or satisfaction (CSAT) data do not raise `version`, so two events can carry the same value.
+**Order is not guaranteed.** Events are sent as they become due, and a retry can arrive after events that happened later. Do not assume that `ticket.created` arrives before `ticket.replied`. Use `data.version`, `data.updated_at` or the body `timestamp` to decide which copy of the ticket is newer, and keep that newer copy. Never drop a `ticket.replied` event because its `version` is lower than one you have: a reply that arrives late is still a reply. Use the delivery ID to find repeats. Changes to SLA or satisfaction (CSAT) data do not raise `version`, and the times are in whole seconds. Two events can therefore be equal in all three values. If that matters to you, read the current ticket from the [REST API](../rest-api).
 
 **What your answer means.**
 
