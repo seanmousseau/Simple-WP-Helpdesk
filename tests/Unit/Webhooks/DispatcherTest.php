@@ -53,10 +53,18 @@ final class DispatcherTest extends TestCase {
 		Dispatcher::use_clock( fn() => $this->now );
 		WP_Mock::userFunction( 'site_url', array( 'return' => 'https://example.com' ) );
 		WP_Mock::userFunction( 'did_action', array( 'return' => 1 ) );
+		// The plugin file runs boot() as it loads, also before activation: the one-minute schedule is known.
+		Dispatcher::boot();
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => fn( $hook ) => 'swh_webhook_dispatch' === $hook ? $this->scheduled : false ) );
 		WP_Mock::userFunction( 'wp_schedule_event', array( 'return' => function ( ...$args ) {
-			$this->cron[]    = array( 'schedule', ...$args );
-			$this->scheduled = $args[0];
+			// Like core, which refuses a schedule that no cron_schedules filter has added.
+			if ( 'swh_every_minute' === ( $args[1] ?? '' ) && empty( $this->bus->listeners['cron_schedules'] ) ) {
+				return false;
+			}
+			$this->cron[] = array( 'schedule', ...$args );
+			if ( 'swh_webhook_dispatch' === ( $args[2] ?? '' ) ) {
+				$this->scheduled = $args[0];
+			}
 			return true;
 		} ) );
 		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => function ( ...$args ) {
@@ -293,6 +301,38 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 'swh_queued', 0, '', 0 ), $this->result_of( $ids[2] ) );
 		Dispatcher::run();
 		$this->assertCount( 3, $this->http->sent, 'The next run goes on.' );
+	}
+
+	/** Selecting the next delivery can take long; a new attempt must not start after the budget ran out (#39). */
+	public function test_slow_selection_after_a_delivery_stops_the_run(): void {
+		$ids = array( $this->enqueue(), $this->enqueue() );
+		$this->answer( array( 200 ), 29 );
+		$this->db->before_query = function ( string $sql ): void {
+			// The listing of due deliveries, not the trimming of the log.
+			if ( str_contains( $sql, "m.meta_key = '_swh_webhook_next_attempt_at'" ) && str_starts_with( $sql, 'SELECT p.ID' ) && 1 === count( $this->http->sent ) ) {
+				$this->now += 2; // The first attempt ended at 29 seconds; the database read ends at 31.
+			}
+		};
+
+		Dispatcher::run();
+
+		$this->assertSame( array( $this->uuid( $ids[0] ) ), $this->sent_ids() );
+		$this->assertSame( 'swh_queued', $this->status_of( $ids[1] ) );
+	}
+
+	/** A result that the log did not accept must not update the subscription (#40). */
+	public function test_result_of_a_lost_claim_does_not_record_success(): void {
+		Subscriptions::record_failure( $this->sub['id'] );
+		$id                   = $this->enqueue();
+		$this->http->response = function () use ( $id ): array {
+			$this->db->pdo->exec( "DELETE FROM wp_posts WHERE ID = $id" ); // Gone, or taken over, while the request ran.
+			return array( 'response' => array( 'code' => 200 ) );
+		};
+
+		Dispatcher::run();
+
+		$state = Subscriptions::state( $this->sub['id'] );
+		$this->assertSame( array( 1, false ), array( $state['failures'], $state['ever_delivered'] ) );
 	}
 
 	public function test_time_spent_on_stale_deliveries_counts_toward_the_budget(): void {
@@ -795,6 +835,43 @@ final class DispatcherTest extends TestCase {
 		$this->assertCount( 2, $this->cron, 'Nothing to clear.' );
 	}
 
+	/**
+	 * Activating the plugin restores the event: it was cleared on deactivation, and a site that only uses
+	 * system cron has no admin request to bring it back (#37). The one-minute schedule must exist by then.
+	 */
+	public function test_activation_restores_the_schedule(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
+		$dir = sys_get_temp_dir() . '/swh-activate-' . getmypid();
+		$role = new class() {
+			public function has_cap( string $cap ): bool {
+				return true;
+			}
+		};
+		WP_Mock::userFunction( 'get_role', array( 'return' => $role ) );
+		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => array( 'basedir' => $dir ) ) );
+		WP_Mock::userFunction( 'wp_mkdir_p', array( 'return' => fn( $d ) => is_dir( $d ) || mkdir( $d, 0755, true ) ) );
+		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $p ) => rtrim( (string) $p, '/' ) . '/' ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
+		$this->store->seed( 'swh_db_version', SWH_VERSION );
+		$this->store->seed( 'swh_comment_type_v2', '1' );
+		$this->store->seed( 'swh_labels_repaired_v1', '1' );
+		$this->store->seed( 'swh_tech_caps_v2', '1' );
+
+		try {
+			swh_activate();
+		} finally {
+			foreach ( array( '.htaccess', 'index.php' ) as $file ) {
+				is_file( "$dir/swh-helpdesk/$file" ) && unlink( "$dir/swh-helpdesk/$file" );
+			}
+			is_dir( "$dir/swh-helpdesk" ) && rmdir( "$dir/swh-helpdesk" );
+			is_dir( $dir ) && rmdir( $dir );
+		}
+
+		$ours = array_values( array_filter( $this->cron, fn( $c ) => 'swh_webhook_dispatch' === ( $c[3] ?? '' ) ) );
+		$this->assertSame( array( array( 'schedule', $this->now, 'swh_every_minute', 'swh_webhook_dispatch' ) ), $ours );
+	}
+
 	public function test_failed_read_does_not_remove_the_cron_event(): void {
 		$this->scheduled = 1;
 		Subscriptions::all(); // A cached copy must not hide the failure.
@@ -1003,6 +1080,32 @@ final class DispatcherTest extends TestCase {
 		$this->assertTrue( Subscriptions::is_active( $this->sub['id'] ) );
 	}
 
+	/** A test ping of a disabled webhook that dies must still be cleaned up, though no webhook is enabled (#38). */
+	public function test_interrupted_ping_is_cleaned_up_without_an_enabled_subscription(): void {
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		Dispatcher::sync_schedule();
+		$this->assertFalse( $this->scheduled, 'Nothing to do: no webhook is enabled.' );
+
+		$during                = null;
+		$this->http->response = function () use ( &$during ): array {
+			$during = $this->scheduled;
+			return array( 'response' => array( 'code' => 200 ) );
+		};
+		$this->assertSame( 'delivered', Dispatcher::ping( $this->sub['id'] )['outcome'] );
+		$this->assertNotFalse( $during, 'The event stays scheduled while the ping is in swh_sending.' );
+		$this->assertFalse( $this->scheduled, 'And goes again once nothing needs it.' );
+
+		// The same ping, left behind by a process that died.
+		$id = Deliveries::open_ping( $this->sub, $this->now, array() );
+		Dispatcher::sync_schedule();
+		$this->assertNotFalse( $this->scheduled );
+		$this->now += 400;
+		Dispatcher::run();
+		$this->assertSame( array( 'swh_failed', 'interrupted' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+		$this->assertFalse( $this->scheduled, 'The run clears the event it no longer needs.' );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+	}
+
 	public function test_cron_at_the_same_moment_cannot_send_the_ping_again(): void {
 		$runs                   = 0;
 		$busy                   = false;
@@ -1036,7 +1139,8 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 'outcome' => 'failed', 'code' => 0, 'duration_ms' => 0, 'error' => 'unknown_subscription' ), Dispatcher::ping( '99999999-9999-4999-8999-999999999999' ) );
 
 		$this->insert_filter = fn() => 0;
-		$this->assertSame( array( 'failed', 'save_failed' ), array( Dispatcher::ping( $this->sub['id'] )['outcome'], Dispatcher::ping( $this->sub['id'] )['error'] ) );
+		$ping = Dispatcher::ping( $this->sub['id'] );
+		$this->assertSame( array( 'failed', 'save_failed' ), array( $ping['outcome'], $ping['error'] ), 'One result carries both.' );
 		$this->assertSame( array(), $this->http->posts );
 
 		$this->insert_filter  = null;

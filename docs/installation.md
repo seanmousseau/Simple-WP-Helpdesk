@@ -66,7 +66,7 @@ The plugin includes a built-in GitHub auto-updater. When a new release is publis
 To remove the plugin and optionally all its data:
 
 1. Go to **Tickets → Settings → Tools**.
-2. Check **Delete all Plugin Data when uninstalled** if you want tickets (also those in the Trash), attachments, and settings permanently removed. If the database fails during this, WordPress keeps the plugin and shows an error. To try again, activate the plugin, deactivate it, and delete it once more.
+2. Check **Delete all Plugin Data when uninstalled** if you want tickets (also those in the Trash), attachments, and settings permanently removed. If the database fails while the tickets are being deleted, WordPress keeps the plugin and shows an error. Two cleanup steps, the rate-limit options and the transients, are not checked for errors, so a failure there does not stop the uninstall. To try again, activate the plugin, deactivate it, and delete it once more.
 3. Go to **Plugins**, deactivate, then delete Simple WP Helpdesk.
 
 If the delete-on-uninstall option is not checked, WordPress tables and options are left intact so reinstalling restores all data.

@@ -127,7 +127,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **When it is scheduled:** while at least one subscription has its stored `enabled` flag on. An auto-paused subscription counts, because deliveries left by a crash still have to be reclaimed. `Dispatcher::sync_schedule()` adds or clears the event. It runs on `admin_init`, so a plugin update needs no reactivation. Code that saves or deletes a subscription must call it too. When the subscriptions cannot be read, it changes nothing.
 
-**Enabling and pausing:** only through `Dispatcher::set_enabled()`, never `Subscriptions::update()` directly. Nothing stored before a pause is sent after it. Pausing fails the queue. A crash can still leave deliveries behind, so enabling a subscription that is not active first fails what is queued and marks what is `swh_sending` with the error `subscription_paused`. A marked delivery still counts as delivered if its request succeeds, but is never tried again. If this cannot be done, the subscription stays paused and `set_enabled()` returns false.
+**Enabling and pausing:** only through `Dispatcher::set_enabled()`, never `Subscriptions::update()` directly. Nothing stored before a pause is sent after it, except a delivery that is already in flight: its request may still reach the receiver after the pause. Pausing fails the queue. A crash can still leave deliveries behind, so enabling a subscription that is not active first fails what is queued and marks what is `swh_sending` with the error `subscription_paused`. A marked delivery still counts as delivered if its request succeeds, but is never tried again. If this cannot be done, the subscription stays paused and `set_enabled()` returns false.
 
 `Dispatcher::boot()` registers the schedule on **every** request. WordPress reschedules a recurring event only while its schedule exists, and cron requests are not admin requests.
 
@@ -155,6 +155,8 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 **No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
 
 **At least once, not exactly once.** If PHP dies after the receiver answered but before the result is stored, the delivery is sent again with the same `X-SWH-Delivery-ID`.
+
+**Schedule upkeep.** `swh_activate()` calls `Dispatcher::sync_schedule()` too, so a reactivated site gets the event back, and the one-minute schedule is already known then, because `Dispatcher::boot()` runs as the plugin file loads. A test ping that is open counts as work to do, so an interrupted ping is cleaned up even when no subscription is enabled; `run()` and `ping()` call `sync_schedule()` after they settle. Before it claims a delivery, a run checks the 30-second budget again, because selecting the next one can take long. A successful result is recorded for the subscription only when the delivery was really finished by this run.
 
 **Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
 

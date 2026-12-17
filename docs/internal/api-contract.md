@@ -83,7 +83,7 @@ Enumerated from `grep -rn "apply_filters(\s*['\"]swh_" simple-wp-helpdesk/`:
 | `swh_sla_open_statuses` | `(string[] $statuses) -> string[]` | Statuses considered "open" by the SLA cron. | post-3.0 | — | `includes/class-cron.php` |
 | `swh_webhook_allowed_hosts` | `(string[] $hosts) -> string[]` | Hosts that outbound webhooks may reach over HTTP or at a private address. Exact match, default empty. See `security-model.md`. | 4.2.0 | — | `src/Webhooks/UrlGuard.php` |
 
-**Note:** 8 of the 10 filters listed above were wrapped in `swh_apply_deprecated_filter()` in v4.0.0 (#360). They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` notices in `WP_DEBUG` environments. Earliest removal: v4.2. `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are supported.
+**Note:** 8 of the 10 filters listed above were wrapped in `swh_apply_deprecated_filter()` in v4.0.0 (#360). They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` notices in `WP_DEBUG` environments. Earliest removal: v5.0. `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are supported.
 
 ## Public REST API v1
 
@@ -224,7 +224,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 | GET | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `read` | 200 + array of reply payloads / 404 if ticket unknown |
 | POST | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `write` | 201 + reply payload / 400 / 404 |
 
-Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical reply-insert helper (invariant #20, design-document.md). The controller never calls `wp_insert_comment` directly. Body is `wp_kses_post`-sanitised at the helper boundary; attachment media IDs are validated (must exist, must be `attachment` post type, must pass the MIME allowlist that mirrors `swh_handle_multiple_uploads()`). Internal notes (`is_internal_note=true`) store `_is_internal_note=1` on the comment and are excluded from GET responses returned to `read`-scope callers.
+Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical reply-insert helper (invariant #20, design-document.md). The controller never calls `wp_insert_comment` directly. Body is `wp_kses_post`-sanitised at the helper boundary; attachment media IDs are validated (must exist, must be `attachment` post type, must pass the MIME allowlist that mirrors `swh_handle_multiple_uploads()`). Internal notes (`is_internal_note=true`) store `_is_internal_note=1` on the comment (if that fails, the comment is deleted and the call fails) and are excluded from GET responses returned to `read`-scope callers.
 
 **Internal-note visibility note.** The v4.1.0 surface has only `read` and `write` scopes — there is no separate "client" scope. Internal notes are excluded from GET responses returned to `read`-scope callers (clients) and surfaced to `write`-scope callers (staff / trusted integrations). #363 originally framed the rule against a "client" scope; restated here for clarity.
 

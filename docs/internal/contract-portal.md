@@ -90,6 +90,7 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 - Stores `_is_user_reply = 1` on the comment, even when the ticket has no client email.
 - Sets `_swh_unread = '1'` on the ticket.
 - Fires `swh_ticket_replied( $ticket_id, $comment_id, false )` (always non-staff).
+- A reply to a resolved ticket reopens it. The classic form reopens it first. The v2 portal reopens it only after the reply was saved, so a failed reply leaves the ticket resolved.
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
 
 #### Portal v2 response

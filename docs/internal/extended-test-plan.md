@@ -452,12 +452,12 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 ### 8.6.1 — Test event reaches a real HTTPS receiver
 
 - **Do:** Open a temporary receiver (for example a request-capture page you control). Add a webhook for its `https://` URL under Settings → Integrations → Outbound webhooks. Copy the secret from the dialog.
-- **Expect:** Saving shows "Enabled", and the receiver shows one `ping` request with the seven `X-SWH-*` and standard headers.
+- **Expect:** Saving shows "Enabled", and the receiver shows one `ping` request with the five `X-SWH-*` headers plus `Content-Type` and `User-Agent`.
 - **Verify:** Recompute the signature from `X-SWH-Timestamp` and the raw body with the secret. It matches `X-SWH-Signature`.
 
 ### 8.6.2 — Real system cron delivers a ticket event
 
-- **Do:** Submit a ticket through the public form. Wait for the next cron run (one minute with a system cron).
+- **Do:** First check that a system cron is configured for the site (WP-Cron alone runs only when someone visits). Submit a ticket through the public form. Wait for the next cron run (one minute with a system cron).
 - **Expect:** One `ticket.created` request arrives. Its `X-SWH-Delivery-ID` matches `delivery_id` in the body.
 
 ### 8.6.3 — Clean up

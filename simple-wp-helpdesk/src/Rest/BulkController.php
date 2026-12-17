@@ -26,6 +26,8 @@ use function swh_get_defaults;
 use function swh_get_int_meta;
 use function swh_get_option;
 use function swh_get_string_meta;
+use function swh_bump_version_if_fields_changed;
+use function swh_ticket_fields_snapshot;
 use function swh_update_ticket_fields;
 use function register_rest_route;
 use function wp_set_post_terms;
@@ -197,11 +199,13 @@ class BulkController extends WP_REST_Controller {
 				$priority = isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '';
 				return $this->update_fields( $id, array( 'priority' => $priority ) );
 			case 'tag':
-				$raw_tags = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
-				$tags     = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
-				$append   = ! empty( $params['append'] );
+				$raw_tags       = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
+				$tags           = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
+				$append         = ! empty( $params['append'] );
+				$before         = swh_ticket_fields_snapshot( $id );
+				$version_before = TicketVersion::current( $id );
 				wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );
-				TicketVersion::bump( $id );
+				swh_bump_version_if_fields_changed( $id, $before, $version_before );
 				return null;
 		}
 		return null;

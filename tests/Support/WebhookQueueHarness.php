@@ -112,6 +112,15 @@ trait WebhookQueueHarness {
 			'is_wp_error'        => fn( $v ) => $v instanceof \WP_Error,
 			'get_userdata'       => fn( $id ) => (object) array( 'display_name' => 'Tech ' . $id ),
 			'wp_get_post_terms'  => fn() => array(),
+			// Like core: the priority when the callback is hooked, false otherwise.
+			'has_filter'         => function ( $hook, $callback = false ) {
+				foreach ( $this->bus->listeners[ $hook ] ?? array() as $listener ) {
+					if ( false === $callback || $listener['callback'] === $callback ) {
+						return $listener['priority'];
+					}
+				}
+				return false;
+			},
 			'rest_url'           => fn( $path = '' ) => 'https://example.com/wp-json/' . ltrim( $path, '/' ),
 			'register_post_type' => fn() => true,
 			'register_post_status' => fn() => true,

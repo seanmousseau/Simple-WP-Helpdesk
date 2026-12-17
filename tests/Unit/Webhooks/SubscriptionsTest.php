@@ -881,11 +881,14 @@ final class SubscriptionsTest extends TestCase {
 		$this->store->seed( 'swh_webhook_slow_99999999-9999-4999-8999-999999999999', '1' );
 		$this->store->seed( 'swh_webhook_pause_threshold', 5 );
 		$this->store->seed( 'swh_unrelated', 'keep' );
+		// Differs from the prefixes only where they have an underscore: an unescaped LIKE would match it.
+		$this->store->seed( 'swhXwebhookXstateXexample', 'keep' );
+		$this->store->seed( 'swhXwebhookXslowXexample', 'keep' );
 
 		Subscriptions::purge_all();
 
 		$left = array_keys( $this->store->options );
-		$this->assertSame( array( 'swh_unrelated' ), $left );
+		$this->assertSame( array( 'swh_unrelated', 'swhXwebhookXstateXexample', 'swhXwebhookXslowXexample' ), $left );
 	}
 }
 

@@ -96,8 +96,8 @@ semgrep: ## SAST security scan
 	@echo "→ Semgrep..."
 	@out=$$(semgrep scan --config=$(SEMGREP_CONFIG) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ]; then echo "$$out"; echo "✗ Semgrep failed (exit $$rc)"; exit $$rc; fi; \
-	summary=$$(echo "$$out" | grep 'Ran .* rules on .* files' | tail -1); \
-	n=$$(echo "$$summary" | sed -n 's/.*rules on \([0-9][0-9]*\) files.*/\1/p'); \
+	summary=$$(echo "$$out" | grep 'Ran [0-9][0-9]* rules\{0,1\} on [0-9][0-9]* files\{0,1\}' | tail -1); \
+	n=$$(echo "$$summary" | sed -n 's/.*rules\{0,1\} on \([0-9][0-9]*\) files\{0,1\}.*/\1/p'); \
 	if [ -z "$$n" ] || [ "$$n" -eq 0 ]; then echo "✗ Semgrep scanned 0 files (summary: $$summary)"; exit 1; fi; \
 	echo "$$summary"
 	@echo "✓ Semgrep passed"

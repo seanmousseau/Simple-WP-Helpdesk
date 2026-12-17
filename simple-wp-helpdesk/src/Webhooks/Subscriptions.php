@@ -130,6 +130,19 @@ final class Subscriptions {
 	}
 
 	/**
+	 * Whether a fresh read confirms that this subscription no longer exists.
+	 *
+	 * A read that failed looks like "no subscription", and proves nothing. This is
+	 * false for it, so a caller that deletes data for a removed webhook never acts
+	 * on a failed read.
+	 *
+	 * @param string $id Subscription ID.
+	 */
+	public static function is_gone( string $id ): bool {
+		return null === self::locate( $id, true ) && ! self::read_failed();
+	}
+
+	/**
 	 * One subscription by ID, optionally bypassing the options cache.
 	 *
 	 * @param string $id    Subscription ID.
@@ -588,7 +601,7 @@ final class Subscriptions {
 	}
 
 	/** Whether the last database read failed. WordPress clears the error before each query. */
-	private static function read_failed(): bool {
+	public static function read_failed(): bool {
 		global $wpdb;
 		return '' !== $wpdb->last_error;
 	}

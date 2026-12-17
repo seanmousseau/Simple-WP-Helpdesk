@@ -1484,27 +1484,31 @@ def test_23_file_attachments(page: Page):
                 wp_logout(page)
 
                 # Final review I2: a link opens its own ticket's file and nothing else.
-                stamp = int(time.time())
-                other_name = f"other-ticket-{stamp}.txt"
-                own_name = f"own-file-{stamp}.txt"
-                other_id = _make_ticket_with_file(f"PW File Other {stamp}", other_name, "other ticket secret")
-                own_id = _make_ticket_with_file(f"PW File Own {stamp}", own_name, "own ticket file")
-                try:
-                    check("attachment: two tickets with files created for the ownership check",
-                          other_id.isdigit() and own_id.isdigit(), f"ids: {other_id!r}, {own_id!r}")
-                    if other_id.isdigit() and own_id.isdigit():
-                        own_link = _file_link(own_id, own_name)
-                        check("attachment: a client's own file opens with the ticket link",
-                              _anon_status(page, own_link) == 200, f"got {_anon_status(page, own_link)}")
-                        stolen_link = _file_link(own_id, other_name)
-                        stolen = _anon_status(page, stolen_link)
-                        check("attachment: another ticket's file does not open with this ticket's token",
-                              stolen == 404, f"got HTTP {stolen} for {stolen_link!r}")
-                finally:
-                    for t in (other_id, own_id):
-                        if t.isdigit():
-                            wpcli(f"post delete {t} --force")
-                    _remove_test_files(other_name, own_name)
+                # SSH mode cannot write into the uploads folder: skip only these file checks.
+                if WP_MODE != "docker":
+                    skip("attachment: a link opens only its own ticket's file", "needs to write files into the uploads folder (Docker mode only)")
+                else:
+                    stamp = int(time.time())
+                    other_name = f"other-ticket-{stamp}.txt"
+                    own_name = f"own-file-{stamp}.txt"
+                    other_id = _make_ticket_with_file(f"PW File Other {stamp}", other_name, "other ticket secret")
+                    own_id = _make_ticket_with_file(f"PW File Own {stamp}", own_name, "own ticket file")
+                    try:
+                        check("attachment: two tickets with files created for the ownership check",
+                              other_id.isdigit() and own_id.isdigit(), f"ids: {other_id!r}, {own_id!r}")
+                        if other_id.isdigit() and own_id.isdigit():
+                            own_link = _file_link(own_id, own_name)
+                            check("attachment: a client's own file opens with the ticket link",
+                                  _anon_status(page, own_link) == 200, f"got {_anon_status(page, own_link)}")
+                            stolen_link = _file_link(own_id, other_name)
+                            stolen = _anon_status(page, stolen_link)
+                            check("attachment: another ticket's file does not open with this ticket's token",
+                                  stolen == 404, f"got HTTP {stolen} for {stolen_link!r}")
+                    finally:
+                        for t in (other_id, own_id):
+                            if t.isdigit():
+                                wpcli(f"post delete {t} --force")
+                        _remove_test_files(other_name, own_name)
 
         # ── Part 2: Disallowed .php file bypassing the accept attribute ───────
 
@@ -2675,8 +2679,13 @@ def test_43_ticket_merge(page: Page):
     )
     old_link = _file_link(source_id, merge_file)
     before_merge = _anon_status(page, old_link)
-    check("ticket merge: the source's file opens with its own link before the merge",
-          file_written and before_merge == 200, f"written={file_written}, got HTTP {before_merge}")
+    # SSH mode cannot write into the uploads folder: skip only the file checks, keep the merge checks.
+    files_checked = WP_MODE == "docker"
+    if files_checked:
+        check("ticket merge: the source's file opens with its own link before the merge",
+              file_written and before_merge == 200, f"written={file_written}, got HTTP {before_merge}")
+    else:
+        skip("ticket merge: the source's file opens before the merge", "needs to write files into the uploads folder (Docker mode only)")
 
     # Add a reply comment to the source ticket so we can verify it moves
     wpcli(
@@ -2728,9 +2737,12 @@ def test_43_ticket_merge(page: Page):
               f"source status: {source_status!r}")
 
         # The merged source's old link still opens the file that moved to the target.
-        after_merge = _anon_status(page, old_link)
-        check("ticket merge: the merged ticket's old link still opens the moved file",
-              after_merge == 200, f"got HTTP {after_merge}")
+        if files_checked:
+            after_merge = _anon_status(page, old_link)
+            check("ticket merge: the merged ticket's old link still opens the moved file",
+                  after_merge == 200, f"got HTTP {after_merge}")
+        else:
+            skip("ticket merge: the merged ticket's old link opens the moved file", "needs to write files into the uploads folder (Docker mode only)")
 
         # Verify target ticket has the merged reply
         target_comments = wpcli(
@@ -6004,6 +6016,10 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: secret is shown once in the dialog", len(secret) >= 24, f"length {len(secret)}")
         check("83 crud: focus moves into the dialog (Copy button)",
               page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-copy")
+        page.keyboard.press("Shift+Tab")
+        check("83 crud: Shift+Tab from Copy reaches the secret field (DOM order)",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-input")
+        page.keyboard.press("Tab")
         for _ in range(6):
             page.keyboard.press("Tab")
         check("83 crud: Tab stays inside the dialog",
@@ -6012,6 +6028,19 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: Escape asks to confirm before hiding an uncopied secret",
               page.locator("#swh-webhook-secret-confirm").is_visible()
               and page.locator("#swh-webhook-secret-modal").is_visible())
+        # The dialog moves focus to Cancel in a later animation frame: wait for it, no fixed sleep.
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "() => document.activeElement && document.activeElement.id === 'swh-webhook-secret-stay'",
+                timeout=5000,
+            )
+        check("83 crud: with the confirmation shown, focus starts on Cancel",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-stay",
+              page.evaluate("document.activeElement && document.activeElement.id"))
+        for expected in ("swh-webhook-secret-leave", "swh-webhook-secret-close", "swh-webhook-secret-input"):
+            page.keyboard.press("Tab")
+            got = page.evaluate("document.activeElement && document.activeElement.id")
+            check(f"83 crud: with the confirmation shown, Tab reaches {expected}", got == expected, f"focus is on {got!r}")
         _wh_close_secret(page)
         check("83 crud: after the dialog closes the secret is wiped from the field",
               page.input_value("#swh-webhook-secret-input") == "")

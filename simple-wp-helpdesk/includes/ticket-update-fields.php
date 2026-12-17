@@ -263,3 +263,64 @@ if ( ! function_exists( 'swh_update_ticket_fields' ) ) {
 		);
 	}
 }
+
+if ( ! function_exists( 'swh_ticket_fields_snapshot' ) ) {
+	/**
+	 * Read the stored values that `swh_update_ticket_fields()` can change.
+	 *
+	 * Callers that must raise the ticket version on a real edit (admin save,
+	 * public REST PATCH) take one snapshot before and one after the update and
+	 * hand both to {@see swh_bump_version_if_fields_changed()}. This is the one
+	 * place that knows which stored values count as "the ticket changed".
+	 *
+	 * @since 4.2.0
+	 *
+	 * @param int $ticket_id Ticket post ID.
+	 * @return array<string,mixed>
+	 */
+	function swh_ticket_fields_snapshot( int $ticket_id ): array {
+		$post = get_post( $ticket_id );
+		$cats = wp_get_post_terms( $ticket_id, 'helpdesk_category', array( 'fields' => 'ids' ) );
+		$cats = is_array( $cats ) ? array_map( 'intval', $cats ) : array();
+		sort( $cats );
+
+		return array(
+			'status'   => swh_get_string_meta( $ticket_id, '_ticket_status' ),
+			'priority' => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
+			'assignee' => swh_get_int_meta( $ticket_id, '_ticket_assigned_to' ),
+			'email'    => swh_get_string_meta( $ticket_id, '_ticket_email' ),
+			'name'     => swh_get_string_meta( $ticket_id, '_ticket_name' ),
+			'cc'       => swh_get_string_meta( $ticket_id, '_ticket_cc_emails' ),
+			'title'    => $post instanceof WP_Post ? $post->post_title : '',
+			'content'  => $post instanceof WP_Post ? $post->post_content : '',
+			'category' => $cats,
+		);
+	}
+}
+
+if ( ! function_exists( 'swh_bump_version_if_fields_changed' ) ) {
+	/**
+	 * Raise the ticket version once when a stored field really changed.
+	 *
+	 * `swh_set_ticket_status()` already bumps on a status change, so nothing is
+	 * added when the version has moved since `$version_before` was read. A save
+	 * that stored the same values changes nothing and keeps the version.
+	 *
+	 * @since 4.2.0
+	 *
+	 * @param int                 $ticket_id      Ticket post ID.
+	 * @param array<string,mixed> $before         Snapshot taken before the update.
+	 * @param int                 $version_before Version read before the update.
+	 * @return bool True when this call raised the version.
+	 */
+	function swh_bump_version_if_fields_changed( int $ticket_id, array $before, int $version_before ): bool {
+		if ( swh_ticket_fields_snapshot( $ticket_id ) === $before ) {
+			return false;
+		}
+		if ( \SWH\Concurrency\TicketVersion::current( $ticket_id ) !== $version_before ) {
+			return false;
+		}
+		\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+		return true;
+	}
+}

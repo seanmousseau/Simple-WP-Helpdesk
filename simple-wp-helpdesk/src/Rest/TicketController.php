@@ -29,6 +29,8 @@ use function swh_get_string_option;
 use function swh_handle_multiple_uploads;
 use function swh_insert_helpdesk_reply;
 use function swh_send_email;
+use function swh_bump_version_if_fields_changed;
+use function swh_ticket_fields_snapshot;
 use function swh_update_ticket_fields;
 use function wp_get_post_terms;
 use function wp_get_current_user;
@@ -265,7 +267,10 @@ class TicketController extends WP_REST_Controller {
 		// v4.1.0 Phase 3: status/priority/assignee mutations route through the
 		// context-neutral helper. Single mutation choke point for all callers
 		// (admin save, internal REST, public REST v1).
-		$_field_patch = array();
+		// One bump per request, and only when a stored value really changed (tags included).
+		$fields_before  = swh_ticket_fields_snapshot( $id );
+		$version_before = TicketVersion::current( $id );
+		$_field_patch   = array();
 		if ( isset( $patch['status'] ) && is_string( $patch['status'] ) ) {
 			$_field_patch['status'] = $patch['status'];
 		}
@@ -284,13 +289,6 @@ class TicketController extends WP_REST_Controller {
 					'actor_id' => get_current_user_id(),
 				)
 			);
-			// swh_set_ticket_status() bumps the version internally. Only emit an
-			// explicit bump when the patch has NO status mutation — otherwise
-			// each PATCH that changes status would jump the version by 2 and
-			// invalidate other clients' ETag prematurely.
-			if ( ! isset( $_field_patch['status'] ) ) {
-				TicketVersion::bump( $id );
-			}
 		}
 		if ( ! empty( $patch['mark_read'] ) ) {
 			// Drawer dispatches this after rendering the unread indicator so the
@@ -306,8 +304,9 @@ class TicketController extends WP_REST_Controller {
 				$patch['tags']
 			);
 			wp_set_post_terms( $id, $tags, 'helpdesk_category', false );
-			TicketVersion::bump( $id );
 		}
+		// swh_set_ticket_status() bumps inside; the helper adds nothing then.
+		swh_bump_version_if_fields_changed( $id, $fields_before, $version_before );
 
 		return $this->get_item( $request );
 	}

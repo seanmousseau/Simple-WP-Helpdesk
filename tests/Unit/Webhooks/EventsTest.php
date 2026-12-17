@@ -204,6 +204,38 @@ final class EventsTest extends TestCase {
 		$this->assertSame( array(), $this->rows() );
 	}
 
+	/** A failed read looks like "no subscription" but proves nothing: the history stays (#41). */
+	public function test_failed_subscription_read_while_storing_keeps_the_delivery(): void {
+		$this->subscribe();
+		do_action( 'swh_ticket_closed', 42, 'Open' );
+		$this->insert_filter = function ( array $args ): array {
+			$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+			unset( $this->store->cache['swh_webhook_subscriptions'] );
+			return $args;
+		};
+		$this->end_request();
+		$this->store->read_fails_prefix = null;
+
+		$this->assertCount( 1, $this->rows(), 'The delivery was not deleted.' );
+		$this->assertSame( 'swh_queued', Deliveries::get( (int) $this->rows()[0]['ID'] )['status'] );
+	}
+
+	/** One failed read, then readable again: the delivery must not be failed as paused. */
+	public function test_single_failed_subscription_read_does_not_fail_the_queue(): void {
+		$this->subscribe();
+		do_action( 'swh_ticket_closed', 42, 'Open' );
+		$this->insert_filter = function ( array $args ): array {
+			$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+			$this->store->read_fails_once   = true;
+			unset( $this->store->cache['swh_webhook_subscriptions'] );
+			return $args;
+		};
+		$this->end_request();
+
+		$this->assertCount( 1, $this->rows() );
+		$this->assertSame( 'swh_queued', Deliveries::get( (int) $this->rows()[0]['ID'] )['status'] );
+	}
+
 	public function test_subscription_paused_while_storing_fails_the_delivery(): void {
 		$sub = $this->subscribe();
 		do_action( 'swh_ticket_closed', 42, 'Open' );
@@ -399,10 +431,13 @@ final class EventsTest extends TestCase {
 		$sub  = $this->subscribe();
 		$post = get_post( 42 );
 		do_action( 'before_delete_post', 42, $post );
-		Deliveries::enqueue( $sub, 'ticket.closed', 42, 1700000000, array() ); // Another request.
+		$id = Deliveries::enqueue( $sub, 'ticket.closed', 42, 1700000000, array() ); // Another request.
+		$this->assertGreaterThan( 0, $id, 'The delivery was stored.' );
+		$this->assertSame( array( $id ), array_map( fn( $r ) => (int) $r['ID'], $this->rows() ), 'It exists until the second hook.' );
 		do_action( 'deleted_post', 42, $post );
 
-		$this->assertSame( array(), $this->rows() );
+		$this->assertSame( array(), $this->rows(), 'The deleted_post sweep removed that same delivery.' );
+		$this->assertNull( Deliveries::get( $id ) );
 	}
 
 	public function test_deleting_another_post_type_runs_no_delivery_query(): void {

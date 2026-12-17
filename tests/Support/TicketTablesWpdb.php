@@ -81,8 +81,8 @@ final class TicketTablesWpdb {
 			$this->last_error = 'Lost connection to server during query';
 			return false;
 		}
-		if ( str_starts_with( $sql, 'UPDATE' ) ) {
-			return 0; // The upgrade routine's multi-table UPDATE is MySQL only.
+		if ( str_starts_with( $sql, "UPDATE {$this->comments} " ) ) {
+			return 0; // The upgrade routine's multi-table comment UPDATE is MySQL only. Other UPDATEs run.
 		}
 		try {
 			if ( str_starts_with( $sql, 'SELECT' ) ) {

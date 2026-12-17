@@ -39,6 +39,9 @@ final class OptionStore {
 	/** @var string|null Database reads of options starting with this fail: core then returns the default and leaves an error on $wpdb. */
 	public ?string $read_fails_prefix = null;
 
+	/** @var bool When true, only the first failing read fails: the prefix is cleared after it. */
+	public bool $read_fails_once = false;
+
 	/** @var array<string, mixed> Per-process cache of options that exist. */
 	public array $cache = array();
 
@@ -74,6 +77,10 @@ final class OptionStore {
 						return $fallback;
 					}
 					$fails = null !== $this->read_fails_prefix && 0 === strpos( (string) $key, $this->read_fails_prefix );
+					if ( $fails && $this->read_fails_once ) {
+						$this->read_fails_prefix = null;
+						$this->read_fails_once   = false;
+					}
 					if ( isset( $GLOBALS['wpdb']->last_error ) ) {
 						$GLOBALS['wpdb']->last_error = $fails ? 'simulated database error' : '';
 					}

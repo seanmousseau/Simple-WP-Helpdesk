@@ -66,6 +66,42 @@ function swh_reassigned_notice() {
 }
 
 /**
+ * Adds the flag that makes the editor show the "note not saved" notice after the save redirect.
+ *
+ * @since 4.2.0
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_note_failed_arg( $location ) {
+	return add_query_arg( array( 'swh_note_failed' => '1' ), is_string( $location ) ? $location : '' );
+}
+
+/**
+ * Hooks into admin_notices to tell staff that an internal note was not saved.
+ *
+ * @since 4.2.0
+ * @see swh_note_not_saved_notice()
+ */
+add_action( 'admin_notices', 'swh_note_not_saved_notice' );
+/**
+ * Displays an error notice after the post-save redirect when the internal note could not be saved.
+ *
+ * Reads the `swh_note_failed` GET parameter set by `swh_save_ticket_data()`.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_note_not_saved_notice() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	if ( ! isset( $_GET['swh_note_failed'] ) ) {
+		return;
+	}
+	echo '<div class="notice notice-error is-dismissible"><p>';
+	echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	echo '</p></div>';
+}
+
+/**
  * Hooks into add_meta_boxes to register the Ticket Details and Conversation & Reply meta boxes.
  *
  * @since 2.0.0
@@ -388,6 +424,88 @@ function swh_conversation_meta_box_html( $post ) {
  * @see swh_save_ticket_data()
  */
 add_action( 'save_post_helpdesk_ticket', 'swh_save_ticket_data', 10, 3 );
+
+/**
+ * The values remembered by `swh_capture_ticket_before_save()`, by ticket ID.
+ *
+ * @since 4.2.0
+ * @return array<int, array{fields: array<string, mixed>, version: int}>
+ */
+function swh_ticket_save_states(): array {
+	$states = $GLOBALS['swh_ticket_save_state'] ?? array();
+	// phpcs:ignore Generic.Commenting.DocComment.MissingShort -- Type hint for static analysis.
+	/** @var array<int, array{fields: array<string, mixed>, version: int}> $states */
+	return is_array( $states ) ? $states : array();
+}
+
+/**
+ * Remember a ticket's stored values before core writes the edit form.
+ *
+ * Core writes the title, content and categories before `save_post_helpdesk_ticket`
+ * runs, so only this earlier hook can see what they were. It does nothing unless
+ * the request is an editor save, Quick Edit or Bulk Edit of this very ticket: a REST
+ * PATCH, a merge or other code that calls `wp_update_post()` raises the version itself.
+ * It does not fire for a new post, which starts at version 1. When another plugin saves
+ * the ticket again inside `save_post`, the values from before the first write are kept.
+ *
+ * @since 4.2.0
+ * @param int $post_id Ticket post ID.
+ * @return void
+ */
+function swh_capture_ticket_before_save( $post_id ) {
+	$post_id = (int) $post_id;
+	// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- Only compares IDs; nothing is stored from them.
+	$edited = isset( $_POST['post_ID'] ) && is_scalar( $_POST['post_ID'] ) ? array( (int) $_POST['post_ID'] ) : array();
+	if ( isset( $_REQUEST['bulk_edit'], $_REQUEST['post'] ) && is_array( $_REQUEST['post'] ) ) {
+		// Core's Bulk Edit sends the selected tickets in `post[]` and no `post_ID`.
+		$edited = array_merge( $edited, array_map( 'intval', array_filter( $_REQUEST['post'], 'is_scalar' ) ) );
+	}
+	// phpcs:enable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput
+	if ( $post_id <= 0 || ! in_array( $post_id, $edited, true ) || 'helpdesk_ticket' !== get_post_type( $post_id ) ) {
+		return;
+	}
+	if ( isset( swh_ticket_save_states()[ $post_id ] ) ) {
+		return;
+	}
+	// The first save of a new ticket turns an auto-draft into a ticket. It is not an edit.
+	if ( 'auto-draft' === get_post_status( $post_id ) ) {
+		return;
+	}
+	$GLOBALS['swh_ticket_save_state'] = array_replace(
+		swh_ticket_save_states(),
+		array(
+			$post_id => array(
+				'fields'  => swh_ticket_fields_snapshot( $post_id ),
+				'version' => \SWH\Concurrency\TicketVersion::current( $post_id ),
+			),
+		)
+	);
+}
+add_action( 'pre_post_update', 'swh_capture_ticket_before_save', 10, 1 );
+
+/**
+ * Raise the version once when an editor save, Quick Edit or Bulk Edit changed the ticket.
+ *
+ * Runs after `swh_save_ticket_data()` so that the status, priority, assignee and
+ * requester changes made there count too. A save that changed nothing, an
+ * autosave, or a save during which something else already bumped adds nothing.
+ *
+ * @since 4.2.0
+ * @param int $post_id Ticket post ID.
+ * @return void
+ */
+function swh_finish_ticket_save( $post_id ) {
+	$post_id = (int) $post_id;
+	$states  = swh_ticket_save_states();
+	$state   = $states[ $post_id ] ?? null;
+	unset( $states[ $post_id ] );
+	$GLOBALS['swh_ticket_save_state'] = $states;
+	if ( null === $state || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || wp_is_post_revision( $post_id ) ) {
+		return;
+	}
+	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['version'] );
+}
+add_action( 'save_post_helpdesk_ticket', 'swh_finish_ticket_save', 99, 1 );
 /**
  * Handles saving ticket meta, reply comments, file uploads, and outbound emails on post save.
  *
@@ -502,6 +620,8 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		);
 	}
 
+	// The version is raised once for the whole save by swh_finish_ticket_save().
+
 	// For admin-created tickets that have no UID yet, bootstrap the ticket identity.
 	// Must run before the assignment notification so _ticket_token exists when
 	// swh_get_secure_ticket_link() is called to build the portal URL.
@@ -566,7 +686,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// public REST v1 surface all share one insertion choke point
 		// (invariant #20, design-document.md). dispatch_email=false because
 		// internal notes never email the requester.
-		swh_insert_helpdesk_reply(
+		$note_saved = swh_insert_helpdesk_reply(
 			$post_id,
 			array(
 				'body'             => $note_text,
@@ -581,6 +701,10 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 				'actor_id' => get_current_user_id(),
 			)
 		);
+		if ( ! $note_saved ) {
+			// Tell the staff member after the redirect; the note text is gone with the request.
+			add_filter( 'redirect_post_location', 'swh_add_note_failed_arg', 20 );
+		}
 	}
 
 	$just_replied = false;

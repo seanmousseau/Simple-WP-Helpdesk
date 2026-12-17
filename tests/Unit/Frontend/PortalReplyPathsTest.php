@@ -212,7 +212,12 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 2, $this->version_bumps( self::TICKET ), 'One for the status change, one for the reply.' );
 		$this->assertSame( 'Open', $this->post_meta[ self::TICKET ]['_ticket_status'], 'A reply re-opens a resolved ticket.' );
 		$this->assertArrayNotHasKey( '_resolved_timestamp', $this->post_meta[ self::TICKET ] );
-		$this->assertLessThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
+		// The v2 reply is saved first and then re-opens the ticket (#50); the classic form still re-opens first.
+		if ( 'v2' === $portal ) {
+			$this->assertGreaterThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
+		} else {
+			$this->assertLessThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
+		}
 		$this->assertSame( array( 'admin@example.com swh_em_admin_reply_sub' ), $this->mails() );
 		// The classic email links the file; the v2 email never has.
 		$this->assertSame( 'classic' === $portal, str_contains( $this->events_of( 'mail' )[0][3], 'swh_file=' ) );
@@ -259,6 +264,19 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 500, $end->status );
 		$this->assertSame( array(), $this->events_of( 'replied' ) );
 		$this->assertStringContainsString( 'message=Important', $this->events_of( 'mail' )[0][3] );
+	}
+
+	/** A reply that is not saved must not leave a resolved ticket re-opened (#50). */
+	public function test_v2_failed_reply_keeps_the_ticket_resolved(): void {
+		$this->insert_fails     = true;
+		$_SERVER['HTTP_ACCEPT'] = 'application/json';
+		$_FILES                 = array( 'attachments' => $this->one_file() );
+		$end                    = $this->v2( 'reply', '' );
+		$this->assertSame( 500, $end->status );
+		$this->assertSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertSame( 123, $this->post_meta[ self::TICKET ]['_resolved_timestamp'] );
+		$this->assertSame( 5, $this->post_meta[ self::TICKET ]['_swh_version'] );
+		$this->assertSame( array(), $this->events_of( 'action' ), 'No status, reopened or replied event.' );
 	}
 
 	public function test_v2_reply_failure_without_js_shows_an_error_page(): void {

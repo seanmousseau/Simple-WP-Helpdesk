@@ -71,7 +71,19 @@ final class TicketsControllerTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => function ( $tag, $args ) { return $args[0]; } ) );
 		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
 		WP_Mock::userFunction( '_deprecated_hook', array( 'return' => null ) );
-		WP_Mock::userFunction( 'wp_update_post', array( 'return' => 42 ) );
+		WP_Mock::userFunction(
+			'wp_update_post',
+			array(
+				'return' => function ( $args ) {
+					// Like core: the title and content are stored, which get_post() then returns.
+					$this->inserted[42] = array(
+						'post_title'   => $args['post_title'] ?? 'Subject',
+						'post_content' => $args['post_content'] ?? 'Body',
+					);
+					return 42;
+				},
+			)
+		);
 		WP_Mock::userFunction( 'wp_set_post_terms', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'sanitize_email', array( 'return' => function ( $v ) { return strtolower( trim( (string) $v ) ); } ) );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => function ( $v ) { return trim( (string) $v ); } ) );
@@ -610,11 +622,41 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
 	}
 
-	/** Resending the current status changes no status, so the rule bumps once for the applied field. */
-	public function test_same_status_patch_bumps_once(): void {
+	/** Resending the stored values changes nothing, so the version stays (a retry or autosave must not 409 others). */
+	public function test_same_values_patch_does_not_bump(): void {
+		$this->boot_rest_update( array( '_ticket_assigned_to' => 3, '_ticket_name' => 'Cleo', '_ticket_email' => 'cleo@example.com', '_ticket_cc_emails' => 'a@example.com' ) );
+
+		$response = ( new TicketsController() )->update_item(
+			$this->patch_request(
+				array(
+					'status'          => 'Open',
+					'priority'        => 'medium',
+					'requester_name'  => 'Cleo',
+					'requester_email' => 'cleo@example.com',
+					'cc_emails'       => 'a@example.com',
+				)
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 0, $this->version_bumps( 42 ) );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+	}
+
+	/** A real change to a field other than priority bumps once. */
+	public function test_requester_name_patch_bumps_once(): void {
+		$this->boot_rest_update( array( '_ticket_name' => 'Cleo' ) );
+
+		( new TicketsController() )->update_item( $this->patch_request( array( 'requester_name' => 'Cleo B', 'status' => 'Open' ) ) );
+
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	/** A subject PATCH goes through wp_update_post() and raises the version exactly once. */
+	public function test_subject_patch_bumps_once(): void {
 		$this->boot_rest_update();
 
-		( new TicketsController() )->update_item( $this->patch_request( array( 'status' => 'Open' ) ) );
+		( new TicketsController() )->update_item( $this->patch_request( array( 'subject' => 'A new subject' ) ) );
 
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
 	}

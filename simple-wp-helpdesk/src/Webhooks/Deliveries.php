@@ -386,6 +386,17 @@ final class Deliveries {
 	}
 
 	/**
+	 * Whether any delivery is in `swh_sending`: being sent now, or left by a process that died.
+	 *
+	 * True after a failed read, because then it cannot be said that nothing needs a sweep.
+	 */
+	public static function has_sending(): bool {
+		global $wpdb;
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s LIMIT 1", self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return null !== $found || '' !== $wpdb->last_error;
+	}
+
+	/**
 	 * Deal with deliveries left in `swh_sending` by a process that died.
 	 *
 	 * They go back to the queue, or fail as `interrupted` when all attempts are

@@ -83,6 +83,18 @@ trait ReplyPathHarness {
 	/** @var bool|callable(): bool When true, wp_insert_comment() returns false. */
 	private $insert_fails = false;
 
+	/** @var callable(string): bool|null Called with the meta key: true makes update_comment_meta() fail (return false). */
+	private $comment_meta_fails = null;
+
+	/** @var array<int, int[]> Category term IDs per ticket, as wp_get_post_terms() returns them. */
+	private array $terms = array();
+
+	/** @var array<int, string> Post status per ticket, 'publish' when absent. */
+	private array $post_status = array();
+
+	/** When true, wp_delete_comment() fails. */
+	private bool $delete_comment_fails = false;
+
 	/** When true, wp_mail() returns false. */
 	private bool $mail_fails = false;
 
@@ -116,6 +128,10 @@ trait ReplyPathHarness {
 		$this->comment_meta = array();
 		$this->events       = array();
 		$this->insert_fails = false;
+		$this->comment_meta_fails = null;
+		$this->terms        = array();
+		$this->delete_comment_fails = false;
+		$this->post_status  = array();
 		$this->next_post_id = 77;
 		$this->next_token   = 1;
 		$this->inserted     = array();
@@ -140,6 +156,9 @@ trait ReplyPathHarness {
 			},
 			'get_comment_meta'      => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 			'update_comment_meta'   => function ( $id, $key, $value ) {
+				if ( null !== $this->comment_meta_fails && ( $this->comment_meta_fails )( $key ) ) {
+					return false;
+				}
 				$this->comment_meta[ $id ][ $key ] = $value;
 				$this->events[]                    = array( 'comment_meta', $id, $key, $value );
 				return true;
@@ -151,6 +170,14 @@ trait ReplyPathHarness {
 				$id             = $this->next_comment_id++;
 				$this->events[] = array( 'insert', $id, $args );
 				return $id;
+			},
+			'wp_delete_comment'     => function ( $id, $force = false ) {
+				$this->events[] = array( 'delete_comment', $id, $force );
+				if ( $this->delete_comment_fails ) {
+					return false;
+				}
+				unset( $this->comment_meta[ $id ] );
+				return true;
 			},
 			'delete_transient'      => function ( $key ) {
 				$this->events[] = array( 'delete_transient', $key );
@@ -195,9 +222,11 @@ trait ReplyPathHarness {
 			'user_can'              => fn() => true,
 			'current_user_can'      => fn() => true,
 			'get_comments'          => fn() => array(),
-			'wp_get_post_terms'     => fn() => array(),
+			'wp_get_post_terms'     => fn( $id = 0 ) => $this->terms[ $id ] ?? array(),
 			'apply_filters_deprecated' => fn( $tag, $args ) => $args[0],
 			'has_filter'            => fn() => false,
+			'get_post_status'       => fn( $id = 0 ) => $this->post_status[ $id ] ?? 'publish',
+			'get_post_type'         => fn( $id = 0 ) => isset( $this->post_meta[ $id ] ) ? 'helpdesk_ticket' : false,
 			'admin_url'             => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path,
 			'site_url'              => fn( $path = '' ) => 'https://example.com' . $path,
 			'add_query_arg'         => fn( $args, $url ) => $url . '?' . http_build_query( $args ),
@@ -236,7 +265,12 @@ trait ReplyPathHarness {
 			'get_permalink'         => fn( $id = 0 ) => 0 === $id ? 'https://example.com/form/' : 'https://example.com/portal-' . $id . '/',
 			'wp_generate_password'  => fn() => 'tok-' . ( $this->next_token++ ),
 			'wp_is_post_revision'   => fn() => false,
-			'wp_set_post_terms'     => fn() => array(),
+			'wp_set_post_terms'     => function ( $id, $tags = array(), $taxonomy = '', $append = false ) {
+				// A term ID is a stable number per name, so the same tags give the same IDs.
+				$ids             = array_map( static fn( $t ) => abs( crc32( (string) $t ) ), (array) $tags );
+				$this->terms[ $id ] = array_values( array_unique( $append ? array_merge( $this->terms[ $id ] ?? array(), $ids ) : $ids ) );
+				return $this->terms[ $id ];
+			},
 			'wp_insert_post'        => function ( $args ) {
 				$id                     = $this->next_post_id++;
 				$this->post_meta[ $id ] = array();

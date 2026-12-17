@@ -944,13 +944,14 @@ function swh_older_than_sql( string $column, string $limit ): string {
  * plugins can narrow the query through `pre_get_posts`.
  *
  * @since 4.2.0
- * @param array{modified_before?: string, no_reply_since?: string, meta_key?: string, meta_value?: string, limit?: int} $args {
+ * @param array{modified_before?: string, no_reply_since?: string, meta_key?: string, meta_keys?: string[], meta_value?: string, limit?: int} $args {
  *     Optional conditions. All of them must match. Without any, every ticket is returned.
  *
  *     @type string $modified_before Only tickets last modified before this UTC time (`Y-m-d H:i:s`).
  *     @type string $no_reply_since  Only tickets without any reply or note since this UTC time. Notes about
  *                                   automatic clean-up do not count.
  *     @type string $meta_key        Only tickets that have this post meta.
+ *     @type string[] $meta_keys     Only tickets that have at least one of these post meta keys.
  *     @type string $meta_value      Only tickets whose `meta_key` has this value.
  *     @type int    $limit           Maximum number of tickets, lowest ID first.
  * }
@@ -974,6 +975,11 @@ function swh_find_ticket_ids_in_any_status( array $args = array() ): array {
 		if ( isset( $args['meta_value'] ) ) {
 			$where .= $wpdb->prepare( ' AND m.meta_value = %s', $args['meta_value'] );
 		}
+	}
+	if ( isset( $args['meta_keys'] ) && array() !== $args['meta_keys'] ) {
+		$join   = " INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID";
+		$marks  = implode( ', ', array_fill( 0, count( $args['meta_keys'] ), '%s' ) );
+		$where .= $wpdb->prepare( " AND m.meta_key IN ( {$marks} )", ...array_values( $args['meta_keys'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
 	}
 	$limit = isset( $args['limit'] ) ? ' LIMIT ' . (int) $args['limit'] : '';
 	return array_map( 'intval', swh_deletion_query( "SELECT DISTINCT p.ID FROM {$wpdb->posts} p{$join} WHERE {$where} ORDER BY p.ID ASC{$limit}" ) );

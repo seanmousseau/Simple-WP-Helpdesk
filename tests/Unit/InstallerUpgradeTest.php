@@ -18,6 +18,9 @@ final class InstallerUpgradeTest extends TestCase {
 
 	private OptionStore $options;
 
+	/** When true, the comment_type backfill UPDATE fails (returns false). */
+	public bool $backfill_fails = false;
+
 	/** @var string[] Every query that reached the database. */
 	private array $queries = array();
 
@@ -38,6 +41,7 @@ final class InstallerUpgradeTest extends TestCase {
 		$this->options = new OptionStore();
 		$this->options->install();
 		$this->queries        = array();
+		$this->backfill_fails = false;
 		$this->scheduled      = array();
 		$this->schedule_calls = array();
 		$this->added_caps     = array();
@@ -58,7 +62,7 @@ final class InstallerUpgradeTest extends TestCase {
 			}
 			public function query( string $q ) {
 				$this->test->record_query( $q );
-				return 0;
+				return $this->test->backfill_fails && str_starts_with( ltrim( $q ), 'UPDATE wp_comments' ) ? false : 0;
 			}
 			public function get_col() {
 				return array();
@@ -126,6 +130,23 @@ final class InstallerUpgradeTest extends TestCase {
 		swh_run_upgrade_routine();
 		swh_run_upgrade_routine();
 		$this->assertSame( array(), $this->queries, 'Flag set: no query at all on later requests.' );
+	}
+
+	/** A failed UPDATE must be retried: the flag stays unset (#56). */
+	public function test_failed_backfill_does_not_set_the_flag_and_is_retried(): void {
+		$this->options->seed( 'swh_db_version', '99' );
+		$this->backfill_fails = true;
+
+		swh_run_upgrade_routine();
+		$this->assertCount( 1, $this->backfills() );
+		$this->assertArrayNotHasKey( 'swh_comment_type_v2', $this->options->options );
+
+		$this->options->cache   = array();
+		$this->options->missing = array();
+		$this->backfill_fails   = false;
+		swh_run_upgrade_routine();
+		$this->assertCount( 2, $this->backfills(), 'The next request runs it again.' );
+		$this->assertSame( '1', $this->options->options['swh_comment_type_v2'] ?? null, 'Zero changed rows is a success.' );
 	}
 
 	public function test_backfill_flag_is_the_flat_option_not_the_grouped_setting(): void {

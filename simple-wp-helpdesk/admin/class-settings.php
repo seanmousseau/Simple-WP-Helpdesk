@@ -392,6 +392,56 @@ function swh_handle_settings_save() {
 }
 
 /**
+ * Prints the notices that a redirect from the settings handler asks for.
+ *
+ * When the attachment-list warning is shown, a notice must not also say that all
+ * files were deleted: it confirms only the tickets.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_render_settings_notices() {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only GET params set by server redirect; used only for display.
+	if ( ! isset( $_GET['swh_notice'] ) ) {
+		return;
+	}
+	$notice     = sanitize_key( is_string( $_GET['swh_notice'] ) ? $_GET['swh_notice'] : '' );
+	$files_left = isset( $_GET['swh_files_left'] );
+	if ( $files_left ) {
+		echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. The attachment list of at least one deleted ticket was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+	}
+	// 'saved' notice is handled by swhToast() in swh-admin.js (#334); no server-side notice needed.
+	if ( 'reset' === $notice ) {
+		$text = $files_left
+			? __( 'Plugin Factory Reset Complete. All tickets were deleted and settings reverted to default.', 'simple-wp-helpdesk' )
+			: __( 'Plugin Factory Reset Complete. All tickets/files purged and settings reverted to default.', 'simple-wp-helpdesk' );
+		echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html( $text ) . '</strong></p></div>';
+	} elseif ( 'purged' === $notice ) {
+		$text = $files_left
+			? __( 'All tickets have been deleted.', 'simple-wp-helpdesk' )
+			: __( 'All tickets & files have been successfully purged.', 'simple-wp-helpdesk' );
+		echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html( $text ) . '</strong></p></div>';
+	} elseif ( 'gdpr_done' === $notice ) {
+		$count = isset( $_GET['swh_count'] ) && is_scalar( $_GET['swh_count'] ) ? absint( $_GET['swh_count'] ) : 0;
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitize_email + rawurldecode constitutes sanitization.
+		$gdpr_email = isset( $_GET['swh_email'] ) && is_string( $_GET['swh_email'] ) ? sanitize_email( rawurldecode( wp_unslash( $_GET['swh_email'] ) ) ) : '';
+		if ( $files_left ) {
+			/* translators: 1: number of tickets deleted, 2: email address */
+			$text = sprintf( __( 'Successfully deleted %1$s ticket(s) for %2$s.', 'simple-wp-helpdesk' ), (string) $count, $gdpr_email );
+		} else {
+			/* translators: 1: number of tickets deleted, 2: email address */
+			$text = sprintf( __( 'Successfully deleted %1$s ticket(s) and all associated files for %2$s.', 'simple-wp-helpdesk' ), (string) $count, $gdpr_email );
+		}
+		echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html( $text ) . '</strong></p></div>';
+	} elseif ( 'delete_failed' === $notice ) {
+		echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'A database error stopped the deletion. Some tickets or files may be left, and your settings were not changed. Please try again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+	} elseif ( 'gdpr_fail' === $notice ) {
+		echo '<div class="notice notice-error is-dismissible"><p><strong>' . esc_html__( 'Please enter a valid email address.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+	}
+	// phpcs:enable WordPress.Security.NonceVerification.Recommended
+}
+
+/**
  * Renders the full Helpdesk Settings admin page HTML.
  *
  * Output only — do not place any redirect logic here. Use swh_handle_settings_save() instead.
@@ -405,31 +455,7 @@ function swh_render_settings_page() {
 	}
 	$defs = swh_get_defaults();
 
-	// Display notices from redirects.
-	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only GET params set by server redirect; used only for display.
-	if ( isset( $_GET['swh_notice'] ) ) {
-		$notice = sanitize_key( is_string( $_GET['swh_notice'] ) ? $_GET['swh_notice'] : '' );
-		if ( isset( $_GET['swh_files_left'] ) ) {
-			echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. The attachment list of at least one deleted ticket was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
-		}
-		// 'saved' notice is handled by swhToast() in swh-admin.js (#334); no server-side notice needed.
-		if ( 'reset' === $notice ) {
-			echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html__( 'Plugin Factory Reset Complete. All tickets/files purged and settings reverted to default.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
-		} elseif ( 'purged' === $notice ) {
-			echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html__( 'All tickets & files have been successfully purged.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
-		} elseif ( 'gdpr_done' === $notice ) {
-			$count = isset( $_GET['swh_count'] ) && is_scalar( $_GET['swh_count'] ) ? absint( $_GET['swh_count'] ) : 0;
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitize_email + rawurldecode constitutes sanitization.
-			$gdpr_email = isset( $_GET['swh_email'] ) && is_string( $_GET['swh_email'] ) ? sanitize_email( rawurldecode( wp_unslash( $_GET['swh_email'] ) ) ) : '';
-			/* translators: 1: number of tickets deleted, 2: email address */
-			echo '<div class="updated error notice is-dismissible"><p><strong>' . sprintf( esc_html__( 'Successfully deleted %1$s ticket(s) and all associated files for %2$s.', 'simple-wp-helpdesk' ), esc_html( (string) $count ), esc_html( $gdpr_email ) ) . '</strong></p></div>';
-		} elseif ( 'delete_failed' === $notice ) {
-			echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'A database error stopped the deletion. Some tickets or files may be left, and your settings were not changed. Please try again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
-		} elseif ( 'gdpr_fail' === $notice ) {
-			echo '<div class="notice notice-error is-dismissible"><p><strong>' . esc_html__( 'Please enter a valid email address.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
-		}
-	}
-	// phpcs:enable WordPress.Security.NonceVerification.Recommended
+	swh_render_settings_notices();
 
 	$techs = get_users( array( 'role__in' => array( 'administrator', 'technician' ) ) );
 	?>

@@ -89,15 +89,19 @@ final class Dispatcher {
 	 * Schedule the cron event while any subscription is enabled, and clear it otherwise.
 	 *
 	 * An auto-paused subscription counts as enabled: what a crash left in `swh_sending`
-	 * still has to be dealt with. Call this after every change to the subscriptions.
+	 * still has to be dealt with. So does a delivery that is in `swh_sending` while no
+	 * subscription is enabled, such as a test ping of a disabled webhook that was
+	 * interrupted. Call this after every change to the subscriptions.
 	 */
 	public static function sync_schedule(): void {
 		$enabled = in_array( true, array_column( Subscriptions::all( true ), 'enabled' ), true );
 		if ( self::read_failed() ) {
 			return; // Looks like no subscriptions at all, but says nothing.
 		}
+		$enabled   = $enabled || Deliveries::has_sending();
 		$scheduled = false !== wp_next_scheduled( self::HOOK );
 		if ( $enabled && ! $scheduled ) {
+			// boot() ran when the plugin file was loaded, also during activation, so WordPress knows the schedule.
 			wp_schedule_event( self::now(), self::SCHEDULE, self::HOOK );
 		} elseif ( ! $enabled && $scheduled ) {
 			wp_clear_scheduled_hook( self::HOOK );
@@ -111,13 +115,24 @@ final class Dispatcher {
 	 * whose receiver hangs cannot use up the run while others wait; see {@see next()}.
 	 */
 	public static function run(): void {
+		self::send_due();
+		// Nothing may stay scheduled for work that is gone, such as an interrupted ping.
+		self::sync_schedule();
+	}
+
+	/**
+	 * The body of {@see run()}: sweep, then send what is due within the time budget.
+	 */
+	private static function send_due(): void {
 		$started = self::now();
 		Deliveries::reclaim_stale( $started );
 		$tried = array();
 		$turns = array();
 		while ( self::now() - $started < self::BUDGET ) {
 			$id = count( $tried ) < self::BATCH ? self::next( $tried, Subscriptions::slow(), $turns ) : 0;
-			if ( 0 === $id ) {
+			// Selecting can take long: a new attempt must not start after the budget has run out.
+			// The clock moves while next() runs, which static analysis cannot see.
+			if ( 0 === $id || self::now() - $started >= self::BUDGET ) { // @phpstan-ignore greaterOrEqual.alwaysFalse
 				return;
 			}
 			$tried[] = $id;
@@ -187,6 +202,8 @@ final class Dispatcher {
 			return self::failure( 'save_failed' );
 		}
 
+		// If this request dies now, the cron run has to find the ping, even with no webhook enabled.
+		self::sync_schedule();
 		$result = self::attempt( $delivery );
 		if ( 'delivered' !== $result['outcome'] ) {
 			$result['outcome'] = 'failed';
@@ -196,6 +213,7 @@ final class Dispatcher {
 		} catch ( \Throwable $e ) {
 			Events::log( Payload::PING, $e );
 		}
+		self::sync_schedule();
 		return $result;
 	}
 
@@ -412,8 +430,10 @@ final class Dispatcher {
 		$is_ping         = Payload::PING === $delivery['event'];
 
 		if ( 'delivered' === $result['outcome'] ) {
-			Deliveries::finish( $id, Deliveries::DELIVERED, $result );
-			Subscriptions::record_success( $subscription_id, $is_ping );
+			// Only a result that the log accepted counts: a reclaimed or deleted delivery does not.
+			if ( Deliveries::finish( $id, Deliveries::DELIVERED, $result ) ) {
+				Subscriptions::record_success( $subscription_id, $is_ping );
+			}
 			return;
 		}
 
