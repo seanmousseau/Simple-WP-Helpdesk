@@ -601,7 +601,7 @@ final class Subscriptions {
 	}
 
 	/** Whether the last database read failed. WordPress clears the error before each query. */
-	private static function read_failed(): bool {
+	public static function read_failed(): bool {
 		global $wpdb;
 		return '' !== $wpdb->last_error;
 	}

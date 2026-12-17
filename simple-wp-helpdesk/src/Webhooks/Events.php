@@ -276,6 +276,10 @@ final class Events {
 			if ( Subscriptions::is_active( $id ) ) {
 				continue;
 			}
+			// A failed read looks like "not active". It proves nothing, so leave this webhook's deliveries alone.
+			if ( Subscriptions::read_failed() ) {
+				continue;
+			}
 			if ( Subscriptions::is_gone( $id ) ) {
 				Deliveries::delete_for_subscription( $id );
 			} elseif ( null !== Subscriptions::find( $id, true ) ) {
