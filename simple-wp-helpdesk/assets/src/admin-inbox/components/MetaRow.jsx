@@ -24,7 +24,7 @@ const readLocalizedLabels = ( key, fallback ) => {
 };
 
 const tokenize = ( label ) =>
-	String( label || '' ).toLowerCase().replace( /[\s-]+/g, '_' );
+	String( label || '' ).toLowerCase().replace( /[\s_-]+/g, '_' );
 
 const getStatusOptions = () =>
 	readLocalizedLabels( 'statusLabels', DEFAULT_STATUS_LABELS ).map( ( label ) => ( {

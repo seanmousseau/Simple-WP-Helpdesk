@@ -381,6 +381,56 @@ function swh_get_all_option_keys() {
 }
 
 /**
+ * Normalizes a status or priority label for comparison.
+ *
+ * Lower case (multibyte aware, so `Открыт`, `Élevée` and `Überfällig` work), and every
+ * run of spaces, hyphens and underscores becomes one underscore. The inbox JavaScript
+ * builds the same key (`toLowerCase()` and `/[\s_-]+/g`). Text that is not valid UTF-8
+ * gives an empty string, which matches nothing.
+ *
+ * @since 4.2.0
+ * @param string $label Label, key or token.
+ * @return string Normalized form, or '' when empty or not valid UTF-8.
+ */
+function swh_normalize_label( string $label ): string {
+	if ( '' === $label || 1 !== preg_match( '//u', $label ) ) {
+		return '';
+	}
+	// Without mbstring only ASCII capitals are lowered; the rest must then match exactly.
+	$lower      = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	$normalized = preg_replace( '/[\s_-]+/u', '_', $lower );
+	return is_string( $normalized ) ? $normalized : '';
+}
+
+/**
+ * Finds the configured label a status or priority value stands for.
+ *
+ * An exact label always wins. Otherwise exactly one label must have the same
+ * normalized form (see swh_normalize_label()); two labels that normalize alike
+ * make the value ambiguous and nothing matches.
+ *
+ * @since 4.2.0
+ * @param string   $value  Label or token from a client.
+ * @param string[] $labels Configured labels.
+ * @return string The configured label, or '' when none or more than one matches.
+ */
+function swh_resolve_label( string $value, array $labels ): string {
+	if ( '' === $value ) {
+		return '';
+	}
+	$labels = array_values( array_filter( $labels, static fn( $label ): bool => is_string( $label ) && '' !== $label ) );
+	if ( in_array( $value, $labels, true ) ) {
+		return $value;
+	}
+	$wanted = swh_normalize_label( $value );
+	if ( '' === $wanted ) {
+		return '';
+	}
+	$matches = array_values( array_unique( array_filter( $labels, static fn( string $label ): bool => swh_normalize_label( $label ) === $wanted ) ) );
+	return 1 === count( $matches ) ? $matches[0] : '';
+}
+
+/**
  * Returns the configured list of ticket statuses.
  *
  * @return string[] Trimmed status label strings.

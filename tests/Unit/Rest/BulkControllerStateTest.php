@@ -32,7 +32,13 @@ final class BulkControllerStateTest extends TestCase {
 		$this->options->seed( 'swh_ticket_statuses', 'Open, In Progress, Resolved, Closed' );
 		$this->options->seed( 'swh_ticket_priorities', 'Low, Medium, High' );
 		$this->options->seed( 'swh_resolved_status', 'Resolved' );
-		$this->options->seed( 'swh_settings_general', array( 'closed_status' => 'Closed', 'resolved_status' => 'Resolved' ) );
+		$this->options->seed(
+			'swh_settings_general',
+			array(
+				'closed_status'   => 'Closed',
+				'resolved_status' => 'Resolved',
+			)
+		);
 
 		$this->store = new MetaStore();
 		$this->store->install();
@@ -45,7 +51,7 @@ final class BulkControllerStateTest extends TestCase {
 	}
 
 	private function ticket( int $id, string $status = 'Open', string $priority = 'Low', int $version = 1 ): void {
-		$this->store->posts[ $id ]                = 'helpdesk_ticket';
+		$this->store->posts[ $id ]                    = 'helpdesk_ticket';
 		$this->store->meta[ $id ]['_ticket_status']   = $status;
 		$this->store->meta[ $id ]['_ticket_priority'] = $priority;
 		$this->store->meta[ $id ]['_swh_version']     = $version;
@@ -78,7 +84,13 @@ final class BulkControllerStateTest extends TestCase {
 
 	public function test_close_stores_configured_closed_label_and_fires_closed_once(): void {
 		$this->ticket( 5 );
-		$this->options->seed( 'swh_settings_general', array( 'closed_status' => 'Done', 'resolved_status' => 'Resolved' ) );
+		$this->options->seed(
+			'swh_settings_general',
+			array(
+				'closed_status'   => 'Done',
+				'resolved_status' => 'Resolved',
+			)
+		);
 		$this->options->seed( 'swh_ticket_statuses', 'Open, Resolved, Done' );
 
 		$data = $this->run_bulk( 'close', array(), array( 5 ) );
@@ -167,8 +179,8 @@ final class BulkControllerStateTest extends TestCase {
 
 	public function test_assign_fires_assigned_once_and_bumps_once(): void {
 		$this->ticket( 10 );
-		$this->store->users[ 3 ] = array( 'technician' );
-		$data = $this->run_bulk( 'assign', array( 'assignee' => 3 ), array( 10 ) );
+		$this->store->users[3] = array( 'technician' );
+		$data                  = $this->run_bulk( 'assign', array( 'assignee' => 3 ), array( 10 ) );
 		$this->assertSame( array( 10 ), $data['succeeded'] );
 		$this->assertSame( 3, $this->store->meta[10]['_ticket_assigned_to'] );
 		$this->assertSame( array( array( 'swh_ticket_assigned', 10, 0, 3 ) ), $this->store->actions() );
@@ -184,8 +196,8 @@ final class BulkControllerStateTest extends TestCase {
 
 	public function test_assign_to_non_staff_user_is_refused(): void {
 		$this->ticket( 10 );
-		$this->store->users[ 4 ] = array( 'subscriber' );
-		$data = $this->run_bulk( 'assign', array( 'assignee' => 4 ), array( 10 ) );
+		$this->store->users[4] = array( 'subscriber' );
+		$data                  = $this->run_bulk( 'assign', array( 'assignee' => 4 ), array( 10 ) );
 		$this->assertSame( array(), $data['succeeded'] );
 		$this->assertArrayNotHasKey( '_ticket_assigned_to', $this->store->meta[10] );
 	}
@@ -196,5 +208,67 @@ final class BulkControllerStateTest extends TestCase {
 		$data = $this->run_bulk( 'status', array( 'status' => 'closed' ), array( 11, 12 ) );
 		$this->assertSame( array( 11, 12 ), $data['succeeded'] );
 		$this->assertSame( 'Closed', $this->store->meta[11]['_ticket_status'] );
+	}
+
+	/** @return array<string, array{string, string, string}> status list, token the client sends, expected label */
+	public static function foreign_labels(): array {
+		return array(
+			'cyrillic'              => array( 'Открыт, В работе, Закрыт', 'открыт', 'Открыт' ),
+			'cyrillic label itself' => array( 'Открыт, В работе, Закрыт', 'В работе', 'В работе' ),
+			'cyrillic with space'   => array( 'Открыт, В работе, Закрыт', 'в_работе', 'В работе' ),
+			'german'                => array( 'Offen, Überfällig, Erledigt', 'überfällig', 'Überfällig' ),
+			'french'                => array( 'Ouvert, Élevée, Fermé', 'élevée', 'Élevée' ),
+			'several separators'    => array( 'Open, In - Progress, Done', 'in_progress', 'In - Progress' ),
+			'separator runs'        => array( 'Open, In Progress, Done', 'in -  _progress', 'In Progress' ),
+		);
+	}
+
+	/** @dataProvider foreign_labels */
+	public function test_bulk_status_matches_labels_with_non_ascii_capitals( string $list, string $sent, string $expected ): void {
+		$this->options->seed( 'swh_ticket_statuses', $list );
+		$this->ticket( 20, explode( ', ', $list )[0] );
+		$data = $this->run_bulk( 'status', array( 'status' => $sent ), array( 20 ) );
+		$this->assertSame( array( 20 ), $data['succeeded'], json_encode( $data ) );
+		$this->assertSame( $expected, $this->store->meta[20]['_ticket_status'] );
+	}
+
+	/** @dataProvider foreign_labels */
+	public function test_bulk_priority_matches_labels_with_non_ascii_capitals( string $list, string $sent, string $expected ): void {
+		$this->options->seed( 'swh_ticket_priorities', $list );
+		$this->ticket( 21, 'Open', 'zzz' );
+		$data = $this->run_bulk( 'priority', array( 'priority' => $sent ), array( 21 ) );
+		$this->assertSame( array( 21 ), $data['succeeded'], json_encode( $data ) );
+		$this->assertSame( $expected, $this->store->meta[21]['_ticket_priority'] );
+	}
+
+	/** @dataProvider foreign_labels */
+	public function test_drawer_save_goes_through_the_same_matching( string $list, string $sent, string $expected ): void {
+		$this->options->seed( 'swh_ticket_statuses', $list );
+		$this->ticket( 22, explode( ', ', $list )[0] );
+		$result = swh_update_ticket_fields( 22, array( 'status' => $sent ) );
+		$this->assertSame( array(), $result['errors'] );
+		$this->assertSame( $expected, $this->store->meta[22]['_ticket_status'] );
+	}
+
+	public function test_an_exact_label_wins_even_when_two_labels_normalise_alike(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Open, On Hold, On-Hold' );
+		$this->ticket( 23 );
+		$this->run_bulk( 'status', array( 'status' => 'On-Hold' ), array( 23 ) );
+		$this->assertSame( 'On-Hold', $this->store->meta[23]['_ticket_status'] );
+	}
+
+	public function test_an_ambiguous_token_matches_nothing(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Open, On Hold, On-Hold' );
+		$this->ticket( 24 );
+		$data = $this->run_bulk( 'status', array( 'status' => 'on_hold' ), array( 24 ) );
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertSame( 'Open', $this->store->meta[24]['_ticket_status'] );
+	}
+
+	public function test_invalid_utf8_matches_nothing(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Open, Closed' );
+		$this->ticket( 25 );
+		$data = $this->run_bulk( 'status', array( 'status' => "clos\xE9d" ), array( 25 ) );
+		$this->assertSame( array(), $data['succeeded'] );
 	}
 }

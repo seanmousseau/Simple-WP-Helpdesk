@@ -68,11 +68,11 @@ function swh_activate() {
  */
 function swh_repair_stored_ticket_labels(): bool {
 	global $wpdb;
-	$normalize = static fn( string $value ): string => strtolower( str_replace( array( ' ', '-' ), '_', $value ) );
-	$lists     = array(
+	$lists   = array(
 		'_ticket_status'   => swh_get_statuses(),
 		'_ticket_priority' => swh_get_priorities(),
 	);
+	$changed = false;
 	try {
 		foreach ( $lists as $meta_key => $configured ) {
 			$labels = array_values( array_unique( array_filter( is_array( $configured ) ? $configured : array(), static fn( $label ): bool => is_string( $label ) && '' !== $label ) ) );
@@ -86,9 +86,9 @@ function swh_repair_stored_ticket_labels(): bool {
 				if ( in_array( $value, $labels, true ) ) {
 					continue;
 				}
-				$matches = array_values( array_filter( $labels, static fn( string $label ): bool => $normalize( $label ) === $normalize( $value ) ) );
-				if ( 1 !== count( $matches ) ) {
-					continue;
+				$target = swh_resolve_label( $value, $labels );
+				if ( '' === $target ) {
+					continue; // None, or more than one label with the same normalized form.
 				}
 				$ids = swh_deletion_query(
 					(string) $wpdb->prepare(
@@ -101,23 +101,47 @@ function swh_repair_stored_ticket_labels(): bool {
 				$done = $wpdb->query(
 					$wpdb->prepare(
 						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
-						$matches[0],
+						$target,
 						$meta_key,
 						$value
 					)
 				);
 				if ( false === $done ) {
+					swh_log_label_repair_failure();
 					return false;
 				}
+				$changed = $changed || $done > 0;
 				foreach ( $ids as $id ) {
 					wp_cache_delete( (int) $id, 'post_meta' );
 				}
 			}
 		}
 	} catch ( RuntimeException $e ) {
+		swh_log_label_repair_failure();
 		return false;
 	}
+	if ( $changed && function_exists( 'wp_cache_set_posts_last_changed' ) ) {
+		// Cached ticket queries must not keep the old values.
+		wp_cache_set_posts_last_changed();
+	}
 	return true;
+}
+
+/**
+ * Logs a failed label repair, at most once an hour (the repair runs again on every admin request until it works).
+ *
+ * Never includes ticket data.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_log_label_repair_failure(): void {
+	if ( get_transient( 'swh_labels_repair_failed' ) ) {
+		return;
+	}
+	set_transient( 'swh_labels_repair_failed', '1', HOUR_IN_SECONDS );
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+	error_log( 'Simple WP Helpdesk: the one-time repair of ticket statuses and priorities failed and will be tried again.' );
 }
 
 /**

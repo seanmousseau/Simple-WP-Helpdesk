@@ -108,20 +108,7 @@ if ( ! function_exists( 'swh_update_ticket_fields' ) ) {
 			// not have to know the operator's exact casing. Public REST keeps
 			// the same forgiving behaviour, which matches the schema's
 			// "enum (configurable)" contract.
-			$resolved_label = '';
-			if ( '' !== $candidate ) {
-				foreach ( $allowed as $label ) {
-					if ( ! is_string( $label ) ) {
-						continue;
-					}
-					$normalized    = strtolower( str_replace( array( ' ', '-' ), '_', $label ) );
-					$candidate_key = strtolower( str_replace( array( ' ', '-' ), '_', $candidate ) );
-					if ( $normalized === $candidate_key ) {
-						$resolved_label = $label;
-						break;
-					}
-				}
-			}
+			$resolved_label = swh_resolve_label( $candidate, $allowed );
 			if ( '' === $resolved_label ) {
 				$errors['status'] = __( 'Status is not one of the configured values.', 'simple-wp-helpdesk' );
 			} else {
@@ -139,20 +126,7 @@ if ( ! function_exists( 'swh_update_ticket_fields' ) ) {
 			// Match status: canonicalize case + token form so REST callers
 			// can send `medium` / `MEDIUM` / `Medium` regardless of the
 			// operator-configured display label.
-			$resolved_priority = '';
-			if ( '' !== $candidate ) {
-				$candidate_key = strtolower( str_replace( array( ' ', '-' ), '_', $candidate ) );
-				foreach ( $allowed as $label ) {
-					if ( ! is_string( $label ) ) {
-						continue;
-					}
-					$normalized = strtolower( str_replace( array( ' ', '-' ), '_', $label ) );
-					if ( $normalized === $candidate_key ) {
-						$resolved_priority = $label;
-						break;
-					}
-				}
-			}
+			$resolved_priority = swh_resolve_label( $candidate, $allowed );
 			if ( '' === $resolved_priority ) {
 				$errors['priority'] = __( 'Priority is not one of the configured values.', 'simple-wp-helpdesk' );
 			} else {

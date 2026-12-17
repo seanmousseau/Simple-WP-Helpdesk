@@ -38,6 +38,11 @@ final class LabelRepairTest extends TestCase {
 	/** @var int Calls to update_post_meta (must stay 0). */
 	private int $meta_api_writes = 0;
 
+	/** @var array<string, mixed> */
+	private array $transients = array();
+
+	private int $cache_marks = 0;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket', 'class-installer' ) as $file ) {
@@ -58,10 +63,10 @@ final class LabelRepairTest extends TestCase {
 		$this->meta_api_writes = 0;
 
 		$GLOBALS['wpdb'] = new class( $this ) {
-			public string $postmeta = 'wp_postmeta';
-			public string $posts    = 'wp_posts';
-			public string $comments = 'wp_comments';
-			public string $options  = 'wp_options';
+			public string $postmeta   = 'wp_postmeta';
+			public string $posts      = 'wp_posts';
+			public string $comments   = 'wp_comments';
+			public string $options    = 'wp_options';
 			public string $last_error = '';
 			/** @var string[] */
 			private array $result = array();
@@ -70,10 +75,14 @@ final class LabelRepairTest extends TestCase {
 				$this->t = $t;
 			}
 			public function prepare( string $q, ...$args ): string {
-				return (string) preg_replace_callback( '/%[sd]/', function ( $m ) use ( &$args ) {
-					$v = array_shift( $args );
-					return '%d' === $m[0] ? (string) (int) $v : "'" . addslashes( (string) $v ) . "'";
-				}, $q );
+				return (string) preg_replace_callback(
+					'/%[sd]/',
+					function ( $m ) use ( &$args ) {
+						$v = array_shift( $args );
+						return '%d' === $m[0] ? (string) (int) $v : "'" . addslashes( (string) $v ) . "'";
+					},
+					$q
+				);
 			}
 			private function quoted( string $sql ): array {
 				$sql = str_replace( "'helpdesk_ticket'", '', $sql );
@@ -130,12 +139,38 @@ final class LabelRepairTest extends TestCase {
 				return $t;
 			}
 		};
-		WP_Mock::userFunction( 'update_post_meta', array( 'return' => function () {
-			++$this->meta_api_writes;
-			return true;
-		} ) );
+		WP_Mock::userFunction(
+			'update_post_meta',
+			array(
+				'return' => function () {
+					++$this->meta_api_writes;
+					return true;
+				},
+			)
+		);
 		WP_Mock::userFunction( 'apply_filters', array( 'return' => fn( $tag, $value = null ) => $value ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
+		ini_set( 'error_log', '/dev/null' );
+		$this->transients  = array();
+		$this->cache_marks = 0;
+		WP_Mock::userFunction( 'get_transient', array( 'return' => fn( $k ) => $this->transients[ $k ] ?? false ) );
+		WP_Mock::userFunction(
+			'set_transient',
+			array(
+				'return' => function ( $k, $v ) {
+					$this->transients[ $k ] = $v;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction(
+			'wp_cache_set_posts_last_changed',
+			array(
+				'return' => function () {
+					++$this->cache_marks;
+				},
+			)
+		);
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => 1 ) );
 		WP_Mock::userFunction( 'wp_mail', array( 'return' => $this->fail_mail() ) );
 	}
@@ -273,7 +308,7 @@ final class LabelRepairTest extends TestCase {
 	public function test_the_second_run_does_nothing(): void {
 		$this->ticket( 1, 'closed' );
 		swh_run_upgrade_routine();
-		$this->statements = array();
+		$this->statements       = array();
 		$this->options->cache   = array();
 		$this->options->missing = array();
 		swh_run_upgrade_routine();
@@ -300,7 +335,7 @@ final class LabelRepairTest extends TestCase {
 		$this->ticket( 1, 'closed' );
 		$this->fail_on = 'UPDATE wp_postmeta';
 		swh_run_upgrade_routine();
-		$this->fail_on = '';
+		$this->fail_on          = '';
 		$this->options->cache   = array();
 		$this->options->missing = array();
 		swh_run_upgrade_routine();
@@ -310,6 +345,68 @@ final class LabelRepairTest extends TestCase {
 	public function test_uninstall_and_factory_reset_remove_the_flag(): void {
 		$this->options->seed( 'swh_labels_repaired_v1', '1' );
 		swh_delete_all_settings();
+		$this->assertArrayNotHasKey( 'swh_labels_repaired_v1', $this->options->options );
+	}
+
+	public function test_labels_with_non_ascii_capitals_are_repaired(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Открыт, В работе, Überfällig, Élevé' );
+		$this->options->seed( 'swh_ticket_priorities', 'Низкий, Élevée' );
+		$this->ticket( 1, 'открыт', 'низкий' );
+		$this->ticket( 2, 'в_работе', 'élevée' );
+		$this->ticket( 3, 'überfällig' );
+		$this->ticket( 4, 'в - работе' );
+
+		swh_run_upgrade_routine();
+
+		$this->assertSame( 'Открыт', $this->value( 1 ) );
+		$this->assertSame( 'Низкий', $this->value( 1, '_ticket_priority' ) );
+		$this->assertSame( 'В работе', $this->value( 2 ) );
+		$this->assertSame( 'Élevée', $this->value( 2, '_ticket_priority' ) );
+		$this->assertSame( 'Überfällig', $this->value( 3 ) );
+		$this->assertSame( 'В работе', $this->value( 4 ), 'Runs of separators count as one.' );
+	}
+
+	public function test_two_labels_that_normalise_alike_leave_the_value_alone(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Open, On Hold, On-Hold' );
+		$this->ticket( 1, 'on_hold' );
+		swh_run_upgrade_routine();
+		$this->assertSame( 'on_hold', $this->value( 1 ) );
+	}
+
+	public function test_a_value_that_is_not_valid_utf8_is_left_alone(): void {
+		$this->ticket( 1, "clos\xE9d" );
+		swh_run_upgrade_routine();
+		$this->assertSame( "clos\xE9d", $this->value( 1 ) );
+	}
+
+	public function test_cached_post_queries_are_marked_changed_only_after_a_change(): void {
+		$this->ticket( 1, 'Open' );
+		swh_repair_stored_ticket_labels();
+		$this->assertSame( 0, $this->cache_marks, 'Nothing was rewritten.' );
+
+		$this->ticket( 2, 'closed' );
+		swh_repair_stored_ticket_labels();
+		$this->assertSame( 1, $this->cache_marks );
+	}
+
+	public function test_a_failed_repair_is_logged_once_an_hour_without_ticket_data(): void {
+		$log = tempnam( sys_get_temp_dir(), 'swhlog' );
+		$old = ini_set( 'error_log', (string) $log );
+		try {
+			$this->ticket( 1, 'closed-secret-value' );
+			$this->options->seed( 'swh_ticket_statuses', 'Open, Closed Secret Value' );
+			$this->fail_on = 'UPDATE wp_postmeta';
+			swh_run_upgrade_routine();
+			swh_run_upgrade_routine();
+			swh_run_upgrade_routine();
+			$lines = array_filter( explode( "\n", (string) file_get_contents( (string) $log ) ) );
+			$this->assertCount( 1, $lines, 'One line, not one per request.' );
+			$this->assertStringContainsString( 'repair', (string) reset( $lines ) );
+			$this->assertStringNotContainsString( 'secret', strtolower( (string) reset( $lines ) ) );
+		} finally {
+			ini_set( 'error_log', (string) $old );
+			unlink( (string) $log );
+		}
 		$this->assertArrayNotHasKey( 'swh_labels_repaired_v1', $this->options->options );
 	}
 }

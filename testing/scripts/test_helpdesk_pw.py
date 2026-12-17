@@ -4651,6 +4651,48 @@ def test_69_bulk_bar_closes_selected_tickets(page):
 
     for tid in (ticket_a, ticket_b):
         wpcli(f"post delete {tid} --force")
+
+    # Final review N1: a label with a capital that is not ASCII must be stored as
+    # configured (the bar used to send a lower-cased token that the server could not match).
+    orig_prios = wpcli("option get swh_ticket_priorities")
+    foreign_label = "Срочно"
+    ticket_c = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        '--post_title="Bulk C test_69" --porcelain'
+    ).strip()
+    try:
+        if orig_prios and ticket_c.isdigit():
+            wpcli(f"option update swh_ticket_priorities 'Low, Medium, Élevée, {foreign_label}'")
+            wpcli(f"post meta update {ticket_c} _ticket_status open")
+            wpcli(f"post meta update {ticket_c} _swh_version 1")
+            wpcli(f"post meta update {ticket_c} _swh_last_activity_at {now_ts}")
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            row = ticket_row(page, ticket_c)
+            selected = False
+            with suppress(PlaywrightTimeoutError):
+                row.wait_for(timeout=10000)
+                row.get_by_role("button", name=re.compile(rf"Select ticket #{ticket_c}")).click(force=True)
+                selected = True
+            check("bulk N1: ticket row found for the non-English priority check", selected)
+            if selected:
+                bar = bulk_bar(page)
+                bar.wait_for(timeout=5000)
+                bar.get_by_role("combobox", name="Priority").select_option(label=foreign_label)
+                stored = ""
+                for _ in range(10):
+                    stored = wpcli(f"post meta get {ticket_c} _ticket_priority").strip()
+                    if stored == foreign_label:
+                        break
+                    page.wait_for_timeout(500)
+                check("bulk N1: a priority with a non-ASCII label is stored as configured",
+                      stored == foreign_label, f"stored {stored!r}")
+        else:
+            skip("bulk N1: non-English label", "could not read the priorities option or create a ticket")
+    finally:
+        if orig_prios:
+            wpcli(f"option update swh_ticket_priorities '{orig_prios}'")
+        if ticket_c.isdigit():
+            wpcli(f"post delete {ticket_c} --force")
     wp_logout(page)
 
 
