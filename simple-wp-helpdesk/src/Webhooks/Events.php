@@ -276,11 +276,12 @@ final class Events {
 			if ( Subscriptions::is_active( $id ) ) {
 				continue;
 			}
-			if ( null === Subscriptions::find( $id ) ) {
+			if ( Subscriptions::is_gone( $id ) ) {
 				Deliveries::delete_for_subscription( $id );
-			} else {
+			} elseif ( null !== Subscriptions::find( $id, true ) ) {
 				Deliveries::fail_queued( $id, 'subscription_paused' );
 			}
+			// Otherwise the read failed: nothing proves the webhook is gone, so its deliveries stay.
 		}
 	}
 

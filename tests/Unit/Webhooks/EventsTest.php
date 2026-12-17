@@ -204,6 +204,22 @@ final class EventsTest extends TestCase {
 		$this->assertSame( array(), $this->rows() );
 	}
 
+	/** A failed read looks like "no subscription" but proves nothing: the history stays (#41). */
+	public function test_failed_subscription_read_while_storing_keeps_the_delivery(): void {
+		$this->subscribe();
+		do_action( 'swh_ticket_closed', 42, 'Open' );
+		$this->insert_filter = function ( array $args ): array {
+			$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+			unset( $this->store->cache['swh_webhook_subscriptions'] );
+			return $args;
+		};
+		$this->end_request();
+		$this->store->read_fails_prefix = null;
+
+		$this->assertCount( 1, $this->rows(), 'The delivery was not deleted.' );
+		$this->assertSame( 'swh_queued', Deliveries::get( (int) $this->rows()[0]['ID'] )['status'] );
+	}
+
 	public function test_subscription_paused_while_storing_fails_the_delivery(): void {
 		$sub = $this->subscribe();
 		do_action( 'swh_ticket_closed', 42, 'Open' );
