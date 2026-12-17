@@ -1060,8 +1060,42 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	if ( false !== $val && is_scalar( $val ) && intval( $val ) > time() ) {
 		return true;
 	}
-	update_option( $key, time() + $ttl, false );
+	$expires = time() + $ttl;
+	update_option( $key, $expires, false );
+	// Remember what this request locked, so swh_release_rate_limit() can only
+	// release its own lock.
+	$held                             = isset( $GLOBALS['_swh_held_rate_limits'] ) && is_array( $GLOBALS['_swh_held_rate_limits'] ) ? $GLOBALS['_swh_held_rate_limits'] : array();
+	$held[ $key ]                     = $expires;
+	$GLOBALS['_swh_held_rate_limits'] = $held;
 	return false;
+}
+
+/**
+ * Releases a rate-limit lock that this request took with swh_is_rate_limited().
+ *
+ * Call it when the action did not happen, so the client can try again at once.
+ * Keep the lock while the request is processed and release it last: a client
+ * then never has more than one attempt per action in progress.
+ *
+ * Does nothing when this request does not hold the lock, or when the lock has
+ * expired and may belong to a later request.
+ *
+ * @since 4.2.0
+ * @param string $action The action identifier passed to swh_is_rate_limited().
+ * @return void
+ */
+function swh_release_rate_limit( string $action ): void {
+	$key  = 'swh_rl_' . md5( $action . '_' . swh_get_client_ip() );
+	$held = isset( $GLOBALS['_swh_held_rate_limits'] ) && is_array( $GLOBALS['_swh_held_rate_limits'] ) ? $GLOBALS['_swh_held_rate_limits'] : array();
+	if ( ! isset( $held[ $key ] ) ) {
+		return;
+	}
+	$expires = $held[ $key ];
+	unset( $held[ $key ] );
+	$GLOBALS['_swh_held_rate_limits'] = $held;
+	if ( is_int( $expires ) && $expires > time() ) {
+		delete_option( $key );
+	}
 }
 
 if ( ! function_exists( 'swh_render_empty_state' ) ) {

@@ -206,21 +206,31 @@ function swh_get_file_proxy_url( $url, $ticket_id ) {
  *
  * Pass a reference as $orig_names to receive a url→original_name map for display purposes.
  * Pass a reference as $skipped_count to receive the number of files skipped due to size limit.
+ * Pass a reference as $rejected to receive every refused file by reason; see swh_upload_rejection_message().
  *
  * @param mixed                      $file_array    The $_FILES sub-array for the file input.
  * @param array<string, string>|null $orig_names    Optional. Populated with url→original_name map on return.
  * @param-out array<string, string> $orig_names
  * @param int                        $skipped_count Optional. Populated with the number of files skipped due to the size limit.
+ * @param array<string, int>|null    $rejected      Optional. Populated with the number of refused files per reason:
+ *                                                  `size`, `count` (too many files) and `other` (type or upload error).
+ * @param-out array{size: int, count: int, other: int} $rejected
  * @return string[] Array of successfully uploaded file URLs.
  */
-function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skipped_count = 0 ) {
-	$files = swh_normalize_files_array( $file_array );
+function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skipped_count = 0, &$rejected = null ) {
+	$rejected = array(
+		'size'  => 0,
+		'count' => 0,
+		'other' => 0,
+	);
+	$files    = swh_normalize_files_array( $file_array );
 	if ( empty( $files ) ) {
 		return array();
 	}
 	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
 	if ( $max_count > 0 && count( $files ) > $max_count ) {
-		$files = array_slice( $files, 0, $max_count );
+		$rejected['count'] = count( $files ) - $max_count;
+		$files             = array_slice( $files, 0, $max_count );
 	}
 	if ( ! function_exists( 'wp_handle_upload' ) ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -252,6 +262,7 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs oversized uploads for admin troubleshooting.
 			error_log( sprintf( 'SWH upload skipped: "%1$s" exceeds %2$dMB limit.', is_string( $file['name'] ) ? $file['name'] : '', $max_size_mb ) );
 			++$skipped_count;
+			++$rejected['size'];
 			continue;
 		}
 		$original_name = is_string( $file['name'] ) ? sanitize_text_field( $file['name'] ) : '';
@@ -262,12 +273,17 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 			'error'    => is_scalar( $file['error'] ) ? intval( $file['error'] ) : UPLOAD_ERR_NO_FILE,
 			'size'     => $file_size,
 		);
-		$movefile      = wp_handle_upload( $typed_file, $overrides );
+		// PHP refuses files above its own limit before the plugin sees their size.
+		$over_php_limit = in_array( $typed_file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true );
+		$movefile       = wp_handle_upload( $typed_file, $overrides );
 		if ( $movefile && ! isset( $movefile['error'] ) && isset( $movefile['url'] ) && is_string( $movefile['url'] ) ) {
 			$file_url                  = $movefile['url'];
 			$uploaded_urls[]           = $file_url;
 			$url_name_map[ $file_url ] = $original_name;
-		} elseif ( isset( $movefile['error'] ) ) {
+			continue;
+		}
+		++$rejected[ $over_php_limit ? 'size' : 'other' ];
+		if ( isset( $movefile['error'] ) ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs upload failures for admin troubleshooting.
 			error_log( 'SWH upload failed for "' . $original_name . '": ' . $movefile['error'] );
 		}
@@ -275,6 +291,46 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 	remove_filter( 'upload_dir', 'swh_custom_upload_dir' );
 	$orig_names = $url_name_map;
 	return $uploaded_urls;
+}
+
+/**
+ * Tells the client which files were refused and which limit applied.
+ *
+ * @since 4.2.0
+ * @param array<string, int> $rejected Refused files per reason, from swh_handle_multiple_uploads().
+ * @return string Translated plain text, or an empty string when no file was refused.
+ */
+function swh_upload_rejection_message( array $rejected ): string {
+	$messages = array();
+	$size     = $rejected['size'] ?? 0;
+	$count    = $rejected['count'] ?? 0;
+	$other    = $rejected['other'] ?? 0;
+	if ( $size > 0 ) {
+		// The server can have a lower limit than the plugin setting.
+		$max_mb     = max( 1, min( swh_get_int_option( 'swh_max_upload_size', 5 ), (int) floor( wp_max_upload_size() / 1048576 ) ) );
+		$messages[] = sprintf(
+			/* translators: 1: number of skipped files, 2: upload size limit in MB */
+			_n( '%1$d file was not uploaded because it exceeds the %2$dMB size limit.', '%1$d files were not uploaded because they exceed the %2$dMB size limit.', $size, 'simple-wp-helpdesk' ),
+			$size,
+			$max_mb
+		);
+	}
+	if ( $count > 0 ) {
+		$messages[] = sprintf(
+			/* translators: 1: number of skipped files, 2: maximum number of files per message */
+			_n( '%1$d file was not uploaded because the limit is %2$d files per message.', '%1$d files were not uploaded because the limit is %2$d files per message.', $count, 'simple-wp-helpdesk' ),
+			$count,
+			swh_get_int_option( 'swh_max_upload_count', 5 )
+		);
+	}
+	if ( $other > 0 ) {
+		$messages[] = sprintf(
+			/* translators: %d: number of refused files */
+			_n( '%d file could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT.', '%d files could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT.', $other, 'simple-wp-helpdesk' ),
+			$other
+		);
+	}
+	return implode( ' ', $messages );
 }
 
 /**
