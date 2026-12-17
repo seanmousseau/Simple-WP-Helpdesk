@@ -434,7 +434,9 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	// new public REST v1 surface all share one mutation choke point. This is
 	// the *only* correct way to mutate these fields (invariant — see
 	// docs/internal/design-document.md).
-	$_field_patch = array();
+	$fields_before  = swh_ticket_fields_snapshot( $post_id );
+	$version_before = \SWH\Concurrency\TicketVersion::current( $post_id );
+	$_field_patch   = array();
 	if ( isset( $_POST['ticket_status'] ) && is_string( $_POST['ticket_status'] ) ) {
 		$_field_patch['status'] = sanitize_text_field( wp_unslash( $_POST['ticket_status'] ) );
 	}
@@ -501,6 +503,10 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 			)
 		);
 	}
+
+	// One bump for the whole save when a stored field changed. A status change has
+	// already bumped inside swh_set_ticket_status(), so it adds nothing.
+	swh_bump_version_if_fields_changed( $post_id, $fields_before, $version_before );
 
 	// For admin-created tickets that have no UID yet, bootstrap the ticket identity.
 	// Must run before the assignment notification so _ticket_token exists when

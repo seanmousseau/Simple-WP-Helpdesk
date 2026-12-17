@@ -610,11 +610,32 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
 	}
 
-	/** Resending the current status changes no status, so the rule bumps once for the applied field. */
-	public function test_same_status_patch_bumps_once(): void {
-		$this->boot_rest_update();
+	/** Resending the stored values changes nothing, so the version stays (a retry or autosave must not 409 others). */
+	public function test_same_values_patch_does_not_bump(): void {
+		$this->boot_rest_update( array( '_ticket_assigned_to' => 3, '_ticket_name' => 'Cleo', '_ticket_email' => 'cleo@example.com', '_ticket_cc_emails' => 'a@example.com' ) );
 
-		( new TicketsController() )->update_item( $this->patch_request( array( 'status' => 'Open' ) ) );
+		$response = ( new TicketsController() )->update_item(
+			$this->patch_request(
+				array(
+					'status'          => 'Open',
+					'priority'        => 'medium',
+					'requester_name'  => 'Cleo',
+					'requester_email' => 'cleo@example.com',
+					'cc_emails'       => 'a@example.com',
+				)
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 0, $this->version_bumps( 42 ) );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+	}
+
+	/** A real change to a field other than priority bumps once. */
+	public function test_requester_name_patch_bumps_once(): void {
+		$this->boot_rest_update( array( '_ticket_name' => 'Cleo' ) );
+
+		( new TicketsController() )->update_item( $this->patch_request( array( 'requester_name' => 'Cleo B', 'status' => 'Open' ) ) );
 
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
 	}

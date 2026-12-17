@@ -22,12 +22,14 @@ use function register_rest_route;
 use function sanitize_email;
 use function sanitize_text_field;
 use function swh_bootstrap_ticket_identity;
+use function swh_bump_version_if_fields_changed;
 use function swh_fire_ticket_created;
 use function swh_get_defaults;
 use function swh_get_string_meta;
 use function swh_get_string_option;
 use function swh_rest_require;
 use function swh_set_ticket_status;
+use function swh_ticket_fields_snapshot;
 use function swh_update_ticket_fields;
 use function update_post_meta;
 use function wp_delete_post;
@@ -448,17 +450,16 @@ final class TicketsController extends WP_REST_Controller {
 			return $response;
 		}
 
-		$old_status = swh_get_string_meta( $id, '_ticket_status' );
-		$result     = swh_update_ticket_fields( $id, $fields, $this->context_for( $request ) );
+		$before         = swh_ticket_fields_snapshot( $id );
+		$version_before = TicketVersion::current( $id );
+		$result         = swh_update_ticket_fields( $id, $fields, $this->context_for( $request ) );
 
-		// Every applied change must move the version, or a client holding the old one
-		// would pass the next check. A status change has already bumped it inside
-		// swh_set_ticket_status(), so bump here only when the status did not change.
-		// This also covers a partial patch: the helper writes the valid fields before it
-		// reports the invalid ones, and an unannounced write would defeat the check.
-		if ( ! empty( $result['applied'] ) && swh_get_string_meta( $id, '_ticket_status' ) === $old_status ) {
-			TicketVersion::bump( $id );
-		}
+		// A stored change must move the version, or a client holding the old one would
+		// pass the next check; a request that stored the same values must not. A status
+		// change has already bumped inside swh_set_ticket_status(). This also covers a
+		// partial patch: the helper writes the valid fields before it reports the invalid
+		// ones, and an unannounced write would defeat the check.
+		swh_bump_version_if_fields_changed( $id, $before, $version_before );
 
 		if ( ! $result['ok'] ) {
 			return $this->validation_error( $result['errors'] );
