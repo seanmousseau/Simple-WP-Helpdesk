@@ -46,6 +46,8 @@ from playwright.sync_api import sync_playwright, Page, TimeoutError as Playwrigh
 from _selectors import (
     bulk_bar,
     drawer,
+    drawer_reply_box,
+    drawer_send_button,
     drawer_status_select,
     inbox_active_view,
     inbox_root,
@@ -367,6 +369,21 @@ def _php_str(val: str) -> str:
     double-quote context.
     """
     return val.replace('\\', '\\\\').replace("'", "\\'")
+
+
+def _post_meta(post_id, key: str) -> str:
+    """Read one post meta value via WP-CLI (empty string when absent)."""
+    return wpcli(f'eval "echo get_post_meta({post_id}, \'{key}\', true);"').strip()
+
+
+def _wait_post_meta(post_id, key: str, expected: str, timeout: int = 15) -> str:
+    """Poll a post meta value until it equals expected; return the last value seen."""
+    deadline = time.time() + timeout
+    value = _post_meta(post_id, key)
+    while value != expected and time.time() < deadline:
+        time.sleep(0.5)
+        value = _post_meta(post_id, key)
+    return value
 
 
 def _navigate_admin_list(page: Page):
@@ -773,6 +790,9 @@ def test_10_portal_close_reopen(page: Page):
         page.keyboard.press("Escape")
     expect_email(CLIENT1_EMAIL, "ticket closed confirmation to client", clear_after=False)
     expect_email(TECH1_EMAIL, "ticket closed notification to assigned technician (tech1)")
+    closed_status = _wait_post_meta(pid, "_ticket_status", "Closed")
+    check("portal: close stores Closed status", closed_status == "Closed", f"got {closed_status!r}")
+    check("portal: close does not mark the ticket unread", _post_meta(pid, "_swh_unread") == "")
 
     # Re-open via the ⋮ menu.
     fresh_url = wpcli(f'eval "echo swh_get_secure_ticket_link({pid});"')
@@ -800,6 +820,12 @@ def test_10_portal_close_reopen(page: Page):
           portal_root(page).count() > 0)
     screenshot(page, "15_ticket_reopened_portal")
     expect_email(TECH1_EMAIL, "ticket re-opened notification to assigned technician (tech1)")
+    # Rate limits are not cleared between the two actions: reopening right after
+    # closing must work because each action has its own key.
+    reopened_status = _wait_post_meta(pid, "_ticket_status", "Open")
+    check("portal: immediate reopen stores Open status",
+          reopened_status == "Open", f"got {reopened_status!r}")
+    check("portal: reopen marks the ticket unread", _post_meta(pid, "_swh_unread") == "1")
 
 
 def test_11_access_control(page: Page):
@@ -4171,8 +4197,79 @@ def test_66_drawer_opens_and_edits_status(page: Page):
         page.wait_for_timeout(500)
         check("drawer #350: Escape closes the drawer", drawer(page).count() == 0)
 
+        _drawer_error_clears_after_success(page, ticket_id)
+        _drawer_resolve_then_autoclose(page, ticket_id)
+
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
+
+
+def _reload_and_open_drawer(page: Page, ticket_id):
+    """Reload the inbox, so the drawer gets the current ticket version, and open the ticket."""
+    page.reload()
+    page.wait_for_load_state("load")
+    row = ticket_row(page, ticket_id)
+    row.wait_for(timeout=10000)
+    row.click()
+    drawer(page).get_by_role("heading", level=2).filter(
+        has_text=f"#{ticket_id}").wait_for(timeout=10000)
+
+
+def _drawer_resolve_then_autoclose(page: Page, ticket_id):
+    """v4.2.0 — 'Mark resolved on send' lets the auto-close cron close the ticket."""
+    wpcli(f"post meta update {ticket_id} _ticket_status Open")
+    wpcli(f"post meta delete {ticket_id} _resolved_timestamp")
+    _reload_and_open_drawer(page, ticket_id)
+
+    mailhog_clear()
+    drawer_reply_box(page).fill("Fixed in the drawer.")
+    drawer(page).get_by_label("Mark resolved on send").check()
+    drawer_send_button(page).click()
+    reply_shown = False
+    with suppress(PlaywrightTimeoutError):
+        drawer(page).get_by_role("paragraph").filter(
+            has_text="Fixed in the drawer.").wait_for(timeout=10000)
+        reply_shown = True
+    check("drawer resolve: reply appears in the thread", reply_shown)
+
+    status = _wait_post_meta(ticket_id, "_ticket_status", "Resolved")
+    check("drawer resolve: configured status label stored", status == "Resolved", f"got {status!r}")
+    resolved_at = _post_meta(ticket_id, "_resolved_timestamp")
+    check("drawer resolve: resolved timestamp stored", resolved_at.isdigit(), f"got {resolved_at!r}")
+    expect_email("test66@example.com", "drawer resolved notification to client")
+
+    if resolved_at.isdigit():
+        # Age the timestamp past the default three-day threshold, then run the cron.
+        # The auto-close email is not checked: the WP-CLI container has no MailHog route.
+        wpcli(f"post meta update {ticket_id} _resolved_timestamp {int(resolved_at) - 30 * 86400}")
+        wpcli("cron event run swh_autoclose_event")
+        closed = _wait_post_meta(ticket_id, "_ticket_status", "Closed")
+        check("drawer resolve: auto-close cron closes the ticket", closed == "Closed", f"got {closed!r}")
+
+
+def _drawer_error_clears_after_success(page: Page, ticket_id):
+    """v4.2.0 — a failed save is announced, and the message goes once a save succeeds."""
+    _reload_and_open_drawer(page, ticket_id)
+    route = re.compile(r"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+(/|%2F)reply")
+    page.route(route, lambda r: r.fulfill(
+        status=500, content_type="application/json",
+        body='{"code":"comment_insert_failed","message":"Simulated failure."}'))
+    drawer_reply_box(page).fill("Second try.")
+    drawer_send_button(page).click()
+    alert = drawer(page).get_by_role("alert").filter(has_text="Simulated failure.")
+    with suppress(PlaywrightTimeoutError):
+        alert.wait_for(timeout=10000)
+    check("drawer error: failure shown as an alert", alert.count() == 1)
+    check("drawer error: text kept after the failure",
+          drawer_reply_box(page).input_value() == "Second try.")
+
+    page.unroute(route)
+    drawer_send_button(page).click()
+    sent = drawer(page).get_by_role("paragraph").filter(has_text="Second try.")
+    with suppress(PlaywrightTimeoutError):
+        sent.wait_for(timeout=10000)
+    check("drawer error: resend succeeds", sent.count() == 1)
+    check("drawer error: old message gone after a success", alert.count() == 0)
 
 
 def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
@@ -4556,7 +4653,7 @@ def test_71_violet_theme_toggle(page):
 
 
 def test_72_portal_v2_renders_conversation(page):
-    """v4.0.0 #354 — portal renders messenger layout; reply optimistically appends; ⋮ menu opens + dismisses."""
+    """v4.0.0 #354 — portal renders messenger layout; a saved reply is appended; ⋮ menu opens + dismisses."""
     print("\n[72] Portal v2 messenger layout (#354)")
 
     # Submit a fresh ticket as a guest so we have a clean portal URL.
@@ -4617,14 +4714,17 @@ def test_72_portal_v2_renders_conversation(page):
           portal_reply_box(page).count() == 1)
     portal_reply_box(page).fill("My reply via portal v2.")
     portal_send_button(page).click()
-    page.wait_for_timeout(1200)  # fetch round-trip + optimistic state
+    with suppress(PlaywrightTimeoutError):
+        portal_message(page, "customer").nth(1).wait_for(timeout=10000)
 
-    # New customer bubble appended optimistically.
+    # New customer bubble appended once the server confirmed the save.
     check("portal v2 test_72: reply bubble appended (≥2 customer bubbles)",
           portal_message(page, "customer").count() >= 2)
     last_bubble_text = portal_message(page, "customer").last.inner_text()
     check("portal v2 test_72: reply text in last bubble",
           "My reply via portal v2." in last_bubble_text)
+
+    _portal_v2_unsaved_reply_is_an_error(page, pid)
 
     # ⋮ menu opens. The menu element itself uses [hidden] for visibility (no
     # role-based hook); scope via portal_root to keep the assertion semantic-ish.
@@ -4643,8 +4743,144 @@ def test_72_portal_v2_renders_conversation(page):
 
     screenshot(page, "72_portal_v2")
 
+    # v4.2.0 — a reply with a file reaches the admin thread with its attachment,
+    # labelled as a client reply and with the client's text unchanged.
+    _clear_rate_limits()
+    reply_text = "Log attached & ready > please check"
+    tmp_dir = tempfile.mkdtemp()
+    try:
+        log_path = os.path.join(tmp_dir, "portal-reply-log.txt")
+        with open(log_path, "w") as fh:
+            fh.write("portal reply attachment\n")
+        portal_root(page).locator('input[name="attachments[]"]').set_input_files(log_path)
+        portal_reply_box(page).fill(reply_text)
+        with page.expect_response(lambda r: "admin-post.php" in r.url, timeout=20000) as resp:
+            portal_send_button(page).click()
+        check("portal v2 test_72: reply with attachment accepted",
+              resp.value.status == 200, f"HTTP {resp.value.status}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    stored = wpcli(
+        f"comment list --post_id={pid} --type=helpdesk_reply --orderby=comment_ID "
+        "--order=DESC --number=1 --field=comment_content"
+    )
+    check("portal v2 test_72: client text stored unchanged", stored == reply_text, f"got {stored!r}")
+
+    wp_login(page, ADMIN_USER, ADMIN_PASS)
+    _navigate_ticket_editor(page, pid)
+    bubble = page.locator(".swh-bubble-user", has_text="Log attached")
+    check("portal v2 test_72: admin thread labels it as a client reply", bubble.count() == 1)
+    link = bubble.get_by_role("link", name=re.compile(r"portal-reply-log"))
+    check("portal v2 test_72: admin thread shows the attachment", link.count() == 1)
+    if link.count() == 1:
+        file_resp = page.request.get(link.get_attribute("href"))
+        check("portal v2 test_72: attachment opens from the admin thread",
+              file_resp.status == 200, f"HTTP {file_resp.status}")
+    wp_logout(page)
+
+
+def _portal_v2_unsaved_reply_is_an_error(page: Page, pid: str):
+    """v4.2.0 — a reply that was not saved shows an error and can be sent again.
+
+    Call right after a successful reply, so that the 30-second lock is active.
+    """
+    error = portal_root(page).get_by_role("alert")
+    chips = portal_root(page).locator(".swh-portal-v2-attachment-list li")
+    file_input = portal_root(page).locator('input[name="attachments[]"]')
+    note = {"name": "note.txt", "mimeType": "text/plain", "buffer": b"A plain text note.\n"}
+
+    def stored() -> list:
+        raw = wpcli(f"comment list --post_id={pid} --type=helpdesk_reply --orderby=comment_ID "
+                    "--order=ASC --field=comment_content")
+        return raw.splitlines()
+
+    def send_and_expect_error(name: str, message: str) -> None:
+        portal_send_button(page).click()
+        with suppress(PlaywrightTimeoutError):
+            error.filter(has_text=message).wait_for(timeout=10000)
+        shown = error.inner_text() if error.count() else ""
+        check(f"portal v2 unsaved: {name} shows the error", message in shown, f"got {shown!r}")
+        check(f"portal v2 unsaved: {name} adds no bubble",
+              portal_message(page, "customer").count() == bubbles)
+        check(f"portal v2 unsaved: {name} keeps the text",
+              portal_reply_box(page).input_value() == "Please do not lose me.")
+        check(f"portal v2 unsaved: {name} keeps the file", chips.count() == 1)
+
+    before = stored()
+    bubbles = portal_message(page, "customer").count()
+    portal_reply_box(page).fill("Please do not lose me.")
+    file_input.set_input_files(note)
+    send_and_expect_error("second reply within 30 seconds",
+                          "Please wait a moment before submitting again.")
+    check("portal v2 unsaved: nothing stored", stored() == before, f"got {stored()!r}")
+    screenshot(page, "72_portal_v2_unsaved")
+
+    # Answers that are not a JSON success, such as a login page or a redirect to the portal.
+    fallback = "Your reply could not be sent. Please try again."
+    for name, answer in (
+        ("HTML page with status 200", {"status": 200, "content_type": "text/html", "body": "<p>Hi</p>"}),
+        ("followed redirect", {"status": 302, "headers": {"Location": page.url}}),
+        ("JSON without success", {"status": 200, "content_type": "application/json", "body": "{}"}),
+    ):
+        page.route("**/admin-post.php", lambda r, _request, a=answer: r.fulfill(**a))
+        send_and_expect_error(name, fallback)
+        page.unroute("**/admin-post.php")
+
+    _clear_rate_limits()
+    portal_send_button(page).click()
+    bubble = portal_message(page, "customer").nth(bubbles)
+    with suppress(PlaywrightTimeoutError):
+        bubble.wait_for(timeout=10000)
+    check("portal v2 unsaved: resend is accepted", stored()[len(before):] == ["Please do not lose me."],
+          f"got {stored()!r}")
+    check("portal v2 unsaved: text, file and error cleared after the save",
+          portal_reply_box(page).input_value() == "" and chips.count() == 0 and error.count() == 0)
+
+    # A file without text.
+    _clear_rate_limits()
+    file_input.set_input_files(note)
+    portal_send_button(page).click()
+    file_bubble = portal_message(page, "customer").nth(bubbles + 1)
+    with suppress(PlaywrightTimeoutError):
+        file_bubble.wait_for(timeout=10000)
+    check("portal v2 file only: bubble shown",
+          file_bubble.count() == 1 and "Attached file(s)" in file_bubble.inner_text())
+    check("portal v2 file only: reply stored", stored()[-1:] == ["Attached file(s)"], f"got {stored()!r}")
+    files = wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {pid}, "
+                  "\"meta_key\" => \"_attachments\" ) ) );'")
+    check("portal v2 file only: both files stored with their replies", files == "2", f"got {files!r}")
+
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
+
+def _client_delete_finds_trashed_tickets(page: Page):
+    """v4.2.0 — "Delete Client Data" also removes tickets in the Trash, for that client only."""
+    made = {}
+    for email in ("gdpr28@example.com", "other-gdpr28@example.com"):
+        tid = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                    '--post_title="Client delete test" --porcelain')
+        wpcli(f"post meta update {tid} _ticket_email {email}")
+        wpcli(f"post delete {tid}")  # Without --force this moves the ticket to the Trash.
+        status = wpcli(f"post get {tid} --field=post_status")
+        check(f"client delete: ticket of {email} is in the Trash", status == "trash", f"got {status!r}")
+        made[email] = tid
+
+    _navigate_settings(page)
+    page.get_by_role("tab", name="Tools").click()
+    page.fill('[name="swh_gdpr_email"]', "gdpr28@example.com")
+    page.once("dialog", lambda d: d.accept())
+    page.get_by_role("button", name="Delete Client Data").click()
+    page.wait_for_load_state("load")
+    check("client delete: notice counts the trashed ticket",
+          "Successfully deleted 1 ticket(s)" in page.inner_text("body"))
+    check("client delete: trashed ticket is gone",
+          wpcli(f"post get {made['gdpr28@example.com']} --field=ID") == "")
+    other = made["other-gdpr28@example.com"]
+    check("client delete: ticket of another client is kept",
+          wpcli(f"post get {other} --field=ID") == other)
+    wpcli(f"post delete {other} --force")
+
 
 def test_28_cleanup(page: Page):
     print("\n[28] Cleanup")
@@ -4675,6 +4911,8 @@ def test_28_cleanup(page: Page):
 
     _trash_by_title(TEST_TICKET_TITLE, "ticket1")
     _trash_by_title(TEST_TICKET2_TITLE, "ticket2")
+
+    _client_delete_finds_trashed_tickets(page)
 
     # Attachment test ticket — delete permanently (no need to trash).
     if state.get('attach_ticket_id'):

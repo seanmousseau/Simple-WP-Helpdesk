@@ -67,16 +67,20 @@ Every entry point below ultimately routes through `swh_update_ticket_fields()` (
 
 ### Entry points that insert a reply (`helpdesk_reply` comment)
 
-Every entry point below ultimately routes through `swh_insert_helpdesk_reply()` (invariant #20 in `design-document.md`). The helper handles body sanitisation (`wp_kses_post`), attachment validation, `_swh_unread` / `_ticket_first_response_at` bookkeeping, email dispatch via `swh_send_email()` (invariant #2), and firing `swh_ticket_replied`.
+Every entry point below except inbound email routes through `swh_insert_helpdesk_reply()` (invariant #20 in `design-document.md`). The helper handles body sanitisation (`wp_kses_post`, or `sanitize_textarea_field` for portal text), attachment validation, `_swh_unread` / `_ticket_first_response_at` bookkeeping, email dispatch via `swh_send_email()` (invariant #2), and firing `swh_ticket_replied`.
 
 | Entry point | File | Auth |
 |---|---|---|
 | Admin form ("Add Reply" / "Add Internal Note") | `admin/class-ticket-editor.php` (`swh_save_ticket_data`) | WP nonce + `edit_post` capability |
 | **Public REST v1** (`POST /swh/v1/tickets/{id}/replies`) | `src/Rest/V1/RepliesController.php` | `swh_rest_require( 'write' )` — logged-in `edit_posts` or `write`-scoped API key |
-| Internal REST drawer (`POST /swh/v1/tickets/{id}/reply` — legacy) | `src/Rest/TicketController.php` | Logged-in `edit_posts` (migration to the canonical helper is scheduled for v4.2) |
-| Portal reply | `frontend/class-portal.php` | `_ticket_token` (`hash_equals`) + WP nonce (migration scheduled for v4.2) |
-| Inbound email webhook (when matched to an existing ticket) | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token (migration scheduled for v4.2) |
+| Internal REST drawer (`POST /swh-admin/v1/tickets/{id}/reply`) | `src/Rest/TicketController.php` | Logged-in `edit_posts` |
+| Portal reply, close and reopen | `frontend/class-portal.php` (`swh_portal_insert_reply`) | `_ticket_token` (`hash_equals`) + WP nonce |
+| Inbound email webhook (when matched to an existing ticket) | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token. Inserts directly; stores its metadata before firing the event |
 | Merge breadcrumb | `includes/helpers.php` (`swh_merge_tickets`) | n/a (server-side, fired by admin merge UI) |
+
+Close and empty-reopen comments carry `_swh_status_marker = 1`. Merge notes are system notes: internal, with no version bump, unread flag or activity update. The merge moves `_ticket_attachments` and `_swh_attachment_orignames`: the source no longer lists the files, so deleting it leaves them alone.
+
+**Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email.
 
 ---
 

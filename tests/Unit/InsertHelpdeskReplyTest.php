@@ -98,6 +98,42 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		WP_Mock::userFunction( 'update_comment_meta', array( 'return' => true ) );
 	}
 
+	/**
+	 * Register recording stubs for every write the helper makes and return the
+	 * record. Use this instead of `times => 0` / `times => 1` expectations that
+	 * share a function with the permissive stubs: Mockery skips an exhausted
+	 * expectation and lets the call fall through to the permissive stub, so
+	 * "never" and "exactly once" are silently not enforced.
+	 *
+	 * @return \stdClass With `post` and `comment` (list of meta keys written)
+	 *                   and `transients` (list of transient names deleted).
+	 */
+	private function record_writes(): \stdClass {
+		$rec              = new \stdClass();
+		$rec->post        = array();
+		$rec->comment     = array();
+		$rec->transients  = array();
+		WP_Mock::userFunction( 'update_post_meta', array(
+			'return' => function ( $id, $key ) use ( $rec ) {
+				$rec->post[] = $key;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => function ( $id, $key ) use ( $rec ) {
+				$rec->comment[] = $key;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'delete_transient', array(
+			'return' => function ( $key ) use ( $rec ) {
+				$rec->transients[] = $key;
+				return true;
+			},
+		) );
+		return $rec;
+	}
+
 	// -----------------------------------------------------------------------
 	// Happy path
 	// -----------------------------------------------------------------------
@@ -221,6 +257,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 	public function test_client_reply_sets_unread_flag(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 3003 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
 		WP_Mock::userFunction( 'update_post_meta', array(
 			'args'  => array( 42, '_swh_unread', '1' ),
 			'times' => 1,
@@ -239,11 +276,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 	public function test_staff_reply_does_not_set_unread_flag(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 4004 ) );
-		WP_Mock::userFunction( 'update_post_meta', array(
-			'args'  => array( 42, '_swh_unread', '1' ),
-			'times' => 0,
-		) );
-		$this->permissive_meta_writes();
+		$rec = $this->record_writes();
 
 		$id = swh_insert_helpdesk_reply( 42, array(
 			'body'           => 'Looking into it',
@@ -253,6 +286,287 @@ final class InsertHelpdeskReplyTest extends TestCase {
 			'dispatch_email' => false,
 		) );
 		$this->assertSame( 4004, $id );
+		$this->assertNotContains( '_swh_unread', $rec->post, 'Staff replies never set the unread flag.' );
+		$this->assertSame( array(), $rec->transients );
+	}
+
+	public function test_client_reply_sets_is_user_reply_meta(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5005 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'args'  => array( 5005, '_is_user_reply', '1' ),
+			'times' => 1,
+		) );
+		$this->permissive_meta_writes();
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'Client here',
+			'author_email'   => 'client@example.com',
+			'dispatch_email' => false,
+		) );
+		$this->assertTrue( true ); // Expectation is the `times => 1` above.
+	}
+
+	public function test_client_reply_clears_unread_count_transient(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5006 ) );
+		WP_Mock::userFunction( 'delete_transient', array(
+			'args'   => array( 'swh_unread_count' ),
+			'times'  => 1,
+			'return' => true,
+		) );
+		$this->permissive_meta_writes();
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'Client here',
+			'author_email'   => 'client@example.com',
+			'dispatch_email' => false,
+		) );
+		$this->assertTrue( true ); // Expectation is the `times => 1` above.
+	}
+
+	public function test_system_note_does_not_bump_version_unread_or_activity(): void {
+		$this->stub_ticket( 42 );
+		$captured = null;
+		WP_Mock::userFunction( 'wp_insert_comment', array(
+			'return' => function ( $payload ) use ( &$captured ) {
+				$captured = $payload;
+				return 5007;
+			},
+		) );
+		// Record every write and assert on the record afterwards. A Mockery
+		// `times => 0` expectation is skipped once "exhausted", so a later
+		// permissive stub would swallow the call and the test would pass hollow.
+		$post_writes    = array();
+		$comment_writes = array();
+		$transients     = array();
+		WP_Mock::userFunction( 'update_post_meta', array(
+			'return' => function ( $id, $key ) use ( &$post_writes ) {
+				$post_writes[] = $key;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => function ( $id, $key ) use ( &$comment_writes ) {
+				$comment_writes[] = $key;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'delete_transient', array(
+			'return' => function ( $key ) use ( &$transients ) {
+				$transients[] = $key;
+				return true;
+			},
+		) );
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'Status changed',
+			'is_system'      => true,
+			'author_name'    => '',
+			'dispatch_email' => false,
+		) );
+		$this->assertSame( 5007, $id );
+		$this->assertIsArray( $captured );
+		$this->assertSame( '', $captured['comment_author'], 'System notes keep an empty author name.' );
+		$this->assertNotContains( \SWH\Concurrency\TicketVersion::META_KEY, $post_writes, 'No version bump.' );
+		$this->assertNotContains( '_swh_unread', $post_writes, 'No unread flag.' );
+		$this->assertNotContains( '_swh_last_activity_at', $post_writes, 'No activity update.' );
+		$this->assertNotContains( '_is_user_reply', $comment_writes );
+		$this->assertSame( array(), $transients, 'No unread-count transient clear.' );
+	}
+
+	public function test_normal_reply_bumps_version_exactly_once(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5011 ) );
+		$rec = $this->record_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'Looking into it',
+			'author_user_id' => 7,
+			'dispatch_email' => false,
+		) );
+		$this->assertSame( 5011, $id );
+		$bumps = array_keys( $rec->post, \SWH\Concurrency\TicketVersion::META_KEY, true );
+		$this->assertCount( 1, $bumps, 'The version must be bumped exactly once.' );
+	}
+
+	public function test_version_is_bumped_before_replied_hook_fires(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5012 ) );
+		$written = array();
+		WP_Mock::userFunction( 'update_post_meta', array(
+			'return' => function ( $id, $key ) use ( &$written ) {
+				$written[] = $key;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_comment_meta', array( 'return' => true ) );
+
+		$seen = null;
+		WP_Mock::onAction( 'swh_ticket_replied' )->with( 42, 5012, true )->perform(
+			function () use ( &$written, &$seen ) {
+				$seen = $written;
+			}
+		);
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'Looking into it',
+			'author_user_id' => 7,
+			'dispatch_email' => false,
+		) );
+		$this->assertIsArray( $seen, 'swh_ticket_replied must fire.' );
+		$this->assertContains( \SWH\Concurrency\TicketVersion::META_KEY, $seen, 'Version must be bumped before the hook fires.' );
+	}
+
+	public function test_api_key_reply_keeps_unread_but_stores_no_is_user_reply_meta(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5013 ) );
+		$rec = $this->record_writes();
+
+		// REST v1 with an API key: no user id, no author email.
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'From the API',
+			'dispatch_email' => false,
+		), array(
+			'source'     => 'rest_v1',
+			'actor_id'   => 0,
+			'api_key_id' => 'k_test',
+		) );
+		$this->assertSame( 5013, $id );
+		$this->assertNotContains( '_is_user_reply', $rec->comment, 'API-key replies keep the technician label.' );
+		$this->assertSame( 1, count( array_keys( $rec->post, '_swh_unread', true ) ), 'Unread flag still set.' );
+		$this->assertSame( array( 'swh_unread_count' ), $rec->transients );
+	}
+
+	public function test_portal_reply_without_email_stores_is_user_reply_meta(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5014 ) );
+		$rec = $this->record_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'No address on this ticket',
+			'author_email'   => '',
+			'dispatch_email' => false,
+		), array( 'source' => 'portal' ) );
+		$this->assertSame( 5014, $id );
+		$this->assertContains( '_is_user_reply', $rec->comment, 'The client label must not depend on an email.' );
+	}
+
+	public function test_status_marker_does_not_bump_version(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5015 ) );
+		$rec = $this->record_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'             => 'TICKET CLOSED BY CLIENT',
+			'author_email'     => 'client@example.com',
+			'is_status_marker' => true,
+			'dispatch_email'   => false,
+		), array( 'source' => 'portal' ) );
+		$this->assertSame( 5015, $id );
+		$this->assertNotContains( \SWH\Concurrency\TicketVersion::META_KEY, $rec->post, 'The status change already bumped it.' );
+		$this->assertContains( '_swh_last_activity_at', $rec->post, 'Markers still count as activity.' );
+	}
+
+	public function test_plain_text_body_is_stored_without_entity_encoding(): void {
+		$this->stub_ticket( 42 );
+		$stored = array();
+		WP_Mock::userFunction( 'wp_insert_comment', array(
+			'return' => function ( $args ) use ( &$stored ) {
+				$stored[] = $args['comment_content'];
+				return 5016;
+			},
+		) );
+		WP_Mock::userFunction( 'sanitize_textarea_field', array( 'return' => fn( $v ) => trim( strip_tags( $v ) ) ) );
+		$this->record_writes();
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'               => 'Tom & Jerry <b>bold</b>',
+			'body_is_plain_text' => true,
+			'dispatch_email'     => false,
+		), array( 'source' => 'portal' ) );
+		$this->assertSame( array( 'Tom & Jerry bold' ), $stored, 'Plain text is sanitised as text, never as HTML.' );
+	}
+
+	public function test_status_marker_meta_is_stored_before_replied_hook_fires(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5008 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
+
+		$stored = array();
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => function ( $cid, $key, $value ) use ( &$stored ) {
+				$stored[ $key ] = $value;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+
+		$seen = null;
+		WP_Mock::onAction( 'swh_ticket_replied' )->with( 42, 5008, false )->perform(
+			function () use ( &$stored, &$seen ) {
+				$seen = $stored;
+			}
+		);
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'             => 'Status changed',
+			'is_system'        => true,
+			'is_status_marker' => true,
+			'dispatch_email'   => false,
+		) );
+		$this->assertIsArray( $seen, 'swh_ticket_replied must fire.' );
+		$this->assertSame( '1', $seen['_swh_status_marker'] ?? null );
+	}
+
+	public function test_attachments_meta_is_stored_before_replied_hook_fires(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5009 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
+
+		$stored = array();
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => function ( $cid, $key, $value ) use ( &$stored ) {
+				$stored[ $key ] = $value;
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+
+		$seen = null;
+		WP_Mock::onAction( 'swh_ticket_replied' )->with( 42, 5009, false )->perform(
+			function () use ( &$stored, &$seen ) {
+				$seen = $stored;
+			}
+		);
+
+		$url = 'https://example.com/wp-content/uploads/a.png';
+		swh_insert_helpdesk_reply( 42, array(
+			'body'            => 'See file',
+			'author_email'    => 'client@example.com',
+			'attachment_urls' => array( $url ),
+			'dispatch_email'  => false,
+		) );
+		$this->assertIsArray( $seen, 'swh_ticket_replied must fire.' );
+		$this->assertSame( array( $url ), $seen['_attachments'] ?? null );
+		$this->assertSame( '1', $seen['_is_user_reply'] ?? null );
+	}
+
+	public function test_mark_unread_false_suppresses_unread_flag(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5010 ) );
+		$rec = $this->record_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => 'Client via drawer',
+			'author_email'   => 'client@example.com',
+			'mark_unread'    => false,
+			'dispatch_email' => false,
+		) );
+		$this->assertSame( 5010, $id );
+		$this->assertNotContains( '_swh_unread', $rec->post );
+		$this->assertSame( array(), $rec->transients );
 	}
 
 	// -----------------------------------------------------------------------

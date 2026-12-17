@@ -1,6 +1,6 @@
 # Contract: Anti-Spam
 
-Spam-defense layer applied to **every** untrusted form action: submission, lookup, portal reply, portal close, portal reopen. Four methods, all server-side-verified.
+Spam defense for the public forms. The new ticket form has the full check, including the CAPTCHA. The other forms have the honeypot check at most. Four methods, all verified on the server.
 
 > Touch this contract before adding a new method, changing where verification runs, or relaxing where it applies.
 
@@ -22,17 +22,21 @@ Operator selects one in **Settings → Anti-Spam → Method**:
 
 ## Where it applies
 
-Anti-spam runs on **every** form action that an untrusted visitor can take:
+Every action also has a nonce and a rate limit.
 
-| Action | Form | Why |
-|---|---|---|
-| Submit ticket | `[submit_ticket]` form | Bot-driven ticket spam |
-| Look up tickets | `[helpdesk_portal]` lookup form | Email enumeration |
-| Reply (portal) | Portal reply form | Even with a token, reply spam is possible if a token leaks |
-| Close (portal) | Portal close action | Form-action abuse |
-| Reopen (portal) | Portal reopen action | Form-action abuse |
+| Action | Honeypot check | CAPTCHA | Code |
+|---|---|---|---|
+| Submit a new ticket | Yes | **Yes** | `swh_check_antispam( true )` |
+| Look up tickets | Yes | No | `swh_check_antispam( false )` |
+| Reply (portal, both layouts) | Yes | No | `swh_check_antispam( false )` |
+| Reopen (classic form) | Yes | No | `swh_check_antispam( false )` |
+| Reopen (v2), close | No | No | — |
 
-Skipping anti-spam on any of these is a regression. The portal actions inherit it specifically because token leakage isn't a zero-probability event.
+The portal has no CAPTCHA because clients reach it through the private link to their ticket, and neither portal page shows one. Someone who has a ticket link can therefore post replies on that ticket, at most one every 30 seconds per IP address.
+
+The portal reply and reopen forms do not print the honeypot field. The check there only stops a bot that sends `swh_website_url_hp` anyway.
+
+Removing a check from this table is a regression. A form that calls `swh_check_antispam( true )` must show the CAPTCHA; otherwise every submission is rejected.
 
 ---
 
@@ -101,8 +105,8 @@ Privacy-friendly CAPTCHA — Cloudflare claims no third-party cookies, minimal d
 
 1. **Server-side verification only.** Client-side claims are advisory — every form handler re-verifies on the server before any DB write.
 2. **Fail-closed on provider errors.** If the verification HTTPS request fails or times out, the submission is rejected. Never silently succeed.
-3. **No bypass for logged-in users.** Anti-spam runs even when a WP user is logged in. The portal actions for token-authenticated clients also run anti-spam.
-4. **All five actions covered.** Submission, lookup, reply, close, reopen.
+3. **No bypass for logged-in users.** Anti-spam runs even when a WP user is logged in. The table above applies to them too.
+4. **The CAPTCHA protects the new ticket form only.** See [Where it applies](#where-it-applies).
 5. **Keys are read at request time**, not cached. Operator can rotate keys mid-flight.
 6. **No fallback to a different method on failure.** If reCAPTCHA's API is down, the form is broken — we don't quietly degrade to honeypot. Operators are responsible for picking a method that works for their site.
 7. **Anti-spam UI never blocks accessibility flows.** Both reCAPTCHA and Turnstile widgets are operated by their vendors; our wrapper does not interfere with their keyboard / screen-reader support.
@@ -126,17 +130,19 @@ Documented in end-user `docs/troubleshooting.md`.
 |---|---|
 | Method = `none`, submission has data | Accepted (operator chose no protection) |
 | Honeypot triggered | Rejected; "Spam Check Failed" message |
-| reCAPTCHA token missing | Rejected |
+| reCAPTCHA token missing (new ticket form) | Rejected |
 | reCAPTCHA verification times out (>5s) | Rejected (fail-closed) |
 | reCAPTCHA Enterprise score < threshold | Rejected |
-| Turnstile token missing | Rejected |
+| Turnstile token missing (new ticket form) | Rejected |
+| Portal reply with reCAPTCHA or Turnstile selected | Accepted without a CAPTCHA; no request goes to the provider |
+| Portal reply rejected by the honeypot check | Nothing saved; the client can send again at once |
 | Operator configured a method but did not save keys | Form posts → rejected with a generic error; logged with a clearer message under WP_DEBUG |
 
 ---
 
 ## What integrators may rely on
 
-- The five form actions above always run anti-spam.
+- The checks in [Where it applies](#where-it-applies) always run.
 - Verification is server-side and fail-closed.
 - Honeypot stays available as a zero-network-dependency option.
 

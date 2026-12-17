@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 ?>
-<form class="swh-portal-v2-composer" method="post" enctype="multipart/form-data" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+<form class="swh-portal-v2-composer" method="post" enctype="multipart/form-data" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" data-error-failed="<?php esc_attr_e( 'Your reply could not be sent. Please try again.', 'simple-wp-helpdesk' ); ?>">
 	<input type="hidden" name="action" value="swh_portal_reply" />
 	<input type="hidden" name="ticket_id" value="<?php echo esc_attr( (string) $ticket_id ); ?>" />
 	<input type="hidden" name="token" value="<?php echo esc_attr( (string) $token ); ?>" />
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				placeholder="<?php esc_attr_e( 'Type your reply… (Cmd+Enter to send)', 'simple-wp-helpdesk' ); ?>"
 				rows="2"></textarea>
 	<ul class="swh-portal-v2-attachment-list" hidden></ul>
-	<div class="swh-portal-v2-composer-error" role="alert" aria-live="polite" hidden></div>
+	<div class="swh-portal-v2-composer-error" role="alert" hidden></div>
 	<div class="swh-portal-v2-composer-toolbar">
 		<?php
 		$max_mb    = swh_get_int_option( 'swh_max_upload_size', 5 );

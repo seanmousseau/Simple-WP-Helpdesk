@@ -68,21 +68,50 @@ Once authenticated by token, the portal exposes three actions:
 | Close | Status equals the configured resolved status | `swh_portal_close` | `portal_close_<ticket_id>` |
 | Reopen | Status equals the configured closed status | `swh_portal_reopen` | `portal_reopen_<ticket_id>` |
 
+Each successful action locks its key for 30 seconds per client IP. The lock is taken first and held while the request is processed. `swh_release_rate_limit()` releases it last, and only when nothing was saved:
+
+| Outcome | Lock |
+|---|---|
+| Action succeeded | Kept for 30 seconds |
+| Empty, spam, all files refused, or out-of-date form | Released |
+| Reply or reopen message could not be saved | Released, but `<key>_unsaved` limits the email to staff to one per 30 seconds |
+| Request refused because the key was locked | Unchanged; a request can release only its own lock |
+
+A client therefore never has more than one attempt per action in progress, and cannot flood staff with email by making saves fail.
+
 The presence of distinct per-action rate-limit keys is a hard invariant — see `contract-ticket-lifecycle.md`. Sharing a key breaks the close-then-reopen flow.
 
 ### Reply
 
-- Body sanitized with `wp_kses_post`.
-- Optional file uploads via XHR; see `contract-file-uploads.md`.
-- Inserts a `helpdesk_reply` comment with `_is_user_reply = 1`.
+- Runs the honeypot check but no CAPTCHA, whatever the spam method is. Someone who has the ticket link can post replies within the rate limit; see `contract-anti-spam.md`.
+- Body sanitized as plain text with `sanitize_textarea_field`, so `&` and `>` are stored as typed.
+- Optional file uploads; see `contract-file-uploads.md`. A reply with files and no text is stored with the body "Attached file(s)".
+- Uploads files first, then inserts the reply through `swh_insert_helpdesk_reply()`, which stores all comment meta (including `_attachments`) before the event fires.
+- Stores `_is_user_reply = 1` on the comment, even when the ticket has no client email.
 - Sets `_swh_unread = '1'` on the ticket.
 - Fires `swh_ticket_replied( $ticket_id, $comment_id, false )` (always non-staff).
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
+
+#### Portal v2 response
+
+The script sends `Accept: application/json`. A saved reply returns `{ success: true, data: { ticket_id, comment_id, body, notice } }`. `notice` names the files that were refused, or is empty. Every other outcome returns an error status with `data.message`:
+
+| Status | Cause |
+|---|---|
+| 400 | No text and no files, or every file was refused and there is no text |
+| 403 | Invalid or expired link, invalid nonce, or rejected by the honeypot check |
+| 429 | Within 30 seconds of the last reply |
+| 500 | The reply could not be saved |
+
+The script treats anything but a JSON success as a failure, including a followed redirect and an HTML page. It adds the message to the thread only after a success. After a failure it shows the server's message in `.swh-portal-v2-composer-error` and keeps the text and the chosen files.
+
+Without JavaScript, a fully saved reply redirects to the portal. Everything else ends on a message page with the same status and a link back to the ticket.
 
 ### Close
 
 - Status → `swh_closed_status` via `swh_set_ticket_status()`.
 - Triggers the `swh_ticket_closed` action.
+- Adds a "TICKET CLOSED BY CLIENT" comment marked `_swh_status_marker = 1`. It fires `swh_ticket_replied`, does not mark the ticket unread and does not bump the version again.
 - Optionally renders the CSAT prompt (if `swh_csat_enabled`).
 - Sends client confirmation + admin notification.
 
@@ -90,7 +119,8 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 
 - Status → `swh_reopened_status` (default `Open`) via `swh_set_ticket_status()`.
 - Triggers `swh_ticket_reopened`.
-- Optional `reason` text becomes the body of a new `helpdesk_reply` comment.
+- Optional text or files (classic form only) become a normal `helpdesk_reply` comment prefixed "TICKET RE-OPENED:". An empty reopen adds a comment marked `_swh_status_marker = 1` instead.
+- Sets `_swh_unread = '1'` on the ticket in both cases.
 - Sends admin notification.
 
 ---
@@ -138,11 +168,16 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Scenario | Behavior |
 |---|---|
 | Token missing/wrong/expired | Lookup form rendered; focus jumps to email field |
-| Reply during rate-limit window | Friendly error; no DB write |
+| Reply during rate-limit window | Error (HTTP 429 in v2); no DB write |
+| Empty reply, or every file refused and no text | Error (HTTP 400 in v2); no DB write; can be sent again at once |
+| Reply rejected by the honeypot check | Error (HTTP 403 in v2); no DB write; can be sent again at once |
+| Close or reopen during rate-limit window (v2) | HTTP 429 message page. If the ticket already has the requested status, as after a double click, the client is redirected to the portal |
+| Classic form with a missing or expired nonce | Error asking the client to reload; nothing is done |
 | Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
 | Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
 | Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
-| File upload of disallowed type | Upload rejected with a UI message; reply text still submitted |
+| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff receive the text by email, at most once per 30 seconds. Uploaded files are deleted, unless that email was sent and links to them (classic form only) |
+| Some files refused (size, count or type) | The reply is saved with the accepted files. The client is told how many files were refused and which limit applied |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |
 
 ---

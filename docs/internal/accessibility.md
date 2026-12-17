@@ -83,6 +83,8 @@ Prefer native semantics:
 
 Use ARIA when HTML genuinely doesn't express the pattern: live regions, dialogs (`role="dialog"` + `aria-modal`), composite widgets (tablist/tab/tabpanel).
 
+Error messages that appear without a page load use `role="alert"` on an element that is in the page from the start, or is inserted with its text. Show a hidden element before you set its text, and do not add `aria-live="polite"`: it contradicts the alert role.
+
 ### 7a. Per-component checklist — shipped surfaces
 
 #### Shown-once secret modal (`.swh-apikey-modal`, v4.1.0 #365)
@@ -95,6 +97,17 @@ Use ARIA when HTML genuinely doesn't express the pattern: live regions, dialogs 
 - [x] Plaintext input is `readonly` and carries `aria-label="Generated API key (copy now — you will not see this again)"`.
 - [x] Copy success is announced via `aria-live="polite"` region ("API key copied to clipboard.") AND visually via a button-label flip (`Copy` → `Copied!`) for 2 s.
 - [x] Backdrop click follows the same un-copied-confirmation path as Close (no silent destruction of the only copy of the secret).
+
+#### Portal v2 composer (`.swh-portal-v2-composer`)
+
+- [x] A failed reply is announced through `role="alert"`, in words.
+- [x] While a reply is being sent, the text box is read-only and the form has `aria-busy="true"`. Nothing is disabled that has the focus, so the focus stays in place.
+- [x] The text and the chosen files stay after a failure.
+
+#### Inbox drawer (`.swh-drawer`)
+
+- [x] The reply box has the accessible name "Reply", not only a placeholder.
+- [x] Errors use `role="alert"` and are cleared by the next successful action.
 
 #### API keys table (Integrations tab)
 

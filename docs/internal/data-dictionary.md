@@ -55,12 +55,14 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 
 ## Comment meta keys
 
-Comments carry these meta when `comment_type='helpdesk_reply'`. **Canonical writer (v4.1+):** `swh_insert_helpdesk_reply()` in `includes/insert-helpdesk-reply.php` is the only correct way to insert a `helpdesk_reply` comment and the only place that sets the meta keys below (invariant #20). The admin save-post path (`admin/class-ticket-editor.php`) and the public REST v1 controller (`src/Rest/V1/RepliesController.php`) both route through it; the internal drawer / portal / merge sites are scheduled for follow-up migration in v4.2.
+Comments carry these meta when `comment_type='helpdesk_reply'`. **Canonical writer (v4.1+):** `swh_insert_helpdesk_reply()` in `includes/insert-helpdesk-reply.php` is the only correct way to insert a `helpdesk_reply` comment and the only place that sets the meta keys below (invariant #20). The admin save-post path (`admin/class-ticket-editor.php`) and the public REST v1 controller (`src/Rest/V1/RepliesController.php`) both route through it, and since v4.2.0 so do the internal drawer, the portal and ticket merge. Inbound email and cron notes insert directly.
 
 | Key | Type | Required? | Purpose | Since |
 |---|---|---|---|---|
 | `_is_internal_note` | string (`'1'`) | optional | Staff-only note. **Must be filtered out** of any frontend renderer. Written by `swh_insert_helpdesk_reply()` when `is_internal_note=true`. | 2.0.0 |
-| `_is_user_reply` | string (`'1'`) | optional | Marks a portal-side or inbound-email reply (i.e. came from the client, not staff). Used by reporting to attribute first-response time correctly. | 2.0.0 |
+| `_is_user_reply` | string (`'1'` or `'0'`) | optional | `'1'` marks a portal-side or inbound-email reply (i.e. came from the client, not staff); `'0'` marks a public staff reply. Absent on internal notes and API-key replies. Used by reporting to attribute first-response time correctly. | 2.0.0 |
+| `_swh_status_marker` | string (`'1'`) | optional | Marks a portal close or empty-reopen line, so webhook listeners can tell a status change from a real reply. | 4.2.0 |
+| `_swh_retention_note` | string (`'1'`) | optional | Marks the internal note that attachment retention adds. Ticket retention does not count it as activity. Written by `swh_add_retention_note()` in `includes/class-cron.php`. | 4.2.0 |
 | `_swh_reply_orignames` | array<string,string> | optional | Per-comment map of attachment URL → original filename for replies and reopens. Falls back to `basename($url)` if missing. | 2.3.0 |
 | `_attachments` | string[] (URLs) | optional | Attachment URLs on the reply comment. | 1.0 |
 
@@ -132,6 +134,8 @@ Additionally:
 - `swh_global_views` — array of admin-managed global saved views (`{ id, name, filters, sort, columns }`). Managed via `ViewsRepository::save_global()` / `update_global()` / `delete_global()`. Requires `manage_options`. Introduced 4.0.0 (#352).
 - `swh_comment_type_v2`, `swh_tech_caps_v2` — one-time migration flags. Cleaned on uninstall.
 
+Factory reset and uninstall delete all of these, plus every `swh_settings_*` group (`swh_delete_all_settings()`). A factory reset then writes the defaults again.
+
 ### Grouped settings (v4.0.0+) — `swh_settings_<group>`
 
 Storage shape introduced by #356. Each group is a single top-level option holding an array of setting key → value pairs. Reads via `swh_get_option( $group, $key, $default )`; writes via `swh_set_option( $group, $key, $value )`. Both helpers live in `simple-wp-helpdesk/includes/helpers.php`. A one-shot upgrade routine in `simple-wp-helpdesk/src/Settings/Migration.php` runs on `plugins_loaded` priority 5, seeds the bags from legacy flat options, and bumps `swh_db_version` to `'4.0.0'`. Idempotent. Legacy flat `swh_<key>` options REMAIN in storage after migration (forward-only policy — they become dead reads but allow rollback to v3.7).
@@ -158,12 +162,12 @@ Storage shape introduced by #356. Each group is a single top-level option holdin
 | `swh_report_first_response_time` | `HOUR_IN_SECONDS` | Reporting cache. | `admin/class-reporting.php`. | Hourly expiration. |
 | `swh_report_<other types>` | `HOUR_IN_SECONDS` | Reporting cache for `status_breakdown`, `weekly_trend`, `kpi`. | `admin/class-reporting.php`. | Hourly expiration. |
 | `swh_lock_clear_<post_id>` | 3 min | Suppresses unread-row highlight after admin opens a ticket. | `admin/class-ticket-editor.php:455`. | 3-minute expiration. |
-| `swh_lock_autoclose` | cron-duration | Single-instance lock for the auto-close cron. | `class-cron.php:56`. | Cron handler on exit. |
-| `swh_lock_retention_att` | cron-duration | Lock for the attachment-retention cron. | `class-cron.php:145`. | Cron handler on exit. |
-| `swh_lock_retention_tkt` | cron-duration | Lock for the ticket-retention cron. | `class-cron.php:280`. | Cron handler on exit. |
-| `swh_lock_sla` | cron-duration | Lock for the SLA-check cron. | `class-cron.php:330`. | Cron handler on exit. |
+| `swh_lock_autoclose` | cron-duration | Single-instance lock for the auto-close cron. | `class-cron.php:63`. | Cron handler on exit. |
+| `swh_lock_retention_att` | cron-duration | Lock for the attachment-retention cron. | `class-cron.php:152`. | Cron handler on exit. |
+| `swh_lock_retention_tkt` | cron-duration | Lock for the ticket-retention cron. | `class-cron.php:286`. | Cron handler on exit. |
+| `swh_lock_sla` | cron-duration | Lock for the SLA-check cron. | `class-cron.php:338`. | Cron handler on exit. |
 
-**`swh_rl_*` are NOT transients** — they are stored as options with a TTL field embedded in the value. This is intentional: transients are flushed by aggressive object-cache resets that some hosts run. See `swh_is_rate_limited()` at `helpers.php:777-794`.
+**`swh_rl_*` are NOT transients** — they are stored as options whose value is the expiry time. `swh_release_rate_limit()` deletes a lock early when the portal action saved nothing. The key `portal_<action>_<id>_unsaved` limits email to staff about messages that could not be saved. Uninstall deletes `swh_rl_*` and `_swh_rl_*`. This is intentional: transients are flushed by aggressive object-cache resets that some hosts run. See `swh_is_rate_limited()` at `helpers.php:777-794`.
 
 ## Taxonomy
 

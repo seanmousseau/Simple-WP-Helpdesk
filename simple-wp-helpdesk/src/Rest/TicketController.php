@@ -14,6 +14,7 @@ use function current_user_can;
 use function delete_post_meta;
 use function get_comment_meta;
 use function get_comments;
+use function get_current_user_id;
 use function get_post;
 use function get_post_meta;
 use function get_userdata;
@@ -22,15 +23,15 @@ use function sanitize_key;
 use function admin_url;
 use function swh_get_int_option;
 use function swh_get_secure_ticket_link;
+use function swh_get_defaults;
+use function swh_get_string_option;
+use function swh_handle_multiple_uploads;
+use function swh_insert_helpdesk_reply;
 use function swh_send_email;
-use function swh_set_ticket_status;
 use function swh_update_ticket_fields;
-use function update_post_meta;
 use function wp_get_post_terms;
 use function wp_get_current_user;
-use function wp_insert_comment;
 use function wp_set_post_terms;
-use function update_comment_meta;
 
 /**
  * REST controller for the v4.0 ticket drawer endpoints.
@@ -313,6 +314,10 @@ class TicketController extends WP_REST_Controller {
 	/**
 	 * POST /swh-admin/v1/tickets/{id}/reply — insert reply with version check.
 	 *
+	 * The reply goes through `swh_insert_helpdesk_reply()` (invariant #20). With
+	 * `mark_resolved` and no body or file, the ticket is resolved without adding
+	 * a reply. The controller sends the reply and resolved emails itself.
+	 *
 	 * @param WP_REST_Request $request Request object.
 	 * @return WP_REST_Response
 	 */
@@ -342,61 +347,77 @@ class TicketController extends WP_REST_Controller {
 			);
 		}
 
-		$current_user = wp_get_current_user();
-		$comment_id   = wp_insert_comment(
-			array(
-				'comment_post_ID'      => $id,
-				'comment_type'         => 'helpdesk_reply',
-				'comment_author'       => $current_user->display_name,
-				'comment_author_email' => $current_user->user_email,
-				'user_id'              => $current_user->ID,
-				'comment_content'      => $body,
-				'comment_approved'     => 1,
-			)
-		);
+		// Upload first so the reply helper stores the files before it fires
+		// `swh_ticket_replied`. As in the ticket editor, uploaded files stay on
+		// disk if the insert fails.
+		$attach_urls  = array();
+		$attach_names = null;
+		$skipped      = 0;
+		$file_params  = $request->get_file_params();
+		if ( ! empty( $file_params['attachments'] ) && is_array( $file_params['attachments'] ) ) {
+			$attach_urls = swh_handle_multiple_uploads( $file_params['attachments'], $attach_names, $skipped );
+		}
 
-		// Guard: wp_insert_comment() returns false on failure. Do not bump version
-		// or report success if the comment was not actually persisted.
-		if ( false === $comment_id || 0 === $comment_id ) {
+		$has_reply = '' !== trim( $body ) || ! empty( $attach_urls );
+		if ( ! $has_reply && ! $mark_resolved ) {
 			return new WP_REST_Response(
-				array( 'error' => 'comment_insert_failed' ),
-				500
+				array(
+					'error'   => 'empty_reply',
+					'message' => __( 'Write a reply or attach a file before sending.', 'simple-wp-helpdesk' ),
+				),
+				400
 			);
 		}
 
-		if ( $internal ) {
-			update_comment_meta( $comment_id, '_is_internal_note', '1' );
-		}
+		$context = array(
+			'source'   => 'rest_internal',
+			'actor_id' => get_current_user_id(),
+		);
 
-		// Process uploaded attachments (multipart REST POST).
-		$file_params = $request->get_file_params();
-		if ( ! empty( $file_params['attachments'] ) && is_array( $file_params['attachments'] ) ) {
-			$names   = null;
-			$skipped = 0;
-			$urls    = swh_handle_multiple_uploads( $file_params['attachments'], $names, $skipped );
-			if ( ! empty( $urls ) ) {
-				update_comment_meta( $comment_id, '_attachments', $urls );
-				if ( ! empty( $names ) ) {
-					update_comment_meta( $comment_id, '_swh_reply_orignames', $names );
-				}
+		if ( $has_reply ) {
+			$current_user = wp_get_current_user();
+			$comment_id   = swh_insert_helpdesk_reply(
+				$id,
+				array(
+					'body'             => $body,
+					'is_internal_note' => $internal,
+					'author_user_id'   => $current_user->ID,
+					'author_name'      => $current_user->display_name,
+					'author_email'     => $current_user->user_email,
+					'attachment_urls'  => $attach_urls,
+					'attachment_names' => is_array( $attach_names ) ? $attach_names : array(),
+					'dispatch_email'   => false,
+				),
+				$context
+			);
+			// Never resolve, email or report success for a reply that was not saved.
+			if ( ! $comment_id ) {
+				return new WP_REST_Response(
+					array(
+						'error'   => 'comment_insert_failed',
+						'message' => __( 'The reply could not be saved. Please try again.', 'simple-wp-helpdesk' ),
+					),
+					500
+				);
 			}
 		}
 
-		// REST path inserts directly; bump explicitly (B2 hooks cover PHP-side
-		// sites, not this REST route).
-		TicketVersion::bump( $id );
-
-		// Mirror the legacy admin reply flow so activity timestamp updates
-		// (drives inbox ordering + dashboard "stale" badge).
-		update_post_meta( $id, '_swh_last_activity_at', time() );
-
+		$resolved = false;
 		if ( $mark_resolved ) {
-			swh_set_ticket_status( $id, 'resolved' );
+			$defs     = swh_get_defaults();
+			$result   = swh_update_ticket_fields(
+				$id,
+				array( 'status' => swh_get_string_option( 'swh_resolved_status', is_string( $defs['swh_resolved_status'] ) ? $defs['swh_resolved_status'] : '' ) ),
+				$context
+			);
+			$resolved = $result['ok'];
 		}
 
 		// Email dispatch — internal notes never email the client.
-		// Mirrors the templates the legacy admin-reply handler uses.
-		if ( ! $internal ) {
+		// Mirrors the templates the legacy admin-reply handler uses. If the
+		// resolved status was rejected, a saved reply is still public, so the
+		// client gets the ordinary reply email and never the resolved one.
+		if ( ! $internal && ( $has_reply || $resolved ) ) {
 			$client_email = $this->meta_string( $id, '_ticket_email' );
 			if ( '' !== $client_email ) {
 				$name_meta = $this->meta_string( $id, '_ticket_name' );
@@ -414,12 +435,24 @@ class TicketController extends WP_REST_Controller {
 					'admin_url'      => swh_admin_ticket_url( $id ),
 					'message'        => $body,
 				);
-				if ( $mark_resolved ) {
+				if ( $resolved ) {
 					swh_send_email( $client_email, 'swh_em_user_resolved_sub', 'swh_em_user_resolved_body', $data, array(), $id );
 				} else {
 					swh_send_email( $client_email, 'swh_em_user_reply_sub', 'swh_em_user_reply_body', $data, array(), $id );
 				}
 			}
+		}
+
+		if ( $mark_resolved && ! $resolved ) {
+			return new WP_REST_Response(
+				array(
+					'error'   => 'resolve_failed',
+					'message' => $has_reply
+						? __( 'The reply was saved, but the ticket could not be marked resolved. Check the Resolved status in the helpdesk settings.', 'simple-wp-helpdesk' )
+						: __( 'The ticket could not be marked resolved. Check the Resolved status in the helpdesk settings.', 'simple-wp-helpdesk' ),
+				),
+				500
+			);
 		}
 
 		return $this->get_item( $request );
