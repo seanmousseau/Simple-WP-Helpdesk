@@ -6281,7 +6281,10 @@ def test_86_webhooks_ssrf(page: Page):
                   and page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
             check(f"86 ssrf: {url} does not echo the address back in the message", "169.254" not in text and "10.0.0.1" not in text)
             check(f"86 ssrf: {url} adds no row", _wh_item(page, f"e2e-86 blocked {i}").count() == 0)
-            page.click("#swh-webhook-cancel")
+            if page.locator("#swh-webhook-secret-modal:not([hidden])").count():
+                _wh_close_secret(page)  # only when the guard failed: keep the loop going to report every address
+            if page.locator("#swh-webhooks-form-panel:not([hidden])").count():
+                page.click("#swh-webhook-cancel")
         check("86 ssrf: nothing was stored (no webhook, no delivery record)",
               wh.count_subscriptions(wpcli) == total_before and wh.count_subscriptions(wpcli, "e2e-86") == 0
               and wh.count_delivery_posts(wpcli) == posts_before)

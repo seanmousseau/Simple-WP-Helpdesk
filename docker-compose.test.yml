@@ -20,7 +20,7 @@ services:
       - "8025:8025"
 
   webhook-receiver:
-    image: php:8.2-cli
+    image: php:8.2.36-cli-alpine3.23
     command: ["php", "-S", "0.0.0.0:8090", "-t", "/app", "/app/router.php"]
     ports:
       - "127.0.0.1:8090:8090"

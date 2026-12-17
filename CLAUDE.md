@@ -70,7 +70,7 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 | Command | What it does |
 |---|---|
 | `make test-docker` | **Required before push** — full PHP gate (lint, PHPCS, PHPStan L9, PHPUnit, Semgrep) inside Docker. Enforced by pre-push hook. |
-| `make e2e-docker` | Self-contained Playwright — spins stack, runs 64 sections, tears down. ~5 min. |
+| `make e2e-docker` | Self-contained Playwright — spins stack, runs 86 sections, tears down. ~6 min. |
 | `make e2e` | Playwright against an existing stack (`WP_MODE=docker` or SSH vars). |
 | `make js-build` | Build `simple-wp-helpdesk/assets/dist/` from `assets/src/` via `@wordpress/scripts`. |
 | `make bench` | Perf baseline against the Docker stack (`COUNT=N`, default 100). |
