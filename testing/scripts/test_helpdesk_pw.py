@@ -6004,6 +6004,10 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: secret is shown once in the dialog", len(secret) >= 24, f"length {len(secret)}")
         check("83 crud: focus moves into the dialog (Copy button)",
               page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-copy")
+        page.keyboard.press("Shift+Tab")
+        check("83 crud: Shift+Tab from Copy reaches the secret field (DOM order)",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-input")
+        page.keyboard.press("Tab")
         for _ in range(6):
             page.keyboard.press("Tab")
         check("83 crud: Tab stays inside the dialog",
@@ -6012,6 +6016,10 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: Escape asks to confirm before hiding an uncopied secret",
               page.locator("#swh-webhook-secret-confirm").is_visible()
               and page.locator("#swh-webhook-secret-modal").is_visible())
+        for _ in range(3):
+            page.keyboard.press("Tab")
+        check("83 crud: with the confirmation shown, Tab runs Cancel, Close anyway, Close, then the secret field",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-input")
         _wh_close_secret(page)
         check("83 crud: after the dialog closes the secret is wiped from the field",
               page.input_value("#swh-webhook-secret-input") == "")

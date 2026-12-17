@@ -62,7 +62,7 @@
 	var editing = null;
 
 	/** Secret modal state. The secret is wiped on close. */
-	var secretModal = { secret: null, copied: false, opener: null };
+	var secretModal = { secret: null, copied: false, opener: null, session: 0 };
 
 	/** Confirm modal state. */
 	var confirmState = { onOk: null, opener: null };
@@ -395,19 +395,22 @@
 	/**
 	 * Why a delivery cannot be resent now: the server's reason, kept in step with the
 	 * webhook being paused or resumed since the log was loaded. '' when it can.
+	 *
+	 * @param {Object}  delivery
+	 * @param {boolean} active   The log's own copy of the state: its latest response, or a local Pause or Resume since.
 	 */
-	function blockedReason( delivery, row ) {
+	function blockedReason( delivery, active ) {
 		if ( delivery.resend_blocked === 'ping' || delivery.resend_blocked === 'pending' ) {
 			return delivery.resend_blocked;
 		}
-		return row.active ? '' : 'paused';
+		return active ? '' : 'paused';
 	}
 
 	function logCell( tag, label, className ) {
 		return el( tag, { className: 'swh-webhook-log-cell ' + className, 'data-label': label } );
 	}
 
-	function logRow( delivery, row ) {
+	function logRow( delivery, row, active ) {
 		var tr = el( 'tr', { className: 'swh-webhook-log-row swh-webhook-log-row--' + delivery.status, 'data-swh-delivery-id': String( delivery.id ) } );
 
 		tr.appendChild( logCell( 'td', i18n.colWhen, 'swh-webhook-log-time' ) ).textContent = delivery.time_text;
@@ -453,7 +456,7 @@
 		}
 
 		var action  = tr.appendChild( logCell( 'td', i18n.colResend, 'swh-webhook-log-action' ) );
-		var blocked = blockedReason( delivery, row );
+		var blocked = blockedReason( delivery, active );
 		if ( blocked === '' ) {
 			action.appendChild( actionButton( 'swh-webhook-resend', i18n.resend, i18n.resendAria, { id: row.id, label: delivery.time_text }, { 'data-swh-delivery': String( delivery.id ) } ) );
 		} else {
@@ -474,7 +477,7 @@
 		table.appendChild( el( 'thead' ) ).appendChild( head );
 		var body = el( 'tbody' );
 		state.rows.forEach( function ( delivery ) {
-			body.appendChild( logRow( delivery, row ) );
+			body.appendChild( logRow( delivery, row, state.active ) );
 		} );
 		table.appendChild( body );
 		wrap.appendChild( table );
@@ -500,7 +503,7 @@
 			panel.appendChild( failed );
 			return panel;
 		}
-		if ( ! row.active ) {
+		if ( ! state.active ) {
 			panel.appendChild( el( 'p', { className: 'swh-webhook-log-note' }, i18n.pausedNote ) );
 		}
 		if ( state.rows.length === 0 ) {
@@ -572,6 +575,10 @@
 				return false;
 			}
 			current.state = 'ready';
+			if ( typeof res.body.data.active === 'boolean' ) {
+				// The answer is newer than the row: a webhook paused in another tab is paused here too.
+				current.active = res.body.data.active;
+			}
 			current.rows  = res.body.data.deliveries || [];
 			current.limit = res.body.data.limit || current.rows.length;
 			redrawLog( id );
@@ -610,7 +617,8 @@
 			redrawLog( id );
 			return Promise.resolve();
 		}
-		logs[ id ] = { open: true, state: 'loading', rows: [], limit: 0, message: '' };
+		var shown = findRow( id );
+		logs[ id ] = { open: true, state: 'loading', rows: [], limit: 0, message: '', active: !! ( shown && shown.active ) };
 		return run( function () {
 			return loadLog( id ).then( function ( loaded ) {
 				announceLog( id, loaded );
@@ -665,6 +673,12 @@
 					}
 					focusLogControl( id, loaded ? selector.slice( 1 ) : 'swh-webhook-log-retry' );
 				} );
+			}, function ( err ) {
+				// The request never produced an answer: the action did not run, so the label must not say it does.
+				if ( btn ) {
+					btn.textContent = i18n.resend;
+				}
+				throw err;
 			} );
 		} );
 	}
@@ -689,6 +703,10 @@
 			return;
 		}
 		var existing = itemFor( row.id );
+		if ( logs[ row.id ] ) {
+			// A local Pause or Resume is the newest state the log knows.
+			logs[ row.id ].active = !! row.active;
+		}
 		var fresh    = buildItem( row );
 		var at       = -1;
 		rows.forEach( function ( candidate, index ) {
@@ -933,11 +951,20 @@
 				} else {
 					notifyError( text );
 				}
-				// A test adds a delivery. Show it if the log is open.
+				// A test adds a delivery. Show it if the log is open. The test is finished and announced:
+				// a failed reload shows the log's own Try again, and must not replace that result.
 				var open = logOf( id ) && logOf( id ).open;
-				return ( open ? loadLog( id, true ) : Promise.resolve() ).then( function () {
+				return ( open ? loadLog( id, true ).catch( function () {
+					return false;
+				} ) : Promise.resolve() ).then( function () {
 					focusRowControl( id, 'swh-webhook-test' );
 				} );
+			}, function ( err ) {
+				// The request never produced an answer: the test did not run, so the label must not say it does.
+				if ( btn ) {
+					btn.textContent = i18n.test;
+				}
+				throw err;
 			} );
 		} );
 	}
@@ -1031,6 +1058,7 @@
 	}
 
 	function openSecretModal( secret, heading, opener ) {
+		secretModal.session += 1;
 		secretModal.secret = secret;
 		secretModal.copied = false;
 		secretModal.opener = opener;
@@ -1049,6 +1077,7 @@
 
 	function closeSecretModal() {
 		var opener = secretModal.opener;
+		secretModal.session += 1;
 		secretModal.secret = null;
 		secretModal.copied = false;
 		secretModal.opener = null;
@@ -1072,23 +1101,34 @@
 	}
 
 	function doCopy() {
-		var text = secretModal.secret;
+		var text    = secretModal.secret;
+		var session = secretModal.session;
 		if ( ! text ) {
 			return;
 		}
+		// A clipboard answer can arrive after this dialog was closed, or after another one opened.
+		function stale() {
+			return session !== secretModal.session;
+		}
 		function afterCopy() {
+			if ( stale() ) {
+				return;
+			}
 			secretModal.copied = true;
 			refs.copyBtn.classList.add( 'is-copied' );
 			refs.copyLabel.textContent = i18n.copied;
 			refs.secretLive.textContent = i18n.copyAnnounced;
 			window.setTimeout( function () {
-				if ( ! refs.secretModal.hidden ) {
+				if ( ! stale() && ! refs.secretModal.hidden ) {
 					refs.copyBtn.classList.remove( 'is-copied' );
 					refs.copyLabel.textContent = i18n.copy;
 				}
 			}, 2000 );
 		}
 		function fallback() {
+			if ( stale() ) {
+				return;
+			}
 			try {
 				refs.secretInput.select();
 				refs.secretInput.setSelectionRange( 0, text.length );
@@ -1163,7 +1203,9 @@
 				ev.preventDefault();
 				attemptCloseSecret();
 			} else {
-				trapTab( ev, [ refs.copyBtn, refs.secretInput, refs.secretClose, refs.secretStay, refs.secretLeave ] );
+				// DOM order, so Tab and Shift+Tab reach the secret field. The confirmation controls are
+				// skipped while it is hidden.
+				trapTab( ev, [ refs.secretInput, refs.copyBtn, refs.secretStay, refs.secretLeave, refs.secretClose ] );
 			}
 			return;
 		}
