@@ -91,7 +91,7 @@ Comments carry these meta when `comment_type='helpdesk_reply'`. **Canonical writ
 
 | Key | Type | Required? | Purpose | Since |
 |---|---|---|---|---|
-| `_is_internal_note` | string (`'1'`) | optional | Staff-only note. **Must be filtered out** of any frontend renderer. Written by `swh_insert_helpdesk_reply()` when `is_internal_note=true`. If the flag cannot be stored, the comment is deleted and the insert fails, so a note never becomes public. | 2.0.0 |
+| `_is_internal_note` | string (`'1'`) | optional | Staff-only note. **Must be filtered out** of any frontend renderer. Written by `swh_insert_helpdesk_reply()` when `is_internal_note=true`. If the flag cannot be stored, the comment is deleted and the insert fails, so a note never becomes public. If it cannot be deleted either, one line without the note text goes to the error log. | 2.0.0 |
 | `_is_user_reply` | string (`'1'` or `'0'`) | optional | `'1'` marks a portal-side or inbound-email reply (i.e. came from the client, not staff); `'0'` marks a public staff reply. Absent on internal notes and API-key replies. Used by reporting to attribute first-response time correctly. | 2.0.0 |
 | `_swh_status_marker` | string (`'1'`) | optional | Marks a portal close or empty-reopen line, so webhook listeners can tell a status change from a real reply. | 4.2.0 |
 | `_swh_retention_note` | string (`'1'`) | optional | Marks the internal note that attachment retention adds. Ticket retention does not count it as activity. Written by `swh_add_retention_note()` in `includes/class-cron.php`. | 4.2.0 |
