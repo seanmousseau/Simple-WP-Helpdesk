@@ -14,7 +14,15 @@ starting from the next release after 1.8.
 
 - **Drawer "Mark resolved on send" now auto-closes** — The drawer stored the literal status `resolved` and no resolved time, so the auto-close job never closed those tickets. It now stores the configured Resolved label and the timestamp. If that label is not a valid status, the request fails and the client is not told the ticket is resolved. (#564)
 - **Every reply fires `swh_ticket_replied` with its data in place** — Drawer replies fired no event, and portal replies and merge notes fired it at points where the client marker or files could still be missing. The drawer, portal and ticket merge now use the shared reply helper, which stores files, markers and the new version first. (#564)
-- **Portal replies that cannot be saved no longer report success** — The client now sees an error. Staff still get the notification email, which contains the text. (#564)
+- **The portal never shows an unsaved reply as sent** — A reply that was rate-limited, empty, rejected as spam or not saved looked sent in the portal. The client now sees an error and can send again: the conversation layout keeps the text and the chosen files. A close or re-open blocked by the rate limit also shows an error. Clients without JavaScript see the same messages. If a reply could not be saved, staff still get its text by email, at most once per 30 seconds. (#564)
+- **Portal replies with a file and no text are accepted** — The conversation layout dropped them. They are stored as "Attached file(s)", as in the classic form. (#564)
+- **Resending after a failed reply works at once** — A reply or re-open message that was refused or not saved used up the 30-second limit. Only a successful one does now. (#564)
+- **Refused files name the limit that applied** — Clients are told whether the size, the number or the type of files was the problem, in both portal layouts. Files of a reply that could not be saved are removed unless the email to staff links to them. (#564)
+- **Deleting data now includes the Trash** — "Delete Client Data", "Purge All Tickets", Factory Reset, uninstall and both retention jobs skipped tickets in the Trash and automatic drafts, and left their files behind. (#564)
+- **Attachment retention deletes reply files** — The job never found files attached to replies. If you use **Attachment Retention Days**, old reply files are deleted after this update, one per hourly run. (#564)
+- **Factory Reset resets every setting** — It left the current settings, API keys, the inbound webhook secret and shared views in place. It now deletes them and restores the defaults. Create new API keys and set the webhook secret again after a reset. (#564)
+- **Uninstall leaves no settings behind** — With **Delete all plugin data on uninstall** on, the settings groups, which hold API key hashes and the webhook secret, and the SLA check stayed in the database. (#564)
+- **Inbox drawer errors** — An old error message is cleared by the next successful action, errors are announced to screen readers, and the reply box has a label. (#564)
 
 ### Changed
 

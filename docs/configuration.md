@@ -249,19 +249,19 @@ When templates are configured, the submission form displays a **Request Type** d
 | **Attachment Retention Days** | Delete physical files older than N days (0 = disabled) | `0` |
 | **Ticket Retention Days** | Delete entire tickets inactive for N days (0 = disabled) | `0` |
 
-Retention jobs run hourly in micro-batches to avoid server timeouts.
+Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while.
 
 ### Uninstallation
 
-Check **Delete all plugin data on uninstall** to permanently remove all tickets, attachments, and settings when the plugin is deleted from WordPress.
+Check **Delete all plugin data on uninstall** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
 
 ### Danger Zone
 
 | Action | Effect |
 |--------|--------|
-| **Purge All Tickets** | Permanently deletes every ticket and its attachments |
-| **GDPR Email Purge** | Deletes all tickets, replies, and files associated with a specific email address |
-| **Factory Reset** | Resets all settings to defaults; does not delete tickets |
+| **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
+| **GDPR Email Purge** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
+| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
 
 ---
 

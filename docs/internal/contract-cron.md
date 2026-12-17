@@ -55,7 +55,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Query **any** `helpdesk_ticket` where `post_modified <` (now − N days). **No status filter is applied** — open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
+2. Query **any** `helpdesk_ticket` where `post_modified <` (now − N days). **No status filter is applied.** Every post status counts, Trash and auto-drafts included (`swh_find_ticket_ids_in_any_status()`), and open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
 3. For each match: delete ticket + all `helpdesk_reply` comments + all attached files.
 4. Bypass trash (force delete).
 
@@ -78,7 +78,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Walk **one ticket per tick**, scanning its root-level attachments (`_ticket_attachments` meta) and reply-level attachments (`_reply_attachments` comment meta) for files older than N days.
+2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included. The reply query needs `type => 'helpdesk_reply'`: without it, `swh_exclude_helpdesk_comments()` hides every ticket reply.
 3. Delete each old file via URL (`swh_delete_file_by_url`), clear the matching meta keys, and force-delete any standalone attachment posts that hung off the ticket.
 4. Append a single "System Maintenance" internal-note comment to the ticket summarising what was purged, so the conversation history remains readable.
 
@@ -128,7 +128,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 4. **Each job is bounded.** Batch caps exist on every job that touches multiple records.
 5. **All filesystem deletions are `realpath`-validated.**
 6. **Status mutations always use `swh_set_ticket_status()`.** Direct `update_post_meta` would skip lifecycle hooks.
-7. **All four jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
+7. **Retention jobs never use `WP_Query` to find tickets.** `post_status => 'any'` leaves out Trash and auto-drafts.
+8. **All four jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
 
 ---
 

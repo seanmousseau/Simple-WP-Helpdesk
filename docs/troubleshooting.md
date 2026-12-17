@@ -103,7 +103,7 @@ For full webhook setup, response codes (`sender_mismatch`, `no_ticket_id`, etc.)
 
 ## Rate limiting is blocking legitimate users
 
-The default cooldown is 30 seconds per action per IP. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.
+The default cooldown is 30 seconds per action per IP. Clients who reply again too soon see "Please wait a moment before submitting again." and can resend after that. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.
 
 Use the [`swh_rate_limit_ttl`](hooks#swh_rate_limit_ttl) filter to reduce the TTL, or inspect `wp_options` rows with the prefix `swh_rl_` to identify which IPs are being throttled.
 

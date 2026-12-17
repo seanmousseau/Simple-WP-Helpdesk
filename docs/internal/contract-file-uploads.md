@@ -55,7 +55,11 @@ Enforced client-side in JS (XHR progress; pre-upload size check) **and** server-
 
 ### Portal reply
 
-Same flow, scoped to the authenticated ticket. Reply attachment IDs are stored on the comment as `comment_meta._reply_attachments` (serialized array).
+Same flow, scoped to the authenticated ticket. Reply attachment URLs are stored on the comment as `_attachments` comment meta (array).
+
+`swh_handle_multiple_uploads()` counts refused files by reason (`size`, `count`, `other`) in its fourth parameter. `swh_upload_rejection_message()` turns the counts into the text shown to the client. A file above PHP's own upload limit counts as `size`.
+
+If the reply cannot be saved, the uploaded files are deleted. The classic form keeps them when the email to staff was sent, because that email links to them.
 
 ### Admin ticket editor
 
@@ -95,7 +99,7 @@ A REST-style `/wp-json/swh/v1/file/…` endpoint is on the roadmap (see `roadmap
 | Attachment retention | `swh_retention_attachments_days` | 0 (disabled) |
 | Ticket retention | `swh_retention_tickets_days` | 0 (disabled) |
 
-Both run hourly via `swh_cron_event` in micro-batches to avoid timeouts.
+Both run hourly in micro-batches to avoid timeouts, and include tickets in every post status, Trash and auto-drafts too. See `contract-cron.md`.
 
 ### Attachment retention
 
@@ -140,8 +144,9 @@ The admin save-post path still owns the `$_FILES` pipeline; the helper accepts `
 
 | Scenario | Behavior |
 |---|---|
-| Disallowed extension | Upload rejected; rest of submission proceeds |
-| File over size limit | Upload rejected; rest of submission proceeds |
+| Disallowed extension | Upload rejected; rest of submission proceeds. In the portal the client is told the allowed types |
+| File over size limit, or too many files | Upload rejected; rest of submission proceeds. In the portal the client is told which limit applied |
+| Every file refused and no text (portal reply) | Nothing saved; the client gets an error |
 | MIME mismatch (extension says PNG, content is something else) | `wp_handle_upload` rejects; upload fails |
 | Anonymous request without token | 403 |
 | Token mismatch | 403 |

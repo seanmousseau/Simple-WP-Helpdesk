@@ -23,7 +23,7 @@ You will receive an email confirmation containing a secure tracking link unique 
 
 1. Open the confirmation email and click the secure tracking link.
 2. Your private ticket portal shows the current status, priority, and the full conversation history. Reply timestamps display as relative times ("3 hours ago", "Yesterday", etc.) with the exact date shown on hover.
-3. To reply, type your message in the reply box, optionally attach files, and click **Send Reply**.
+3. To reply, type your message in the reply box, optionally attach files, and click **Send Reply**. You can also send files without a message. If the reply could not be sent, an error tells you why. Try again: your text and files are still there in the conversation layout.
 
 ### My Tickets Dashboard
 

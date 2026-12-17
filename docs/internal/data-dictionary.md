@@ -133,6 +133,8 @@ Additionally:
 - `swh_global_views` — array of admin-managed global saved views (`{ id, name, filters, sort, columns }`). Managed via `ViewsRepository::save_global()` / `update_global()` / `delete_global()`. Requires `manage_options`. Introduced 4.0.0 (#352).
 - `swh_comment_type_v2`, `swh_tech_caps_v2` — one-time migration flags. Cleaned on uninstall.
 
+Factory reset and uninstall delete all of these, plus every `swh_settings_*` group (`swh_delete_all_settings()`). A factory reset then writes the defaults again.
+
 ### Grouped settings (v4.0.0+) — `swh_settings_<group>`
 
 Storage shape introduced by #356. Each group is a single top-level option holding an array of setting key → value pairs. Reads via `swh_get_option( $group, $key, $default )`; writes via `swh_set_option( $group, $key, $value )`. Both helpers live in `simple-wp-helpdesk/includes/helpers.php`. A one-shot upgrade routine in `simple-wp-helpdesk/src/Settings/Migration.php` runs on `plugins_loaded` priority 5, seeds the bags from legacy flat options, and bumps `swh_db_version` to `'4.0.0'`. Idempotent. Legacy flat `swh_<key>` options REMAIN in storage after migration (forward-only policy — they become dead reads but allow rollback to v3.7).
@@ -164,7 +166,7 @@ Storage shape introduced by #356. Each group is a single top-level option holdin
 | `swh_lock_retention_tkt` | cron-duration | Lock for the ticket-retention cron. | `class-cron.php:280`. | Cron handler on exit. |
 | `swh_lock_sla` | cron-duration | Lock for the SLA-check cron. | `class-cron.php:330`. | Cron handler on exit. |
 
-**`swh_rl_*` are NOT transients** — they are stored as options with a TTL field embedded in the value. This is intentional: transients are flushed by aggressive object-cache resets that some hosts run. See `swh_is_rate_limited()` at `helpers.php:777-794`.
+**`swh_rl_*` are NOT transients** — they are stored as options whose value is the expiry time. `swh_release_rate_limit()` deletes a lock early when the portal action saved nothing. The key `portal_<action>_<id>_unsaved` limits email to staff about messages that could not be saved. Uninstall deletes `swh_rl_*` and `_swh_rl_*`. This is intentional: transients are flushed by aggressive object-cache resets that some hosts run. See `swh_is_rate_limited()` at `helpers.php:777-794`.
 
 ## Taxonomy
 

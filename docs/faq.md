@@ -108,7 +108,7 @@ Yes. Open the source ticket → scroll to the **Merge Ticket** section → enter
 
 ### How do I do GDPR data purges?
 
-**Settings → Tools → GDPR Email Purge** — enter an email address, confirm, all tickets and attachments associated with that address are deleted.
+**Settings → Tools → GDPR Email Purge** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash.
 
 For broader retention: **Settings → Tools** also exposes **Ticket Retention Days** and **Attachment Retention Days** for automated cleanup.
 

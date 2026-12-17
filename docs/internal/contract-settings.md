@@ -104,8 +104,8 @@ The installer's upgrade routine (`swh_upgrade`) reads `swh_get_defaults()` to re
 `swh_get_defaults()` returns the canonical list of every option the plugin owns. Used by:
 
 - The installer (registers options on activation + upgrade).
-- The factory reset action (restores every option to its default).
-- The uninstall routine (deletes every option listed).
+- The factory reset action (`swh_reset_settings()`: deletes every setting, then writes the defaults to the flat options and the `swh_settings_*` groups).
+- The uninstall routine (`swh_delete_all_settings()`: deletes every option listed and every `swh_settings_*` group).
 - `swh_get_option( $group, $key, $fallback )` and `swh_get_string_option( $key, $fallback )` helpers.
 
 Not adding a new option here means the option will:
@@ -165,9 +165,9 @@ Three actions, each behind a confirmation dialog, all sharing the `swh_danger_ac
 
 | Action | Effect |
 |---|---|
-| Purge All Tickets | Deletes every ticket, attachment, and reply. No recovery. |
-| GDPR Email Purge | Deletes all tickets, replies, and files tied to a specific email address. |
-| Factory Reset | Resets all settings to defaults via `swh_get_defaults()`. Tickets untouched. |
+| Purge All Tickets | Deletes every ticket, attachment, and reply, in every post status including Trash. No recovery. |
+| GDPR Email Purge | Deletes all tickets, replies, and files of one client email address, in every post status including Trash. The address must match exactly, except for upper and lower case. The notice shows the number of tickets deleted. |
+| Factory Reset | Does what Purge All Tickets does, then deletes every setting (API keys, inbound secret and shared views included) and restores the defaults. |
 
 Each requires `manage_options`. Each must be approved by the user in the operator UI via a JS confirm prompt before the form submits.
 

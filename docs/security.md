@@ -42,7 +42,7 @@ Protection applies to the submission form, ticket lookup form, and portal reply/
 
 ## Frontend Rate Limiting
 
-All frontend form actions (ticket submission, reply, close, re-open) enforce a **30-second cooldown** per action per client IP. Limits are stored in `wp_options` (not transients) so they survive object-cache flushes and work correctly across load-balanced environments.
+All frontend form actions (ticket submission, reply, close, re-open) enforce a **30-second cooldown** per action per client IP. A portal reply that was not saved does not count, so the client can send it again at once. Limits are stored in `wp_options` (not transients) so they survive object-cache flushes and work correctly across load-balanced environments.
 
 Each portal action type has its own rate limit key (`portal_close_`, `portal_reopen_`, `portal_reply_`), so closing a ticket does not block an immediate reopen attempt.
 

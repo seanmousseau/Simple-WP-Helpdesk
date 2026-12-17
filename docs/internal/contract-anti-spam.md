@@ -130,6 +130,8 @@ Documented in end-user `docs/troubleshooting.md`.
 | reCAPTCHA verification times out (>5s) | Rejected (fail-closed) |
 | reCAPTCHA Enterprise score < threshold | Rejected |
 | Turnstile token missing | Rejected |
+| Portal v2 reply with reCAPTCHA or Turnstile selected | Rejected with HTTP 403 and the spam message: the v2 composer has no CAPTCHA widget yet |
+| Any rejection of a portal reply | Nothing saved; the client can send again at once |
 | Operator configured a method but did not save keys | Form posts → rejected with a generic error; logged with a clearer message under WP_DEBUG |
 
 ---
