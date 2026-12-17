@@ -7,7 +7,7 @@ nav_order: 7
 
 Simple WP Helpdesk exposes a small REST surface under the `/wp-json/swh/v1/` namespace. This page is the operator- and integrator-facing reference.
 
-> **Status (v4.0.x):** the public REST surface is currently limited to the **inbound email webhook** documented below. A full ticket / reply / settings API with scoped key authentication is planned for **v4.1.0** — see the [roadmap on GitHub](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/roadmap.md). This page will be expanded as those endpoints land.
+Since 4.1.0 it covers tickets, replies and some read-only lists. Calls authenticate with an [API key](api-keys). The [API Reference](api-reference) describes every endpoint, field and status code.
 
 ---
 
@@ -15,9 +15,16 @@ Simple WP Helpdesk exposes a small REST surface under the `/wp-json/swh/v1/` nam
 
 | Method | Path | Purpose | Status |
 |---|---|---|---|
-| `POST` | `/wp-json/swh/v1/inbound-email` | Accept replies from a mail provider's inbound webhook | **Stable (v3.0+)** |
+| `GET` `POST` | `/wp-json/swh/v1/tickets` | List and create tickets | Stable (v4.1+) |
+| `GET` `PATCH` | `/wp-json/swh/v1/tickets/<id>` | Read and update one ticket | Stable (v4.1+) |
+| `GET` `POST` | `/wp-json/swh/v1/tickets/<id>/replies` | List and add replies | Stable (v4.1+) |
+| `GET` | `/wp-json/swh/v1/users/technicians` | Staff who can be assigned | Stable (v4.1+) |
+| `GET` | `/wp-json/swh/v1/categories` | Ticket categories | Stable (v4.1+) |
+| `GET` | `/wp-json/swh/v1/settings/public` | Settings that are safe to share | Stable (v4.1+) |
+| `GET` | `/wp-json/swh/v1/openapi.json` | The OpenAPI 3.1 description | Stable (v4.1+) |
+| `POST` | `/wp-json/swh/v1/inbound-email` | Accept replies from a mail provider's inbound webhook | Stable (v3.0+) |
 
-Detailed endpoint references follow.
+The ticket endpoints are described in full in the [API Reference](api-reference). The inbound email webhook is described below.
 
 ---
 
@@ -38,24 +45,6 @@ Quick summary:
 ## Version check on ticket updates
 
 Every ticket returned by `swh/v1/tickets` carries a `version` (starting at 1) that rises with each change. To avoid overwriting someone else's edit, send the `version` you last read as `expected_version` in a `PATCH /wp-json/swh/v1/tickets/<id>`. If the ticket has changed since, nothing is updated and the response is `409` with code `swh_rest_version_conflict` and `data.current_version`. Reload the ticket and retry. A patch that changes nothing does not raise the version. `expected_version` is optional; leave it out and the update is applied as before. The check is not a lock: two requests that arrive at the same moment can both pass it, and the later write wins. Do not rely on `expected_version` to serialize writers. A value that is not a whole number of 1 or more is rejected with `400`.
-
----
-
-## Coming in v4.1.0
-
-Per the [project roadmap](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/roadmap.md), v4.1.0 will introduce a full **public REST API** with:
-
-| Endpoint group | Purpose |
-|---|---|
-| `GET/POST/PATCH/DELETE /wp-json/swh/v1/tickets[/<id>]` | Tickets CRUD |
-| `GET/POST /wp-json/swh/v1/tickets/<id>/replies` | Replies on a ticket |
-| `GET /wp-json/swh/v1/technicians` | Technician roster (read-only) |
-| `GET /wp-json/swh/v1/categories` | Categories taxonomy (read-only) |
-| `GET /wp-json/swh/v1/settings` | Public-safe settings (read-only) |
-
-Authentication will use **scoped API keys** managed in **Settings → Integrations** (read-only, read-write, admin scopes), with **per-key rate limiting** (default 60/min, configurable) and **per-endpoint capability checks**. An OpenAPI 3.1 spec will be available under a hidden admin page.
-
-When v4.1 ships, this page expands to cover each endpoint: method, path, parameters, response shape, status codes, scope requirements, rate-limit headers, and example cURL invocations.
 
 ---
 
