@@ -2603,10 +2603,17 @@ def test_43_ticket_merge(page: Page):
                 merge_toggle.click(force=True)
                 page.wait_for_timeout(300)
             merge_input.fill(str(target_id))
-            page.locator('#swh-merge-btn').click(force=True)
-            page.wait_for_timeout(2000)  # AJAX
-            merge_msg = page.locator('#swh-merge-msg').inner_text() if \
-                page.locator('#swh-merge-msg').count() > 0 else ""
+            # Click through the DOM: a forced mouse click can miss the button when
+            # the sidebar moves, and then nothing is sent.
+            page.locator('#swh-merge-btn').evaluate("b => b.click()")
+            # On a timeout, the check below reports the message as it is.
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_function(
+                    "() => { const m = document.querySelector('#swh-merge-msg');"
+                    " return m && m.style.color !== ''; }",
+                    timeout=20000,
+                )
+            merge_msg = page.locator('#swh-merge-msg').inner_text()
             check("ticket merge: AJAX returns success message",
                   "merged" in merge_msg.lower() or "success" in merge_msg.lower(),
                   f"merge message: {merge_msg!r}")
