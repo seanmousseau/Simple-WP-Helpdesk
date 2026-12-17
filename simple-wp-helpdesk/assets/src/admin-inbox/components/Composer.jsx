@@ -98,6 +98,8 @@ export const Composer = () => {
 	return (
 		<div className="swh-drawer-composer">
 			<TextareaControl
+				hideLabelFromVision
+				label={ __( 'Reply', 'simple-wp-helpdesk' ) }
 				value={ body }
 				placeholder={ __(
 					'Type your reply… (cmd+Enter to send)',
