@@ -900,37 +900,45 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	);
 	$comments = is_array( $comments ) ? $comments : array();
 
-	// The source ticket's old link must keep opening the files it had. Record the public
-	// files that are about to move (never those of internal notes) on the source, before
-	// anything moves. A chained merge (A into B, then B into C) keeps A's own list and
-	// adds B's, which then includes the files A brought. See swh_ticket_has_file().
-	$moved_files = array();
-	$own_files   = get_post_meta( $source_id, '_ticket_attachments', true );
-	if ( is_array( $own_files ) ) {
-		$moved_files = array_merge( $moved_files, $own_files );
+	// The source ticket's old link must keep opening the files it had, and only those
+	// exact files. Record, before anything moves, a grant for each public file about to
+	// move: its name, a fingerprint of the file as it is now, and the ID of the reply it
+	// belongs to (0 for the ticket's own list). Internal notes never get a grant.
+	// swh_merged_grant_holds() checks the grant again on every request.
+	$grants    = array();
+	$own_files = get_post_meta( $source_id, '_ticket_attachments', true );
+	foreach ( is_array( $own_files ) ? $own_files : array() as $url ) {
+		$grants[] = swh_make_file_grant( is_string( $url ) ? $url : '', 0 );
 	}
 	foreach ( $comments as $comment ) {
 		if ( ! $comment instanceof WP_Comment ) {
 			continue;
 		}
-		$internal = get_comment_meta( (int) $comment->comment_ID, '_is_internal_note', true );
+		$comment_id = (int) $comment->comment_ID;
+		$internal   = get_comment_meta( $comment_id, '_is_internal_note', true );
 		if ( is_scalar( $internal ) && ! in_array( (string) $internal, array( '', '0' ), true ) ) {
 			continue;
 		}
-		$reply_files = get_comment_meta( (int) $comment->comment_ID, '_attachments', true );
-		if ( is_array( $reply_files ) ) {
-			$moved_files = array_merge( $moved_files, $reply_files );
+		$reply_files = get_comment_meta( $comment_id, '_attachments', true );
+		foreach ( is_array( $reply_files ) ? $reply_files : array() as $url ) {
+			$grants[] = swh_make_file_grant( is_string( $url ) ? $url : '', $comment_id );
 		}
-		$legacy_file = get_comment_meta( (int) $comment->comment_ID, '_attachment_url', true );
+		$legacy_file = get_comment_meta( $comment_id, '_attachment_url', true );
 		if ( is_string( $legacy_file ) ) {
-			$moved_files[] = $legacy_file;
+			$grants[] = swh_make_file_grant( $legacy_file, $comment_id );
 		}
 	}
-	$moved_files = array_values( array_unique( array_filter( $moved_files, static fn( $f ): bool => is_string( $f ) && '' !== $f ) ) );
-	if ( array() !== $moved_files ) {
-		$kept_files = get_post_meta( $source_id, '_swh_merged_files', true );
-		$kept_files = is_array( $kept_files ) ? $kept_files : array();
-		update_post_meta( $source_id, '_swh_merged_files', array_values( array_unique( array_merge( $kept_files, $moved_files ) ) ) );
+	$grants = array_values( array_filter( $grants ) );
+	if ( array() !== $grants ) {
+		$kept = get_post_meta( $source_id, '_swh_merged_files', true );
+		update_post_meta( $source_id, '_swh_merged_files', array_merge( is_array( $kept ) ? $kept : array(), $grants ) );
+	}
+	// Where the ticket went. A ticket merged again (chain) keeps the earlier targets.
+	$targets = get_post_meta( $source_id, '_swh_merged_into', true );
+	$targets = is_array( $targets ) ? $targets : array();
+	if ( ! in_array( $target_id, $targets, true ) ) {
+		$targets[] = $target_id;
+		update_post_meta( $source_id, '_swh_merged_into', $targets );
 	}
 
 	foreach ( $comments as $comment ) {

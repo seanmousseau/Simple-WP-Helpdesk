@@ -93,8 +93,18 @@ final class FileAccessTest extends TestCase {
 		}
 	}
 
-	private function file( string $name ): void {
-		file_put_contents( $this->uploads . '/swh-helpdesk/' . $name, 'x' );
+	/** Content defaults to the name, so two files differ unless a test says otherwise. */
+	private function file( string $name, ?string $content = null ): void {
+		file_put_contents( $this->uploads . '/swh-helpdesk/' . $name, $content ?? $name );
+	}
+
+	/** @return array{name: string, sha1: string, comment: int} A grant as swh_merge_tickets() records it. */
+	private function grant( string $name, int $comment = 0, ?string $content = null ): array {
+		return array( 'name' => $name, 'sha1' => sha1( $content ?? $name ), 'comment' => $comment );
+	}
+
+	private function trash_reply( int $comment, string $status ): void {
+		$this->db->run( 'UPDATE wp_comments SET comment_approved = ? WHERE comment_ID = ?', array( $status, $comment ) );
 	}
 
 	private function url( string $name ): string {
@@ -255,40 +265,178 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 404, $this->request( 5, 'a.pdf' )['status'] );
 	}
 
-	public function test_merged_source_link_still_opens_the_moved_files_and_not_internal_ones(): void {
+
+	// --- A merged source ticket's old link ------------------------------------
+
+	/** Source 1 went into target 22; its moved files are a.pdf (own list), r.pdf (reply 30). */
+	private function merged_pair(): void {
 		$this->file( 'a.pdf' );
 		$this->file( 'r.pdf' );
-		$this->file( 'n.pdf' );
-		// State after merging source 1 into target 22: files live on 22; 1 keeps a list.
-		$this->ticket( 1, 'src', array( '_swh_merged_files' => array( $this->url( 'a.pdf' ), $this->url( 'r.pdf' ) ) ) );
+		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ), $this->grant( 'r.pdf', 30 ) ) ) );
 		$this->ticket( 22, 'tgt', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
 		$this->reply( 22, 30, array( $this->url( 'r.pdf' ) ) );
-		$this->reply( 22, 31, array( $this->url( 'n.pdf' ) ), true );
+	}
+
+	public function test_merged_source_link_still_opens_the_moved_files(): void {
+		$this->merged_pair();
 		$this->assertSame( 200, $this->request( 1, 'a.pdf', 'src' )['status'] );
 		$this->assertSame( 200, $this->request( 1, 'r.pdf', 'src' )['status'] );
-		$this->assertSame( 404, $this->request( 1, 'n.pdf', 'src' )['status'] );
-		// The target's client opens the moved files, but not the internal one.
 		$this->assertSame( 200, $this->request( 22, 'r.pdf', 'tgt' )['status'] );
+		$this->assertSame( 404, $this->request( 1, 'other.pdf', 'src' )['status'] );
+	}
+
+	public function test_internal_note_on_the_target_with_the_same_file_name_grants_nothing(): void {
+		$this->file( 'n.pdf' );
+		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ), '_swh_merged_files' => array( $this->grant( 'n.pdf' ) ) ) );
+		$this->ticket( 22, 'tgt' );
+		$this->reply( 22, 31, array( $this->url( 'n.pdf' ) ), true );
+		$this->assertSame( 404, $this->request( 1, 'n.pdf', 'src' )['status'], 'Ticket-level grant, file only in an internal note.' );
 		$this->assertSame( 404, $this->request( 22, 'n.pdf', 'tgt' )['status'] );
 	}
 
-	public function test_chained_merge_every_old_link_keeps_working(): void {
+	public function test_a_grant_for_a_reply_needs_that_very_reply(): void {
+		$this->file( 'r.pdf' );
+		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ), '_swh_merged_files' => array( $this->grant( 'r.pdf', 30 ) ) ) );
+		$this->ticket( 22, 'tgt' );
+		// Reply 30 is gone; another reply of the target lists the same name.
+		$this->reply( 22, 99, array( $this->url( 'r.pdf' ) ) );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'] );
+		// Reply 30 exists but as an internal note.
+		$this->reply( 22, 30, array( $this->url( 'r.pdf' ) ), true );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'] );
+	}
+
+	public function test_file_deleted_and_the_name_reused_on_another_ticket_gives_404(): void {
+		$this->merged_pair();
+		// The file is deleted; another ticket uploads a different file under the same name.
+		unlink( $this->uploads . '/swh-helpdesk/a.pdf' );
+		$this->file( 'a.pdf', 'a stranger\'s file' );
+		$this->ticket( 3, 'other', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'src' )['status'] );
+		$this->assertSame( 200, $this->request( 3, 'a.pdf', 'other' )['status'] );
+	}
+
+	public function test_file_deleted_and_the_name_reused_on_the_target_gives_404_for_the_source_only(): void {
+		$this->merged_pair();
+		unlink( $this->uploads . '/swh-helpdesk/a.pdf' );
+		unlink( $this->uploads . '/swh-helpdesk/r.pdf' );
+		$this->file( 'a.pdf', 'new upload on the target' );
+		$this->file( 'r.pdf', 'new reply file' );
+		$this->reply( 22, 40, array( $this->url( 'r.pdf' ) ) );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'src' )['status'] );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'] );
+		$this->assertSame( 200, $this->request( 22, 'a.pdf', 'tgt' )['status'], 'The target\'s own link works.' );
+		$this->assertSame( 200, $this->request( 22, 'r.pdf', 'tgt' )['status'] );
+	}
+
+	public function test_deleting_the_moved_file_through_the_plugin_then_reusing_the_name(): void {
+		$this->merged_pair();
+		$GLOBALS['wpdb'] = $this->db;
+		WP_Mock::userFunction( 'wp_delete_file', array( 'return' => fn( $path ) => unlink( $path ) ) );
+		// The target's list drops the name, as every deletion path does, and the file goes.
+		swh_delete_ticket_file( $this->url( 'a.pdf' ), array( 'ticket' => 22 ) );
+		$this->db->run( "DELETE FROM wp_postmeta WHERE post_id = 22 AND meta_key = '_ticket_attachments'" );
+		$this->assertFileDoesNotExist( $this->uploads . '/swh-helpdesk/a.pdf' );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'src' )['status'], 'No file, no grant.' );
+		$this->file( 'a.pdf', 'uploaded later to the target' );
+		$this->db->run( 'INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (22, ?, ?)', array( '_ticket_attachments', serialize( array( $this->url( 'a.pdf' ) ) ) ) );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'src' )['status'] );
+		$this->assertSame( 200, $this->request( 22, 'a.pdf', 'tgt' )['status'] );
+	}
+
+	public function test_deleting_the_target_ticket_with_its_files_gives_404(): void {
+		$this->merged_pair();
+		$this->db->run( 'DELETE FROM wp_posts WHERE ID = 22' );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'src' )['status'] );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'] );
+	}
+
+	public function test_chain_all_old_links_work_and_a_deleted_middle_ticket_breaks_them(): void {
 		$this->file( 'a.pdf' );
-		$this->file( 'b.pdf' );
-		// A(1) into B(2), then B into C(3).
-		$this->ticket( 1, 'ta', array( '_swh_merged_files' => array( $this->url( 'a.pdf' ) ) ) );
-		$this->ticket( 2, 'tb', array( '_swh_merged_files' => array( $this->url( 'a.pdf' ), $this->url( 'b.pdf' ) ) ) );
-		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ), $this->url( 'b.pdf' ) ) ) );
+		// A(1) into B(2), then B into C(3). C holds the file.
+		$this->ticket( 1, 'ta', array( '_swh_merged_into' => array( 2 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->ticket( 2, 'tb', array( '_swh_merged_into' => array( 3 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
 		foreach ( array( array( 1, 'ta' ), array( 2, 'tb' ), array( 3, 'tc' ) ) as list( $id, $token ) ) {
 			$this->assertSame( 200, $this->request( $id, 'a.pdf', $token )['status'], "ticket $id opens a.pdf" );
 		}
-		$this->assertSame( 404, $this->request( 1, 'b.pdf', 'ta' )['status'], 'A never had b.pdf.' );
+		$this->db->run( 'DELETE FROM wp_posts WHERE ID = 2' );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'ta' )['status'], 'Middle ticket gone: A is refused.' );
+		$this->assertSame( 200, $this->request( 3, 'a.pdf', 'tc' )['status'] );
 	}
 
-	public function test_deleted_target_leaves_the_source_link_with_a_plain_404(): void {
-		// The target (and with it the files) is gone; the source only lists names.
-		$this->ticket( 1, 'ta', array( '_swh_merged_files' => array( $this->url( 'gone.pdf' ) ) ) );
-		$this->assertSame( 404, $this->request( 1, 'gone.pdf', 'ta' )['status'] );
+	public function test_one_missing_target_refuses_the_grant_even_when_another_target_lists_the_file(): void {
+		$this->file( 'a.pdf' );
+		$this->ticket( 1, 'ta', array( '_swh_merged_into' => array( 2, 3 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		// Ticket 2 does not exist.
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'ta' )['status'] );
+	}
+
+	public function test_a_loop_in_the_chain_ends(): void {
+		$this->file( 'a.pdf' );
+		$this->ticket( 1, 'ta', array( '_swh_merged_into' => array( 2 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->ticket( 2, 'tb', array( '_swh_merged_into' => array( 1 ), '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		$this->assertSame( 200, $this->request( 1, 'a.pdf', 'ta' )['status'] );
+		$this->assertSame( 404, $this->request( 1, 'zzz.pdf', 'ta' )['status'] );
+	}
+
+	public function test_a_grant_without_a_target_or_with_a_damaged_value_is_refused(): void {
+		$this->file( 'a.pdf' );
+		$this->ticket( 1, 'ta', array( '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'ta' )['status'], 'No target recorded.' );
+		$this->ticket( 2, 'tb', array( '_swh_merged_into' => array( 3 ), '_swh_merged_files' => 'garbage' ) );
+		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		$this->assertSame( 404, $this->request( 2, 'a.pdf', 'tb' )['status'] );
+		$this->ticket( 4, 'td', array( '_swh_merged_into' => array( 3 ), '_swh_merged_files' => array( array( 'name' => 'a.pdf' ), 'x', array( 'name' => 'a.pdf', 'sha1' => '' ) ) ) );
+		$this->assertSame( 404, $this->request( 4, 'a.pdf', 'td' )['status'] );
+	}
+
+	public function test_identical_content_uploaded_under_the_same_name_is_the_remaining_case(): void {
+		// Documented limit: the grant ties to content. Byte-identical content under the same
+		// name on the target gives the source client a file with content it already had.
+		$this->merged_pair();
+		unlink( $this->uploads . '/swh-helpdesk/a.pdf' );
+		$this->file( 'a.pdf', 'a.pdf' );
+		$this->assertSame( 200, $this->request( 1, 'a.pdf', 'src' )['status'] );
+	}
+
+	// --- Reply visibility: the portal's rule ------------------------------------
+
+	/** @return array<string, array{string, int}> */
+	public function reply_states(): array {
+		return array(
+			'approved'        => array( '1', 200 ),
+			'pending'         => array( '0', 200 ),
+			'trash'           => array( 'trash', 404 ),
+			'spam'            => array( 'spam', 404 ),
+			'post-trashed'    => array( 'post-trashed', 404 ),
+		);
+	}
+
+	/** @dataProvider reply_states */
+	public function test_reply_file_visibility_follows_the_portal_list( string $state, int $expected ): void {
+		$this->file( 'r.pdf' );
+		$this->ticket( 1 );
+		$this->reply( 1, 10, array( $this->url( 'r.pdf' ) ) );
+		$this->trash_reply( 10, $state );
+		$this->assertSame( $expected, $this->request( 1, 'r.pdf' )['status'] );
+	}
+
+	/** @dataProvider reply_states */
+	public function test_merged_reply_grant_follows_the_same_rule( string $state, int $expected ): void {
+		$this->merged_pair();
+		$this->trash_reply( 30, $state );
+		$this->assertSame( $expected, $this->request( 1, 'r.pdf', 'src' )['status'] );
+	}
+
+	public function test_staff_still_open_a_trashed_replys_file(): void {
+		$this->file( 'r.pdf' );
+		$this->ticket( 1 );
+		$this->reply( 1, 10, array( $this->url( 'r.pdf' ) ) );
+		$this->trash_reply( 10, 'trash' );
+		$this->staff = true;
+		$this->assertSame( 200, $this->request( 1, 'r.pdf' )['status'] );
 	}
 
 	public function test_damaged_stored_values_are_refused(): void {

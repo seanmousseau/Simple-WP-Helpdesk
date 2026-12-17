@@ -14,12 +14,202 @@ if ( ! defined( 'ABSPATH' ) ) {
 // ==============================================================================
 
 /**
+ * Returns the name in the plugin's folder that a stored file URL stands for.
+ *
+ * The URL may have another host or scheme (the site moved). Anything outside
+ * `swh-helpdesk/`, with a query string or with an extra path is no name.
+ *
+ * @since 4.2.0
+ * @param string $url Stored file URL.
+ * @return string File name, or '' when the URL is not a file of the plugin's folder.
+ */
+function swh_plugin_file_name( string $url ): string {
+	if ( 1 !== preg_match( '#^swh-helpdesk/([^/]+)$#', swh_upload_url_to_relative_path( $url, (string) wp_get_upload_dir()['baseurl'] ), $match ) ) {
+		return '';
+	}
+	return rawurldecode( $match[1] );
+}
+
+/**
+ * Fingerprint of a file in the plugin's folder: SHA-1 of its content.
+ *
+ * @since 4.2.0
+ * @param string $name File name in `swh-helpdesk/`.
+ * @return string Hex digest, or '' when there is no such readable file.
+ */
+function swh_file_fingerprint( string $name ): string {
+	if ( '' === $name || $name !== basename( $name ) || str_contains( $name, '\\' ) || '..' === $name ) {
+		return '';
+	}
+	$path = realpath( trailingslashit( wp_get_upload_dir()['basedir'] ) . 'swh-helpdesk/' . $name );
+	$dir  = realpath( wp_get_upload_dir()['basedir'] . '/swh-helpdesk' );
+	if ( ! $path || ! $dir || ! str_starts_with( $path, $dir . DIRECTORY_SEPARATOR ) || ! is_file( $path ) ) {
+		return '';
+	}
+	$hash = sha1_file( $path );
+	return false === $hash ? '' : $hash;
+}
+
+/**
+ * Builds the grant that lets a merged source ticket's old link open one moved file.
+ *
+ * @since 4.2.0
+ * @param string $url        Stored file URL.
+ * @param int    $comment_id Reply the file belongs to, 0 for the ticket's own list.
+ * @return array{name: string, sha1: string, comment: int}|null Null when the file cannot be fingerprinted.
+ */
+function swh_make_file_grant( string $url, int $comment_id ): ?array {
+	$name = swh_plugin_file_name( $url );
+	$sha1 = swh_file_fingerprint( $name );
+	if ( '' === $sha1 ) {
+		return null;
+	}
+	return array(
+		'name'    => $name,
+		'sha1'    => $sha1,
+		'comment' => $comment_id,
+	);
+}
+
+/**
+ * Tells whether a list of stored file URLs names a file.
+ *
+ * @since 4.2.0
+ * @param string[] $urls Stored URLs.
+ * @param string   $name File name in `swh-helpdesk/`, as requested.
+ * @return bool
+ */
+function swh_file_urls_name( array $urls, string $name ): bool {
+	foreach ( $urls as $url ) {
+		if ( swh_plugin_file_name( $url ) === $name ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * SQL condition for replies that clients can see.
+ *
+ * The rule of the portal's conversation list (swh_portal_render_thread()): its
+ * `get_comments()` call uses the default status "all", which is approved and
+ * waiting-for-approval replies, so Trash and spam are left out; and notes marked
+ * internal are skipped. Here the internal flag is stricter than the portal: any
+ * value except '' and '0' counts as internal.
+ *
+ * @since 4.2.0
+ * @param string $comment_alias Alias of the comments table in the query.
+ * @return string Condition, to be joined with AND.
+ */
+function swh_client_visible_reply_sql( string $comment_alias = 'c' ): string {
+	global $wpdb;
+	$c = $comment_alias;
+	return "{$c}.comment_type = 'helpdesk_reply' AND {$c}.comment_approved IN ('0', '1') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} i WHERE i.comment_id = {$c}.comment_ID AND i.meta_key = '_is_internal_note' AND i.meta_value NOT IN ('', '0') )";
+}
+
+/**
+ * The tickets a merged ticket went into, and the ones they went into.
+ *
+ * @since 4.2.0
+ * @param int $source_id Ticket post ID.
+ * @return int[]|null Every ticket reached, the source excluded; null when a link is
+ *                    broken (a ticket was deleted, is not a ticket, or the chain is
+ *                    too long), so that nothing may be granted through it.
+ */
+function swh_merge_chain( int $source_id ): ?array {
+	$seen  = array( $source_id => true );
+	$queue = array( $source_id );
+	while ( $queue ) {
+		$id      = array_shift( $queue );
+		$targets = get_post_meta( $id, '_swh_merged_into', true );
+		foreach ( is_array( $targets ) ? $targets : array() as $target ) {
+			$target = is_scalar( $target ) ? (int) $target : 0;
+			if ( $target <= 0 || isset( $seen[ $target ] ) ) {
+				continue; // A loop ends here.
+			}
+			$post = get_post( $target );
+			if ( ! $post || 'helpdesk_ticket' !== $post->post_type || count( $seen ) > 25 ) {
+				return null;
+			}
+			$seen[ $target ] = true;
+			$queue[]         = $target;
+		}
+	}
+	unset( $seen[ $source_id ] );
+	return array_keys( $seen );
+}
+
+/**
+ * Tells whether a merged source ticket's grant for a file still holds.
+ *
+ * All of these must be true: the grant exists; the file is unchanged since the merge
+ * (same fingerprint, so a new upload under the same name does not match); every ticket
+ * of the chain still exists; and a ticket of the chain still lists the file publicly,
+ * through the very reply the grant names, or through its own list for a ticket-level file.
+ *
+ * @since 4.2.0
+ * @param int    $ticket_id Source ticket post ID.
+ * @param string $name      File name in `swh-helpdesk/`.
+ * @return bool
+ * @throws RuntimeException When a query fails.
+ */
+function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
+	global $wpdb;
+	$grants = get_post_meta( $ticket_id, '_swh_merged_files', true );
+	if ( ! is_array( $grants ) ) {
+		return false;
+	}
+	$fingerprint = '';
+	$chain       = null;
+	foreach ( $grants as $grant ) {
+		if ( ! is_array( $grant ) || ( $grant['name'] ?? null ) !== $name || ! is_string( $grant['sha1'] ?? null ) || '' === $grant['sha1'] ) {
+			continue;
+		}
+		$fingerprint = '' === $fingerprint ? swh_file_fingerprint( $name ) : $fingerprint;
+		if ( '' === $fingerprint || ! hash_equals( $grant['sha1'], $fingerprint ) ) {
+			continue;
+		}
+		$chain = $chain ?? swh_merge_chain( $ticket_id );
+		if ( null === $chain || array() === $chain ) {
+			return false;
+		}
+		$ids      = implode( ',', array_map( 'intval', $chain ) );
+		$damaged  = false;
+		$comment  = is_scalar( $grant['comment'] ?? null ) ? (int) $grant['comment'] : 0;
+		if ( $comment > 0 ) {
+			$urls = swh_query_file_urls(
+				(string) $wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids is a list of integers.
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ),
+					$comment
+				),
+				$ticket_id,
+				$damaged
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids is a list of integers.
+			$urls = swh_query_file_urls( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id IN ($ids) AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id, $damaged );
+		}
+		if ( swh_file_urls_name( $urls, $name ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Tells whether a file belongs to a ticket, for a client who only has the ticket link.
  *
  * A file belongs to a ticket when the ticket's own attachment list (including the legacy
- * key), the attachments of its replies that are not internal notes, or the list of files
- * the ticket moved away in a merge (`_swh_merged_files`) names it. Stored values may be
- * full URLs of another host or scheme; only the name in the plugin's folder counts.
+ * key) or the attachments of its replies that clients can see (see
+ * swh_client_visible_reply_sql()) name it, or when the ticket was merged away and still
+ * holds a grant for it (swh_merged_grant_holds()). Stored values may be full URLs of
+ * another host or scheme; only the name in the plugin's folder counts.
+ *
+ * Names left in a list after a file is gone are not a risk for merged tickets (the
+ * fingerprint changes). For a ticket's own list they are cleared by every deletion
+ * path of the plugin; a file removed outside the plugin and the name reused is the
+ * remaining case (see docs/internal/security-model.md).
  *
  * @since 4.2.0
  * @param int    $ticket_id Ticket post ID.
@@ -35,29 +225,21 @@ function swh_ticket_has_file( int $ticket_id, string $name ): bool {
 	$damaged = false;
 	try {
 		$urls = array_merge(
-			swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url', '_swh_merged_files')", $ticket_id ), $ticket_id, $damaged ),
+			swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged ),
 			swh_query_file_urls(
 				(string) $wpdb->prepare(
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ('_attachments', '_attachment_url') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} i WHERE i.comment_id = c.comment_ID AND i.meta_key = '_is_internal_note' AND i.meta_value NOT IN ('', '0') )",
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The condition is built from literals.
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ),
 					$ticket_id
 				),
 				$ticket_id,
 				$damaged
 			)
 		);
+		return swh_file_urls_name( $urls, $name ) || swh_merged_grant_holds( $ticket_id, $name );
 	} catch ( RuntimeException $e ) {
 		return false;
 	}
-	$base_url = (string) wp_get_upload_dir()['baseurl'];
-	foreach ( $urls as $url ) {
-		if ( 1 !== preg_match( '#^swh-helpdesk/([^/]+)$#', swh_upload_url_to_relative_path( $url, $base_url ), $match ) ) {
-			continue;
-		}
-		if ( $match[1] === $name || rawurldecode( $match[1] ) === $name ) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /**
