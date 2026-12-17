@@ -45,6 +45,82 @@ function swh_activate() {
 }
 
 /**
+ * Repairs ticket statuses and priorities that were stored in the wrong form.
+ *
+ * Before 4.2.0 the inbox bulk actions and command palette wrote tokens such as `closed`,
+ * `in_progress` or `high` instead of the configured labels (`Closed`, `In Progress`,
+ * `High`). A stored value is rewritten only when it is not a configured label and exactly
+ * one configured label equals it once both are lower-cased and spaces, hyphens and
+ * underscores are treated as the same. Anything else is left as it is; in particular
+ * `closed` is not mapped to a renamed closed status.
+ *
+ * DELIBERATE EXCEPTION to invariants #1 and #19: this writes `_ticket_status` and
+ * `_ticket_priority` with SQL, so no lifecycle hook, webhook or email fires, the ticket
+ * version is not bumped and no status note is added. It also does not set
+ * `_resolved_timestamp`. See docs/internal/design-document.md.
+ *
+ * Values are compared with BINARY: MySQL's default collation treats `closed` and
+ * `Closed` as equal, which would also hit correct rows and merge them in DISTINCT.
+ * One UPDATE runs for each wrong value, not one per ticket.
+ *
+ * @since 4.2.0
+ * @return bool True when the repair finished; false after a database error (try again later).
+ */
+function swh_repair_stored_ticket_labels(): bool {
+	global $wpdb;
+	$normalize = static fn( string $value ): string => strtolower( str_replace( array( ' ', '-' ), '_', $value ) );
+	$lists     = array(
+		'_ticket_status'   => swh_get_statuses(),
+		'_ticket_priority' => swh_get_priorities(),
+	);
+	try {
+		foreach ( $lists as $meta_key => $configured ) {
+			$labels = array_values( array_unique( array_filter( is_array( $configured ) ? $configured : array(), static fn( $label ): bool => is_string( $label ) && '' !== $label ) ) );
+			$stored = swh_deletion_query(
+				(string) $wpdb->prepare(
+					"SELECT DISTINCT BINARY m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s",
+					$meta_key
+				)
+			);
+			foreach ( $stored as $value ) {
+				if ( in_array( $value, $labels, true ) ) {
+					continue;
+				}
+				$matches = array_values( array_filter( $labels, static fn( string $label ): bool => $normalize( $label ) === $normalize( $value ) ) );
+				if ( 1 !== count( $matches ) ) {
+					continue;
+				}
+				$ids = swh_deletion_query(
+					(string) $wpdb->prepare(
+						"SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						$meta_key,
+						$value
+					)
+				);
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A single set-based UPDATE; the meta cache is cleared below.
+				$done = $wpdb->query(
+					$wpdb->prepare(
+						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						$matches[0],
+						$meta_key,
+						$value
+					)
+				);
+				if ( false === $done ) {
+					return false;
+				}
+				foreach ( $ids as $id ) {
+					wp_cache_delete( (int) $id, 'post_meta' );
+				}
+			}
+		}
+	} catch ( RuntimeException $e ) {
+		return false;
+	}
+	return true;
+}
+
+/**
  * Schedules the plugin's hourly events when they are missing.
  *
  * Called on activation and by the upgrade routine, so that a site that was updated
@@ -99,6 +175,13 @@ add_action( 'admin_init', 'swh_run_upgrade_routine' );
  * @return void
  */
 function swh_run_upgrade_routine() {
+	// One-time repair of statuses and priorities stored in a wrong form (4.2.0).
+	// Before the version gate on purpose: a repair that failed must be retried on
+	// the next request, and the gate would already be closed.
+	if ( ! get_option( 'swh_labels_repaired_v1' ) && swh_repair_stored_ticket_labels() ) {
+		update_option( 'swh_labels_repaired_v1', '1' );
+	}
+
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.
 	// Uses a fresh flag name (v2) so previous broken migration flags don't block it.
 	// No WHERE on comment_type — catches NULL, empty, 'comment', or any other value.
@@ -238,7 +321,7 @@ function swh_delete_all_settings(): void {
 	// Found by prefix, so a group added later is never left behind.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$grouped = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_settings_' ) . '%' ) );
-	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version' ) ) as $opt ) {
+	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_labels_repaired_v1' ) ) as $opt ) {
 		if ( is_string( $opt ) ) {
 			delete_option( $opt );
 		}
