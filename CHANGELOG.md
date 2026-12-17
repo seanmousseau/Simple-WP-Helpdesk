@@ -48,6 +48,7 @@ starting from the next release after 1.8.
 
 ### Changed
 
+- **Translation template (.pot) regenerated** — It dated from v3.1.0 and missed more than half of the current texts.
 - **Documentation corrections (#377)** — The privacy and design docs said that the plugin supports WordPress's personal data exporter and eraser. It registers neither; **Delete Client Data** is the tool that exists, and it also deletes the webhook deliveries of the tickets it removes. `docs/security.md`, `security-model.md` and `data-dictionary.md` now say that a delivery body holds client names, email addresses and reply text, and that the newest 100 finished deliveries of each webhook are kept. The Troubleshooting advice for blank report charts no longer blames a failed Chart.js download: Chart.js ships with the plugin. New invariant 21 in `design-document.md`: webhook deliveries are stored only by `Deliveries` and sent only by `Transport::send()`.
 - **Version 4.2.0** — `SWH_VERSION`, the plugin header, `readme.txt` (Stable tag) and `docs/openapi.yaml` and its two JSON copies now read 4.2.0.
 - **New build tool for the JavaScript (internal)** — `@wordpress/scripts` 32.2.0 → 37.3.0. Known issues in the build packages drop from 102 to 16, with none critical or high. None of them shipped with the plugin. Building needs Node 22.22.2+, 24.15+ or 26+.
