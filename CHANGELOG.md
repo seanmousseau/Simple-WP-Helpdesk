@@ -10,6 +10,10 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Added
+
+- **Outbound webhook network safety (internal groundwork)** — new `SWH\Webhooks\UrlGuard` and `SWH\Webhooks\Transport`. Webhook URLs must use HTTPS and resolve only to public addresses, the connection is pinned to a checked address, and redirects are never followed. Response bodies are dropped unread, so a compressed reply cannot exhaust memory. If the pin cannot be applied, nothing is sent. The new `swh_webhook_allowed_hosts` filter exempts exact hostnames. Nothing sends webhooks yet. (#374)
+
 ### Fixed
 
 - **Drawer "Mark resolved on send" now auto-closes** — The drawer stored the literal status `resolved` and no resolved time, so the auto-close job never closed those tickets. It now stores the configured Resolved label and the timestamp. If that label is not a valid status, the request fails and the client is not told the ticket is resolved. (#564)

@@ -62,6 +62,7 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | Deleting data that is still needed | A file is deleted only when no other ticket or reply lists it, and never when it belongs to the Media Library. Retention counts in UTC, keeps tickets with a recent reply, and never changes reply text. | `swh_delete_ticket_file()` and `swh_older_than_sql()` in `includes/class-ticket.php`; `includes/class-cron.php`. |
 | SQL injection | All raw SQL is parameterised through `$wpdb->prepare()`. The plugin runs no string-concatenated queries; direct queries (e.g. the comment-type migration at `class-installer.php:94-103` and the uninstall sweeps at `class-installer.php:228-229`) use `prepare()` or static string literals with no user input. | `class-installer.php:94-103, 228-229, 119`. |
 | Misconfigured anti-spam | Fails **closed**. Missing reCAPTCHA Enterprise credentials, invalid JSON response, or missing success flag all return `true` (i.e. "block submission"). | `helpers.php:392-393, 404, 421-422, 435-437, 453-455`. |
+| SSRF through an outbound webhook URL | HTTPS only, every resolved address must be public, the connection is pinned to a checked address, redirects are never followed. See [Outbound webhook requests](#outbound-webhook-requests-v420-374). | `src/Webhooks/UrlGuard.php`, `src/Webhooks/Transport.php`. |
 | Side-channel timing on token compare | `hash_equals()` is used everywhere portal tokens are compared. | Portal handlers. |
 
 ## Capability matrix
@@ -213,6 +214,50 @@ If a future PR adds any of these to the allowlist, `test_known_secrets_are_not_i
 ### Related privacy lever
 
 `GET /swh/v1/users/technicians` (also v4.1.0 Phase 5) is gated by `read` scope but the email field can be a privacy concern for some operators. The `swh_hide_staff_email` filter, when it returns `true`, OMITS the `email` key from every object in the response. Default is `false` (email exposed to authenticated `read`-scope callers).
+
+## Outbound webhook requests (v4.2.0, #374)
+
+An administrator chooses the webhook URL and the server sends the request, so the URL is treated as untrusted. `UrlGuard` decides whether a URL may be contacted. `Transport` sends the request. Both run on every attempt, not only when the URL is saved.
+
+### URL and address rules
+
+| Rule | Rejected with |
+|---|---|
+| Printable ASCII only. No spaces, backslashes, fragments, credentials or percent-encoded hosts. Internationalised names must be in `xn--` form. | `invalid_url` |
+| HTTPS only. | `https_required` |
+| A host whose last label is a number must be a plain dotted IPv4 address. `2130706433`, `0x7f.1`, `0177.0.0.1` and `127.1` are refused. | `blocked_address` |
+| Every A and AAAA address must be public. One blocked or unreadable address rejects the URL. | `blocked_address` |
+| The host must resolve. | `dns_failure` |
+
+Blocked IPv4 ranges: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`.
+
+IPv6 works the other way round: only `2000::/3` is allowed, minus `2001::/32`, `2001:db8::/32` and `2002::/16`. This also blocks loopback, link-local, unique-local, multicast, NAT64 and IPv4-mapped addresses.
+
+There are two exemptions:
+
+- `localhost` and `127.0.0.1` while `WP_DEBUG` is true. They may use HTTP, but must still resolve to loopback.
+- Hosts returned by the `swh_webhook_allowed_hosts` filter (exact match). It is empty by default and has no setting, so an administrator account alone cannot use it.
+
+Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for input it cannot compare, which lets the address through. `UrlGuard` validates the address first and compares each IP family only with its own ranges.
+
+### Request rules
+
+- **Pinning.** `CURLOPT_RESOLVE` ties the connection to the first checked IPv4 address, or the first IPv6 address if there is none. A name that resolves differently a moment later (DNS rebinding) has no effect. The URL that is sent is rebuilt from the host and port that were checked.
+- **No pin, no request.** This also holds for sites with a WordPress HTTP proxy. The result is `failed` with `pin_unavailable` when cURL or its SSL support is missing, when WordPress has switched to another transport, or when cURL refuses the option. Pinning a name to an IPv6 address needs libcurl 7.57 or newer.
+- **Environment proxies are ignored.** cURL reads `https_proxy` and similar variables by itself. `Transport` turns that off because a proxy does its own DNS lookup.
+- **Fixed limits.** No redirects, 10-second timeout, TLS verification on. They are applied again after other `http_request_args` and `https_ssl_verify` filters. A custom certificate bundle is kept.
+- **cURL options are put back.** Another plugin's `http_api_curl` hook may already have changed the handle. `Transport` runs last and resets the options that decide where the connection goes (URL, port, `CONNECT_TO`, Unix socket, proxies, redirects) and whether TLS is checked. Other options are left as they are.
+- **The response body is dropped as it arrives.** Only the status code is used. Requests decompresses any body it keeps, with no size limit, so a reply of about 2 KB could otherwise exhaust PHP's memory. For the same reason cURL's own decompression is off. The transfer stops when the response headers pass 256 KB.
+- **Only its own request.** A random fragment on the URL marks the request. The receiver never sees it, and filters cannot remove it. The hooks ignore every URL without the mark, and a `finally` block removes them.
+- **No Referer.** WordPress before 6.2 would send the webhook URL, which may hold a secret, as the `Referer` header. `Transport` removes it.
+- **No secrets in results.** Error values are short codes. They never contain the URL or a raw error message.
+
+### Known limitations
+
+- **HTTP proxy.** When `WP_PROXY_HOST` and `WP_PROXY_PORT` apply to the URL, the proxy does the DNS lookup and the pin has no effect. The address check still runs, but a name that changes between the check and the proxy's lookup can reach whatever the proxy can reach. Sites that use a proxy should block private addresses on the proxy itself.
+- **The site's own public address** is allowed. A service that listens there and trusts the server's IP can be reached.
+- **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, adds its own hook after ours, or sets a cURL option that is not listed above, is outside this boundary.
+- **DNS lookups** use PHP's resolver and are not covered by the 10-second limit.
 
 ## Explicit non-threats
 
