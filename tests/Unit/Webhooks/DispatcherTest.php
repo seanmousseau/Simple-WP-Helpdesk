@@ -301,6 +301,38 @@ final class DispatcherTest extends TestCase {
 		$this->assertCount( 3, $this->http->sent, 'The next run goes on.' );
 	}
 
+	/** Selecting the next delivery can take long; a new attempt must not start after the budget ran out (#39). */
+	public function test_slow_selection_after_a_delivery_stops_the_run(): void {
+		$ids = array( $this->enqueue(), $this->enqueue() );
+		$this->answer( array( 200 ), 29 );
+		$this->db->before_query = function ( string $sql ): void {
+			// The listing of due deliveries, not the trimming of the log.
+			if ( str_contains( $sql, "m.meta_key = '_swh_webhook_next_attempt_at'" ) && str_starts_with( $sql, 'SELECT p.ID' ) && 1 === count( $this->http->sent ) ) {
+				$this->now += 2; // The first attempt ended at 29 seconds; the database read ends at 31.
+			}
+		};
+
+		Dispatcher::run();
+
+		$this->assertSame( array( $this->uuid( $ids[0] ) ), $this->sent_ids() );
+		$this->assertSame( 'swh_queued', $this->status_of( $ids[1] ) );
+	}
+
+	/** A result that the log did not accept must not update the subscription (#40). */
+	public function test_result_of_a_lost_claim_does_not_record_success(): void {
+		Subscriptions::record_failure( $this->sub['id'] );
+		$id                   = $this->enqueue();
+		$this->http->response = function () use ( $id ): array {
+			$this->db->pdo->exec( "DELETE FROM wp_posts WHERE ID = $id" ); // Gone, or taken over, while the request ran.
+			return array( 'response' => array( 'code' => 200 ) );
+		};
+
+		Dispatcher::run();
+
+		$state = Subscriptions::state( $this->sub['id'] );
+		$this->assertSame( array( 1, false ), array( $state['failures'], $state['ever_delivered'] ) );
+	}
+
 	public function test_time_spent_on_stale_deliveries_counts_toward_the_budget(): void {
 		$this->enqueue();
 		$this->db->before_query = function ( string $sql ): void {
@@ -1045,6 +1077,32 @@ final class DispatcherTest extends TestCase {
 		$this->assertCount( 1, $this->http->sent );
 		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 		$this->assertTrue( Subscriptions::is_active( $this->sub['id'] ) );
+	}
+
+	/** A test ping of a disabled webhook that dies must still be cleaned up, though no webhook is enabled (#38). */
+	public function test_interrupted_ping_is_cleaned_up_without_an_enabled_subscription(): void {
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		Dispatcher::sync_schedule();
+		$this->assertFalse( $this->scheduled, 'Nothing to do: no webhook is enabled.' );
+
+		$during                = null;
+		$this->http->response = function () use ( &$during ): array {
+			$during = $this->scheduled;
+			return array( 'response' => array( 'code' => 200 ) );
+		};
+		$this->assertSame( 'delivered', Dispatcher::ping( $this->sub['id'] )['outcome'] );
+		$this->assertNotFalse( $during, 'The event stays scheduled while the ping is in swh_sending.' );
+		$this->assertFalse( $this->scheduled, 'And goes again once nothing needs it.' );
+
+		// The same ping, left behind by a process that died.
+		$id = Deliveries::open_ping( $this->sub, $this->now, array() );
+		Dispatcher::sync_schedule();
+		$this->assertNotFalse( $this->scheduled );
+		$this->now += 400;
+		Dispatcher::run();
+		$this->assertSame( array( 'swh_failed', 'interrupted' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+		$this->assertFalse( $this->scheduled, 'The run clears the event it no longer needs.' );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
 	}
 
 	public function test_cron_at_the_same_moment_cannot_send_the_ping_again(): void {
