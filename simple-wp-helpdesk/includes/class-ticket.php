@@ -38,7 +38,7 @@ function swh_plugin_file_name( string $url ): string {
  * @return string Hex digest, or '' when there is no such readable file.
  */
 function swh_file_fingerprint( string $name ): string {
-	if ( '' === $name || $name !== basename( $name ) || str_contains( $name, '\\' ) || '..' === $name ) {
+	if ( '' === $name || basename( $name ) !== $name || str_contains( $name, '\\' ) || '..' === $name ) {
 		return '';
 	}
 	$path = realpath( trailingslashit( wp_get_upload_dir()['basedir'] ) . 'swh-helpdesk/' . $name );
@@ -173,13 +173,13 @@ function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
 		if ( null === $chain || array() === $chain ) {
 			return false;
 		}
-		$ids      = implode( ',', array_map( 'intval', $chain ) );
-		$damaged  = false;
-		$comment  = is_scalar( $grant['comment'] ?? null ) ? (int) $grant['comment'] : 0;
+		$ids     = implode( ',', array_map( 'intval', $chain ) );
+		$damaged = false;
+		$comment = is_scalar( $grant['comment'] ?? null ) ? (int) $grant['comment'] : 0;
 		if ( $comment > 0 ) {
 			$urls = swh_query_file_urls(
 				(string) $wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids is a list of integers.
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $ids is a list of integers; the visibility condition is built from literals.
 					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ),
 					$comment
 				),
@@ -228,7 +228,7 @@ function swh_ticket_has_file( int $ticket_id, string $name ): bool {
 			swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged ),
 			swh_query_file_urls(
 				(string) $wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The condition is built from literals.
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- The condition is built from literals.
 					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ),
 					$ticket_id
 				),
