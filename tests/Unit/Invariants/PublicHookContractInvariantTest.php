@@ -50,6 +50,7 @@ class PublicHookContractInvariantTest extends SourceScanTestCase {
 		return array(
 			// Active (non-deprecated):
 			'swh_sla_open_statuses',
+			'swh_webhook_allowed_hosts',
 			// Deprecated through 4.2, still on the public surface:
 			'swh_ticket_statuses',
 			'swh_ticket_priorities',
