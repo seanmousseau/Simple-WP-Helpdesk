@@ -258,7 +258,12 @@ trait ReplyPathHarness {
 			'get_permalink'         => fn( $id = 0 ) => 0 === $id ? 'https://example.com/form/' : 'https://example.com/portal-' . $id . '/',
 			'wp_generate_password'  => fn() => 'tok-' . ( $this->next_token++ ),
 			'wp_is_post_revision'   => fn() => false,
-			'wp_set_post_terms'     => fn() => array(),
+			'wp_set_post_terms'     => function ( $id, $tags = array(), $taxonomy = '', $append = false ) {
+				// A term ID is a stable number per name, so the same tags give the same IDs.
+				$ids             = array_map( static fn( $t ) => abs( crc32( (string) $t ) ), (array) $tags );
+				$this->terms[ $id ] = array_values( array_unique( $append ? array_merge( $this->terms[ $id ] ?? array(), $ids ) : $ids ) );
+				return $this->terms[ $id ];
+			},
 			'wp_insert_post'        => function ( $args ) {
 				$id                     = $this->next_post_id++;
 				$this->post_meta[ $id ] = array();
