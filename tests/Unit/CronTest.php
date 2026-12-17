@@ -116,7 +116,9 @@ final class CronTest extends TestCase {
 			public string $options = 'wp_options';
 			public string $posts = 'wp_posts';
 			public string $postmeta = 'wp_postmeta';
-			public function get_col( $sql ) {
+			public string $comments = 'wp_comments';
+			public string $commentmeta = 'wp_commentmeta';
+			public function get_col( $sql = null ) {
 				return array();
 			}
 			public function query( $sql ) {

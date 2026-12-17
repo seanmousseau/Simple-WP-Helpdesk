@@ -257,8 +257,16 @@ function swh_uninstall() {
 		return;
 	}
 	// Delete all tickets and their files.
-	foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
-		swh_delete_ticket_and_files( $ticket_id );
+	try {
+		foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
+			swh_delete_ticket_and_files( $ticket_id );
+		}
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
+		error_log( 'Simple WP Helpdesk: uninstall stopped. ' . $e->getMessage() );
+		// Ending the request here keeps the plugin, so the admin can try again. WordPress
+		// has already forgotten the uninstall hook; activating the plugin restores it.
+		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
 	}
 	// Clear cron hooks (defensive; deactivation may have been skipped).
 	wp_clear_scheduled_hook( 'swh_autoclose_event' );

@@ -140,7 +140,7 @@ add_action( 'swh_retention_attachments_event', 'swh_process_retention_attachment
  * Purges attachments from tickets and replies older than the retention threshold.
  *
  * Processes 1 ticket and 1 reply batch per invocation. Uses a transient lock.
- * Appends a note to comment content when reply attachments are purged.
+ * Records each clean-up in an internal note and never changes a reply.
  *
  * @return void
  */
@@ -155,105 +155,113 @@ function swh_process_retention_attachments() {
 	}
 	set_transient( $lock_key, 1, 5 * MINUTE_IN_SECONDS );
 	$threshold_date = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
+	try {
+		// Every status: files of a trashed ticket are personal data too.
+		$ticket_ids = swh_find_ticket_ids_in_any_status(
+			array(
+				'modified_before' => $threshold_date,
+				'meta_key'        => '_ticket_attachments', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				'limit'           => 1,
+			)
+		);
+		foreach ( $ticket_ids as $ticket_id ) {
+			swh_purge_ticket_attachments( $ticket_id, $days );
+		}
+		swh_purge_next_reply_attachments( $threshold_date, $days );
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job. The next run tries again.
+		error_log( 'Simple WP Helpdesk: attachment retention stopped. ' . $e->getMessage() );
+	} finally {
+		delete_transient( $lock_key );
+	}
+}
 
-	// Every status: files of a trashed ticket are personal data too.
-	$ticket_ids = swh_find_ticket_ids_in_any_status(
-		array(
-			'modified_before' => $threshold_date,
-			'meta_key'        => '_ticket_attachments', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-			'limit'           => 1,
-		)
+/**
+ * Deletes the files that were sent with a ticket, and leaves an internal note.
+ *
+ * @since 4.2.0
+ * @param int $ticket_id Ticket post ID.
+ * @param int $days      Retention period, for the note.
+ * @return void
+ * @throws RuntimeException When the database fails. The ticket then still lists its files.
+ */
+function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
+	global $wpdb;
+	$except = array( 'ticket' => $ticket_id );
+	$urls   = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ) );
+	foreach ( $urls as $url ) {
+		swh_delete_ticket_file( $url, $except );
+	}
+	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
+	if ( $legacy_id ) {
+		swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except );
+		delete_post_meta( $ticket_id, '_ticket_attachment_id' );
+	}
+	delete_post_meta( $ticket_id, '_ticket_attachment_url' );
+	if ( delete_post_meta( $ticket_id, '_ticket_attachments' ) && $urls ) {
+		/* translators: %d: number of days for retention */
+		swh_add_retention_note( $ticket_id, sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ) );
+	}
+}
+
+/**
+ * Deletes the files of one reply that is older than the limit, and leaves an internal
+ * note. The text of the reply stays exactly as it was written.
+ *
+ * @since 4.2.0
+ * @param string $threshold_date UTC time as `Y-m-d H:i:s`.
+ * @param int    $days           Retention period, for the note.
+ * @return void
+ * @throws RuntimeException When the database fails. The reply then still lists its files.
+ */
+function swh_purge_next_reply_attachments( string $threshold_date, int $days ): void {
+	global $wpdb;
+	// Direct SQL, like the ticket query: every status, and the date in UTC.
+	$comment_ids = swh_deletion_query(
+		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key = '_attachments' AND "
+		. swh_older_than_sql( 'c.comment_date', $threshold_date ) . ' ORDER BY c.comment_ID ASC LIMIT 1'
 	);
-	foreach ( $ticket_ids as $ticket_id ) {
-		$atts = get_post_meta( $ticket_id, '_ticket_attachments', true );
-		if ( ! empty( $atts ) ) {
-			if ( ! is_array( $atts ) ) {
-				$atts = array( $atts );
-			}
-			foreach ( $atts as $url ) {
-				if ( is_string( $url ) ) {
-					swh_delete_file_by_url( $url );
-				}
-			}
-			delete_post_meta( $ticket_id, '_ticket_attachments' );
-			$comment_id = wp_insert_comment(
-				array(
-					'comment_post_ID'  => $ticket_id,
-					'comment_author'   => __( 'System Maintenance', 'simple-wp-helpdesk' ),
-					/* translators: %d: number of days for retention */
-					'comment_content'  => sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ),
-					'comment_approved' => 1,
-					'comment_type'     => 'helpdesk_reply',
-				)
-			);
-			if ( $comment_id ) {
-				update_comment_meta( $comment_id, '_is_internal_note', '1' );
-			}
-			swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
+	foreach ( $comment_ids as $id ) {
+		$comment_id = (int) $id;
+		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key = '_attachments'", $comment_id ) );
+		foreach ( $urls as $url ) {
+			swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) );
 		}
-		// Handle legacy single-URL attachment format.
-		$legacy_url = swh_get_string_meta( $ticket_id, '_ticket_attachment_url' );
-		if ( $legacy_url ) {
-			swh_delete_file_by_url( $legacy_url );
-			delete_post_meta( $ticket_id, '_ticket_attachment_url' );
-		}
-		$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
-		if ( $legacy_id ) {
-			wp_delete_attachment( $legacy_id, true );
-			delete_post_meta( $ticket_id, '_ticket_attachment_id' );
+		$comment = get_comment( $comment_id );
+		if ( delete_comment_meta( $comment_id, '_attachments' ) && $urls && $comment instanceof WP_Comment ) {
+			/* translators: 1: date and time of the reply, 2: number of days for retention */
+			swh_add_retention_note( (int) $comment->comment_post_ID, sprintf( __( 'Attachments of the reply from %1$s automatically purged (older than %2$d days).', 'simple-wp-helpdesk' ), swh_format_comment_date( $comment ), $days ) );
 		}
 	}
+}
 
-    // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-	$comments = get_comments(
+/**
+ * Adds an internal "System Maintenance" note about an automatic clean-up.
+ *
+ * The note is marked with `_swh_retention_note`, because it is not activity: it must
+ * not postpone the deletion of the ticket.
+ *
+ * @since 4.2.0
+ * @param int    $ticket_id Ticket post ID.
+ * @param string $text      Note text.
+ * @return void
+ */
+function swh_add_retention_note( int $ticket_id, string $text ): void {
+	$comment_id = wp_insert_comment(
 		array(
-			'post_type'  => 'helpdesk_ticket',
-			// Without this type, swh_exclude_helpdesk_comments() hides every ticket reply.
-			'type'       => 'helpdesk_reply',
-			// 'any': the replies of a trashed ticket have the comment status 'post-trashed'.
-			'status'     => 'any',
-			'number'     => 1,
-			'date_query' => array(
-				array(
-					'column' => 'comment_date',
-					'before' => $threshold_date,
-				),
-			),
-			'meta_query' => array(
-				array(
-					'key'     => '_attachments',
-					'compare' => 'EXISTS',
-				),
-			),
+			'comment_post_ID'  => $ticket_id,
+			'comment_author'   => __( 'System Maintenance', 'simple-wp-helpdesk' ),
+			'comment_content'  => $text,
+			'comment_approved' => 1,
+			'comment_type'     => 'helpdesk_reply',
 		)
 	);
-	$comments = is_array( $comments ) ? $comments : array();
-	foreach ( $comments as $comment ) {
-		if ( ! $comment instanceof WP_Comment ) {
-			continue;
-		}
-		$atts = get_comment_meta( (int) $comment->comment_ID, '_attachments', true );
-		if ( ! empty( $atts ) ) {
-			if ( ! is_array( $atts ) ) {
-				$atts = array( $atts );
-			}
-			foreach ( $atts as $url ) {
-				if ( is_string( $url ) ) {
-					swh_delete_file_by_url( $url );
-				}
-			}
-			delete_comment_meta( (int) $comment->comment_ID, '_attachments' );
-			/* translators: %d: number of days for retention */
-			$new_content = $comment->comment_content . "\n\n*(" . sprintf( __( 'Attachments automatically purged after %d days', 'simple-wp-helpdesk' ), $days ) . ')*';
-			wp_update_comment(
-				array(
-					'comment_ID'      => $comment->comment_ID,
-					'comment_content' => $new_content,
-				)
-			);
-		}
+	if ( ! $comment_id ) {
+		return;
 	}
-	delete_transient( $lock_key );
+	update_comment_meta( $comment_id, '_is_internal_note', '1' );
+	update_comment_meta( $comment_id, '_swh_retention_note', '1' );
+	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 }
 
 /**
@@ -263,7 +271,8 @@ function swh_process_retention_attachments() {
  */
 add_action( 'swh_retention_tickets_event', 'swh_process_retention_tickets' );
 /**
- * Permanently deletes tickets (and their files) older than the retention threshold.
+ * Permanently deletes tickets (and their files) that were not changed and got no reply
+ * within the retention period.
  *
  * Processes 1 ticket per invocation. Uses a transient lock to prevent concurrent runs.
  *
@@ -280,17 +289,24 @@ function swh_process_retention_tickets() {
 	}
 	set_transient( $lock_key, 1, 5 * MINUTE_IN_SECONDS );
 	$threshold_date = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
-	// Every status, so that a ticket in the Trash does not outlive the retention period.
-	$ticket_ids = swh_find_ticket_ids_in_any_status(
-		array(
-			'modified_before' => $threshold_date,
-			'limit'           => 1,
-		)
-	);
-	foreach ( $ticket_ids as $ticket_id ) {
-		swh_delete_ticket_and_files( $ticket_id );
+	try {
+		// Every status, so that a ticket in the Trash does not outlive the retention period.
+		$ticket_ids = swh_find_ticket_ids_in_any_status(
+			array(
+				'modified_before' => $threshold_date,
+				'no_reply_since'  => $threshold_date,
+				'limit'           => 1,
+			)
+		);
+		foreach ( $ticket_ids as $ticket_id ) {
+			swh_delete_ticket_and_files( $ticket_id );
+		}
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job. The next run tries again.
+		error_log( 'Simple WP Helpdesk: ticket retention stopped. ' . $e->getMessage() );
+	} finally {
+		delete_transient( $lock_key );
 	}
-	delete_transient( $lock_key );
 }
 
 /**

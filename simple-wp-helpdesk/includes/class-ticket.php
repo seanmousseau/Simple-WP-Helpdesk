@@ -334,25 +334,224 @@ function swh_upload_rejection_message( array $rejected ): string {
 }
 
 /**
- * Deletes a single file from the filesystem given its URL.
+ * Resolves the URL of an uploaded file to the file on disk.
  *
- * Only deletes files within the configured uploads directory. No-ops on empty or external URLs.
+ * @since 4.2.0
+ * @param string $url File URL.
+ * @return array{path: string, name: string}|null The real path, and the name relative to the
+ *                                                uploads folder, such as `swh-helpdesk/a.txt`.
+ *                                                Null when there is no such file in that folder.
+ */
+function swh_resolve_upload_url( string $url ): ?array {
+	$upload_dir = wp_get_upload_dir();
+	$base_url   = rtrim( $upload_dir['baseurl'], '/' ) . '/';
+	if ( ! str_starts_with( $url, $base_url ) ) {
+		return null;
+	}
+	$path = realpath( $upload_dir['basedir'] . '/' . substr( $url, strlen( $base_url ) ) );
+	if ( false === $path || ! is_file( $path ) ) {
+		return null;
+	}
+	// The plugin's folder first: it may be a link to a place outside the uploads folder.
+	foreach ( array( 'swh-helpdesk/', '' ) as $folder ) {
+		$real = realpath( $upload_dir['basedir'] . '/' . $folder );
+		if ( false !== $real && str_starts_with( $path, $real . DIRECTORY_SEPARATOR ) ) {
+			return array(
+				'path' => $path,
+				'name' => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
+			);
+		}
+	}
+	return null;
+}
+
+/**
+ * Deletes a file that this request has just uploaded and that nothing refers to.
+ *
+ * Only deletes files in the plugin's own `swh-helpdesk/` folder. For a file of an
+ * existing ticket or reply use swh_delete_ticket_file(), which checks for other users.
  *
  * @param string $url The file URL to delete.
  * @return void
  */
 function swh_delete_file_by_url( $url ) {
-	if ( empty( $url ) ) {
+	$file = swh_resolve_upload_url( $url );
+	if ( $file && str_starts_with( $file['name'], 'swh-helpdesk/' ) ) {
+		wp_delete_file( $file['path'] );
+	}
+}
+
+/**
+ * Runs a SELECT for a tool that deletes data, and stops that tool on a database error.
+ *
+ * `$wpdb->get_col()` returns an empty list on an error, which looks like "nothing to
+ * delete" or "nobody else uses this file". Both are wrong answers here.
+ *
+ * @since 4.2.0
+ * @param string $sql Prepared query.
+ * @return string[] First column of the result.
+ * @throws RuntimeException When the query fails.
+ */
+function swh_deletion_query( string $sql ): array {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Callers prepare the query; a cached answer could delete the wrong data.
+	if ( false === $wpdb->query( $sql ) ) {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only logged, never shown.
+		throw new RuntimeException( 'Database error while deleting data: ' . $wpdb->last_error );
+	}
+	return array_map( 'strval', $wpdb->get_col() );
+}
+
+/**
+ * Runs a query that selects attachment meta values, and returns the URLs in them.
+ *
+ * @since 4.2.0
+ * @param string $sql Prepared query that selects `meta_value`.
+ * @return string[] File URLs.
+ * @throws RuntimeException When the query fails.
+ */
+function swh_query_file_urls( string $sql ): array {
+	$urls = array();
+	foreach ( swh_deletion_query( $sql ) as $value ) {
+		// Current format: a list of URLs. Older formats: one URL.
+		foreach ( (array) maybe_unserialize( $value ) as $url ) {
+			if ( is_string( $url ) && '' !== $url ) {
+				$urls[] = $url;
+			}
+		}
+	}
+	return $urls;
+}
+
+/**
+ * Tells whether any other ticket or reply, in any status, still refers to a file.
+ *
+ * Tickets merged before 4.2.0 share their files: both list the same URLs.
+ *
+ * @since 4.2.0
+ * @param string                                             $name   File name relative to the uploads folder.
+ * @param array{ticket?: int, replies_of?: int, reply?: int} $except What is being cleaned up and does not count:
+ *                                                                   a ticket's own files, the replies of a ticket, or one reply.
+ * @return bool
+ * @throws RuntimeException When a query fails.
+ */
+function swh_is_ticket_file_in_use( string $name, array $except ): bool {
+	global $wpdb;
+	$like = '%' . $wpdb->esc_like( '/' . $name ) . '%';
+	$urls = array_merge(
+		swh_query_file_urls(
+			(string) $wpdb->prepare(
+				"SELECT m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND p.ID <> %d AND m.meta_key IN ('_ticket_attachments', '_ticket_attachment_url') AND m.meta_value LIKE %s",
+				$except['ticket'] ?? 0,
+				$like
+			)
+		),
+		swh_query_file_urls(
+			(string) $wpdb->prepare(
+				"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID <> %d AND c.comment_ID <> %d AND m.meta_key IN ('_attachments', '_attachment_url') AND m.meta_value LIKE %s",
+				$except['replies_of'] ?? 0,
+				$except['reply'] ?? 0,
+				$like
+			)
+		)
+	);
+	foreach ( $urls as $url ) {
+		// Compare without the address: the site may have moved to another domain or to https.
+		if ( str_ends_with( $url, '/' . $name ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Deletes a file of a ticket or reply, unless something else needs it.
+ *
+ * Every tool that deletes ticket files goes through here. The file stays when another
+ * ticket or reply refers to it, or when it belongs to the Media Library (a REST reply
+ * can attach an existing item). The caller always drops its own reference.
+ *
+ * Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding a Media
+ * Library item, so a file outside `swh-helpdesk/` is deleted only when no Media
+ * Library item mentions its name.
+ *
+ * @since 4.2.0
+ * @param string                                             $url    File URL.
+ * @param array{ticket?: int, replies_of?: int, reply?: int} $except See swh_is_ticket_file_in_use().
+ * @return void
+ * @throws RuntimeException When a query fails. The file is then still there.
+ */
+function swh_delete_ticket_file( string $url, array $except ): void {
+	global $wpdb;
+	$file = swh_resolve_upload_url( $url );
+	if ( ! $file ) {
 		return;
 	}
-	$upload_dir = wp_get_upload_dir();
-	if ( strpos( $url, $upload_dir['baseurl'] ) !== 0 ) {
+	if ( ! str_starts_with( $file['name'], 'swh-helpdesk/' ) ) {
+		// The last two keys also list the original of an image that was edited or scaled.
+		$sql = $wpdb->prepare(
+			"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ('_wp_attached_file', '_wp_attachment_metadata', '_wp_attachment_backup_sizes') AND meta_value LIKE %s LIMIT 1",
+			'%' . $wpdb->esc_like( basename( $file['name'] ) ) . '%'
+		);
+		if ( swh_deletion_query( (string) $sql ) ) {
+			return;
+		}
+	}
+	if ( ! swh_is_ticket_file_in_use( $file['name'], $except ) ) {
+		wp_delete_file( $file['path'] );
+	}
+}
+
+/**
+ * Deletes the Media Library item that versions before 1.0 created for a ticket's file.
+ *
+ * Keeps an item that is attached to another post, or whose file another ticket or
+ * reply uses.
+ *
+ * @since 4.2.0
+ * @param int                                                $attachment_id Attachment post ID from `_ticket_attachment_id`.
+ * @param int                                                $ticket_id     Ticket post ID.
+ * @param array{ticket?: int, replies_of?: int, reply?: int} $except        See swh_is_ticket_file_in_use().
+ * @return void
+ * @throws RuntimeException When a query fails.
+ */
+function swh_delete_legacy_attachment( int $attachment_id, int $ticket_id, array $except ): void {
+	$item = get_post( $attachment_id );
+	if ( ! $item || 'attachment' !== $item->post_type || ! in_array( (int) $item->post_parent, array( 0, $ticket_id ), true ) ) {
 		return;
 	}
-	$path = str_replace( $upload_dir['baseurl'], $upload_dir['basedir'], $url );
-	if ( file_exists( $path ) ) {
-		wp_delete_file( $path );
+	$file = swh_resolve_upload_url( (string) wp_get_attachment_url( $attachment_id ) );
+	if ( $file && swh_is_ticket_file_in_use( $file['name'], $except ) ) {
+		return;
 	}
+	wp_delete_attachment( $attachment_id, true );
+}
+
+/**
+ * Builds the SQL condition "older than", for a pair of date columns.
+ *
+ * Uses the UTC column, because the limit is UTC and site time can be hours off. Drafts
+ * have no UTC date (`0000-00-00 00:00:00`); then the site-time column is used with 12
+ * hours to spare, the most that site time can be behind UTC. A row without any date is
+ * never old.
+ *
+ * @since 4.2.0
+ * @param string $column Site-time column, such as `p.post_modified`. Must be a literal, never input.
+ * @param string $limit  UTC time as `Y-m-d H:i:s`.
+ * @return string SQL condition in parentheses.
+ */
+function swh_older_than_sql( string $column, string $limit ): string {
+	global $wpdb;
+	$epoch = '1970-01-01 00:00:00';
+	return (string) $wpdb->prepare(
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Column names are literals in this plugin.
+		"( ( {$column}_gmt >= %s AND {$column}_gmt < %s ) OR ( {$column}_gmt < %s AND {$column} >= %s AND {$column} < %s ) )",
+		$epoch,
+		$limit,
+		$epoch,
+		$epoch,
+		gmdate( 'Y-m-d H:i:s', (int) strtotime( $limit . ' UTC' ) - 12 * HOUR_IN_SECONDS )
+	);
 }
 
 /**
@@ -363,41 +562,39 @@ function swh_delete_file_by_url( $url ) {
  * plugins can narrow the query through `pre_get_posts`.
  *
  * @since 4.2.0
- * @param array{modified_before?: string, meta_key?: string, meta_value?: string, limit?: int} $args {
+ * @param array{modified_before?: string, no_reply_since?: string, meta_key?: string, meta_value?: string, limit?: int} $args {
  *     Optional conditions. All of them must match. Without any, every ticket is returned.
  *
- *     @type string $modified_before Only tickets last modified before this `Y-m-d H:i:s` time.
+ *     @type string $modified_before Only tickets last modified before this UTC time (`Y-m-d H:i:s`).
+ *     @type string $no_reply_since  Only tickets without any reply or note since this UTC time. Notes about
+ *                                   automatic clean-up do not count.
  *     @type string $meta_key        Only tickets that have this post meta.
  *     @type string $meta_value      Only tickets whose `meta_key` has this value.
  *     @type int    $limit           Maximum number of tickets, lowest ID first.
  * }
  * @return int[] Ticket post IDs.
+ * @throws RuntimeException When the query fails.
  */
 function swh_find_ticket_ids_in_any_status( array $args = array() ): array {
 	global $wpdb;
-	$join   = '';
-	$where  = 'p.post_type = %s';
-	$params = array( 'helpdesk_ticket' );
+	$join  = '';
+	$where = "p.post_type = 'helpdesk_ticket'";
 	if ( isset( $args['modified_before'] ) ) {
-		$where   .= ' AND p.post_modified < %s';
-		$params[] = $args['modified_before'];
+		$where .= ' AND ' . swh_older_than_sql( 'p.post_modified', $args['modified_before'] );
+	}
+	if ( isset( $args['no_reply_since'] ) ) {
+		$where .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->comments} c WHERE c.comment_post_ID = p.ID AND NOT " . swh_older_than_sql( 'c.comment_date', $args['no_reply_since'] )
+			. " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} n WHERE n.comment_id = c.comment_ID AND n.meta_key = '_swh_retention_note' ) )";
 	}
 	if ( isset( $args['meta_key'] ) ) {
-		$join     = " INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID";
-		$where   .= ' AND m.meta_key = %s';
-		$params[] = $args['meta_key'];
+		$join   = " INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID";
+		$where .= $wpdb->prepare( ' AND m.meta_key = %s', $args['meta_key'] );
 		if ( isset( $args['meta_value'] ) ) {
-			$where   .= ' AND m.meta_value = %s';
-			$params[] = $args['meta_value'];
+			$where .= $wpdb->prepare( ' AND m.meta_value = %s', $args['meta_value'] );
 		}
 	}
-	$sql = "SELECT DISTINCT p.ID FROM {$wpdb->posts} p{$join} WHERE {$where} ORDER BY p.ID ASC";
-	if ( isset( $args['limit'] ) ) {
-		$sql     .= ' LIMIT %d';
-		$params[] = $args['limit'];
-	}
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Every value is a placeholder; the rest is literal SQL and table names.
-	return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $sql, $params ) ) );
+	$limit = isset( $args['limit'] ) ? ' LIMIT ' . (int) $args['limit'] : '';
+	return array_map( 'intval', swh_deletion_query( "SELECT DISTINCT p.ID FROM {$wpdb->posts} p{$join} WHERE {$where} ORDER BY p.ID ASC{$limit}" ) );
 }
 
 /**
@@ -406,8 +603,10 @@ function swh_find_ticket_ids_in_any_status( array $args = array() ): array {
  * @since 4.2.0
  * @param string $email Client email address. An empty address matches nothing.
  * @return int[] Ticket post IDs.
+ * @throws RuntimeException When a query fails.
  */
 function swh_find_client_ticket_ids( string $email ): array {
+	global $wpdb;
 	if ( '' === $email ) {
 		return array();
 	}
@@ -422,8 +621,9 @@ function swh_find_client_ticket_ids( string $email ): array {
 	return array_values(
 		array_filter(
 			$ids,
-			static function ( int $id ) use ( $email ): bool {
-				return 0 === strcasecmp( swh_get_string_meta( $id, '_ticket_email' ), $email );
+			static function ( int $id ) use ( $email, $wpdb ): bool {
+				$stored = swh_deletion_query( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_ticket_email' ORDER BY meta_id ASC LIMIT 1", $id ) );
+				return 0 === strcasecmp( $stored[0] ?? '', $email );
 			}
 		)
 	);
@@ -433,54 +633,35 @@ function swh_find_client_ticket_ids( string $email ): array {
  * Permanently deletes a ticket post and all associated files (main and reply attachments).
  *
  * Works in every post status. Handles both the current multi-URL meta format and
- * legacy single-URL meta keys.
+ * legacy single-URL meta keys. A file that another ticket or reply uses stays; see
+ * swh_delete_ticket_file().
  *
  * @param int $ticket_id The ticket post ID.
  * @return void
+ * @throws RuntimeException When the database fails. The ticket then still exists, and
+ *                          the caller must not go on deleting.
  */
 function swh_delete_ticket_and_files( $ticket_id ) {
-	$main_atts = get_post_meta( $ticket_id, '_ticket_attachments', true );
-	if ( ! empty( $main_atts ) && is_array( $main_atts ) ) {
-		foreach ( $main_atts as $url ) {
-			if ( is_string( $url ) ) {
-				swh_delete_file_by_url( $url );
-			}
-		}
-	}
-	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
-	if ( $legacy_id ) {
-		wp_delete_attachment( $legacy_id, true );
-	}
-	$legacy_url = swh_get_string_meta( $ticket_id, '_ticket_attachment_url' );
-	if ( $legacy_url ) {
-		swh_delete_file_by_url( $legacy_url );
-	}
-	// 'any': the replies of a trashed ticket have the comment status 'post-trashed'.
-	$comments = get_comments(
-		array(
-			'post_id' => $ticket_id,
-			'status'  => 'any',
-		)
+	global $wpdb;
+	$except = array(
+		'ticket'     => $ticket_id,
+		'replies_of' => $ticket_id,
 	);
-	$comments = is_array( $comments ) ? $comments : array();
-	foreach ( $comments as $c ) {
-		if ( ! $c instanceof WP_Comment ) {
-			continue;
-		}
-		$c_atts = get_comment_meta( (int) $c->comment_ID, '_attachments', true );
-		if ( ! empty( $c_atts ) && is_array( $c_atts ) ) {
-			foreach ( $c_atts as $url ) {
-				if ( is_string( $url ) ) {
-					swh_delete_file_by_url( $url );
-				}
-			}
-		}
-		$legacy_c_url = swh_get_string_comment_meta( (int) $c->comment_ID, '_attachment_url' );
-		if ( $legacy_c_url ) {
-			swh_delete_file_by_url( $legacy_c_url );
-		}
+	// Read everything before the first deletion, so that an error here changes nothing.
+	$urls  = array_merge(
+		swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ) ),
+		swh_query_file_urls( (string) $wpdb->prepare( "SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url')", $ticket_id ) )
+	);
+	$items = swh_deletion_query( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_ticket_attachment_id'", $ticket_id ) );
+	foreach ( $urls as $url ) {
+		swh_delete_ticket_file( $url, $except );
 	}
-	wp_delete_post( $ticket_id, true );
+	foreach ( $items as $item ) {
+		swh_delete_legacy_attachment( (int) $item, $ticket_id, $except );
+	}
+	if ( false === wp_delete_post( $ticket_id, true ) ) {
+		throw new RuntimeException( sprintf( 'Ticket %d could not be deleted.', (int) $ticket_id ) );
+	}
 }
 
 /**

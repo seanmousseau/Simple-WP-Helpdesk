@@ -11,10 +11,19 @@ declare(strict_types=1);
 namespace SWH\Tests\Support;
 
 final class SqliteWpdb {
-	public string $posts    = 'wp_posts';
-	public string $postmeta = 'wp_postmeta';
-	public string $options  = 'wp_options';
-	public string $comments = 'wp_comments';
+	public string $posts       = 'wp_posts';
+	public string $postmeta    = 'wp_postmeta';
+	public string $options     = 'wp_options';
+	public string $comments    = 'wp_comments';
+	public string $commentmeta = 'wp_commentmeta';
+
+	public string $last_error = '';
+
+	/** Every query that contains this text fails. */
+	public string $fail_on = '';
+
+	/** @var array<int, mixed> */
+	private array $last_result = array();
 
 	private \PDO $db;
 
@@ -23,8 +32,10 @@ final class SqliteWpdb {
 		$this->db->setAttribute( \PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION );
 		// MySQL's default collations ignore case and accents.
 		$this->db->sqliteCreateCollation( 'MYSQL_CI', fn( $a, $b ) => strcmp( self::fold( $a ), self::fold( $b ) ) );
-		$this->db->exec( 'CREATE TABLE wp_posts (ID INTEGER PRIMARY KEY, post_type TEXT, post_status TEXT, post_modified TEXT)' );
-		$this->db->exec( 'CREATE TABLE wp_postmeta (post_id INTEGER, meta_key TEXT, meta_value TEXT COLLATE MYSQL_CI)' );
+		$this->db->exec( 'CREATE TABLE wp_posts (ID INTEGER PRIMARY KEY, post_type TEXT, post_status TEXT, post_modified TEXT, post_modified_gmt TEXT)' );
+		$this->db->exec( 'CREATE TABLE wp_postmeta (meta_id INTEGER PRIMARY KEY, post_id INTEGER, meta_key TEXT, meta_value TEXT COLLATE MYSQL_CI)' );
+		$this->db->exec( 'CREATE TABLE wp_comments (comment_ID INTEGER PRIMARY KEY, comment_post_ID INTEGER, comment_type TEXT, comment_approved TEXT, comment_content TEXT, comment_date TEXT, comment_date_gmt TEXT)' );
+		$this->db->exec( 'CREATE TABLE wp_commentmeta (meta_id INTEGER PRIMARY KEY, comment_id INTEGER, meta_key TEXT, meta_value TEXT COLLATE MYSQL_CI)' );
 		$this->db->exec( 'CREATE TABLE wp_options (option_name TEXT PRIMARY KEY, option_value TEXT)' );
 	}
 
@@ -49,17 +60,40 @@ final class SqliteWpdb {
 		return addcslashes( $text, '_%\\' );
 	}
 
-	/** @return array<int, mixed> */
-	public function get_col( string $sql ): array {
-		return $this->db->query( $this->translate( $sql ) )->fetchAll( \PDO::FETCH_COLUMN );
+	/**
+	 * Like core: without a query, returns the column of the last result. A failed
+	 * query looks like an empty result.
+	 *
+	 * @return array<int, mixed>
+	 */
+	public function get_col( ?string $sql = null ): array {
+		if ( null !== $sql ) {
+			$this->query( $sql );
+		}
+		return $this->last_result;
 	}
 
-	/** @return int|bool */
+	/** @return int|bool Number of rows, or false on an error. */
 	public function query( string $sql ) {
+		$this->last_result = array();
+		$this->last_error  = '';
+		if ( '' !== $this->fail_on && str_contains( $sql, $this->fail_on ) ) {
+			$this->last_error = 'Lost connection to server during query';
+			return false;
+		}
 		if ( str_starts_with( $sql, 'UPDATE' ) ) {
 			return 0; // The upgrade routine's multi-table UPDATE is MySQL only.
 		}
-		return $this->db->exec( $this->translate( $sql ) );
+		try {
+			if ( str_starts_with( $sql, 'SELECT' ) ) {
+				$this->last_result = $this->db->query( $this->translate( $sql ) )->fetchAll( \PDO::FETCH_COLUMN );
+				return count( $this->last_result );
+			}
+			return $this->db->exec( $this->translate( $sql ) );
+		} catch ( \PDOException $e ) {
+			// A mistake in the SQL. Not a RuntimeException, which the plugin handles.
+			throw new \LogicException( $e->getMessage() . ' in ' . $sql );
+		}
 	}
 
 	/** @param array<int, mixed> $values */

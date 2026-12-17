@@ -21,23 +21,25 @@ require_once dirname( __DIR__ ) . '/Support/SqliteWpdb.php';
 
 final class DataDeletionTest extends TestCase {
 
-	private const OLD = '2020-01-01 00:00:00';
+	private const OLD  = '2020-01-01 00:00:00';
+	private const ZERO = '0000-00-00 00:00:00';
+	private const URL  = 'https://example.com/up/';
 
 	private SqliteWpdb $db;
 
-	/** @var array<int, array<string, mixed>> Post meta by post ID. */
-	private array $meta = array();
+	/** @var int[] Media Library items deleted through core. */
+	private array $deleted_items = array();
 
-	/** @var array<int, array{post: int, status: string, files: string[]}> Comments by ID. */
-	private array $comments = array();
-
-	/** @var string[] Deleted file names. */
-	private array $deleted_files = array();
+	/** @var array<string, true> Transients that are set. */
+	private array $locks = array();
 
 	/** @var string[] Cleared cron hooks. */
 	private array $cleared_hooks = array();
 
 	private string $uploads;
+
+	/** A ticket that the database refuses to delete. */
+	private int $undeletable = 0;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -52,33 +54,48 @@ final class DataDeletionTest extends TestCase {
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
 
 		$stubs = array(
-			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta[ $id ][ $key ] ?? '',
-			'delete_post_meta'        => function ( $id, $key ) {
-				unset( $this->meta[ $id ][ $key ] );
-				$this->db->run( 'DELETE FROM wp_postmeta WHERE post_id = ? AND meta_key = ?', array( $id, $key ) );
+			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
+			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),
+			'delete_post_meta'        => fn( $id, $key ) => $this->delete_meta( 'post', $id, $key ),
+			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
+			'update_comment_meta'     => fn( $id, $key, $value ) => $this->set_meta( 'comment', $id, $key, $value ),
+			'delete_comment_meta'     => fn( $id, $key ) => $this->delete_meta( 'comment', $id, $key ),
+			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && str_starts_with( $v, 'a:' ) ? unserialize( $v ) : $v,
+			// No clean-up may rewrite a reply.
+			'wp_update_comment'       => fn( $args ) => $this->fail( 'Changed a comment: ' . json_encode( $args ) ),
+			'wp_insert_comment'       => function ( $args ) {
+				return $this->add_reply( (int) $args['comment_post_ID'], gmdate( 'Y-m-d H:i:s' ), array(), array( 'content' => $args['comment_content'] ) );
+			},
+			'get_post'                => function ( $id ) {
+				$row = $this->db->get_col( "SELECT post_type FROM wp_posts WHERE ID = $id" );
+				return array() === $row ? null : (object) array( 'ID' => $id, 'post_type' => $row[0], 'post_parent' => $this->meta( 'post', $id, 'parent' ) );
+			},
+			'wp_get_attachment_url'   => fn( $id ) => self::URL . $this->meta( 'post', $id, '_wp_attached_file' ),
+			'wp_delete_attachment'    => function ( $id ) {
+				$this->deleted_items[] = $id;
 				return true;
 			},
-			'get_comment_meta'        => fn( $id, $key, $single = false ) => '_attachments' === $key ? ( $this->comments[ $id ]['files'] ?? '' ) : '',
-			'delete_comment_meta'     => function ( $id ) {
-				$this->comments[ $id ]['files'] = array();
-				return true;
-			},
-			'get_comments'            => fn( $args ) => $this->get_comments( $args ),
-			'wp_update_comment'       => fn() => 1,
-			'wp_insert_comment'       => fn() => 999,
-			'update_comment_meta'     => fn() => true,
-			'wp_delete_attachment'    => fn() => true,
 			'wp_delete_post'          => function ( $id, $force = false ) {
 				$this->assertTrue( $force );
+				if ( $id === $this->undeletable ) {
+					return false;
+				}
 				$this->db->run( 'DELETE FROM wp_posts WHERE ID = ?', array( $id ) );
 				$this->db->run( 'DELETE FROM wp_postmeta WHERE post_id = ?', array( $id ) );
+				$this->db->run( 'DELETE FROM wp_commentmeta WHERE comment_id IN (SELECT comment_ID FROM wp_comments WHERE comment_post_ID = ?)', array( $id ) );
+				$this->db->run( 'DELETE FROM wp_comments WHERE comment_post_ID = ?', array( $id ) );
 				return true;
 			},
-			'wp_delete_file'          => function ( $path ) {
-				$this->deleted_files[] = basename( $path );
-				unlink( $path );
+			'wp_delete_file'          => fn( $path ) => unlink( $path ),
+			'wp_date'                 => fn( $format, $time ) => gmdate( 'Y-m-d', $time ),
+			'get_comment'             => function ( $id ) {
+				$comment                   = new \WP_Comment( array() );
+				$comment->comment_ID       = (string) $id;
+				$comment->comment_post_ID  = (string) $this->db->get_col( "SELECT comment_post_ID FROM wp_comments WHERE comment_ID = $id" )[0];
+				$comment->comment_date_gmt = (string) $this->db->get_col( "SELECT comment_date_gmt FROM wp_comments WHERE comment_ID = $id" )[0];
+				return $comment;
 			},
-			'wp_get_upload_dir'       => fn() => array( 'basedir' => $this->uploads, 'baseurl' => 'https://example.com/up' ),
+			'wp_get_upload_dir'       => fn() => array( 'basedir' => $this->uploads, 'baseurl' => rtrim( self::URL, '/' ) ),
 			'get_option'              => function ( $key, $fallback = false ) {
 				$rows = $this->db->get_col( $this->db->prepare( 'SELECT option_value FROM wp_options WHERE option_name = %s', $key ) );
 				return array() === $rows ? $fallback : unserialize( $rows[0] );
@@ -95,9 +112,12 @@ final class DataDeletionTest extends TestCase {
 				$this->db->run( 'DELETE FROM wp_options WHERE option_name = ?', array( $key ) );
 				return true;
 			},
-			'get_transient'           => fn() => false,
-			'set_transient'           => fn() => true,
-			'delete_transient'        => fn() => true,
+			'get_transient'           => fn( $key ) => $this->locks[ $key ] ?? false,
+			'set_transient'           => fn( $key ) => $this->locks[ $key ] = true,
+			'delete_transient'        => function ( $key ) {
+				unset( $this->locks[ $key ] );
+				return true;
+			},
 			'wp_clear_scheduled_hook' => function ( $hook ) {
 				$this->cleared_hooks[] = $hook;
 				return 1;
@@ -116,6 +136,7 @@ final class DataDeletionTest extends TestCase {
 				throw new RequestEnded( 'redirect', $url, 302 );
 			},
 		);
+		WP_Mock::userFunction( 'wp_die', array( 'return' => fn( $message ) => throw new RequestEnded( 'die', $message, 500 ) ) );
 		foreach ( $stubs as $name => $callback ) {
 			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
 		}
@@ -124,51 +145,103 @@ final class DataDeletionTest extends TestCase {
 	protected function tearDown(): void {
 		$_POST = array();
 		unset( $GLOBALS['wpdb'] );
-		foreach ( array( '/swh-helpdesk/*', '/swh-helpdesk', '' ) as $path ) {
-			foreach ( (array) glob( $this->uploads . $path ) as $found ) {
-				is_dir( $found ) ? rmdir( $found ) : unlink( $found );
-			}
+		$found = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->uploads, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+		foreach ( $found as $file ) {
+			$file->isDir() ? rmdir( (string) $file ) : unlink( (string) $file );
+		}
+		if ( is_dir( $this->uploads ) ) {
+			rmdir( $this->uploads );
 		}
 		WP_Mock::tearDown();
 	}
 
-	/**
-	 * Like core plus swh_exclude_helpdesk_comments(): without a status only approved
-	 * and pending comments, and ticket replies only for one ticket or by type.
-	 *
-	 * @param array<string, mixed> $args Query arguments.
-	 * @return \WP_Comment[]
-	 */
-	private function get_comments( array $args ): array {
+	/** @return mixed */
+	private function meta( string $type, int $id, string $key ) {
+		$rows = $this->db->get_col( $this->db->prepare( "SELECT meta_value FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) );
+		return array() === $rows ? '' : maybe_unserialize( $rows[0] );
+	}
+
+	/** @param mixed $value */
+	private function set_meta( string $type, int $id, string $key, $value ): bool {
+		$this->delete_meta( $type, $id, $key );
+		$this->db->run( "INSERT INTO wp_{$type}meta ({$type}_id, meta_key, meta_value) VALUES (?, ?, ?)", array( $id, $key, is_array( $value ) ? serialize( $value ) : $value ) );
+		return true;
+	}
+
+	private function delete_meta( string $type, int $id, string $key ): bool {
+		$this->db->run( "DELETE FROM wp_{$type}meta WHERE {$type}_id = ? AND meta_key = ?", array( $id, $key ) );
+		return true;
+	}
+
+	/** Put a file on disk, for example `swh-helpdesk/a.txt`, and return its URL. */
+	private function file( string $name ): string {
+		$path = $this->uploads . '/' . $name;
+		is_dir( dirname( $path ) ) || mkdir( dirname( $path ), 0755, true );
+		touch( $path );
+		return self::URL . $name;
+	}
+
+	/** @return string[] Every file left in the uploads folder. */
+	private function files_left(): array {
 		$out = array();
-		foreach ( $this->comments as $id => $c ) {
-			$visible = isset( $args['post_id'] ) ? $args['post_id'] === $c['post'] : 'helpdesk_reply' === ( $args['type'] ?? '' );
-			$status  = 'any' === ( $args['status'] ?? '' ) || in_array( $c['status'], array( '0', '1' ), true );
-			$files   = ! isset( $args['meta_query'] ) || array() !== $c['files'];
-			if ( $visible && $status && $files ) {
-				$comment                  = new \WP_Comment( array() );
-				$comment->comment_ID      = (string) $id;
-				$comment->comment_content = 'Text';
-				$out[]                    = $comment;
-			}
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->uploads, \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			$out[] = substr( (string) $file, strlen( $this->uploads ) + 1 );
 		}
-		return array_slice( $out, 0, $args['number'] ?? null );
+		sort( $out );
+		return $out;
+	}
+
+	/**
+	 * Add a post.
+	 *
+	 * @param array<string, mixed> $meta Post meta.
+	 */
+	private function add_post( int $id, string $gmt = self::OLD, array $meta = array(), string $local = '', string $type = 'helpdesk_ticket', string $status = 'publish' ): void {
+		$this->db->run( 'INSERT INTO wp_posts VALUES (?, ?, ?, ?, ?)', array( $id, $type, $status, '' === $local ? $gmt : $local, $gmt ) );
+		foreach ( $meta as $key => $value ) {
+			$this->set_meta( 'post', $id, $key, $value );
+		}
+	}
+
+	/**
+	 * Add a reply and return its ID.
+	 *
+	 * @param string[]              $urls Attachment URLs.
+	 * @param array<string, string> $more `content`, `status` or `local` date.
+	 */
+	private function add_reply( int $ticket_id, string $gmt = self::OLD, array $urls = array(), array $more = array() ): int {
+		$this->db->run(
+			"INSERT INTO wp_comments (comment_post_ID, comment_type, comment_approved, comment_content, comment_date, comment_date_gmt) VALUES (?, 'helpdesk_reply', ?, ?, ?, ?)",
+			array( $ticket_id, $more['status'] ?? '1', $more['content'] ?? 'Text', $more['local'] ?? $gmt, $gmt )
+		);
+		$id = (int) $this->db->get_col( 'SELECT MAX(comment_ID) FROM wp_comments' )[0];
+		if ( array() !== $urls ) {
+			$this->set_meta( 'comment', $id, '_attachments', $urls );
+		}
+		return $id;
+	}
+
+	/** @return string[] Comment texts of a ticket. */
+	private function texts( int $ticket_id ): array {
+		return $this->db->get_col( "SELECT comment_content FROM wp_comments WHERE comment_post_ID = $ticket_id ORDER BY comment_ID" );
+	}
+
+	private static function days_ago( float $days ): string {
+		return gmdate( 'Y-m-d H:i:s', time() - (int) ( $days * 86400 ) );
+	}
+
+	private function run_retention( string $job, int $days = 30 ): void {
+		update_option( "swh_retention_{$job}_days", $days );
+		for ( $i = 0; $i < 10; $i++ ) {
+			( 'tickets' === $job ) ? swh_process_retention_tickets() : swh_process_retention_attachments();
+		}
 	}
 
 	/** Add a post with one file of its own and one reply with a file, both on disk. */
 	private function add( int $id, string $status, string $email = 'client@example.com', string $type = 'helpdesk_ticket', string $modified = self::OLD ): void {
-		$this->db->run( 'INSERT INTO wp_posts VALUES (?, ?, ?, ?)', array( $id, $type, $status, $modified ) );
-		$this->meta[ $id ] = array( '_ticket_email' => $email, '_ticket_attachments' => array( "https://example.com/up/swh-helpdesk/root$id.txt" ) );
-		foreach ( $this->meta[ $id ] as $key => $value ) {
-			$this->db->run( 'INSERT INTO wp_postmeta VALUES (?, ?, ?)', array( $id, $key, is_array( $value ) ? serialize( $value ) : $value ) );
-		}
-		$this->comments[ 1000 + $id ] = array(
-			'post'   => $id,
-			'status' => 'trash' === $status ? 'post-trashed' : '1',
-			'files'  => array( "https://example.com/up/swh-helpdesk/reply$id.txt" ),
-		);
-		touch( $this->uploads . "/swh-helpdesk/root$id.txt" );
-		touch( $this->uploads . "/swh-helpdesk/reply$id.txt" );
+		$meta = array( '_ticket_email' => $email, '_ticket_attachments' => array( $this->file( "swh-helpdesk/root$id.txt" ) ) );
+		$this->add_post( $id, $modified, $meta, '', $type, $status );
+		$this->add_reply( $id, $modified, array( $this->file( "swh-helpdesk/reply$id.txt" ) ), array( 'status' => 'trash' === $status ? 'post-trashed' : '1' ) );
 	}
 
 	/** One ticket per status, 1 to 8, and things that must survive every tool. */
@@ -343,15 +416,248 @@ final class DataDeletionTest extends TestCase {
 
 	public function test_attachment_retention_deletes_old_files_in_every_status(): void {
 		$this->seed();
-		unset( $this->comments[1050], $this->comments[1051] ); // The stub has no post types.
 		$this->add( 20, 'trash', 'client@example.com', 'helpdesk_ticket', gmdate( 'Y-m-d H:i:s' ) );
-		unset( $this->comments[1020] );
-		update_option( 'swh_retention_attachments_days', 30 );
-
-		for ( $i = 0; $i < 10; $i++ ) {
-			swh_process_retention_attachments();
-		}
+		$this->run_retention( 'attachments' );
 		$this->assertCount( 11, $this->remaining(), 'This job deletes files, never tickets.' );
 		$this->assert_only_files_left( array( 20, 50, 51 ) );
 	}
+
+	/** Tickets merged by an earlier version both list the file. */
+	public function test_a_shared_file_stays_until_nothing_refers_to_it(): void {
+		$shared = $this->file( 'swh-helpdesk/shared.txt' );
+		$quoted = $this->file( 'swh-helpdesk/quoted.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_email' => 'a@example.com', '_ticket_attachments' => array( $shared ) ) );
+		$this->add_reply( 1, self::OLD, array( $quoted ) );
+		// The site has moved to https since the second ticket was made.
+		$this->add_post( 2, self::OLD, array( '_ticket_email' => 'b@example.com', '_ticket_attachments' => array( str_replace( 'https:', 'http:', $shared ) ) ), '', 'helpdesk_ticket', 'trash' );
+		$this->add_reply( 2, self::OLD, array( $quoted ), array( 'status' => 'post-trashed' ) );
+
+		$this->press( 'swh_gdpr_delete', array( 'swh_gdpr_email' => 'a@example.com' ) );
+		$this->assertSame( array( 2 ), $this->remaining() );
+		$this->assertSame( array( 'swh-helpdesk/quoted.txt', 'swh-helpdesk/shared.txt' ), $this->files_left() );
+
+		$this->set_meta( 'post', 2, '_ticket_attachments', array( $shared ) );
+		$this->press( 'swh_purge_tickets' );
+		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_only_an_exact_reference_from_a_ticket_keeps_a_file(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/a_1.txt' ) ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/a_1.txt2' ), $this->file( 'swh-helpdesk/aa_1.txt' ), $this->file( 'swh-helpdesk/ab1.txt' ) ) ) );
+		$this->add_post( 3, self::OLD, array( '_ticket_attachments' => array( self::URL . 'swh-helpdesk/a_1.txt' ) ), '', 'page' );
+		swh_delete_ticket_and_files( 1 );
+		$this->assertSame( array( 'swh-helpdesk/a_1.txt2', 'swh-helpdesk/aa_1.txt', 'swh-helpdesk/ab1.txt' ), $this->files_left() );
+	}
+
+	public function test_attachment_retention_keeps_a_file_that_a_newer_ticket_or_reply_uses(): void {
+		$now = gmdate( 'Y-m-d H:i:s' );
+		foreach ( array( 'merged', 'own', 'answer' ) as $name ) {
+			$url[ $name ] = $this->file( "swh-helpdesk/$name.txt" );
+		}
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $url['merged'], $url['own'] ) ) );
+		$this->add_reply( 1, $now, array( $url['own'] ) );
+		$old = $this->add_reply( 1, self::OLD, array( $url['answer'] ) );
+		$this->add_post( 2, $now, array( '_ticket_attachments' => array( $url['merged'] ) ) );
+		$this->add_reply( 2, $now, array( $url['answer'] ) );
+
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( 'swh-helpdesk/answer.txt', 'swh-helpdesk/merged.txt', 'swh-helpdesk/own.txt' ), $this->files_left() );
+		$this->assertSame( '', get_post_meta( 1, '_ticket_attachments', true ), 'The old ticket lets go of the file.' );
+		$this->assertSame( '', get_comment_meta( $old, '_attachments', true ) );
+
+		$this->db->run( 'UPDATE wp_posts SET post_modified_gmt = ?', array( self::OLD ) );
+		$this->db->run( 'UPDATE wp_comments SET comment_date_gmt = ?', array( self::OLD ) );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array(), $this->files_left(), 'The last one to expire deletes it.' );
+	}
+
+	/** @dataProvider ways_to_delete_files */
+	public function test_media_library_files_are_never_deleted( string $way ): void {
+		// The second item was edited in WordPress, which keeps the original under `full-orig`.
+		$logo   = $this->file( '2026/01/logo.png' );
+		$photo  = $this->file( '2026/01/photo.jpg' );
+		$legacy = $this->file( '2024/03/uploaded-by-v1.7.txt' );
+		// Outside the uploads folder.
+		$outside = $this->uploads . '-outside.txt';
+		touch( $outside );
+		$this->add_post( 900, self::OLD, array( '_wp_attached_file' => '2026/01/logo.png' ), '', 'attachment', 'inherit' );
+		$this->add_post( 901, self::OLD, array( '_wp_attached_file' => '2026/01/photo-e17.jpg', '_wp_attachment_backup_sizes' => array( 'full-orig' => array( 'file' => 'photo.jpg' ) ) ), '', 'attachment', 'inherit' );
+		$this->add_post( 1 );
+		$reply = $this->add_reply( 1, self::OLD, array( $logo, $photo, $legacy, $this->file( 'swh-helpdesk/own.txt' ), self::URL . 'swh-helpdesk/../../' . basename( $outside ) ) );
+		swh_delete_file_by_url( $legacy );
+		$this->assertContains( '2024/03/uploaded-by-v1.7.txt', $this->files_left(), 'The helper for new uploads only touches its own folder.' );
+
+		'delete' === $way ? swh_delete_ticket_and_files( 1 ) : $this->run_retention( 'attachments' );
+		$survived = file_exists( $outside ) && unlink( $outside );
+		$this->assertTrue( $survived );
+		$this->assertSame( '', get_comment_meta( $reply, '_attachments', true ) );
+		$this->assertSame( array( '2026/01/logo.png', '2026/01/photo.jpg' ), $this->files_left(), 'Files the plugin uploaded itself do go.' );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function ways_to_delete_files(): array {
+		return array( 'ticket delete' => array( 'delete' ), 'attachment retention' => array( 'retention' ) );
+	}
+
+	/** Before 1.0 a file was stored as a Media Library item or as one URL. */
+	public function test_attachments_in_the_oldest_formats(): void {
+		$this->add_post( 910, self::OLD, array( '_wp_attached_file' => '2023/01/a.txt', 'parent' => 1 ), '', 'attachment', 'inherit' );
+		$this->add_post( 911, self::OLD, array( '_wp_attached_file' => '2023/01/b.txt', 'parent' => 50 ), '', 'attachment', 'inherit' );
+		$this->add_post( 912, self::OLD, array( '_wp_attached_file' => '2023/01/c.txt', 'parent' => 0 ), '', 'attachment', 'inherit' );
+		$this->file( '2023/01/c.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_id' => '910', '_ticket_attachment_url' => $this->file( 'swh-helpdesk/one.txt' ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachment_id' => '911' ) );
+		$this->add_post( 3, self::OLD, array( '_ticket_attachment_id' => '912' ) );
+		$this->add_post( 4 );
+		$this->add_reply( 4, self::OLD, array( self::URL . '2023/01/c.txt' ) );
+		$reply = $this->add_reply( 1 );
+		$this->set_meta( 'comment', $reply, '_attachment_url', $this->file( 'swh-helpdesk/two.txt' ) );
+		foreach ( array( 1, 2, 3 ) as $id ) {
+			swh_delete_ticket_and_files( $id );
+		}
+		$this->assertSame( array( 910 ), $this->deleted_items, 'Kept: an item of another post, and one another reply uses.' );
+		$this->assertSame( array( '2023/01/c.txt' ), $this->files_left() );
+	}
+
+	public function test_attachment_retention_records_the_clean_up_without_changing_the_reply(): void {
+		$text = 'C:\\temp <b class="x">"quoted"</b>';
+		$this->add_post( 1 );
+		$this->add_reply( 1, self::OLD, array( $this->file( 'swh-helpdesk/a.txt' ) ), array( 'content' => $text ) );
+		$this->run_retention( 'attachments' );
+
+		$this->assertSame( array(), $this->files_left() );
+		$texts = $this->texts( 1 );
+		$this->assertCount( 2, $texts, 'One note, not one per run.' );
+		$this->assertSame( $text, $texts[0] );
+		$this->assertSame( 'Attachments of the reply from 2020-01-01 automatically purged (older than 30 days).', $texts[1] );
+		$this->assertSame( '1', get_comment_meta( 2, '_is_internal_note', true ), 'The client must not see it.' );
+	}
+
+	public function test_attachment_retention_keeps_files_of_recent_replies(): void {
+		$this->add_post( 1 );
+		$this->add_reply( 1, self::days_ago( 29 ), array( $this->file( 'swh-helpdesk/recent.txt' ) ) );
+		$this->add_reply( 1, self::days_ago( 31 ), array( $this->file( 'swh-helpdesk/old.txt' ) ) );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( 'swh-helpdesk/recent.txt' ), $this->files_left() );
+	}
+
+	/** Site time is up to 12 hours behind UTC, so a local date looks older than it is. */
+	public function test_retention_counts_in_utc(): void {
+		$name = fn( $n ) => array( '_ticket_attachments' => array( $this->file( "swh-helpdesk/$n.txt" ) ) );
+		// 29.8 days old, on a site 8 hours behind UTC.
+		$this->add_post( 1, self::days_ago( 29.8 ), $name( 1 ), self::days_ago( 29.8 + 8 / 24 ) );
+		$this->add_reply( 1, self::days_ago( 29.8 ), array( $this->file( 'swh-helpdesk/r1.txt' ) ), array( 'local' => self::days_ago( 29.8 + 8 / 24 ) ) );
+		// 30.2 days old, on a site 10 hours ahead.
+		$this->add_post( 2, self::days_ago( 30.2 ), $name( 2 ), self::days_ago( 30.2 - 10 / 24 ) );
+		$this->add_reply( 2, self::days_ago( 30.2 ), array( $this->file( 'swh-helpdesk/r2.txt' ) ), array( 'local' => self::days_ago( 30.2 - 10 / 24 ) ) );
+		// Drafts have no UTC date. 12 hours are added, so they are never early.
+		$this->add_post( 3, self::ZERO, $name( 3 ), self::days_ago( 29.8 + 12 / 24 ) );
+		$this->add_post( 4, self::ZERO, $name( 4 ), self::days_ago( 30.6 ) );
+		$this->add_post( 5, self::ZERO, $name( 5 ), self::ZERO );
+		$this->add_reply( 3, self::ZERO, array( $this->file( 'swh-helpdesk/r3.txt' ) ), array( 'local' => self::days_ago( 29.8 + 12 / 24 ) ) );
+
+		$this->run_retention( 'attachments' );
+		$kept = array_map( fn( $n ) => "swh-helpdesk/$n.txt", array( 1, 3, 5, 'r1', 'r3' ) );
+		$this->assertSame( $kept, $this->files_left() );
+		$this->db->run( 'DELETE FROM wp_comments' );
+		$this->run_retention( 'tickets' );
+		$this->assertSame( array( 1, 3, 5 ), $this->remaining() );
+	}
+
+	public function test_ticket_retention_keeps_tickets_with_a_recent_reply(): void {
+		foreach ( range( 1, 5 ) as $id ) {
+			$this->add_post( $id );
+			$this->add_reply( $id );
+		}
+		$this->add_reply( 1, self::days_ago( 1 ) );
+		$this->add_reply( 2, self::days_ago( 1 ), array(), array( 'status' => 'post-trashed' ) );
+		$this->add_reply( 3, self::ZERO, array(), array( 'local' => self::days_ago( 30.2 ) ) );
+		$this->add_reply( 4, self::days_ago( 31 ) );
+		$this->run_retention( 'tickets' );
+		$this->assertSame( array( 1, 2, 3 ), $this->remaining() );
+	}
+
+	public function test_clean_up_notes_do_not_keep_a_ticket(): void {
+		$this->add( 1, 'publish' );
+		$this->run_retention( 'attachments' );
+		$this->assertCount( 3, $this->texts( 1 ), 'The reply and two notes of today.' );
+		$this->run_retention( 'tickets' );
+		$this->assertSame( array(), $this->remaining() );
+	}
+
+	/** @dataProvider failing_queries */
+	public function test_a_database_error_stops_every_tool( string $fail_on ): void {
+		$fields = array( 'swh_gdpr_email' => 'client@example.com' );
+		foreach ( array( 'swh_gdpr_delete', 'swh_purge_tickets', 'swh_factory_reset' ) as $button ) {
+			$this->reset_tickets();
+			$this->seed_settings();
+			$before            = $this->db->get_col( 'SELECT option_name || option_value FROM wp_options ORDER BY 1' );
+			$this->db->fail_on = $fail_on;
+			$url               = $this->press( $button, $fields );
+			$this->db->fail_on = '';
+			$this->assertStringContainsString( 'swh_notice=delete_failed', $url, $button );
+			$this->assertStringNotContainsString( 'swh_count', $url );
+			$this->assertSame( array( 1, 2 ), $this->remaining(), $button );
+			$this->assert_only_files_left( array( 1, 2 ) );
+			$this->assertSame( $before, $this->db->get_col( 'SELECT option_name || option_value FROM wp_options ORDER BY 1' ), $button );
+		}
+
+		$this->db->fail_on = $fail_on;
+		$this->run_retention( 'tickets' );
+		try {
+			swh_uninstall();
+			$this->fail( 'Uninstall must stop, so that WordPress keeps the plugin.' );
+		} catch ( RequestEnded $e ) {
+			$this->assertSame( 'die', $e->how );
+		}
+		$this->db->fail_on = '';
+		$this->assertSame( array( 1, 2 ), $this->remaining() );
+		$this->assert_only_files_left( array( 1, 2 ) );
+		$this->assertSame( array(), $this->cleared_hooks );
+		$this->assertSame( 'SECRET', swh_get_option( 'integrations', 'inbound_secret' ) );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function failing_queries(): array {
+		return array(
+			'finding tickets'         => array( 'SELECT DISTINCT p.ID' ),
+			'listing ticket files'    => array( "meta_key IN ('_ticket_attachments', '_ticket_attachment_url')" ),
+			'listing reply files'     => array( "meta_key IN ('_attachments', '_attachment_url')" ),
+			'looking for other users' => array( 'LIKE' ),
+		);
+	}
+
+	private function reset_tickets(): void {
+		foreach ( array( 'posts', 'postmeta', 'comments', 'commentmeta' ) as $table ) {
+			$this->db->run( "DELETE FROM wp_$table" );
+		}
+		$this->add( 1, 'publish' );
+		$this->add( 2, 'trash' );
+	}
+
+	public function test_a_ticket_that_cannot_be_deleted_stops_factory_reset(): void {
+		$this->reset_tickets();
+		$this->seed_settings();
+		$this->undeletable = 1;
+		$this->assertStringContainsString( 'delete_failed', $this->press( 'swh_factory_reset' ) );
+		$this->assertSame( array( 1, 2 ), $this->remaining() );
+		$this->assertSame( 'SECRET', swh_get_option( 'integrations', 'inbound_secret' ) );
+	}
+
+	public function test_attachment_retention_keeps_references_on_a_database_error(): void {
+		$this->reset_tickets();
+		foreach ( array( 'SELECT DISTINCT p.ID', 'SELECT c.comment_ID', 'LIKE' ) as $fail_on ) {
+			$this->db->fail_on = $fail_on;
+			if ( 'SELECT c.comment_ID' === $fail_on ) {
+				$this->delete_meta( 'post', 1, '_ticket_attachments' );
+				$this->delete_meta( 'post', 2, '_ticket_attachments' );
+			}
+			$this->run_retention( 'attachments' );
+			$this->db->fail_on = '';
+			$this->assert_only_files_left( array( 1, 2 ) );
+			$this->assertNotSame( '', get_comment_meta( 1, '_attachments', true ), $fail_on );
+		}
+		$this->assertSame( array(), $this->locks, 'The lock is released for the next run.' );
+	}
+
 }
