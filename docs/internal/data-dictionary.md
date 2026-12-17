@@ -14,6 +14,7 @@ The plugin uses **no custom database tables**. State lives in standard WordPress
 | Reply / internal note | Comment (`comment_type = 'helpdesk_reply'`) | `wp_comments` |
 | Ticket field | Post meta | `wp_postmeta` |
 | Reply field | Comment meta | `wp_commentmeta` |
+| Webhook delivery | CPT (`swh_webhook_delivery`), child of its ticket | `wp_posts`, `wp_postmeta` |
 | Plugin setting | Option | `wp_options` (autoloaded by default) |
 | Cache / lock | Transient | `wp_options` (or object cache if available) |
 | Rate-limit lock | Option `swh_rl_<hash>` (NOT a transient — survives cache flush) | `wp_options` |
@@ -52,6 +53,35 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 | `_swh_version` | int | absent on pre-4.0 tickets (treated as 1 by `TicketVersion::current()`) | Optimistic-concurrency version counter. **Every user-visible ticket mutation MUST bump this** (invariant #18) — use `TicketVersion::bump()`. Mismatch with client-supplied `expected_version` returns 409 from the REST drawer endpoints. New in 4.0.0; absent on pre-4.0 tickets is expected and safe. See invariant #18. | 4.0.0 (#350) |
 | `_swh_api_access_log` | `array<int, array>` (max 10) | optional | Opt-in per-ticket REST API access audit log. Written by `SWH\Admin\ApiAccessLog::record()` (Phase 9, #369) **only when** `swh_settings_integrations.api_audit_log_enabled` is `true`. FIFO-trimmed at 10 entries — oldest dropped on insert. Each entry: `{ ts: int (unix), key_id: string ('k_<uuid>' or 'wp_application_password'), key_label: string (operator-set label or current user_login), action: 'read'\|'write', route: string (path only, query string stripped) }`. **Privacy contract:** never contains request body, query string, IP address, or response body. Cascades on `wp_delete_post`. Disabling the toggle does NOT delete existing entries. Surfaced read-only via the "API Access" meta box on the ticket editor (also gated by the toggle). MUST NOT leak via any public REST surface — the v1 Ticket schema explicitly omits it. | 4.1.0 (#369) |
 | `_edit_lock` | string | WP core | WordPress's own concurrent-edit lock. Not owned by this plugin. | WP core |
+
+### Webhook deliveries — `swh_webhook_delivery` (v4.2.0, #373)
+
+Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the only reader and writer. It has no admin screen, REST route, search result or export, and no role has its capabilities. See [ADR-0007](adr/0007-webhook-deliveries-as-posts.md).
+
+| Post field | Holds |
+|---|---|
+| `post_parent` | Ticket ID, or 0 for a test ping |
+| `post_content` | The JSON body, base64-encoded. **Contains personal data from the ticket** |
+| `post_name` | The delivery UUID |
+| `post_modified_gmt` | Time of the last status change. While sending, this is the claim time |
+| `post_status` | `swh_queued`, `swh_sending`, `swh_delivered` or `swh_failed` |
+
+| Key | Type | Purpose |
+|---|---|---|
+| `_swh_webhook_subscription_id` | string (UUID) | Subscription the delivery belongs to |
+| `_swh_webhook_event` | string | Event name, or `ping` |
+| `_swh_webhook_delivery_id` | string (UUID) | Same as `delivery_id` in the body |
+| `_swh_webhook_attempts` | int | Attempts started. Counted when claimed, before sending |
+| `_swh_webhook_next_attempt_at` | int (unix ts) | Earliest time of the next attempt. A missing or impossible value counts as due |
+| `_swh_webhook_code` | int | HTTP status of the last attempt, 0 for none |
+| `_swh_webhook_duration_ms` | int | Duration of the last attempt |
+| `_swh_webhook_error` | string | Short code only, such as `http_503`, `queue_full`, `interrupted` or `subscription_paused`. Empty after a success. `subscription_paused` on a delivery that is still `swh_sending` means it must not be tried again; see `Deliveries::abandon()`. Response text is never stored |
+
+A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. One left in `swh_sending` for five minutes returns to the queue with the error `interrupted`. It fails for good when its attempts are used up, or when it is three days old, because a database that cannot store the attempt count would otherwise cycle it forever. A subscription's secret is never stored in a delivery. A test ping stays `swh_sending` while it is sent and is never queued.
+
+**Limits:** from 1,000 queued across the site, a subscription may queue more only up to its equal share, 1,000 divided by the number of stored subscriptions. Beyond both limits, deliveries are stored as failed with `queue_full`. So a receiver that is down cannot cost the others their events, and the total stays at about 2,000 at most. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
+
+**Removed by:** permanent deletion of the ticket (by any route), uninstall (when delete-on-uninstall is on) and the factory reset. Moving a ticket to the trash keeps them.
 
 ## Comment meta keys
 
@@ -154,6 +184,7 @@ Storage shape introduced by #356. Each group is a single top-level option holdin
 | `swh_settings_integrations.api_audit_log_enabled` | bool | Opt-in toggle for the per-ticket API access audit log (Phase 9, #369). Default `false`. Operator-writable via the Integrations tab. When `true`, every successful REST request that resolves to a single ticket id appends one entry (max 10, FIFO) to that ticket's `_swh_api_access_log` post meta. Flipping the toggle to `false` does NOT delete existing entries — operators can re-enable to see prior history. The toggle also gates whether the "API Access" meta box renders on the ticket editor. Introduced 4.1.0 (#369). |
 | `swh_webhook_subscriptions` | `list<array>` | Outbound webhook subscriptions (v4.2.0, #371). **Not autoloaded.** Each entry: `{ id: UUID v4, label: string 1–60, target_url: http(s) URL, secret: 'swhs_' + 40 letters/digits, events: list of the eight event names, enabled: bool, created_at: unix }`. **Sensitive:** the secret is stored recoverably because signing needs it; it is returned only by `Subscriptions::create()` and `regenerate_secret()` and never by a REST response, log or exception. **Writer:** `SWH\Webhooks\Subscriptions`. Reads return only well-formed entries; a damaged entry is kept untouched when another one is saved. Removed by uninstall and the factory reset. |
 | `swh_webhook_state_{id}` | `array` | Running state of one subscription (v4.2.0, #371). **Not autoloaded.** `{ last_delivery_at: unix, failures: int, auto_paused: bool, ever_delivered: bool }`. Written by `Subscriptions::record_success()` and `record_failure()`, and by `update()` when enabling a subscription clears its failures and auto-pause. Delivery code never writes the subscriptions option, so a delivery cannot overwrite an admin's edit. An auto-pause sets `auto_paused` here and leaves `enabled` true on the subscription, so use `Subscriptions::is_active()` to decide whether to queue or send. Deleted with its subscription. |
+| `swh_webhook_slow_{id}` | `'1'` | Exists while the last attempt for this subscription took 5 seconds or more (v4.2.0, #373). **Not autoloaded.** The sender then serves it last. Not a setting; any other value means not slow. Written by `Subscriptions::mark_slow()`, apart from the state option, so that it cannot undo a failure or auto-pause stored at the same moment. Deleted with its subscription. |
 | `swh_webhook_pause_threshold` | int | Consecutive failed deliveries that auto-pause a subscription (v4.2.0, #371). Default 20, range 1–1000; an out-of-range stored value is clamped and a non-number reads as 20. **Not autoloaded.** No UI yet. |
 
 ## Transients

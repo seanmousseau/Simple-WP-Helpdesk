@@ -15,8 +15,8 @@ use function wp_cache_set;
  * Outbound webhook subscriptions and their running state.
  *
  * Subscriptions live in `swh_webhook_subscriptions`; running state (last delivery,
- * failures, auto-pause) in one `swh_webhook_state_{id}` option each. Neither is
- * autoloaded.
+ * failures, auto-pause) in one `swh_webhook_state_{id}` option each, and the mark of a slow
+ * receiver in `swh_webhook_slow_{id}`. None is autoloaded.
  *
  * **Secrets.** Stored recoverably, because signing needs them. {@see all()} and
  * {@see find()} return them for server-side code only; {@see create()} and
@@ -36,7 +36,8 @@ use function wp_cache_set;
  * stray state update, never an overwrite of settings.
  *
  * **Saves.** `update_option()` returns false both on failure and for an unchanged
- * value, so every write is confirmed by reading the option back. A failed save is
+ * value. So when it returns false, the option is read back, and the write counts only
+ * if the stored value is the intended one; a true result is trusted. A failed save is
  * reported as failure (create throws `save_failed`; update, delete and
  * regenerate_secret return false or ''), never as success.
  *
@@ -65,6 +66,7 @@ final class Subscriptions {
 
 	public const OPTION           = 'swh_webhook_subscriptions';
 	public const STATE_PREFIX     = 'swh_webhook_state_';
+	public const SLOW_PREFIX      = 'swh_webhook_slow_';
 	public const THRESHOLD_OPTION = 'swh_webhook_pause_threshold';
 
 	public const DEFAULT_THRESHOLD = 20;
@@ -80,10 +82,11 @@ final class Subscriptions {
 	/**
 	 * Every well-formed subscription, secrets included. Server-side only.
 	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
 	 * @return list<Subscription>
 	 */
-	public static function all(): array {
-		return self::load( false );
+	public static function all( bool $fresh = false ): array {
+		return self::load( $fresh );
 	}
 
 	/**
@@ -106,10 +109,12 @@ final class Subscriptions {
 	/**
 	 * One subscription by ID, secret included. Server-side only.
 	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Read from the database, for code that runs long enough for the cached copy to be outdated.
 	 * @return Subscription|null
 	 */
-	public static function find( string $id ): ?array {
-		return self::locate( $id, false );
+	public static function find( string $id, bool $fresh = false ): ?array {
+		return self::locate( $id, $fresh );
 	}
 
 	/**
@@ -208,6 +213,13 @@ final class Subscriptions {
 	 * four keys has a bad value. Switching a subscription on clears its failure
 	 * count and auto-pause. The caller must run the network check on a new URL.
 	 *
+	 * Change `enabled` only through {@see Dispatcher::set_enabled()}, which also deals
+	 * with the deliveries stored so far and the cron event. Called directly, this would
+	 * let old ticket data be sent after the subscription is enabled again.
+	 *
+	 * Activating is the last write. So after false with `enabled` on, the subscription
+	 * was not activated, though other fields may have been saved.
+	 *
 	 * @param string       $id      Subscription ID.
 	 * @param array<mixed> $changes Keys to change.
 	 */
@@ -247,22 +259,27 @@ final class Subscriptions {
 			$fields['enabled'] = $changes['enabled'];
 		}
 
-		if ( null === self::apply( $id, $fields ) ) {
-			return false;
-		}
 		// Switching a subscription on clears its failures. An auto-pause leaves
 		// `enabled` true, so this cannot hinge on `enabled` changing; it hinges on the
 		// caller asking for it. Saving without `enabled` never resets.
-		if ( true === ( $changes['enabled'] ?? null ) && ( ! $sub['enabled'] || self::read_state( $id, true )['auto_paused'] ) ) {
-			return self::reset_failures( $id );
+		$switch_on = true === ( $fields['enabled'] ?? null );
+		if ( $switch_on && ! $sub['enabled'] ) {
+			return self::reset_failures( $id ) && null !== self::apply( $id, $fields );
 		}
-		return true;
+		if ( null === self::apply( $id, $fields ) ) {
+			return false;
+		}
+		if ( ! $switch_on ) {
+			return true;
+		}
+		$paused = self::read_state( $id, true )['auto_paused'];
+		return ! self::read_failed() && ( ! $paused || self::reset_failures( $id ) );
 	}
 
 	/**
 	 * Replace a subscription's secret. Takes effect immediately, including for queued retries.
 	 *
-	 * @return string The new secret, to show once; '' when the ID is unknown.
+	 * @return string The new secret, to show once; '' when the ID is unknown or the save failed. After '' the old secret is still in use.
 	 */
 	public static function regenerate_secret( string $id ): string {
 		$sub = self::locate( $id, true );
@@ -295,21 +312,24 @@ final class Subscriptions {
 			return false;
 		}
 		delete_option( self::STATE_PREFIX . $id );
+		delete_option( self::SLOW_PREFIX . $id );
 		return true;
 	}
 
 	/**
 	 * Delete every webhook option. Used by uninstall and the factory reset.
 	 *
-	 * State options are found by prefix, so ones left by an entry that no longer
+	 * State options and slow marks are found by prefix, so ones left by an entry that no longer
 	 * parses go too. Each is removed with delete_option(), which also drops its cached copy.
 	 */
 	public static function purge_all(): void {
 		global $wpdb;
-		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::STATE_PREFIX ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		foreach ( is_array( $names ) ? $names : array() as $name ) {
-			if ( is_string( $name ) ) {
-				delete_option( $name );
+		foreach ( array( self::STATE_PREFIX, self::SLOW_PREFIX ) as $prefix ) {
+			$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			foreach ( is_array( $names ) ? $names : array() as $name ) {
+				if ( is_string( $name ) ) {
+					delete_option( $name );
+				}
 			}
 		}
 		delete_option( self::OPTION );
@@ -401,6 +421,40 @@ final class Subscriptions {
 		}
 		// Report a pause only when it was really stored.
 		return self::write_state( $id, $state ) && $pause;
+	}
+
+	/**
+	 * Remember whether the last attempt was slow. The sender serves slow subscriptions last.
+	 *
+	 * Not a setting, and never a reason to pause. Kept in an option of its own, which exists
+	 * only while the subscription is slow. In the state option, storing it could undo a
+	 * failure or auto-pause that another run stores at the same moment.
+	 */
+	public static function mark_slow( string $id, bool $slow ): void {
+		self::flush( self::SLOW_PREFIX . $id );
+		if ( self::is_slow( $id ) === $slow ) {
+			return;
+		}
+		if ( $slow ) {
+			self::store( self::SLOW_PREFIX . $id, '1' );
+		}
+		// Also when it was deleted during the attempt: leave nothing behind.
+		if ( ! $slow || null === self::locate( $id, true ) ) {
+			delete_option( self::SLOW_PREFIX . $id );
+		}
+	}
+
+	/**
+	 * Subscriptions marked by {@see mark_slow()}.
+	 *
+	 * @return list<string> Subscription IDs.
+	 */
+	public static function slow(): array {
+		return array_values( array_filter( array_column( self::all(), 'id' ), array( self::class, 'is_slow' ) ) );
+	}
+
+	private static function is_slow( string $id ): bool {
+		return '1' === get_option( self::SLOW_PREFIX . $id, '' );
 	}
 
 	/**
@@ -505,7 +559,7 @@ final class Subscriptions {
 	 * @param string               $id    Subscription ID.
 	 * @param array<string, mixed> $state New state.
 	 * @phpstan-param State $state
-	 * @return bool Whether the state was stored.
+	 * @return bool Whether the state was stored and the subscription still exists.
 	 */
 	private static function write_state( string $id, array $state ): bool {
 		$stored = self::store( self::STATE_PREFIX . $id, $state );
@@ -513,6 +567,7 @@ final class Subscriptions {
 		// leave state behind for a subscription that is gone.
 		if ( null === self::locate( $id, true ) ) {
 			delete_option( self::STATE_PREFIX . $id );
+			return false;
 		}
 		return $stored;
 	}
@@ -532,8 +587,18 @@ final class Subscriptions {
 		}
 	}
 
+	/** Whether the last database read failed. WordPress clears the error before each query. */
+	private static function read_failed(): bool {
+		global $wpdb;
+		return '' !== $wpdb->last_error;
+	}
+
+	/** Clear the failure count and auto-pause. False when that could not be read or stored. */
 	private static function reset_failures( string $id ): bool {
 		$state = self::read_state( $id, true );
+		if ( self::read_failed() ) {
+			return false; // It may be auto-paused.
+		}
 		if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
 			return true;
 		}

@@ -36,6 +36,9 @@ final class OptionStore {
 	/** @var string|null Limit `$writes_fail` to option names starting with this. */
 	public ?string $fail_prefix = null;
 
+	/** @var string|null Database reads of options starting with this fail: core then returns the default and leaves an error on $wpdb. */
+	public ?string $read_fails_prefix = null;
+
 	/** @var array<string, mixed> Per-process cache of options that exist. */
 	public array $cache = array();
 
@@ -47,6 +50,9 @@ final class OptionStore {
 
 	/** @var (callable(string): void)|null Runs after every update_option(), to simulate a concurrent request. */
 	public $after_update = null;
+
+	/** @var (callable(string): void)|null Runs at the start of every update_option() and delete_option(), to simulate a concurrent request. */
+	public $before_write = null;
 
 	/** @var (callable(string): void)|null Runs at the start of every get_option(), to simulate a concurrent request. */
 	public $before_get = null;
@@ -67,7 +73,11 @@ final class OptionStore {
 					if ( isset( $this->missing[ $key ] ) ) {
 						return $fallback;
 					}
-					if ( array_key_exists( $key, $this->options ) ) {
+					$fails = null !== $this->read_fails_prefix && 0 === strpos( (string) $key, $this->read_fails_prefix );
+					if ( isset( $GLOBALS['wpdb']->last_error ) ) {
+						$GLOBALS['wpdb']->last_error = $fails ? 'simulated database error' : '';
+					}
+					if ( ! $fails && array_key_exists( $key, $this->options ) ) {
 						$this->cache[ $key ] = $this->options[ $key ];
 						return $this->options[ $key ];
 					}
@@ -118,6 +128,9 @@ final class OptionStore {
 			array(
 				'return' => function ( $key, $value, $autoload = null ) {
 					$this->calls[] = array( 'update_option', $key, $value, $autoload );
+					if ( null !== $this->before_write ) {
+						( $this->before_write )( (string) $key );
+					}
 					if ( $this->fails( (string) $key ) ) {
 						return false;
 					}
@@ -160,6 +173,9 @@ final class OptionStore {
 			array(
 				'return' => function ( $key ) {
 					$this->calls[] = array( 'delete_option', $key );
+					if ( null !== $this->before_write ) {
+						( $this->before_write )( (string) $key );
+					}
 					unset( $this->options[ $key ], $this->autoload[ $key ], $this->cache[ $key ] );
 					$this->missing[ $key ] = true;
 					return true;

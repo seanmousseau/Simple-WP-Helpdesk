@@ -101,6 +101,47 @@ For full webhook setup, response codes (`sender_mismatch`, `no_ticket_id`, etc.)
 
 ---
 
+## Outbound webhooks arrive late or not at all
+
+Webhooks are not sent while the ticket is being saved. They wait in a queue that WordPress cron empties once a minute. WordPress cron only runs when somebody visits the site, so on a quiet site **webhooks wait until the next visit**. If `DISABLE_WP_CRON` is set in `wp-config.php` and no system cron replaces it, **they are never sent**.
+
+Set up a system cron job that runs every minute:
+
+1. Add this line to the server's crontab, with your own address:
+
+   ```bash
+   * * * * * curl -s "https://yoursite.com/wp-cron.php?doing_wp_cron" > /dev/null
+   ```
+
+   If you use WP-CLI, run this instead as the web server user:
+
+   ```bash
+   * * * * * cd /path/to/wordpress && wp cron event run --due-now > /dev/null 2>&1
+   ```
+
+2. Add this to `wp-config.php`, so that visits no longer start cron as well:
+
+   ```php
+   define( 'DISABLE_WP_CRON', true );
+   ```
+
+3. Check that the sender is scheduled. The event exists only while a webhook is enabled, and opening any admin page restores it if it is missing:
+
+   ```bash
+   wp cron event list --fields=hook,next_run_relative,recurrence | grep swh_webhook_dispatch
+   ```
+
+If cron works and webhooks still do not arrive:
+
+- **The receiver answers 429 or 5xx, or cannot be reached.** The plugin tries again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours, then gives up.
+- **The receiver answers anything else that is not 2xx**, including a redirect. The plugin does not try again. Use the final URL.
+- **The webhook was paused.** After 20 failed deliveries in a row the plugin pauses a webhook and drops what it had queued. Enable it again once the receiver works.
+- **The queue is full.** When 1,000 deliveries are waiting, a webhook that has its equal share of them queued gets no more. Its new deliveries fail with `queue_full`. This usually means that cron does not run or that the receiver is down.
+
+A delivery can arrive twice if the server crashes at the wrong moment. Use the `X-SWH-Delivery-ID` header to ignore repeats.
+
+---
+
 ## Rate limiting is blocking legitimate users
 
 The default cooldown is 30 seconds per action per IP. Clients who reply again too soon see "Please wait a moment before submitting again." and can resend after that. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.

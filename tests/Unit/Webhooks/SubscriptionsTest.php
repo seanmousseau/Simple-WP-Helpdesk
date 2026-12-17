@@ -363,6 +363,33 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options, 'A state option must not outlive its subscription.' );
 	}
 
+	public function test_a_pause_is_not_reported_when_a_delete_landed_meanwhile(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$this->delete_during_state_write();
+
+		$this->assertFalse( Subscriptions::record_failure( $id ), 'There is no subscription left to pause.' );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+	}
+
+	public function test_enabling_reports_failure_when_a_delete_landed_meanwhile(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$this->assertTrue( Subscriptions::record_failure( $id ) );
+		$this->delete_during_state_write();
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+	}
+
+	/** Another process deletes every subscription just after the next state write. */
+	private function delete_during_state_write(): void {
+		$this->store->after_update = function ( string $key ): void {
+			if ( 0 === strpos( $key, 'swh_webhook_state_' ) ) {
+				$this->store->external_write( 'swh_webhook_subscriptions', array() );
+			}
+		};
+	}
+
 	// ---- Running state and auto-pause --------------------------------------
 
 	public function test_twentieth_consecutive_failure_auto_pauses(): void {
@@ -615,16 +642,107 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( 'CRM', Subscriptions::find( $id )['label'] ?? null );
 	}
 
-	public function test_update_does_not_reset_failures_when_its_save_failed(): void {
+	/** @return array<string, array{0: bool}> */
+	public function marks(): array {
+		return array( 'set' => array( true ), 'cleared' => array( false ) );
+	}
+
+	/** @dataProvider marks */
+	public function test_slow_mark_keeps_an_auto_pause_stored_at_the_same_moment( bool $slow ): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::mark_slow( $id, ! $slow );
+		$paused                    = array( 'last_delivery_at' => 9, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => true );
+		$this->store->before_write = function () use ( $id, $paused ): void {
+			$this->store->before_write = null;
+			$this->store->external_write( 'swh_webhook_state_' . $id, $paused );
+		};
+
+		Subscriptions::mark_slow( $id, $slow );
+
+		$this->assertNull( $this->store->before_write, 'Setup: the other process ran.' );
+		$this->assertSame( $slow ? array( $id ) : array(), Subscriptions::slow() );
+		$this->assertFalse( Subscriptions::is_active( $id ) );
+		$this->assertSame( $paused, Subscriptions::state( $id ) );
+	}
+
+	public function test_slow_mark_is_written_only_when_it_changes(): void {
+		$id     = $this->make()['subscription']['id'];
+		$writes = 0;
+		$this->store->before_write = function () use ( &$writes ): void {
+			++$writes;
+		};
+
+		Subscriptions::mark_slow( $id, false );
+		$this->assertSame( 0, $writes );
+		Subscriptions::mark_slow( $id, true );
+		Subscriptions::mark_slow( $id, true );
+		$this->assertSame( 1, $writes );
+		$this->assertSame( 'no', $this->store->autoload[ 'swh_webhook_slow_' . $id ] );
+	}
+
+	/** @return array<string, array{0: mixed}> */
+	public function not_slow(): array {
+		return array( 'empty' => array( '' ), 'other text' => array( 'x' ), 'array' => array( array( '1' ) ) );
+	}
+
+	/**
+	 * @dataProvider not_slow
+	 * @param mixed $value Stored mark.
+	 */
+	public function test_damaged_slow_mark_means_not_slow( $value ): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_slow_' . $id, $value );
+
+		$this->assertSame( array(), Subscriptions::slow() );
+	}
+
+	public function test_slow_mark_goes_with_its_subscription(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::mark_slow( $id, true );
+		$this->assertArrayHasKey( 'swh_webhook_slow_' . $id, $this->store->options );
+		Subscriptions::delete( $id );
+		$this->assertArrayNotHasKey( 'swh_webhook_slow_' . $id, $this->store->options );
+
+		Subscriptions::mark_slow( $id, true );
+		$this->assertArrayNotHasKey( 'swh_webhook_slow_' . $id, $this->store->options, 'Deleted while its last attempt was running.' );
+	}
+
+	public function test_update_stays_disabled_when_its_save_failed(): void {
 		$id = $this->make( 'CRM', array( 'ticket.created' ), false )['subscription']['id'];
 		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 9, 'auto_paused' => false, 'ever_delivered' => false ) );
 		$this->store->writes_fail = true;
-		$this->store->calls       = array();
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
 
 		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
-		$this->assertSame( 9, Subscriptions::state( $id )['failures'] );
-		$this->assertSame( array(), array_filter( $this->store->calls_to( 'update_option' ), fn( $c ) => 0 === strpos( (string) $c[1], 'swh_webhook_state_' ) ), 'No reset is attempted after a failed save.' );
+		$this->assertFalse( Subscriptions::is_active( $id ) );
+	}
+
+	public function test_update_does_not_enable_when_the_reset_cannot_be_stored(): void {
+		$id = $this->make( 'CRM', array( 'ticket.created' ), false )['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 9, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+		$this->assertFalse( Subscriptions::is_active( $id ), 'False must mean that it is not active.' );
+	}
+
+	/** @dataProvider stored_enabled */
+	public function test_update_returns_false_when_the_auto_pause_cannot_be_read( bool $enabled ): void {
+		$id = $this->make( 'CRM', array( 'ticket.created' ), $enabled )['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => false ) );
+		$this->store->read_fails_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+
+		$this->store->read_fails_prefix = null;
+		$this->assertFalse( Subscriptions::is_active( $id ), 'Still paused, and the caller was told.' );
+	}
+
+	/** @return array<string, array{0: bool}> */
+	public function stored_enabled(): array {
+		return array( 'enabled' => array( true ), 'disabled' => array( false ) );
 	}
 
 	public function test_update_returns_false_when_the_reset_cannot_be_stored(): void {
@@ -759,6 +877,8 @@ final class SubscriptionsTest extends TestCase {
 		$b = $this->make( 'B' )['subscription']['id'];
 		Subscriptions::record_failure( $a );
 		Subscriptions::record_success( $b, false );
+		Subscriptions::mark_slow( $a, true );
+		$this->store->seed( 'swh_webhook_slow_99999999-9999-4999-8999-999999999999', '1' );
 		$this->store->seed( 'swh_webhook_pause_threshold', 5 );
 		$this->store->seed( 'swh_unrelated', 'keep' );
 

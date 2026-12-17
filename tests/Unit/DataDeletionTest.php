@@ -13,11 +13,11 @@ namespace SWH\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use SWH\Tests\Support\RequestEnded;
-use SWH\Tests\Support\SqliteWpdb;
+use SWH\Tests\Support\TicketTablesWpdb;
 use WP_Mock;
 
 require_once dirname( __DIR__ ) . '/Support/ReplyPathHarness.php';
-require_once dirname( __DIR__ ) . '/Support/SqliteWpdb.php';
+require_once dirname( __DIR__ ) . '/Support/TicketTablesWpdb.php';
 
 final class DataDeletionTest extends TestCase {
 
@@ -25,7 +25,7 @@ final class DataDeletionTest extends TestCase {
 	private const ZERO = '0000-00-00 00:00:00';
 	private const URL  = 'https://example.com/up/';
 
-	private SqliteWpdb $db;
+	private TicketTablesWpdb $db;
 
 	/** @var int[] Media Library items deleted through core. */
 	private array $deleted_items = array();
@@ -53,7 +53,7 @@ final class DataDeletionTest extends TestCase {
 		}
 		require_once SWH_PLUGIN_DIR . 'admin/class-settings.php';
 
-		$this->db        = new SqliteWpdb();
+		$this->db        = new TicketTablesWpdb();
 		$GLOBALS['wpdb'] = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-deletion-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );

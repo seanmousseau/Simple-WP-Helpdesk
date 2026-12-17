@@ -4,8 +4,14 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Webhooks;
 
 use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\OptionStore;
+use SWH\Tests\Support\SqliteWpdb;
 use SWH\Webhooks\Payload;
 use WP_Mock;
+
+require_once dirname( __DIR__, 2 ) . '/Support/OptionStore.php';
+require_once dirname( __DIR__, 2 ) . '/Support/FakeWpdb.php';
+require_once dirname( __DIR__, 2 ) . '/Support/SqliteWpdb.php';
 
 /**
  * Event body and ticket data (#372).
@@ -22,6 +28,11 @@ final class PayloadTest extends TestCase {
 	/** @var array<int, array<string, mixed>> */
 	private array $comment_meta = array();
 
+	private SqliteWpdb $db;
+
+	/** @var mixed */
+	private $previous_wpdb;
+
 	/** @var array<int, mixed> Posts by ID. */
 	private array $posts = array();
 
@@ -35,6 +46,11 @@ final class PayloadTest extends TestCase {
 
 		$this->post_meta    = array( 42 => array( '_ticket_status' => 'Open', '_ticket_email' => 'c@example.com' ) );
 		$this->comment_meta = array();
+
+		$this->db               = new SqliteWpdb( new OptionStore() );
+		$this->db->comment_meta = fn() => $this->comment_meta;
+		$this->previous_wpdb    = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']        = $this->db;
 		$this->posts        = array( 42 => new \WP_Post( array( 'ID' => 42, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject' ) ) );
 		$this->comments     = array();
 
@@ -50,6 +66,7 @@ final class PayloadTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->previous_wpdb;
 		WP_Mock::tearDown();
 	}
 
@@ -191,6 +208,15 @@ final class PayloadTest extends TestCase {
 		} catch ( \InvalidArgumentException $e ) {
 			$this->assertSame( 'internal_note', $e->getMessage() );
 		}
+	}
+
+	public function test_a_reply_whose_internal_flag_cannot_be_read_is_refused(): void {
+		$this->add_comment( 900, 42 );
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'wp_commentmeta' );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'note_unreadable' );
+		Payload::ticket_data( 42, 900 );
 	}
 
 	/** @return array<string, array<int, mixed>> */

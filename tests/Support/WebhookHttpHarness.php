@@ -69,6 +69,9 @@ namespace SWH\Tests\Support {
 		/** @var array<string, array{0: list<string>|false, 1: mixed}> Host => gethostbynamel() and dns_get_record() results. */
 		public array $dns = array();
 
+		/** @var (callable(): void)|null Runs during each lookup, for example to let time pass. */
+		public $on_dns = null;
+
 		/** @var list<string> Hosts looked up. */
 		public array $lookups = array();
 
@@ -141,6 +144,17 @@ namespace SWH\Tests\Support {
 			return $value;
 		}
 
+		/** Run an action: unlike a filter, every callback gets the same arguments. */
+		public function action( string $hook, ...$args ): void {
+			$priorities = $this->hooks[ $hook ] ?? array();
+			ksort( $priorities );
+			foreach ( $priorities as $callbacks ) {
+				foreach ( $callbacks as list( $callback, $accepted_args ) ) {
+					$callback( ...array_slice( $args, 0, $accepted_args ) );
+				}
+			}
+		}
+
 		public function wp_remote_post( string $url, array $args ) {
 			$this->posts[] = array(
 				'url'  => $url,
@@ -169,7 +183,7 @@ namespace SWH\Tests\Support {
 		/** One trip to the wire. Requests makes another one per redirect it follows. */
 		public function exchange( string $url, array $args, $verify = 'ca-bundle' ): void {
 			$this->curl_options = array();
-			$this->filter( 'http_api_curl', curl_init(), $args, $url );
+			$this->action( 'http_api_curl', curl_init(), $args, $url );
 			$kept  = $this->wire_body;
 			$write = $this->curl_options[ CURLOPT_WRITEFUNCTION ] ?? null;
 			if ( null !== $write ) {
@@ -196,6 +210,9 @@ namespace SWH\Tests\Support {
 		}
 
 		public function lookup( string $host, int $index ) {
+			if ( null !== $this->on_dns ) {
+				( $this->on_dns )();
+			}
 			if ( ! isset( $this->dns[ $host ] ) ) {
 				throw new \LogicException( "Unexpected DNS lookup for {$host}" );
 			}

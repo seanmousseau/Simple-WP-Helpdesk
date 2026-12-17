@@ -51,6 +51,9 @@ require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Subscriptions.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Payload.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Signer.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Deliveries.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Events.php';
+\SWH\Webhooks\Events::boot();
 
 // v4.1.0 public REST surface — Phase 2 bootstrap registers the `swh/v1`
 // namespace owner; Phase 3+ controllers plug in via Bootstrap::register_controller().
@@ -86,9 +89,12 @@ require_once SWH_PLUGIN_DIR . 'src/Rest/TechniciansController.php';
 require_once SWH_PLUGIN_DIR . 'src/Views/ViewsRepository.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/ViewsController.php';
 
-// v4.2.0 outbound webhooks — network safety layer.
+// v4.2.0 outbound webhooks — network safety layer, and the sender. Booted on every request:
+// WordPress can only reschedule the cron event while its one-minute schedule is registered.
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/UrlGuard.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Transport.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Dispatcher.php';
+\SWH\Webhooks\Dispatcher::boot();
 
 // Admin includes (only in admin context).
 if ( is_admin() ) {

@@ -345,6 +345,34 @@ add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {
 
 ---
 
+### `swh_webhook_failed`
+
+*Since 4.2.0.*
+
+Fires when an outbound webhook delivery fails for good. It does not fire for test pings, or for deliveries failed because their webhook was paused.
+
+```php
+add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscription_id, string $event, string $reason ) {
+    error_log( sprintf( 'Webhook %s: %s was not delivered (%s).', $subscription_id, $event, $reason ) );
+}, 10, 4 );
+```
+
+**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). It fires at most once per delivery, after the last attempt, not for every attempt. If PHP stops just after the failure was stored, it does not fire.
+
+| Reason | Meaning |
+|---|---|
+| `http_404`, `http_503` and so on | The status of the last answer |
+| `dns_failure`, `curl_error_28` and similar | The receiver could not be reached |
+| `blocked_address`, `https_required`, `invalid_url` | The URL is not allowed |
+| `queue_full` | 1,000 deliveries were already waiting, and this webhook had its equal share of them |
+| `interrupted` | PHP stopped during the last attempt |
+| `exception` | Code of another plugin threw an exception during the last attempt |
+| `invalid_body`, `invalid_delivery` | The stored delivery is damaged |
+
+More reasons may be added. Treat an unknown one as a failure.
+
+---
+
 ## Stability policy
 
 These hook signatures are public API and will not change within the v4.x line. Removal or signature changes follow the [Deprecation Policy](developer/deprecations): a two-minor-release deprecation window before removal.
