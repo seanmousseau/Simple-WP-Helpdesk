@@ -1,0 +1,200 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Tests\Unit\Rest;
+
+use PHPUnit\Framework\TestCase;
+use SWH\Rest\BulkController;
+use SWH\Tests\Support\MetaStore;
+use SWH\Tests\Support\OptionStore;
+use WP_Mock;
+use WP_REST_Request;
+
+/**
+ * I1 (final review): bulk actions must store configured labels, validate
+ * values, fire lifecycle events once and bump the version once per change.
+ * Real helpers run on top of in-memory meta and options.
+ */
+final class BulkControllerStateTest extends TestCase {
+
+	private MetaStore $store;
+	private OptionStore $options;
+
+	protected function setUp(): void {
+		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
+
+		$this->options = new OptionStore();
+		$this->options->install();
+		$this->options->seed( 'swh_ticket_statuses', 'Open, In Progress, Resolved, Closed' );
+		$this->options->seed( 'swh_ticket_priorities', 'Low, Medium, High' );
+		$this->options->seed( 'swh_resolved_status', 'Resolved' );
+		$this->options->seed( 'swh_settings_general', array( 'closed_status' => 'Closed', 'resolved_status' => 'Resolved' ) );
+
+		$this->store = new MetaStore();
+		$this->store->install();
+		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
+		WP_Mock::userFunction( '__', array( 'return' => static fn( $s ) => $s ) );
+	}
+
+	protected function tearDown(): void {
+		WP_Mock::tearDown();
+	}
+
+	private function ticket( int $id, string $status = 'Open', string $priority = 'Low', int $version = 1 ): void {
+		$this->store->posts[ $id ]                = 'helpdesk_ticket';
+		$this->store->meta[ $id ]['_ticket_status']   = $status;
+		$this->store->meta[ $id ]['_ticket_priority'] = $priority;
+		$this->store->meta[ $id ]['_swh_version']     = $version;
+	}
+
+	/** @param array<string,mixed> $params */
+	private function run_bulk( string $action, array $params, array $ids ): array {
+		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
+		$req->set_param( 'action', $action );
+		$req->set_param( 'params', $params );
+		$req->set_param( 'ticket_ids', $ids );
+		$map = array();
+		foreach ( $ids as $id ) {
+			$map[ $id ] = (int) ( $this->store->meta[ $id ]['_swh_version'] ?? 1 );
+		}
+		$req->set_param( 'version_map', $map );
+		return (array) ( new BulkController() )->bulk_action( $req )->get_data();
+	}
+
+	/** @return int[] versions written */
+	private function version_writes( int $id ): array {
+		$out = array();
+		foreach ( $this->store->writes as $w ) {
+			if ( $w[0] === $id && '_swh_version' === $w[1] ) {
+				$out[] = $w[2];
+			}
+		}
+		return $out;
+	}
+
+	public function test_close_stores_configured_closed_label_and_fires_closed_once(): void {
+		$this->ticket( 5 );
+		$this->options->seed( 'swh_settings_general', array( 'closed_status' => 'Done', 'resolved_status' => 'Resolved' ) );
+		$this->options->seed( 'swh_ticket_statuses', 'Open, Resolved, Done' );
+
+		$data = $this->run_bulk( 'close', array(), array( 5 ) );
+
+		$this->assertSame( array( 5 ), $data['succeeded'] );
+		$this->assertSame( 'Done', $this->store->meta[5]['_ticket_status'] );
+		$this->assertSame( 1, count( array_keys( $this->store->action_names(), 'swh_ticket_closed', true ) ) );
+		$this->assertSame( 1, count( array_keys( $this->store->action_names(), 'swh_ticket_status_changed', true ) ) );
+		$this->assertSame( array( 2 ), $this->version_writes( 5 ) );
+	}
+
+	public function test_close_uses_first_of_several_closed_statuses(): void {
+		$this->ticket( 5 );
+		$this->options->seed( 'swh_settings_general', array( 'closed_status' => array( 'Closed', 'Done' ) ) );
+		$this->run_bulk( 'close', array(), array( 5 ) );
+		$this->assertSame( 'Closed', $this->store->meta[5]['_ticket_status'] );
+	}
+
+	public function test_close_on_already_closed_ticket_changes_nothing(): void {
+		$this->ticket( 5, 'Closed' );
+		$data = $this->run_bulk( 'close', array(), array( 5 ) );
+		$this->assertSame( array( 5 ), $data['succeeded'] );
+		$this->assertSame( array(), $this->store->actions() );
+		$this->assertSame( array(), $this->version_writes( 5 ) );
+	}
+
+	public function test_status_token_maps_to_label_and_resolved_sets_timestamp(): void {
+		$this->ticket( 6 );
+		$this->run_bulk( 'status', array( 'status' => 'resolved' ), array( 6 ) );
+		$this->assertSame( 'Resolved', $this->store->meta[6]['_ticket_status'] );
+		$this->assertArrayHasKey( '_resolved_timestamp', $this->store->meta[6] );
+		$this->assertSame( array( 2 ), $this->version_writes( 6 ) );
+	}
+
+	public function test_unknown_status_is_refused_per_ticket_and_nothing_stored(): void {
+		$this->ticket( 7 );
+		$this->ticket( 8 );
+		$data = $this->run_bulk( 'status', array( 'status' => 'bogus' ), array( 7, 8 ) );
+
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertCount( 2, $data['conflicts'] );
+		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
+		$this->assertNotSame( '', $data['conflicts'][0]['message'] );
+		$this->assertSame( 'Open', $this->store->meta[7]['_ticket_status'] );
+		$this->assertSame( array(), $this->store->writes );
+		$this->assertSame( array(), $this->store->actions() );
+	}
+
+	public function test_removed_status_is_refused(): void {
+		$this->ticket( 7 );
+		$this->options->seed( 'swh_ticket_statuses', 'Open, Closed' );
+		$data = $this->run_bulk( 'status', array( 'status' => 'in_progress' ), array( 7 ) );
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertSame( 'Open', $this->store->meta[7]['_ticket_status'] );
+	}
+
+	public function test_missing_status_param_is_refused(): void {
+		$this->ticket( 7 );
+		$data = $this->run_bulk( 'status', array(), array( 7 ) );
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertSame( array(), $this->store->writes );
+	}
+
+	public function test_priority_is_stored_as_configured_label_with_one_bump(): void {
+		$this->ticket( 9 );
+		$data = $this->run_bulk( 'priority', array( 'priority' => 'high' ), array( 9 ) );
+		$this->assertSame( array( 9 ), $data['succeeded'] );
+		$this->assertSame( 'High', $this->store->meta[9]['_ticket_priority'] );
+		$this->assertSame( array( 2 ), $this->version_writes( 9 ) );
+	}
+
+	public function test_unchanged_priority_does_not_bump(): void {
+		$this->ticket( 9, 'Open', 'High' );
+		$this->run_bulk( 'priority', array( 'priority' => 'High' ), array( 9 ) );
+		$this->assertSame( array(), $this->version_writes( 9 ) );
+	}
+
+	public function test_unknown_priority_is_refused_and_not_stored(): void {
+		$this->ticket( 9 );
+		$data = $this->run_bulk( 'priority', array( 'priority' => 'Critical' ), array( 9 ) );
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
+		$this->assertSame( 'Low', $this->store->meta[9]['_ticket_priority'] );
+		$this->assertSame( array(), $this->store->writes );
+	}
+
+	public function test_assign_fires_assigned_once_and_bumps_once(): void {
+		$this->ticket( 10 );
+		$this->store->users[ 3 ] = array( 'technician' );
+		$data = $this->run_bulk( 'assign', array( 'assignee' => 3 ), array( 10 ) );
+		$this->assertSame( array( 10 ), $data['succeeded'] );
+		$this->assertSame( 3, $this->store->meta[10]['_ticket_assigned_to'] );
+		$this->assertSame( array( array( 'swh_ticket_assigned', 10, 0, 3 ) ), $this->store->actions() );
+		$this->assertSame( array( 2 ), $this->version_writes( 10 ) );
+
+		// Same assignee again: no event, no bump.
+		$this->store->reset_recording();
+		$this->store->meta[10]['_swh_version'] = 2;
+		$this->run_bulk( 'assign', array( 'assignee' => 3 ), array( 10 ) );
+		$this->assertSame( array(), $this->store->actions() );
+		$this->assertSame( array(), $this->version_writes( 10 ) );
+	}
+
+	public function test_assign_to_non_staff_user_is_refused(): void {
+		$this->ticket( 10 );
+		$this->store->users[ 4 ] = array( 'subscriber' );
+		$data = $this->run_bulk( 'assign', array( 'assignee' => 4 ), array( 10 ) );
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertArrayNotHasKey( '_ticket_assigned_to', $this->store->meta[10] );
+	}
+
+	public function test_mixed_batch_reports_each_ticket(): void {
+		$this->ticket( 11 );
+		$this->ticket( 12, 'Closed' );
+		$data = $this->run_bulk( 'status', array( 'status' => 'closed' ), array( 11, 12 ) );
+		$this->assertSame( array( 11, 12 ), $data['succeeded'] );
+		$this->assertSame( 'Closed', $this->store->meta[11]['_ticket_status'] );
+	}
+}

@@ -4,7 +4,7 @@ import { useSelect, useDispatch } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 import { Button, SelectControl } from '@wordpress/components';
 import { SWH_INBOX_STORE } from '../store/inbox';
-import { dispatchBulk } from '../util/bulk-action';
+import { dispatchBulk, describeSkipped } from '../util/bulk-action';
 
 // v4.1.1 (#537): render operator-configured priority + status labels as
 // the dropdown DISPLAY text while keeping the token form as the option
@@ -70,16 +70,7 @@ export const BulkBar = () => {
 			fetchTickets();
 			if ( result.conflicts?.length ) {
 				// eslint-disable-next-line no-alert
-				window.alert(
-					__(
-						'Some tickets had concurrent updates and were skipped.',
-						'simple-wp-helpdesk'
-					) +
-						'\n' +
-						result.conflicts
-							.map( ( c ) => `#${ c.id }` )
-							.join( ', ' )
-				);
+				window.alert( describeSkipped( result.conflicts ) );
 			}
 		} catch ( err ) {
 			// eslint-disable-next-line no-alert

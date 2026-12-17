@@ -1,14 +1,26 @@
 // components/CommandPalette.jsx
 import { useEffect, useState } from '@wordpress/element';
 import { useSelect, useDispatch } from '@wordpress/data';
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import { Modal, TextControl } from '@wordpress/components';
 import { SWH_PALETTE_STORE } from '../store/palette';
 import { SWH_INBOX_STORE } from '../store/inbox';
 import { SWH_DRAWER_STORE } from '../store/drawer';
 import { DEFAULT_VIEWS } from '../views/defaults';
 import { fuzzyMatch } from '../util/fuzzy';
-import { dispatchBulk } from '../util/bulk-action';
+import { dispatchBulk, describeSkipped } from '../util/bulk-action';
+
+// Statuses offered as "Mark selected as ..." come from the site's settings
+// (renamed or removed statuses included). The closed status has its own
+// "Close" command, so it is left out here.
+const markableStatuses = () => {
+	const bag = ( typeof window !== 'undefined' && window.swhInbox ) || {};
+	const labels = Array.isArray( bag.statusLabels ) ? bag.statusLabels : [];
+	const closed = Array.isArray( bag.closedStatuses ) ? bag.closedStatuses : [];
+	return labels.filter(
+		( l ) => typeof l === 'string' && l !== '' && ! closed.includes( l )
+	);
+};
 
 export const CommandPalette = () => {
 	const { isOpen, query, tickets, loading } = useSelect(
@@ -81,16 +93,7 @@ export const CommandPalette = () => {
 			fetchTickets();
 			if ( result.conflicts?.length ) {
 				// eslint-disable-next-line no-alert
-				window.alert(
-					__(
-						'Some tickets had concurrent updates and were skipped.',
-						'simple-wp-helpdesk'
-					) +
-						'\n' +
-						result.conflicts
-							.map( ( c ) => `#${ c.id }` )
-							.join( ', ' )
-				);
+				window.alert( describeSkipped( result.conflicts ) );
 			}
 		} catch ( err ) {
 			// eslint-disable-next-line no-alert
@@ -140,34 +143,27 @@ export const CommandPalette = () => {
 							</strong>{ ' ' }
 							{ __( 'selected tickets', 'simple-wp-helpdesk' ) }
 						</button>
-						<button
-							type="button"
-							className="swh-palette-item"
-							onClick={ () =>
-								runBulk( 'status', { status: 'resolved' } )
-							}
-							disabled={ bulkRunning }
-						>
-							<span>&#9889;</span>{ ' ' }
-							{ __(
-								'Mark selected as Resolved',
-								'simple-wp-helpdesk'
-							) }
-						</button>
-						<button
-							type="button"
-							className="swh-palette-item"
-							onClick={ () =>
-								runBulk( 'status', { status: 'in_progress' } )
-							}
-							disabled={ bulkRunning }
-						>
-							<span>&#9889;</span>{ ' ' }
-							{ __(
-								'Mark selected as In Progress',
-								'simple-wp-helpdesk'
-							) }
-						</button>
+						{ markableStatuses().map( ( label ) => (
+							<button
+								key={ label }
+								type="button"
+								className="swh-palette-item"
+								onClick={ () =>
+									runBulk( 'status', { status: label } )
+								}
+								disabled={ bulkRunning }
+							>
+								<span>&#9889;</span>{ ' ' }
+								{ sprintf(
+									/* translators: %s: configured ticket status label, e.g. Resolved */
+									__(
+										'Mark selected as %s',
+										'simple-wp-helpdesk'
+									),
+									label
+								) }
+							</button>
+						) ) }
 					</div>
 				) }
 
