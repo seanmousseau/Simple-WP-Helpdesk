@@ -2817,6 +2817,28 @@ def test_46_reporting_dashboard(page: Page):
           f"title: {page.title()!r}")
 
     # Verify chart canvas elements are present
+    # Chart.js must come from the plugin, so block every other host and expect a drawn chart.
+    plugin_host = urlparse(WP_URL).hostname
+    blocked = []
+
+    def _block_offsite(route):
+        if urlparse(route.request.url).hostname not in (None, "", plugin_host):
+            blocked.append(route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/*", _block_offsite)
+    page.goto(reports_url)
+    with suppress(PlaywrightTimeoutError):
+        page.wait_for_function(
+            "() => window.Chart && window.Chart.getChart('swh-chart-status')", timeout=10000)
+    check("reporting dashboard: status chart is drawn with no other host reachable",
+          page.evaluate("() => !!(window.Chart && window.Chart.getChart('swh-chart-status'))"))
+    check("reporting dashboard: no script is requested from another host",
+          not [u for u in blocked if urlparse(u).path.endswith(".js")], f"blocked: {blocked!r}")
+    page.unroute("**/*", _block_offsite)
+
     check("reporting dashboard: status chart canvas present",
           page.locator('#swh-chart-status').count() > 0, "#swh-chart-status not found")
     check("reporting dashboard: trend chart canvas present",
@@ -2926,7 +2948,7 @@ def test_47_inbound_email_webhook(page: Page):
         # it hasn't been cleared by an earlier settings-save in this test run.
         wpcli(f"option update swh_inbound_secret {test_secret}")
         stored = wpcli("eval \"echo get_option('swh_inbound_secret');\"")
-        print(f"  [47-diag] stored={stored!r} test_secret={test_secret!r} match={stored==test_secret}")
+        print(f"  [47-diag] stored secret matches: {stored == test_secret}")
     else:
         test_secret = "swh-test-secret-47"
         wpcli(f"option update swh_inbound_secret {test_secret}")

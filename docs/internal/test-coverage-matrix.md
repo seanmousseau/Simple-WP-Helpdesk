@@ -115,6 +115,7 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Settings — read/write each setting (62 keys × 7 groups) | N/A | N/A | P `SwhGetOptionTest` (option reading) | P test_18 (persistence smoke) | P (each tab snapshot) |
 | Settings — validation on bad input | R (23) | N/A | R | R | R |
 | Settings — defaults on fresh install | N/A | N/A | ✓ `LifecycleActionsTest` (option seeding) | R | N/A |
+| Scripts and styles come from the plugin, except CAPTCHA widgets | ✓ `ScriptOriginInvariantTest` | N/A | N/A | P test_46 (status chart with other hosts blocked) | N/A |
 | Reports — Status Breakdown | N/A | N/A | ✓ `ReportingTest` | R | R |
 | Reports — Avg Resolution Time | N/A | N/A | ✓ `ReportingTest` | R | R |
 | Reports — Weekly Trend | N/A | N/A | ✓ `ReportingTest` | R | R |

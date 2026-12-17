@@ -22,6 +22,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- **Charts no longer load from another server** — The Reports page took Chart.js from the jsDelivr CDN, always the newest 4.x and without an integrity check. A changed file there would have run in the browser of every admin who opened Reports. Version 4.6.3 now ships with the plugin, so charts also work where the CDN is blocked.
 - **Uninstall now clears the SLA check** — `swh_uninstall()` missed the `swh_sla_check_event` cron event. Plugin deactivation already cleared it. (#373)
 - **REST `sla.breached` and `sla.due_at` now carry real data (#565)** — Both read meta that nothing wrote, so `breached` was always `false` and `due_at` always `null`. `breached` is now true once the SLA check has marked the ticket as breached. `due_at` is the creation time plus the breach threshold (default 8 hours), or `null` when breach tracking is off. `csat.comment` is documented as reserved and is always `null`.
 - **Drawer "Mark resolved on send" now auto-closes** — The drawer stored the literal status `resolved` and no resolved time, so the auto-close job never closed those tickets. It now stores the configured Resolved label and the timestamp. If that label is not a valid status, the request fails and the client is not told the ticket is resolved. (#564)
@@ -44,6 +45,7 @@ starting from the next release after 1.8.
 
 ### Changed
 
+- **Pinned GitHub Actions and newer test tools (internal)** — Every workflow step uses a fixed commit. Dependabot waits 7 days before it proposes a new release. Playwright 1.65.3, pytest 9.2.0, pytest-playwright 0.10.0. The browser suite no longer prints the inbound webhook test secret.
 - **`swh_ticket_created` fires once from every source (#565)** — It used to fire only for tickets from the public form. It now also fires for tickets created in wp-admin and through `POST /swh/v1/tickets`, so listeners (and the webhooks added later in 4.2) see all new tickets. It fires after the UID, portal token, default status and priority are saved, and never for a REST create that is rolled back. A ticket created through REST in v4.1 and saved in wp-admin for the first time does not fire it. REST-created tickets now get a UID and portal token at creation, as other tickets do; REST create still sends no email.
 - **Create helpers (internal)** — `swh_bootstrap_ticket_identity()` writes the UID, token and portal URL for all three create paths, and `swh_fire_ticket_created()` fires the action with the form's data shape (`ticket_url` is an empty string when no link can be built).
 - **Admin editor ignores auto-drafts and revisions (internal)** — `swh_save_ticket_data()` now returns early for them, so they get no identity and cannot fire the event.
