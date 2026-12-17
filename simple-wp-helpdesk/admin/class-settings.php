@@ -975,7 +975,7 @@ function swh_render_settings_page() {
 				</fieldset>
 			</div>
 			<div id="tab-integrations" class="swh-tab-content" role="tabpanel" aria-labelledby="swh-tab-integrations" tabindex="0" style="display:none;">
-				<p class="description"><?php esc_html_e( 'Third-party integrations and inbound channels. The webhook signing, REST API key management, and native Slack/Teams/Discord integrations land in future releases — placeholders below indicate what is coming.', 'simple-wp-helpdesk' ); ?></p>
+				<p class="description"><?php esc_html_e( 'Connect Simple WP Helpdesk to other systems: receive replies by email, call the REST API, and send signed webhooks to your own services.', 'simple-wp-helpdesk' ); ?></p>
 				<fieldset class="swh-settings-group">
 					<legend><?php esc_html_e( 'Reply-by-Email Webhook', 'simple-wp-helpdesk' ); ?></legend>
 					<table class="form-table">
@@ -1023,10 +1023,19 @@ function swh_render_settings_page() {
 						</tr>
 					</table>
 				</fieldset>
+				<?php
+				/**
+				 * Outbound webhook management UI (v4.2.0, #371 UI, #376).
+				 *
+				 * The signing secret is returned ONLY in the AJAX response to a create
+				 * or a regenerate; never server-rendered into this page. See
+				 * docs/internal/contract-settings.md → Outbound webhooks.
+				 */
+				swh_render_webhooks_section();
+				?>
 				<fieldset class="swh-settings-group swh-coming-soon" aria-label="<?php esc_attr_e( 'Coming in future releases', 'simple-wp-helpdesk' ); ?>">
 					<legend><?php esc_html_e( 'Coming soon', 'simple-wp-helpdesk' ); ?></legend>
 					<ul style="margin:0 0 0 20px;list-style:disc;">
-						<li><strong><?php esc_html_e( 'Outbound webhooks', 'simple-wp-helpdesk' ); ?></strong> — <?php esc_html_e( 'HMAC-signed event subscriptions with delivery log + retry (v4.2).', 'simple-wp-helpdesk' ); ?></li>
 						<li><strong><?php esc_html_e( 'Native integrations', 'simple-wp-helpdesk' ); ?></strong> — <?php esc_html_e( 'Slack, Microsoft Teams, Discord, Zapier (v4.3).', 'simple-wp-helpdesk' ); ?></li>
 					</ul>
 				</fieldset>
@@ -1161,6 +1170,7 @@ function swh_render_settings_page() {
 		 */
 		?>
 		<form id="swh-api-keys-generate-form" onsubmit="return false;" hidden aria-hidden="true"></form>
+		<?php swh_render_webhooks_anchor_form(); ?>
 
 		<div id="tab-tools" class="swh-tab-content" role="tabpanel" aria-labelledby="swh-tab-tools" tabindex="0" style="display:none;">
 			<h2><?php esc_html_e( 'Automated Data Retention', 'simple-wp-helpdesk' ); ?></h2>

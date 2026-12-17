@@ -1,0 +1,332 @@
+/**
+ * Simple WP Helpdesk — outbound webhook management UI (v4.2.0, #371 UI, #376).
+ *
+ * Scoped to .swh-webhooks-section and the two webhook modals. The modal shell
+ * (.swh-apikey-modal*) comes from swh-api-keys.css. Colours come from the shared
+ * tokens in swh-shared.css, which the dark admin schemes override.
+ *
+ * Status is never colour alone: each state has its own word and its own shape.
+ *
+ * @since 4.2.0
+ */
+
+.swh-webhooks-section {
+	margin-top: 20px;
+}
+
+.swh-webhooks-subheading {
+	margin: 18px 0 10px;
+	font-size: 14px;
+	font-weight: 600;
+	color: var( --swh-color-text, #333 );
+}
+
+.swh-webhooks-toolbar {
+	margin: 12px 0;
+}
+
+/* --- Add / edit form ------------------------------------------------- */
+
+.swh-webhooks-form-panel {
+	background: var( --swh-color-bg-subtle, #f9f9f9 );
+	border: 1px solid var( --swh-color-border, #ddd );
+	border-radius: 4px;
+	padding: 12px 16px;
+	margin-bottom: 16px;
+}
+
+.swh-webhooks-form-panel[ hidden ] {
+	display: none;
+}
+
+.swh-webhooks-form-row {
+	margin: 0 0 14px;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+
+.swh-webhooks-form-row > label,
+.swh-webhooks-events > legend {
+	display: inline-block;
+	font-weight: 600;
+	margin-bottom: 4px;
+	padding: 0;
+	color: var( --swh-color-text, #333 );
+}
+
+.swh-webhooks-form-row input[ type='text' ],
+.swh-webhooks-form-row input[ type='url' ] {
+	display: block;
+	max-width: 100%;
+}
+
+.swh-webhooks-form-row .large-text {
+	width: 100%;
+	max-width: 520px;
+}
+
+.swh-webhooks-required {
+	color: var( --swh-color-danger, #dc3232 );
+	margin-left: 2px;
+}
+
+.swh-webhooks-events-tools {
+	margin: 0 0 6px;
+}
+
+.swh-webhooks-events-grid {
+	display: grid;
+	grid-template-columns: repeat( auto-fill, minmax( 260px, 1fr ) );
+	gap: 6px 16px;
+}
+
+.swh-webhooks-event {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+	font-weight: normal;
+	color: var( --swh-color-text, #333 );
+}
+
+.swh-webhooks-event code,
+.swh-webhooks-table code {
+	background: var( --swh-color-surface, #f0f0f1 );
+	color: var( --swh-color-text, #333 );
+	padding: 1px 5px;
+	border-radius: 3px;
+	font-size: 12px;
+}
+
+.swh-webhooks-checkbox {
+	font-weight: 600;
+}
+
+.swh-webhooks-field-error,
+.swh-webhooks-form-error {
+	margin: 4px 0 0;
+	padding: 6px 10px;
+	background: var( --swh-color-error-bg, #f8d7da );
+	border-left: 4px solid var( --swh-color-danger, #dc3232 );
+	color: var( --swh-color-error-text, #721c24 );
+	border-radius: 3px;
+	max-width: 520px;
+}
+
+.swh-webhooks-field-error[ hidden ],
+.swh-webhooks-form-error[ hidden ] {
+	display: none;
+}
+
+.swh-webhooks-form-row [ aria-invalid='true' ] {
+	border-color: var( --swh-color-danger, #dc3232 );
+	box-shadow: 0 0 0 1px var( --swh-color-danger, #dc3232 );
+}
+
+.swh-webhooks-form-actions {
+	display: flex;
+	gap: 8px;
+	margin: 0;
+}
+
+/* --- Table ----------------------------------------------------------- */
+
+.swh-webhooks-table {
+	margin-top: 8px;
+	border-collapse: collapse;
+}
+
+.swh-webhooks-table th {
+	font-weight: 600;
+}
+
+.swh-webhooks-table tbody[ hidden ] {
+	display: none;
+}
+
+.swh-webhook-item {
+	border-top: 1px solid var( --swh-color-border, #ddd );
+}
+
+.swh-webhook-row > * {
+	vertical-align: top;
+}
+
+.swh-webhook-cell-label {
+	overflow-wrap: anywhere;
+}
+
+.swh-webhook-cell-target {
+	overflow-wrap: anywhere;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+}
+
+.swh-webhook-cell-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.swh-webhook-cell-actions .button {
+	min-height: 30px;
+}
+
+/* --- Status: a word and a shape, then a colour ----------------------- */
+
+.swh-webhook-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	color: var( --swh-color-text, #333 );
+}
+
+.swh-webhook-status-mark {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	flex: 0 0 10px;
+	box-sizing: border-box;
+}
+
+/* Enabled: solid circle. */
+.swh-webhook-status--enabled .swh-webhook-status-mark {
+	border-radius: 50%;
+	background: var( --swh-color-success-text, #155724 );
+}
+
+/* Never delivered: hollow circle. */
+.swh-webhook-status--never_delivered .swh-webhook-status-mark {
+	border-radius: 50%;
+	border: 2px solid var( --swh-color-info-text, #005980 );
+}
+
+/* Paused: two bars. */
+.swh-webhook-status--paused .swh-webhook-status-mark {
+	border-left: 3px solid var( --swh-color-muted, #767676 );
+	border-right: 3px solid var( --swh-color-muted, #767676 );
+}
+
+/* Auto-paused: triangle. */
+.swh-webhook-status--auto_paused .swh-webhook-status-mark {
+	background: var( --swh-color-danger, #dc3232 );
+	clip-path: polygon( 50% 0, 100% 100%, 0 100% );
+}
+
+.swh-webhook-status-note,
+.swh-webhook-ping-result {
+	display: block;
+	margin-top: 4px;
+	font-size: 12px;
+	line-height: 1.4;
+	color: var( --swh-color-text-secondary, #555 );
+}
+
+.swh-webhook-ping-result--fail {
+	color: var( --swh-color-error-text, #721c24 );
+}
+
+.swh-webhook-row--paused .swh-webhook-cell-label,
+.swh-webhook-row--paused .swh-webhook-cell-target,
+.swh-webhook-row--paused .swh-webhook-cell-events {
+	color: var( --swh-color-text-secondary, #555 );
+}
+
+.swh-webhook-detail[ hidden ] {
+	display: none;
+}
+
+/* --- Threshold ------------------------------------------------------- */
+
+.swh-webhooks-threshold .swh-webhooks-form-row > label {
+	display: block;
+}
+
+/* --- Narrow screens and 200% zoom: one card per webhook -------------- */
+
+@media screen and ( max-width: 782px ) {
+	.swh-webhooks-table thead {
+		display: none;
+	}
+
+	.swh-webhooks-table,
+	.swh-webhooks-table tbody,
+	.swh-webhooks-table tr,
+	.swh-webhooks-table td,
+	.swh-webhooks-table th[ scope='row' ] {
+		display: block;
+		width: auto;
+	}
+
+	.swh-webhook-row td,
+	.swh-webhook-row th[ scope='row' ] {
+		padding: 6px 12px;
+	}
+
+	.swh-webhook-row td[ data-label ]::before,
+	.swh-webhook-row th[ data-label ]::before {
+		content: attr( data-label );
+		display: block;
+		font-size: 12px;
+		font-weight: 600;
+		color: var( --swh-color-text-secondary, #555 );
+	}
+
+	.swh-webhook-row .swh-webhook-cell-actions {
+		display: flex;
+	}
+
+	.swh-webhook-cell-actions .button {
+		min-height: 40px;
+	}
+}
+
+/* --- Dark schemes ---------------------------------------------------- */
+
+body.swh-admin-theme-dark .swh-webhooks-form-panel {
+	background: #1e293b;
+	border-color: #475569;
+}
+
+body.swh-admin-theme-dark .swh-webhooks-field-error,
+body.swh-admin-theme-dark .swh-webhooks-form-error {
+	background: #3b1d22;
+	color: #fecaca;
+	border-left-color: #f87171;
+}
+
+body.swh-admin-theme-dark .swh-webhook-status--enabled .swh-webhook-status-mark {
+	background: #4ade80;
+}
+
+body.swh-admin-theme-dark .swh-webhook-status--never_delivered .swh-webhook-status-mark {
+	border-color: #7dd3fc;
+}
+
+body.swh-admin-theme-dark .swh-webhook-status--paused .swh-webhook-status-mark {
+	border-left-color: #cbd5e1;
+	border-right-color: #cbd5e1;
+}
+
+body.swh-admin-theme-dark .swh-webhook-status--auto_paused .swh-webhook-status-mark {
+	background: #f87171;
+}
+
+body.swh-admin-theme-dark .swh-webhook-ping-result--fail {
+	color: #fecaca;
+}
+
+body.swh-admin-theme-dark .swh-webhooks-event code,
+body.swh-admin-theme-dark .swh-webhooks-table code {
+	background: #334155;
+	color: #f1f5f9;
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+	.swh-webhooks-section * {
+		transition: none !important;
+		animation: none !important;
+	}
+}

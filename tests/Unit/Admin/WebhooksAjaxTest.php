@@ -1,0 +1,809 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Tests\Unit\Admin;
+
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use SWH\Admin\WebhooksAjax;
+use SWH\Tests\Support\WebhookHttpHarness;
+use SWH\Tests\Support\WebhookQueueHarness;
+use SWH\Webhooks\Deliveries;
+use SWH\Webhooks\Dispatcher;
+use SWH\Webhooks\Subscriptions;
+use WP_Mock;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WebhookQueueHarness.php';
+require_once dirname( __DIR__, 2 ) . '/Support/WebhookHttpHarness.php';
+
+/**
+ * What an admin-AJAX handler sent instead of exiting.
+ */
+final class WebhooksAjaxStop extends RuntimeException {
+	public bool $is_success;
+	/** @var array<string, mixed> */
+	public array $payload;
+	public int $status;
+
+	/** @param array<string, mixed> $payload */
+	public function __construct( bool $is_success, array $payload, int $status ) {
+		parent::__construct( $is_success ? 'webhooks_success' : 'webhooks_error' );
+		$this->is_success = $is_success;
+		$this->payload    = $payload;
+		$this->status     = $status;
+	}
+}
+
+/**
+ * The webhook management endpoints and the section they serve (#371, #376).
+ *
+ * The real Subscriptions, Dispatcher, Deliveries, UrlGuard and Transport run; only
+ * WordPress, the network and the database engine are stand-ins. Tests assert on what
+ * is stored and on what reached the wire, never on a stub that was or was not called.
+ *
+ * @covers \SWH\Admin\WebhooksAjax
+ */
+final class WebhooksAjaxTest extends TestCase {
+	use WebhookQueueHarness;
+
+	private WebhookHttpHarness $http;
+
+	/** @var array<string, mixed> */
+	private array $sub;
+
+	/** @var array<int, array<int, mixed>> Every nonce check: [ action, field, die ]. */
+	private array $nonce_checks = array();
+
+	/** Whether the nonce is accepted. */
+	private bool $nonce_ok = true;
+
+	/** Whether the current user has manage_options. */
+	private bool $can = true;
+
+	/** @var array<int, array<int, mixed>> Cron calls: [ function, ...arguments ]. */
+	private array $cron = array();
+
+	/** @var int|false Next run of the cron event. */
+	private $scheduled = false;
+
+	private const HANDLERS = array( 'handle_save', 'handle_delete', 'handle_regenerate', 'handle_ping', 'handle_threshold' );
+
+	protected function setUp(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'admin/class-webhooks-ui.php';
+		$this->boot_queue();
+		$_POST           = array();
+		$this->http      = WebhookHttpHarness::start();
+		$this->http->dns = array(
+			'hooks.example.com' => array( array( '93.184.216.34' ), array() ),
+			'new.example.com'   => array( array( '93.184.216.35' ), array() ),
+			'gone.example.com'  => array( false, array() ),
+			'inside.example.com' => array( array( '10.1.2.3' ), array() ),
+		);
+
+		WP_Mock::userFunction( 'check_ajax_referer', array( 'return' => function ( ...$args ) {
+			$this->nonce_checks[] = $args;
+			return $this->nonce_ok ? 1 : false;
+		} ) );
+		WP_Mock::userFunction( 'current_user_can', array( 'return' => fn() => $this->can ) );
+		WP_Mock::userFunction( 'wp_unslash', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'esc_html__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'wp_date', array( 'return' => fn( $format, $time ) => gmdate( 'Y-m-d H:i', (int) $time ) ) );
+		WP_Mock::userFunction( 'site_url', array( 'return' => 'https://example.com' ) );
+		WP_Mock::userFunction( 'did_action', array( 'return' => 1 ) );
+		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => fn( $hook ) => 'swh_webhook_dispatch' === $hook ? $this->scheduled : false ) );
+		WP_Mock::userFunction( 'wp_schedule_event', array( 'return' => function ( ...$args ) {
+			$this->cron[]    = array( 'schedule', ...$args );
+			$this->scheduled = $args[0];
+			return true;
+		} ) );
+		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => function ( ...$args ) {
+			$this->cron[]    = array( 'clear', ...$args );
+			$this->scheduled = false;
+			return 1;
+		} ) );
+		WP_Mock::userFunction( 'wp_send_json_success', array( 'return' => function ( $payload = null, $status = 200 ) {
+			throw new WebhooksAjaxStop( true, (array) ( $payload ?? array() ), (int) $status );
+		} ) );
+		WP_Mock::userFunction( 'wp_send_json_error', array( 'return' => function ( $payload = null, $status = 200 ) {
+			throw new WebhooksAjaxStop( false, (array) ( $payload ?? array() ), (int) $status );
+		} ) );
+		$this->add_ticket();
+		$this->sub = $this->subscribe();
+	}
+
+	protected function tearDown(): void {
+		$_POST = array();
+		WebhookHttpHarness::stop();
+		$this->shut_down_queue();
+	}
+
+	/**
+	 * Run a handler with this POST body and return what it sent.
+	 *
+	 * @param array<string, mixed> $post Request body.
+	 */
+	private function call( string $handler, array $post = array() ): WebhooksAjaxStop {
+		$_POST = $post;
+		try {
+			WebhooksAjax::$handler();
+		} catch ( WebhooksAjaxStop $stop ) {
+			return $stop;
+		}
+		$this->fail( "$handler did not send a response" );
+	}
+
+	/** @param array<string, mixed> $extra */
+	private function form( array $extra = array() ): array {
+		return $extra + array(
+			'label'      => 'CRM',
+			'target_url' => 'https://new.example.com/hook?token=abc',
+			'events'     => array( 'ticket.created', 'ticket.closed' ),
+			'enabled'    => '1',
+		);
+	}
+
+	/** @return array<int, array<string, mixed>> Stored subscriptions, secrets included. */
+	private function stored(): array {
+		return Subscriptions::all( true );
+	}
+
+	/** @return array<int, array<int, mixed>> Calls that would change stored options. */
+	private function option_writes(): array {
+		return array_merge( $this->store->calls_to( 'update_option' ), $this->store->calls_to( 'add_option' ), $this->store->calls_to( 'delete_option' ) );
+	}
+
+	private function now_sent(): int {
+		return count( $this->http->sent );
+	}
+
+	// ---- The gate -----------------------------------------------------------
+
+	public function test_every_action_rejects_bad_nonce(): void {
+		$this->nonce_ok = false;
+		$before         = $this->stored();
+		$writes         = count( $this->option_writes() );
+
+		foreach ( self::HANDLERS as $handler ) {
+			$stop = $this->call( $handler, $this->form( array( 'id' => $this->sub['id'], 'value' => '5' ) ) );
+			$this->assertFalse( $stop->is_success, $handler );
+			$this->assertSame( array( 403, 'swh_webhook_bad_nonce' ), array( $stop->status, $stop->payload['code'] ), $handler );
+		}
+
+		$this->assertCount( count( self::HANDLERS ), $this->nonce_checks );
+		foreach ( $this->nonce_checks as $check ) {
+			$this->assertSame( array( 'swh_webhooks', '_nonce', false ), $check );
+		}
+		$this->assertSame( $before, $this->stored() );
+		$this->assertCount( $writes, $this->option_writes(), 'Nothing written.' );
+		$this->assertSame( array(), $this->http->posts, 'Nothing sent.' );
+		$this->assertSame( array(), $this->rows(), 'No test delivery stored.' );
+	}
+
+	public function test_every_action_requires_manage_options(): void {
+		$this->can = false;
+		$before    = $this->stored();
+		$writes    = count( $this->option_writes() );
+
+		foreach ( self::HANDLERS as $handler ) {
+			$stop = $this->call( $handler, $this->form( array( 'id' => $this->sub['id'], 'value' => '5' ) ) );
+			$this->assertFalse( $stop->is_success, $handler );
+			$this->assertSame( array( 403, 'swh_webhook_forbidden' ), array( $stop->status, $stop->payload['code'] ), $handler );
+		}
+
+		$this->assertSame( $before, $this->stored() );
+		$this->assertCount( $writes, $this->option_writes() );
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array(), $this->rows() );
+	}
+
+	// ---- Create -------------------------------------------------------------
+
+	public function test_create_stores_the_webhook_pings_it_and_returns_the_secret_once(): void {
+		$stop = $this->call( 'handle_save', $this->form() );
+
+		$this->assertTrue( $stop->is_success );
+		$stored = $this->stored();
+		$this->assertCount( 2, $stored );
+		$new = $stored[1];
+		$this->assertSame( array( 'CRM', 'https://new.example.com/hook?token=abc', array( 'ticket.created', 'ticket.closed' ), true ), array( $new['label'], $new['target_url'], $new['events'], $new['enabled'] ) );
+		$this->assertSame( $new['secret'], $stop->payload['secret'] );
+		$this->assertSame( $new['id'], $stop->payload['subscription']['id'] );
+		$this->assertArrayNotHasKey( 'secret', $stop->payload['subscription'] );
+		$this->assertSame( 'delivered', $stop->payload['ping']['outcome'] );
+		$this->assertCount( 1, $this->http->sent, 'One test delivery.' );
+		$this->assertSame( 'https://new.example.com/hook?token=abc', strtok( $this->http->sent[0]['url'], '#' ) );
+		$this->assertSame( 'enabled', $stop->payload['subscription']['status'] );
+		$this->assertSame( array( 'schedule' ), array_column( $this->cron, 0 ), 'An enabled webhook needs the cron event.' );
+	}
+
+	public function test_create_disabled_does_not_schedule_but_still_pings(): void {
+		$this->edit_state_disable_first();
+		$stop = $this->call( 'handle_save', $this->form( array( 'enabled' => '0' ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertFalse( $stop->payload['subscription']['active'] );
+		$this->assertSame( 'paused', $stop->payload['subscription']['status'] );
+		$this->assertCount( 1, $this->http->sent );
+		$this->assertSame( array(), $this->cron );
+	}
+
+	/** Disable the fixture webhook so the cron event is only about the new one. */
+	private function edit_state_disable_first(): void {
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], false ) );
+		$this->cron = array();
+	}
+
+	public function test_save_rejects_private_address_with_field_error(): void {
+		foreach ( array( 'https://10.0.0.5/x', 'https://inside.example.com/x', 'https://127.0.0.1/x' ) as $url ) {
+			$stop = $this->call( 'handle_save', $this->form( array( 'target_url' => $url ) ) );
+
+			$this->assertFalse( $stop->is_success, $url );
+			$this->assertSame( 400, $stop->status );
+			$this->assertSame( 'target_url', $stop->payload['field'], $url );
+			$this->assertSame( 'swh_webhook_url_blocked_address', $stop->payload['code'] );
+			$this->assertStringNotContainsString( $url, json_encode( $stop->payload ), 'The URL may hold a token.' );
+		}
+		$this->assertCount( 1, $this->stored(), 'Nothing saved.' );
+		$this->assertSame( array(), $this->http->sent );
+	}
+
+	public function test_save_rejects_other_url_problems_on_the_url_field(): void {
+		$cases = array(
+			'not a url'               => array( 'nonsense', 'swh_webhook_url_invalid_url' ),
+			'plain http'              => array( 'http://new.example.com/x', 'swh_webhook_url_https_required' ),
+			'empty'                   => array( '', 'swh_webhook_url_invalid_url' ),
+		);
+		foreach ( $cases as $name => $case ) {
+			$stop = $this->call( 'handle_save', $this->form( array( 'target_url' => $case[0] ) ) );
+			$this->assertSame( array( false, 'target_url', $case[1] ), array( $stop->is_success, $stop->payload['field'] ?? null, $stop->payload['code'] ), $name );
+		}
+		$this->assertCount( 1, $this->stored() );
+	}
+
+	public function test_dns_failure_only_warns_and_still_saves(): void {
+		$stop = $this->call( 'handle_save', $this->form( array( 'target_url' => 'https://gone.example.com/x' ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertCount( 2, $this->stored() );
+		$this->assertNotSame( array(), $stop->payload['warnings'] );
+		$this->assertSame( 'target_url', $stop->payload['warnings'][0]['field'] );
+		$this->assertSame( 'swh_webhook_url_dns_failure', $stop->payload['warnings'][0]['code'] );
+		$this->assertSame( 'failed', $stop->payload['ping']['outcome'] );
+		$this->assertSame( 'never_delivered', $stop->payload['subscription']['status'] );
+	}
+
+	public function test_failed_ping_still_saves(): void {
+		$this->http->response = array( 'response' => array( 'code' => 503 ) );
+
+		$stop = $this->call( 'handle_save', $this->form() );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertCount( 2, $this->stored(), 'Saved although the receiver answered 503.' );
+		$this->assertSame( array( 'failed', 503, 'http_503' ), array( $stop->payload['ping']['outcome'], $stop->payload['ping']['code'], $stop->payload['ping']['error'] ) );
+		$this->assertStringContainsString( '503', $stop->payload['ping']['message'] );
+		$this->assertSame( 'never_delivered', $stop->payload['subscription']['status'] );
+		$this->assertTrue( $stop->payload['subscription']['active'] );
+		$this->assertSame( 0, Subscriptions::state( $stop->payload['subscription']['id'] )['failures'], 'A test never counts toward the pause.' );
+
+		$this->http->response = array( 'response' => array( 'code' => 200 ) );
+		$again                = $this->call( 'handle_ping', array( 'id' => $stop->payload['subscription']['id'] ) );
+		$this->assertSame( 'enabled', $again->payload['subscription']['status'], 'Changes once something is delivered.' );
+	}
+
+	public function test_create_validation_errors_are_field_errors(): void {
+		$cases = array(
+			'label missing'    => array( array( 'label' => '   ' ), 'label' ),
+			'label too long'   => array( array( 'label' => str_repeat( 'x', 61 ) ), 'label' ),
+			'no events'        => array( array( 'events' => array() ), 'events' ),
+			'unknown event'    => array( array( 'events' => array( 'ticket.exploded' ) ), 'events' ),
+			'events not a list' => array( array( 'events' => 'ticket.created' ), 'events' ),
+		);
+		foreach ( $cases as $name => $case ) {
+			$stop = $this->call( 'handle_save', $this->form( $case[0] ) );
+			$this->assertFalse( $stop->is_success, $name );
+			$this->assertSame( array( 400, $case[1] ), array( $stop->status, $stop->payload['field'] ), $name );
+		}
+		$this->assertCount( 1, $this->stored() );
+		$this->assertSame( array(), $this->http->sent );
+	}
+
+	public function test_create_that_cannot_be_stored_says_so_and_sends_no_secret(): void {
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+
+		$stop = $this->call( 'handle_save', $this->form() );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_save_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertArrayNotHasKey( 'secret', $stop->payload );
+		$this->assertCount( 1, $this->stored() );
+		$this->assertSame( array(), $this->http->sent, 'No test for a webhook that does not exist.' );
+	}
+
+	// ---- Update -------------------------------------------------------------
+
+	public function test_update_changes_the_fields_and_pings_without_a_secret(): void {
+		$stop = $this->call( 'handle_save', $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed', 'events' => array( 'sla.breached' ) ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$now = Subscriptions::find( $this->sub['id'], true );
+		$this->assertSame( array( 'Renamed', array( 'sla.breached' ), 'https://new.example.com/hook?token=abc' ), array( $now['label'], $now['events'], $now['target_url'] ) );
+		$this->assertSame( $this->sub['secret'], $now['secret'], 'An edit never changes the secret.' );
+		$this->assertArrayNotHasKey( 'secret', $stop->payload );
+		$this->assertCount( 1, $this->http->sent );
+		$this->assertCount( 1, $this->stored(), 'Updated in place.' );
+	}
+
+	public function test_update_checks_the_url_before_saving(): void {
+		$stop = $this->call( 'handle_save', $this->form( array( 'id' => $this->sub['id'], 'target_url' => 'https://10.0.0.5/x', 'label' => 'Changed' ) ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 'target_url', 'swh_webhook_url_blocked_address' ), array( $stop->payload['field'], $stop->payload['code'] ) );
+		$now = Subscriptions::find( $this->sub['id'], true );
+		$this->assertSame( array( 'CRM', 'https://hooks.example.com/x' ), array( $now['label'], $now['target_url'] ), 'Nothing changed.' );
+		$this->assertSame( array(), $this->http->sent );
+	}
+
+	public function test_update_of_an_unknown_webhook_is_not_found(): void {
+		$stop = $this->call( 'handle_save', $this->form( array( 'id' => '99999999-9999-4999-8999-999999999999' ) ) );
+
+		$this->assertSame( array( false, 404, 'swh_webhook_not_found' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+		$this->assertSame( array(), $this->http->sent );
+	}
+
+	public function test_update_that_cannot_be_stored_says_so(): void {
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+
+		$stop = $this->call( 'handle_save', $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed' ) ) );
+
+		$this->assertSame( array( false, 500, 'swh_webhook_save_failed' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+		$this->assertSame( 'CRM', Subscriptions::find( $this->sub['id'], true )['label'] );
+		$this->assertSame( array(), $this->http->sent, 'Nothing to test: nothing saved.' );
+	}
+
+	public function test_a_request_with_nothing_to_change_is_an_error(): void {
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertSame( array( false, 400, 'swh_webhook_nothing_to_save' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+	}
+
+	// ---- Pause and resume -------------------------------------------------
+
+	public function test_pausing_goes_through_set_enabled(): void {
+		$this->scheduled = 123;
+		$id              = $this->enqueue_for( $this->sub );
+
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'], 'enabled' => '0' ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertFalse( Subscriptions::find( $this->sub['id'], true )['enabled'] );
+		$this->assertSame( 'swh_failed', $this->status_of( $id ), 'Only set_enabled() fails what was queued.' );
+		$this->assertSame( array( 'clear' ), array_column( $this->cron, 0 ), 'Nothing left to send: the cron event goes.' );
+		$this->assertSame( 'paused', $stop->payload['subscription']['status'] );
+		$this->assertSame( array(), $this->http->sent, 'A pause only is not a form save: no test delivery.' );
+	}
+
+	public function test_resuming_an_auto_paused_webhook_goes_through_set_enabled(): void {
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'auto_paused' => true, 'failures' => 20 ) );
+		$id = $this->enqueue_for( $this->sub );
+		$this->assertFalse( Subscriptions::is_active( $this->sub['id'] ) );
+
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'], 'enabled' => '1' ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertTrue( Subscriptions::is_active( $this->sub['id'] ) );
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'] );
+		$this->assertSame( 'swh_failed', $this->status_of( $id ), 'Old deliveries are failed, not sent after the resume.' );
+	}
+
+	public function test_saving_the_form_of_an_auto_paused_webhook_does_not_resume_it(): void {
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'auto_paused' => true, 'failures' => 20 ) );
+
+		$stop = $this->call( 'handle_save', $this->form( array( 'id' => $this->sub['id'], 'enabled' => '0', 'label' => 'Renamed' ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertFalse( Subscriptions::is_active( $this->sub['id'] ) );
+		$this->assertSame( 'auto_paused', $stop->payload['subscription']['status'] );
+		$this->assertSame( 'Renamed', Subscriptions::find( $this->sub['id'], true )['label'] );
+	}
+
+	public function test_enable_that_cannot_be_stored_is_an_error_and_nothing_changes(): void {
+		$this->edit_state_disable_first();
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'], 'enabled' => '1' ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_enable_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertFalse( Subscriptions::find( $this->sub['id'], true )['enabled'] );
+		$this->assertSame( 'paused', $stop->payload['subscription']['status'], 'The browser learns the real state.' );
+		$this->assertSame( array(), $this->cron );
+	}
+
+	/** @param array<string, mixed> $sub */
+	private function enqueue_for( array $sub ): int {
+		return Deliveries::enqueue( $sub, 'ticket.created', 42, 1700000000, array( 'id' => 42 ) );
+	}
+
+	// ---- Delete -------------------------------------------------------------
+
+	public function test_delete_removes_deliveries_and_syncs_schedule(): void {
+		$this->scheduled = 123;
+		$other           = $this->enqueue_for( $this->sub );
+		$this->assertSame( array( $other ), array_map( 'intval', array_column( $this->rows(), 'ID' ) ) );
+
+		$stop = $this->call( 'handle_delete', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertSame( $this->sub['id'], $stop->payload['id'] );
+		$this->assertSame( array(), $this->stored() );
+		$this->assertSame( array(), $this->rows(), 'Its deliveries go with it.' );
+		$this->assertSame( array( array( 'clear', 'swh_webhook_dispatch' ) ), $this->cron );
+		$this->assertFalse( $this->scheduled );
+		$this->assertNull( $this->store->options[ 'swh_webhook_state_' . $this->sub['id'] ] ?? null );
+	}
+
+	public function test_delete_keeps_the_cron_event_while_another_webhook_is_enabled(): void {
+		$this->scheduled = 123;
+		$kept            = $this->subscribe();
+
+		$this->call( 'handle_delete', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertSame( array( $kept['id'] ), array_column( $this->stored(), 'id' ) );
+		$this->assertSame( array(), $this->cron );
+		$this->assertSame( 123, $this->scheduled );
+	}
+
+	public function test_delete_only_touches_the_deliveries_of_that_webhook(): void {
+		$kept = $this->subscribe();
+		$this->enqueue_for( $this->sub );
+		$mine = $this->enqueue_for( $kept );
+
+		$this->call( 'handle_delete', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertSame( array( $mine ), array_map( 'intval', array_column( $this->rows(), 'ID' ) ) );
+	}
+
+	public function test_delete_that_cannot_be_stored_says_so_and_keeps_the_deliveries(): void {
+		$this->enqueue_for( $this->sub );
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+
+		$stop = $this->call( 'handle_delete', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_delete_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertCount( 1, $this->stored() );
+		$this->assertCount( 1, $this->rows(), 'The webhook still exists, so its log does.' );
+		$this->assertSame( array(), $this->cron );
+	}
+
+	public function test_delete_of_an_unknown_or_malformed_id(): void {
+		$missing = $this->call( 'handle_delete', array( 'id' => '99999999-9999-4999-8999-999999999999' ) );
+		$bad     = $this->call( 'handle_delete', array( 'id' => '../../x' ) );
+		$none    = $this->call( 'handle_delete', array() );
+
+		$this->assertSame( array( 404, 'swh_webhook_not_found' ), array( $missing->status, $missing->payload['code'] ) );
+		$this->assertSame( array( 400, 'swh_webhook_id_invalid' ), array( $bad->status, $bad->payload['code'] ) );
+		$this->assertSame( array( 400, 'swh_webhook_id_invalid' ), array( $none->status, $none->payload['code'] ) );
+		$this->assertCount( 1, $this->stored() );
+	}
+
+	// ---- Secret -----------------------------------------------------------
+
+	public function test_regenerate_returns_the_new_secret_and_stores_it(): void {
+		$stop = $this->call( 'handle_regenerate', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertTrue( $stop->is_success );
+		$stored = Subscriptions::find( $this->sub['id'], true );
+		$this->assertSame( $stored['secret'], $stop->payload['secret'] );
+		$this->assertNotSame( $this->sub['secret'], $stored['secret'] );
+		$this->assertMatchesRegularExpression( '/\Aswhs_[A-Za-z0-9]{40}\z/', $stop->payload['secret'] );
+		$this->assertArrayNotHasKey( 'secret', $stop->payload['subscription'] );
+		$this->assertSame( array(), $this->http->sent, 'No test delivery for a new secret.' );
+	}
+
+	public function test_regenerate_that_cannot_be_stored_keeps_the_old_secret_and_leaks_none(): void {
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+
+		$stop = $this->call( 'handle_regenerate', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_regenerate_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertSame( $this->sub['secret'], Subscriptions::find( $this->sub['id'], true )['secret'] );
+		$this->assertStringNotContainsString( $this->sub['secret'], json_encode( $stop->payload ) );
+		$this->assertArrayNotHasKey( 'secret', $stop->payload );
+	}
+
+	public function test_regenerate_of_an_unknown_webhook_is_not_found(): void {
+		$stop = $this->call( 'handle_regenerate', array( 'id' => '99999999-9999-4999-8999-999999999999' ) );
+
+		$this->assertSame( array( false, 404, 'swh_webhook_not_found' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+	}
+
+	public function test_secret_only_in_create_and_regenerate_responses(): void {
+		$responses = array();
+		$created   = $this->call( 'handle_save', $this->form() );
+		$new_id    = $created->payload['subscription']['id'];
+		$secret    = $created->payload['secret'];
+
+		$responses['update']    = $this->call( 'handle_save', $this->form( array( 'id' => $new_id, 'label' => 'Again' ) ) );
+		$responses['pause']     = $this->call( 'handle_save', array( 'id' => $new_id, 'enabled' => '0' ) );
+		$responses['ping']      = $this->call( 'handle_ping', array( 'id' => $new_id ) );
+		$responses['threshold'] = $this->call( 'handle_threshold', array( 'value' => '30' ) );
+		$responses['bad url']   = $this->call( 'handle_save', $this->form( array( 'id' => $new_id, 'target_url' => 'https://10.0.0.1/x' ) ) );
+		$responses['not found'] = $this->call( 'handle_ping', array( 'id' => '99999999-9999-4999-8999-999999999999' ) );
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+		$responses['save failed'] = $this->call( 'handle_save', array( 'id' => $new_id, 'enabled' => '1' ) );
+		$responses['delete failed'] = $this->call( 'handle_delete', array( 'id' => $new_id ) );
+		$this->store->writes_fail = false;
+		$responses['delete']    = $this->call( 'handle_delete', array( 'id' => $new_id ) );
+
+		$this->assertNotSame( '', $secret );
+		$this->assertStringContainsString( $secret, json_encode( $created->payload ), 'Create shows it.' );
+		foreach ( $responses as $name => $stop ) {
+			$this->assertStringNotContainsString( $secret, json_encode( $stop->payload ), $name );
+			$this->assertStringNotContainsString( 'swhs_', json_encode( $stop->payload ), $name );
+			$this->assertArrayNotHasKey( 'secret', $stop->payload, $name );
+		}
+
+		$regenerated = $this->call( 'handle_regenerate', array( 'id' => $this->sub['id'] ) );
+		$this->assertArrayHasKey( 'secret', $regenerated->payload );
+		$this->assertStringNotContainsString( 'swhs_', $this->log(), 'Never logged.' );
+	}
+
+	// ---- Test ping ----------------------------------------------------------
+
+	public function test_ping_reports_the_result_in_plain_text(): void {
+		$stop = $this->call( 'handle_ping', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertTrue( $stop->is_success );
+		$ping = $stop->payload['ping'];
+		$this->assertSame( array( 'delivered', 200, '' ), array( $ping['outcome'], $ping['code'], $ping['error'] ) );
+		$this->assertStringContainsString( '200', $ping['message'] );
+		$this->assertSame( 'enabled', $stop->payload['subscription']['status'] );
+	}
+
+	public function test_ping_works_for_a_paused_webhook(): void {
+		$this->edit_state_disable_first();
+
+		$stop = $this->call( 'handle_ping', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertSame( 'delivered', $stop->payload['ping']['outcome'] );
+		$this->assertCount( 1, $this->http->sent );
+		$this->assertFalse( Subscriptions::find( $this->sub['id'], true )['enabled'], 'A test does not enable.' );
+	}
+
+	/**
+	 * @dataProvider ping_failures
+	 */
+	public function test_ping_failures_are_translated_to_sentences( string $dns_host, ?int $status, string $error, string $needle ): void {
+		$this->edit_elsewhere_url( 'https://' . $dns_host . '/x' );
+		if ( null !== $status ) {
+			$this->http->response = array( 'response' => array( 'code' => $status ) );
+		}
+
+		$stop = $this->call( 'handle_ping', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertSame( array( true, 'failed', $error ), array( $stop->is_success, $stop->payload['ping']['outcome'], $stop->payload['ping']['error'] ) );
+		$message = $stop->payload['ping']['message'];
+		$this->assertStringContainsString( $needle, $message );
+		$this->assertDoesNotMatchRegularExpression( '/\b[a-z]+_[a-z_]+\b/', $message, 'No internal code in the text.' );
+		$this->assertStringNotContainsString( $dns_host, $message );
+	}
+
+	/** @return array<string, array{0: string, 1: int|null, 2: string, 3: string}> */
+	public function ping_failures(): array {
+		return array(
+			'http error'        => array( 'hooks.example.com', 500, 'http_500', '500' ),
+			'not found'         => array( 'hooks.example.com', 404, 'http_404', '404' ),
+			'private address'   => array( 'inside.example.com', null, 'blocked_address', 'public' ),
+			'no dns'            => array( 'gone.example.com', null, 'dns_failure', 'host name' ),
+		);
+	}
+
+	private function edit_elsewhere_url( string $url ): void {
+		$all = $this->store->options['swh_webhook_subscriptions'];
+		foreach ( $all as $i => $entry ) {
+			if ( $entry['id'] === $this->sub['id'] ) {
+				$all[ $i ]['target_url'] = $url;
+			}
+		}
+		$this->store->external_write( 'swh_webhook_subscriptions', $all );
+	}
+
+	public function test_ping_of_an_unknown_webhook_is_not_found(): void {
+		$stop = $this->call( 'handle_ping', array( 'id' => '99999999-9999-4999-8999-999999999999' ) );
+
+		$this->assertSame( array( false, 404, 'swh_webhook_not_found' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+		$this->assertSame( array(), $this->http->sent );
+	}
+
+	public function test_every_known_error_has_a_sentence_without_its_code(): void {
+		$codes    = array( 'unknown_subscription', 'save_failed', 'invalid_delivery', 'invalid_body', 'paused', 'subscription_deleted', 'delivery_unreadable', 'subscription_unreadable', 'exception', 'invalid_url', 'https_required', 'blocked_address', 'dns_failure', 'pin_unavailable', 'redirect_refused', 'transport_error', 'curl_error_28', 'curl_error_6', 'curl_error_7', 'curl_error_60', 'curl_error_99', 'http_301', 'http_429', 'http_503' );
+		$fallback = WebhooksAjax::describe_ping( array( 'outcome' => 'failed', 'code' => 0, 'duration_ms' => 0, 'error' => 'something_new' ) )['message'];
+		foreach ( $codes as $code ) {
+			$message = WebhooksAjax::describe_ping( array( 'outcome' => 'failed', 'code' => 0, 'duration_ms' => 0, 'error' => $code ) )['message'];
+			$this->assertNotSame( $fallback, $message, "$code has its own sentence" );
+			$this->assertStringNotContainsString( $code, $message, $code );
+		}
+		$this->assertStringNotContainsString( 'something_new', $fallback );
+		$this->assertStringNotContainsString( '<', WebhooksAjax::describe_ping( array( 'outcome' => 'failed', 'code' => 0, 'duration_ms' => 0, 'error' => '<script>x_y' ) )['message'] );
+	}
+
+	// ---- Threshold ----------------------------------------------------------
+
+	public function test_threshold_is_saved(): void {
+		$stop = $this->call( 'handle_threshold', array( 'value' => '35' ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertSame( 35, $stop->payload['threshold'] );
+		$this->assertSame( 35, Subscriptions::pause_threshold() );
+		$this->assertSame( 'no', $this->store->autoload['swh_webhook_pause_threshold'], 'Not autoloaded.' );
+	}
+
+	public function test_saving_the_same_threshold_again_is_a_success(): void {
+		$this->call( 'handle_threshold', array( 'value' => '35' ) );
+		$stop = $this->call( 'handle_threshold', array( 'value' => '35' ) );
+
+		$this->assertTrue( $stop->is_success, 'update_option() returns false for an unchanged value.' );
+	}
+
+	/** @dataProvider bad_thresholds */
+	public function test_threshold_out_of_range_is_a_field_error( string $value ): void {
+		$stop = $this->call( 'handle_threshold', array( 'value' => $value ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 400, 'threshold', 'swh_webhook_threshold_invalid' ), array( $stop->status, $stop->payload['field'], $stop->payload['code'] ) );
+		$this->assertSame( 20, Subscriptions::pause_threshold() );
+		$this->assertArrayNotHasKey( 'swh_webhook_pause_threshold', $this->store->options );
+	}
+
+	/** @return array<string, array{0: string}> */
+	public function bad_thresholds(): array {
+		return array(
+			'zero'        => array( '0' ),
+			'negative'    => array( '-3' ),
+			'too big'     => array( '1001' ),
+			'text'        => array( 'many' ),
+			'blank'       => array( '' ),
+			'fraction'    => array( '2.5' ),
+		);
+	}
+
+	public function test_threshold_limits_are_inclusive(): void {
+		$this->assertTrue( $this->call( 'handle_threshold', array( 'value' => '1' ) )->is_success );
+		$this->assertSame( 1, Subscriptions::pause_threshold() );
+		$this->assertTrue( $this->call( 'handle_threshold', array( 'value' => '1000' ) )->is_success );
+		$this->assertSame( 1000, Subscriptions::pause_threshold() );
+	}
+
+	public function test_threshold_that_cannot_be_stored_says_so(): void {
+		$this->store->writes_fail = true;
+
+		$stop = $this->call( 'handle_threshold', array( 'value' => '35' ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_threshold_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertSame( 20, Subscriptions::pause_threshold() );
+	}
+
+	// ---- What the browser is given -----------------------------------------
+
+	/** @dataProvider status_cases */
+	public function test_status_is_one_of_four_words( array $changes, array $state, string $status, bool $active ): void {
+		$this->edit_elsewhere( $this->sub, $changes );
+		if ( array() !== $state ) {
+			$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], $state );
+		}
+
+		$row = WebhooksAjax::present( Subscriptions::find( $this->sub['id'], true ) );
+
+		$this->assertSame( array( $status, $active ), array( $row['status'], $row['active'] ) );
+		$this->assertContains( $row['status_label'], array( 'Enabled', 'Paused', 'Auto-paused', 'Never delivered' ) );
+		$this->assertArrayNotHasKey( 'secret', $row );
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: string, 3: bool}> */
+	public function status_cases(): array {
+		return array(
+			'never delivered' => array( array(), array(), 'never_delivered', true ),
+			'enabled'         => array( array(), array( 'ever_delivered' => true, 'last_delivery_at' => 1700000000 ), 'enabled', true ),
+			'paused'          => array( array( 'enabled' => false ), array( 'ever_delivered' => true ), 'paused', false ),
+			'paused, never'   => array( array( 'enabled' => false ), array(), 'paused', false ),
+			'auto-paused'     => array( array(), array( 'auto_paused' => true, 'ever_delivered' => true, 'failures' => 20 ), 'auto_paused', false ),
+		);
+	}
+
+	private function edit_elsewhere( array $sub, array $changes ): void {
+		$all = $this->store->options['swh_webhook_subscriptions'];
+		foreach ( $all as $i => $entry ) {
+			if ( $entry['id'] === $sub['id'] ) {
+				$all[ $i ] = array_merge( $entry, $changes );
+			}
+		}
+		$this->store->external_write( 'swh_webhook_subscriptions', $all );
+	}
+
+	public function test_present_gives_the_host_and_last_sent_text(): void {
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'ever_delivered' => true, 'last_delivery_at' => 1700000000 ) );
+
+		$row = WebhooksAjax::present( Subscriptions::find( $this->sub['id'], true ) );
+
+		$this->assertSame( 'hooks.example.com', $row['target_host'] );
+		$this->assertSame( '2023-11-14 22:13', $row['last_delivery_text'] );
+		$never = WebhooksAjax::present( $this->subscribe() );
+		$this->assertSame( '', $never['last_delivery_text'] );
+	}
+
+	public function test_rendered_section_contains_no_secret(): void {
+		$this->stub_render_functions();
+		$secret = $this->sub['secret'];
+
+		ob_start();
+		swh_render_webhooks_section();
+		$html = (string) ob_get_clean();
+		$data = swh_webhooks_script_data();
+		$json = json_encode( $data );
+
+		$this->assertNotSame( '', $html );
+		$this->assertStringContainsString( 'swh-webhooks-section', $html, 'Rendered something real.' );
+		$this->assertStringNotContainsString( $secret, $html );
+		$this->assertStringNotContainsString( 'swhs_', $html );
+		$this->assertStringNotContainsString( $secret, $json );
+		$this->assertStringNotContainsString( 'swhs_', $json );
+		$this->assertSame( array( $this->sub['id'] ), array_column( $data['rows'], 'id' ), 'The rows are there, without secrets.' );
+		$this->assertSame( 'https://hooks.example.com/x', $data['rows'][0]['target_url'] );
+		$this->assertSame( 'nonce123', $data['nonce'] );
+	}
+
+	public function test_rendered_section_has_stable_ids_modals_and_an_empty_state(): void {
+		$this->stub_render_functions();
+		ob_start();
+		swh_render_webhooks_section();
+		$html = (string) ob_get_clean();
+
+		foreach ( array( 'swh-webhooks-table', 'swh-webhooks-add', 'swh-webhooks-form-panel', 'swh-webhook-label', 'swh-webhook-url', 'swh-webhook-enabled', 'swh-webhook-save', 'swh-webhook-secret-modal', 'swh-webhook-confirm-modal', 'swh-webhooks-live', 'swh-webhook-threshold', 'swh-webhooks-empty' ) as $id ) {
+			$this->assertStringContainsString( 'id="' . $id . '"', $html, $id );
+		}
+		foreach ( \SWH\Webhooks\Subscriptions::EVENTS as $event ) {
+			$this->assertStringContainsString( 'value="' . $event . '"', $html, $event );
+		}
+		$this->assertStringContainsString( 'swh-empty-state', $html );
+	}
+
+	private function stub_render_functions(): void {
+		WP_Mock::userFunction( 'esc_html_e', array( 'return' => function ( $text ) {
+			echo htmlspecialchars( (string) $text, ENT_QUOTES );
+		} ) );
+		WP_Mock::userFunction( 'esc_attr_e', array( 'return' => function ( $text ) {
+			echo htmlspecialchars( (string) $text, ENT_QUOTES );
+		} ) );
+		WP_Mock::userFunction( 'esc_attr__', array( 'return' => fn( $text ) => htmlspecialchars( (string) $text, ENT_QUOTES ) ) );
+		WP_Mock::userFunction( 'esc_attr', array( 'return' => fn( $text ) => htmlspecialchars( (string) $text, ENT_QUOTES ) ) );
+		WP_Mock::userFunction( 'esc_html', array( 'return' => fn( $text ) => htmlspecialchars( (string) $text, ENT_QUOTES ) ) );
+		WP_Mock::userFunction( 'esc_url', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'admin_url', array( 'return' => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path ) );
+		WP_Mock::userFunction( 'wp_create_nonce', array( 'return' => 'nonce123' ) );
+		WP_Mock::userFunction( 'wp_json_encode', array( 'return' => fn( $v ) => json_encode( $v ) ) );
+	}
+
+	public function test_boot_registers_the_five_actions_for_logged_in_users_only(): void {
+		WebhooksAjax::boot();
+
+		$hooks = $this->bus->listeners;
+		ksort( $hooks );
+		$this->assertSame(
+			array( 'wp_ajax_swh_webhook_delete', 'wp_ajax_swh_webhook_ping', 'wp_ajax_swh_webhook_regenerate', 'wp_ajax_swh_webhook_save', 'wp_ajax_swh_webhook_threshold' ),
+			array_keys( $hooks ),
+			'No nopriv variant: anonymous callers never reach these.'
+		);
+		$this->assertSame( array( WebhooksAjax::class, 'handle_save' ), $hooks['wp_ajax_swh_webhook_save'][0]['callback'] );
+	}
+}
