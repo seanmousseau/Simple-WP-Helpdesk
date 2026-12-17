@@ -64,7 +64,7 @@ Repo-root `package.json` (`devDependencies`):
 
 | Package | Purpose |
 |---|---|
-| `@wordpress/scripts` ^32.2.0 | Build tooling for `simple-wp-helpdesk/assets/src/` → `dist/`. Wraps webpack, eslint, prettier. |
+| `@wordpress/scripts` ^37.3.0 | Build tooling for `simple-wp-helpdesk/assets/src/` → `dist/`. Wraps webpack, eslint, prettier. Needs Node 22.22.2+, 24.15+ or 26+. |
 
 Entry points: `toast`, `admin-inbox`, `views-settings`, `theme-violet`, `portal-v2`, `reports-v2`.
 
@@ -135,7 +135,7 @@ Adding a runtime dependency requires explicit user approval before the PR opens.
 ## Dependency hygiene
 
 - **Dependabot is enabled.** Open Dependabot PRs are triaged at the start of every release cycle. Security advisories are merged inside the current cycle, not deferred.
-- **npm `overrides` for vulnerable transitives.** When `@wordpress/scripts` ships a vulnerable transitive that upstream hasn't bumped yet, we use the `overrides` block in `package.json` to force a patched version. As of v4.0.7 the override list is `serialize-javascript ^7.0.5`, `minimatch ^10.2.5`, `webpack-dev-server ^5.2.4`, `uuid ^11.1.1`. **Always verify the production build (`npm run build`) succeeds after adding an override** — these are dev tools so they don't ship, but they can break the build if the major bump is incompatible with how `@wordpress/scripts` invokes them. Drop an override once the upstream catches up.
+- **npm `overrides` for vulnerable transitives.** When `@wordpress/scripts` ships a vulnerable transitive that upstream hasn't bumped yet, we use the `overrides` block in `package.json` to force a patched version. The list is empty since v4.2.0. Old overrides can hold back a fix: `webpack-dev-server ^5.2.4` kept a critical advisory open after the build tool had moved to version 6. **Always verify the production build (`npm run build`) succeeds after adding an override** — these are dev tools so they don't ship, but they can break the build if the major bump is incompatible with how `@wordpress/scripts` invokes them. Drop an override once the upstream catches up.
 - **Composer lockfile rule (v4.2.0).** `composer.lock` is committed and CI installs from it. `composer.json` sets `config.platform.php` to `8.1.0` (the lowest CI version), so the lock resolves versions that install on PHP 8.1, 8.2 and 8.3. Regenerate it only inside the `phptest` container (`docker compose -f docker-compose.test.yml run --rm phptest "composer update --no-interaction --no-scripts"`), never on the host PHP, and commit the result in the same PR as any `composer.json` change. Run `composer audit --locked` before release.
 - **Pinned gate image (v4.2.0).** `docker/phptest/Dockerfile` pins the PHP patch + Alpine tag (`php:8.2.36-cli-alpine3.23`), composer (`2.11.4`), pcov (`1.0.12`) and Semgrep (`1.157.0`). Never use a floating `php:8.2-cli-alpine` tag: it moved to Python 3.14, which Semgrep's `ruamel.yaml.clib` cannot build against. Bump pins deliberately and verify by building the image.
 - **Lock file commits.** `composer.lock` and `package-lock.json` are committed. The plugin's bundled `vendor/` is committed (we ship from `main`; we don't `composer install` at runtime).

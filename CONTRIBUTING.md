@@ -25,7 +25,7 @@ Thanks for your interest in contributing. This page is the **entry point** for c
 
 - PHP 8.0+ (8.1+ for the host-PHP test gate)
 - Docker + Docker Compose (preferred — avoids needing host PHP)
-- Node 18+ if you'll be touching JS source under `simple-wp-helpdesk/assets/src/`
+- Node 22.22.2+, 24.15+ or 26+ if you'll be touching JS source under `simple-wp-helpdesk/assets/src/`
 - Python 3.11+ if you'll be running the E2E suite locally
 
 ### Clone & install
