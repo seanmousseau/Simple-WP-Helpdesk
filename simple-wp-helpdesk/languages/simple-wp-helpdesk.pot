@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-17T18:47:04+00:00\n"
+"POT-Creation-Date: 2026-12-17T18:57:42+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -207,7 +207,7 @@ msgstr ""
 
 #: admin/class-settings.php:92
 #: admin/class-settings.php:1690
-#: admin/class-ticket-editor.php:271
+#: admin/class-ticket-editor.php:307
 #: admin/class-webhooks-ui.php:115
 msgid "Network error. Please try again."
 msgstr ""
@@ -422,7 +422,7 @@ msgid "Default Assignee"
 msgstr ""
 
 #: admin/class-settings.php:533
-#: admin/class-ticket-editor.php:219
+#: admin/class-ticket-editor.php:255
 #: admin/class-ticket-list.php:154
 #: assets/dist/admin-inbox.js:5
 #: assets/src/admin-inbox/components/MetaRow.jsx:61
@@ -1440,218 +1440,222 @@ msgstr ""
 msgid "Ticket reassigned successfully."
 msgstr ""
 
-#: admin/class-ticket-editor.php:83
+#: admin/class-ticket-editor.php:100
+msgid "The internal note was not saved. Please add it again."
+msgstr ""
+
+#: admin/class-ticket-editor.php:119
 msgid "Ticket Details"
 msgstr ""
 
-#: admin/class-ticket-editor.php:84
+#: admin/class-ticket-editor.php:120
 msgid "Conversation & Reply"
 msgstr ""
 
-#: admin/class-ticket-editor.php:163
+#: admin/class-ticket-editor.php:199
 #: includes/class-installer.php:484
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/TicketDrawer.jsx:89
 msgid "Ticket"
 msgstr ""
 
-#: admin/class-ticket-editor.php:165
+#: admin/class-ticket-editor.php:201
 msgid "New Ticket"
 msgstr ""
 
-#: admin/class-ticket-editor.php:165
+#: admin/class-ticket-editor.php:201
 msgid "ID:"
 msgstr ""
 
 #. translators: followed by a list of status values
-#: admin/class-ticket-editor.php:167
+#: admin/class-ticket-editor.php:203
 #: assets/dist/admin-inbox.js:2
 #: assets/src/admin-inbox/components/FilterChips.jsx:17
 msgid "Status:"
 msgstr ""
 
 #. translators: followed by a list of priority values
-#: admin/class-ticket-editor.php:173
+#: admin/class-ticket-editor.php:209
 #: frontend/class-shortcode.php:362
 #: assets/dist/admin-inbox.js:3
 #: assets/src/admin-inbox/components/FilterChips.jsx:25
 msgid "Priority:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:182
+#: admin/class-ticket-editor.php:218
 msgid "SLA Breach"
 msgstr ""
 
-#: admin/class-ticket-editor.php:182
+#: admin/class-ticket-editor.php:218
 msgid "SLA Warning"
 msgstr ""
 
-#: admin/class-ticket-editor.php:189
+#: admin/class-ticket-editor.php:225
 #: admin/class-ticket-list.php:109
 #: includes/insert-helpdesk-reply.php:159
 #: includes/insert-helpdesk-reply.php:405
-#: src/Rest/TicketController.php:428
+#: src/Rest/TicketController.php:427
 msgid "Client"
 msgstr ""
 
-#: admin/class-ticket-editor.php:190
+#: admin/class-ticket-editor.php:226
 msgid "Name:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:191
+#: admin/class-ticket-editor.php:227
 msgid "Client name"
 msgstr ""
 
-#: admin/class-ticket-editor.php:192
+#: admin/class-ticket-editor.php:228
 msgid "Email:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:195
+#: admin/class-ticket-editor.php:231
 msgid "Send confirmation email to client"
 msgstr ""
 
-#: admin/class-ticket-editor.php:200
+#: admin/class-ticket-editor.php:236
 msgid "Type:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:203
+#: admin/class-ticket-editor.php:239
 msgid "Attachments:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:216
+#: admin/class-ticket-editor.php:252
 msgid "Assignment"
 msgstr ""
 
-#: admin/class-ticket-editor.php:217
+#: admin/class-ticket-editor.php:253
 msgid "Assigned To:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:224
+#: admin/class-ticket-editor.php:260
 msgid "CC / Watchers:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:226
+#: admin/class-ticket-editor.php:262
 msgid "Comma-separated email addresses to CC on all client notifications for this ticket."
 msgstr ""
 
-#: admin/class-ticket-editor.php:229
+#: admin/class-ticket-editor.php:265
 msgid "First Response:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:229
+#: admin/class-ticket-editor.php:265
 msgid "after submission"
 msgstr ""
 
-#: admin/class-ticket-editor.php:236
+#: admin/class-ticket-editor.php:272
 msgid "▶ Merge Ticket"
 msgstr ""
 
-#: admin/class-ticket-editor.php:238
+#: admin/class-ticket-editor.php:274
 msgid "Move all replies from this ticket into another. This ticket will be closed after merging."
 msgstr ""
 
-#: admin/class-ticket-editor.php:239
+#: admin/class-ticket-editor.php:275
 msgid "Target ticket ID"
 msgstr ""
 
-#: admin/class-ticket-editor.php:240
+#: admin/class-ticket-editor.php:276
 msgid "Merge into Target"
 msgstr ""
 
-#: admin/class-ticket-editor.php:249
+#: admin/class-ticket-editor.php:285
 msgid "Please enter a valid ticket ID."
 msgstr ""
 
-#: admin/class-ticket-editor.php:252
+#: admin/class-ticket-editor.php:288
 msgid "Merging…"
 msgstr ""
 
-#: admin/class-ticket-editor.php:263
+#: admin/class-ticket-editor.php:299
 msgid "Merged."
 msgstr ""
 
-#: admin/class-ticket-editor.php:266
+#: admin/class-ticket-editor.php:302
 msgid "Merge failed."
 msgstr ""
 
-#: admin/class-ticket-editor.php:299
+#: admin/class-ticket-editor.php:335
 msgid "Ticket Conversation"
 msgstr ""
 
 #. translators: %s: comment author name
-#: admin/class-ticket-editor.php:310
+#: admin/class-ticket-editor.php:346
 #, php-format
 msgid "Internal Note (%s)"
 msgstr ""
 
 #. translators: %s: comment author name
-#: admin/class-ticket-editor.php:314
+#: admin/class-ticket-editor.php:350
 #, php-format
 msgid "Client (%s)"
 msgstr ""
 
-#: admin/class-ticket-editor.php:314
+#: admin/class-ticket-editor.php:350
 #, php-format
 msgid "Technician (%s)"
 msgstr ""
 
-#: admin/class-ticket-editor.php:336
+#: admin/class-ticket-editor.php:372
 msgid "No replies yet. Use the boxes below to start the conversation."
 msgstr ""
 
-#: admin/class-ticket-editor.php:342
+#: admin/class-ticket-editor.php:378
 msgid "Add a Public Reply"
 msgstr ""
 
-#: admin/class-ticket-editor.php:343
+#: admin/class-ticket-editor.php:379
 msgid "This will be emailed to the client."
 msgstr ""
 
-#: admin/class-ticket-editor.php:349
+#: admin/class-ticket-editor.php:385
 msgid "Insert Canned Response:"
 msgstr ""
 
-#: admin/class-ticket-editor.php:351
+#: admin/class-ticket-editor.php:387
 msgid "— Select a response —"
 msgstr ""
 
-#: admin/class-ticket-editor.php:360
+#: admin/class-ticket-editor.php:396
 msgid "Insert"
 msgstr ""
 
-#: admin/class-ticket-editor.php:363
+#: admin/class-ticket-editor.php:399
 msgid "Type reply here..."
 msgstr ""
 
-#: admin/class-ticket-editor.php:364
+#: admin/class-ticket-editor.php:400
 msgid "Attach Files (Optional):"
 msgstr ""
 
-#: admin/class-ticket-editor.php:366
+#: admin/class-ticket-editor.php:402
 msgid "Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgstr ""
 
-#: admin/class-ticket-editor.php:369
+#: admin/class-ticket-editor.php:405
 msgid "Send Reply"
 msgstr ""
 
-#: admin/class-ticket-editor.php:373
+#: admin/class-ticket-editor.php:409
 msgid "Add Internal Note"
 msgstr ""
 
-#: admin/class-ticket-editor.php:374
+#: admin/class-ticket-editor.php:410
 msgid "Hidden from client. For staff only."
 msgstr ""
 
-#: admin/class-ticket-editor.php:375
+#: admin/class-ticket-editor.php:411
 msgid "Type private note here..."
 msgstr ""
 
-#: admin/class-ticket-editor.php:377
+#: admin/class-ticket-editor.php:413
 msgid "Save Note"
 msgstr ""
 
-#: admin/class-ticket-editor.php:640
+#: admin/class-ticket-editor.php:729
 #: frontend/class-portal.php:250
 #: frontend/class-portal.php:267
 #: frontend/class-portal.php:315
@@ -1661,7 +1665,7 @@ msgstr ""
 msgid "Attached file(s)"
 msgstr ""
 
-#: admin/class-ticket-editor.php:662
+#: admin/class-ticket-editor.php:751
 msgid "No additional notes provided."
 msgstr ""
 
@@ -2507,22 +2511,22 @@ msgid "Ticket automatically closed due to inactivity (%d days)."
 msgstr ""
 
 #. translators: %d: number of days for retention
-#: includes/class-cron.php:219
+#: includes/class-cron.php:221
 #, php-format
 msgid "Original ticket attachments automatically purged (older than %d days)."
 msgstr ""
 
-#: includes/class-cron.php:230
+#: includes/class-cron.php:232
 msgid "An attachment list of this ticket was damaged and has been removed. Its files may remain in the uploads folder. An administrator should check it."
 msgstr ""
 
 #. translators: 1: date and time of the reply, 2: number of days for retention
-#: includes/class-cron.php:273
+#: includes/class-cron.php:277
 #, php-format
 msgid "Attachments of the reply from %1$s automatically purged (older than %2$d days)."
 msgstr ""
 
-#: includes/class-cron.php:293
+#: includes/class-cron.php:297
 msgid "System Maintenance"
 msgstr ""
 
@@ -3262,23 +3266,23 @@ msgstr ""
 msgid "Rate limit exceeded. Try again later."
 msgstr ""
 
-#: src/Rest/BulkController.php:235
+#: src/Rest/BulkController.php:239
 msgid "The ticket could not be updated."
 msgstr ""
 
-#: src/Rest/TicketController.php:367
+#: src/Rest/TicketController.php:366
 msgid "Write a reply or attach a file before sending."
 msgstr ""
 
-#: src/Rest/TicketController.php:399
+#: src/Rest/TicketController.php:398
 msgid "The reply could not be saved. Please try again."
 msgstr ""
 
-#: src/Rest/TicketController.php:452
+#: src/Rest/TicketController.php:451
 msgid "The reply was saved, but the ticket could not be marked resolved. Check the Resolved status in the helpdesk settings."
 msgstr ""
 
-#: src/Rest/TicketController.php:453
+#: src/Rest/TicketController.php:452
 msgid "The ticket could not be marked resolved. Check the Resolved status in the helpdesk settings."
 msgstr ""
 
