@@ -83,6 +83,9 @@ trait ReplyPathHarness {
 	/** @var bool|callable(): bool When true, wp_insert_comment() returns false. */
 	private $insert_fails = false;
 
+	/** @var callable(string): bool|null Called with the meta key: true makes update_comment_meta() fail (return false). */
+	private $comment_meta_fails = null;
+
 	/** When true, wp_mail() returns false. */
 	private bool $mail_fails = false;
 
@@ -116,6 +119,7 @@ trait ReplyPathHarness {
 		$this->comment_meta = array();
 		$this->events       = array();
 		$this->insert_fails = false;
+		$this->comment_meta_fails = null;
 		$this->next_post_id = 77;
 		$this->next_token   = 1;
 		$this->inserted     = array();
@@ -140,6 +144,9 @@ trait ReplyPathHarness {
 			},
 			'get_comment_meta'      => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 			'update_comment_meta'   => function ( $id, $key, $value ) {
+				if ( null !== $this->comment_meta_fails && ( $this->comment_meta_fails )( $key ) ) {
+					return false;
+				}
 				$this->comment_meta[ $id ][ $key ] = $value;
 				$this->events[]                    = array( 'comment_meta', $id, $key, $value );
 				return true;
@@ -151,6 +158,11 @@ trait ReplyPathHarness {
 				$id             = $this->next_comment_id++;
 				$this->events[] = array( 'insert', $id, $args );
 				return $id;
+			},
+			'wp_delete_comment'     => function ( $id, $force = false ) {
+				unset( $this->comment_meta[ $id ] );
+				$this->events[] = array( 'delete_comment', $id, $force );
+				return true;
 			},
 			'delete_transient'      => function ( $key ) {
 				$this->events[] = array( 'delete_transient', $key );

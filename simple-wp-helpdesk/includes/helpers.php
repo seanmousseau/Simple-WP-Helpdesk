@@ -333,6 +333,26 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 }
 
 /**
+ * Stores the staff-only flag on a freshly inserted internal note.
+ *
+ * Every consumer treats a comment without `_is_internal_note` as public, so a note
+ * whose flag was not stored must not survive: it is deleted and the caller stops
+ * before any hook, webhook, email or version bump can see it.
+ *
+ * @since 4.2.0
+ *
+ * @param int $comment_id Comment ID returned by `wp_insert_comment()`.
+ * @return bool True when the flag is stored; false when the note was deleted.
+ */
+function swh_store_internal_note_flag( int $comment_id ): bool {
+	if ( false !== update_comment_meta( $comment_id, '_is_internal_note', '1' ) ) {
+		return true;
+	}
+	wp_delete_comment( $comment_id, true );
+	return false;
+}
+
+/**
  * Fires `swh_ticket_replied` after a helpdesk reply comment is inserted.
  *
  * Centralises the staff-detection logic: an author is treated as a staff

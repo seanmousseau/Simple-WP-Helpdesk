@@ -284,7 +284,12 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 
 		// --- comment meta ------------------------------------------------------
 		if ( $is_internal_note ) {
-			update_comment_meta( $comment_id, '_is_internal_note', '1' );
+			// A note that cannot be marked staff-only would read as public, so it is
+			// removed before the version bump, the hook and anything else sees it.
+			if ( ! swh_store_internal_note_flag( $comment_id ) ) {
+				$GLOBALS['_swh_insert_reply_last_error'] = array( 'comment' => __( 'Failed to save the internal note.', 'simple-wp-helpdesk' ) );
+				return false;
+			}
 		} elseif ( $author_user_id > 0 ) {
 			// Mirrors the legacy admin reply branch (`_is_user_reply='0'`
 			// marks staff replies that are NOT internal notes).

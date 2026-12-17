@@ -104,10 +104,10 @@ function swh_process_autoclose() {
 				'comment_type'     => 'helpdesk_reply',
 			)
 		);
-		if ( $comment_id ) {
-			update_comment_meta( $comment_id, '_is_internal_note', '1' );
+		// The note is announced only when it is stored as staff-only.
+		if ( $comment_id && swh_store_internal_note_flag( (int) $comment_id ) ) {
+			swh_fire_ticket_replied( (int) $ticket->ID, $comment_id, 0 );
 		}
-		swh_fire_ticket_replied( (int) $ticket->ID, $comment_id, 0 );
 
 		$ticket_email = swh_get_string_meta( $ticket->ID, '_ticket_email' );
 		$ticket_name  = swh_get_string_meta( $ticket->ID, '_ticket_name' );
@@ -282,7 +282,9 @@ function swh_add_retention_note( int $ticket_id, string $text ): void {
 	if ( ! $comment_id ) {
 		return;
 	}
-	update_comment_meta( $comment_id, '_is_internal_note', '1' );
+	if ( ! swh_store_internal_note_flag( (int) $comment_id ) ) {
+		return;
+	}
 	update_comment_meta( $comment_id, '_swh_retention_note', '1' );
 	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 }
