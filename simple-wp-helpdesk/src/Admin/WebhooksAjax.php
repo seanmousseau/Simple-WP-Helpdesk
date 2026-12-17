@@ -704,19 +704,19 @@ final class WebhooksAjax {
 	 * @return array<string, mixed>
 	 */
 	private static function present_delivery( array $delivery, bool $active, string $format ): array {
-		$names = array(
+		$names   = array(
 			Deliveries::QUEUED    => array( 'queued', __( 'Queued', 'simple-wp-helpdesk' ) ),
 			Deliveries::SENDING   => array( 'sending', __( 'Sending', 'simple-wp-helpdesk' ) ),
 			Deliveries::DELIVERED => array( 'delivered', __( 'Delivered', 'simple-wp-helpdesk' ) ),
 			Deliveries::FAILED    => array( 'failed', __( 'Failed', 'simple-wp-helpdesk' ) ),
 		);
-		$raw      = is_string( $delivery['status'] ?? null ) ? $delivery['status'] : '';
-		$status   = $names[ $raw ] ?? array( 'unknown', __( 'Unknown', 'simple-wp-helpdesk' ) );
-		$event    = self::code( $delivery['event'] ?? '', '.' );
-		$error    = self::code( $delivery['error'] ?? '' );
-		$created  = self::number( $delivery['created_at'] ?? 0 );
-		$next     = Deliveries::QUEUED === $raw ? self::number( $delivery['next_attempt_at'] ?? 0 ) : 0;
-		$blocked  = self::resend_blocked( $raw, $event, $active );
+		$raw     = is_string( $delivery['status'] ?? null ) ? $delivery['status'] : '';
+		$status  = $names[ $raw ] ?? array( 'unknown', __( 'Unknown', 'simple-wp-helpdesk' ) );
+		$event   = self::code( $delivery['event'] ?? '', '.' );
+		$error   = self::code( $delivery['error'] ?? '' );
+		$created = self::number( $delivery['created_at'] ?? 0 );
+		$next    = Deliveries::QUEUED === $raw ? self::number( $delivery['next_attempt_at'] ?? 0 ) : 0;
+		$blocked = self::resend_blocked( $raw, $event, $active );
 
 		return array(
 			'id'              => self::number( $delivery['id'] ?? 0 ),
@@ -783,6 +783,8 @@ final class WebhooksAjax {
 	}
 
 	/**
+	 * A stored number, never below zero.
+	 *
 	 * @param mixed $value Stored value.
 	 */
 	private static function number( $value ): int {

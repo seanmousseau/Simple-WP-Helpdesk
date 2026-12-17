@@ -1222,7 +1222,7 @@ final class WebhooksAjaxTest extends TestCase {
 	/**
 	 * @dataProvider unusable_resend_inputs
 	 */
-	public function test_resend_refuses_what_cannot_work_and_stores_nothing( string $case, string $code, int $status ): void {
+	public function test_resend_refuses_what_cannot_work_and_stores_nothing( string $case, string $code, int $status, string $needle ): void {
 		$ping      = Dispatcher::ping( $this->sub['id'] );
 		$ping_id   = (int) array_column( $this->rows(), 'ID' )[0];
 		$queued    = $this->enqueue_for( $this->sub );
@@ -1255,26 +1255,39 @@ final class WebhooksAjaxTest extends TestCase {
 
 		$this->assertFalse( $stop->is_success );
 		$this->assertSame( array( $status, $code ), array( $stop->status, $stop->payload['code'] ), $case );
-		$this->assertNotSame( '', $stop->payload['message'] );
+		$this->assertStringContainsString( $needle, $stop->payload['message'], $case );
 		$this->assertSame( $before, $this->rows(), 'Nothing stored.' );
 		$this->assertCount( $posts, $this->http->posts, 'Nothing sent.' );
 	}
 
-	/** @return array<string, array{0: string, 1: string, 2: int}> */
+	/** @return array<string, array{0: string, 1: string, 2: int, 3: string}> */
 	public function unusable_resend_inputs(): array {
 		return array(
-			'a test ping'      => array( 'ping', 'swh_webhook_redeliver_ping', 409 ),
-			'a queued one'     => array( 'queued', 'swh_webhook_redeliver_pending', 409 ),
-			'one being sent'   => array( 'sending', 'swh_webhook_redeliver_pending', 409 ),
-			'a paused webhook' => array( 'paused', 'swh_webhook_redeliver_paused', 409 ),
-			'another webhooks delivery' => array( 'foreign', 'swh_webhook_delivery_not_found', 404 ),
-			'a missing delivery' => array( 'missing', 'swh_webhook_delivery_not_found', 404 ),
-			'text'             => array( 'text', 'swh_webhook_delivery_invalid', 400 ),
-			'empty'            => array( 'empty', 'swh_webhook_delivery_invalid', 400 ),
-			'zero'             => array( 'zero', 'swh_webhook_delivery_invalid', 400 ),
-			'unknown webhook'  => array( 'unknown webhook', 'swh_webhook_not_found', 404 ),
-			'bad webhook id'   => array( 'bad webhook id', 'swh_webhook_id_invalid', 400 ),
+			'a test ping'      => array( 'ping', 'swh_webhook_redeliver_ping', 409, 'Use Test' ),
+			'a queued one'     => array( 'queued', 'swh_webhook_redeliver_pending', 409, 'twice' ),
+			'one being sent'   => array( 'sending', 'swh_webhook_redeliver_pending', 409, 'twice' ),
+			'a paused webhook' => array( 'paused', 'swh_webhook_redeliver_paused', 409, 'Resume it' ),
+			'another webhooks delivery' => array( 'foreign', 'swh_webhook_delivery_not_found', 404, 'no longer exists' ),
+			'a missing delivery' => array( 'missing', 'swh_webhook_delivery_not_found', 404, 'no longer exists' ),
+			'text'             => array( 'text', 'swh_webhook_delivery_invalid', 400, 'Invalid delivery' ),
+			'empty'            => array( 'empty', 'swh_webhook_delivery_invalid', 400, 'Invalid delivery' ),
+			'zero'             => array( 'zero', 'swh_webhook_delivery_invalid', 400, 'Invalid delivery' ),
+			'unknown webhook'  => array( 'unknown webhook', 'swh_webhook_not_found', 404, 'no longer exists' ),
+			'bad webhook id'   => array( 'bad webhook id', 'swh_webhook_id_invalid', 400, 'Invalid webhook' ),
 		);
+	}
+
+	public function test_resend_that_cannot_be_stored_is_an_error_and_nothing_is_queued(): void {
+		$id = $this->finished();
+		$this->insert_filter = fn() => false;
+		$before              = $this->rows();
+
+		$stop = $this->redeliver( $id );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_redeliver_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertStringContainsString( 'Nothing was sent', $stop->payload['message'] );
+		$this->assertSame( $before, $this->rows() );
 	}
 
 	public function test_resend_of_a_paused_webhook_explains_how_to_fix_it(): void {

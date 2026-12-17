@@ -234,6 +234,22 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 
 **Auto-pause threshold.** A webhook pauses after this many failed deliveries in a row. Default 20; allowed 1 to 1000. A delivery counts as failed once its last retry has failed.
 
+**Deliveries.** Choose **Deliveries** on a row to open its log. It loads when you open it and shows the newest 100 deliveries, newest first. Choose **Refresh** to load it again. Times are in the time zone of your site.
+
+| Column | Meaning |
+|---|---|
+| **Time** | When the delivery was stored. |
+| **Event** | The event that caused it. A test event shows as **Test ping**. |
+| **Delivery ID** | The ID your receiver gets in the `X-SWH-Delivery-ID` header. A retry keeps it; a resend gets a new one. |
+| **Status** | **Queued** (waiting to be sent or retried), **Sending**, **Delivered** or **Failed**. A failed or retrying delivery says why in plain words. |
+| **Response** | The HTTP status your receiver answered, or a dash. |
+| **Attempts** and **Duration** | How many times it was tried, and how long the last try took. |
+| **Next retry** | When the next try is due. Only queued deliveries have one. |
+
+The log never shows the body of an event, its headers or your secret.
+
+**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so.
+
 **Delete** removes the webhook and its delivery log.
 
 ### Coming soon

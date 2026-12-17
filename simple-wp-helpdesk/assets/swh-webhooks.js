@@ -439,7 +439,7 @@
 		tr.appendChild( logCell( 'td', i18n.colAttempts, 'swh-webhook-log-attempts' ) ).textContent = String( delivery.attempts );
 
 		var took = tr.appendChild( logCell( 'td', i18n.colDuration, 'swh-webhook-log-duration' ) );
-		if ( delivery.attempts > 0 ) {
+		if ( delivery.attempts > 0 && delivery.status !== 'sending' ) {
 			took.textContent = format( i18n.ms, delivery.duration_ms );
 		} else {
 			took.appendChild( dash() );
