@@ -36,7 +36,7 @@ There are no custom tables. The activation routine creates no schema. The uninst
 
 - **No migrations.** Activation is the trivial `register_post_type` + `register_taxonomy` + `add_option` loop.
 - **WP-native tooling works.** Backup plugins, search-and-replace tools, WP-CLI, multisite migrators, staging-to-prod flows — all of them see the plugin's data as ordinary WordPress data.
-- **Personal data stays findable.** Everything about a client is in posts, comments and their meta, so one tool can find it all. **Delete Client Data** (Settings → Tools) does this by email address. The plugin has no integration with WordPress's personal data exporter and eraser: it registers neither. See `security-model.md`.
+- **Personal data stays findable.** Everything about a client is in posts, comments and their meta, so one tool can find it all. **Delete Client Data** (Settings → Tools) does this by the requester's email address; an address that is only a CC on someone else's ticket is not found. The plugin has no integration with WordPress's personal data exporter and eraser: it registers neither. See `security-model.md`.
 - **Operators trust it.** "No custom tables" is a documented selling point that distinguishes SWH from heavier alternatives.
 - **Smaller surface area.** Less code, fewer bugs, no migration scripts in `class-installer.php`.
 

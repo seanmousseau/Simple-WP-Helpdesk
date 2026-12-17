@@ -71,7 +71,7 @@ The body is UTF-8. Slashes and non-ASCII characters are not escaped.
 | `assignee` | object | `id` (integer or `null`) and `display_name` (string or `null`). Both are `null` when nobody is assigned. |
 | `requester` | object | `email` (string) and `name` (string or `null`). |
 | `category` | object | `id`, `name` and `slug`. All `null` when the ticket has no category. |
-| `version` | integer | Counter that rises on every change to the ticket. Use it to ignore an event that is older than one you have. |
+| `version` | integer | Counter that rises when a reply is added or the ticket's fields change. SLA and satisfaction (CSAT) changes do not raise it. Use it to tell which copy of the ticket is newer, not to drop an event. |
 | `sla` | object | `due_at` (Unix time, or `null` when breach tracking is off) and `breached` (boolean). |
 | `csat` | object | `score` (1 to 5, or `null`) and `comment`, which is reserved and always `null`. |
 | `created_at`, `updated_at` | integer | Unix time in seconds. |
@@ -115,7 +115,7 @@ signature = the X-SWH-Signature header
 6. If expected and signature are not equal in a constant-time comparison, reject.
 7. Only now parse the body as JSON.
 8. If delivery_id was handled before, answer 2xx and do nothing else.
-9. Handle the event. Remember delivery_id.
+9. Store the work durably, then remember delivery_id.
 10. Answer 2xx.
 ```
 
@@ -201,7 +201,7 @@ $ SWH_NOW=1766000010 SWH_WEBHOOK_SECRET="$(jq -j .secret tests/fixtures/webhook-
 valid
 ```
 
-The next file is a complete receiver. It reads the raw body from `php://input` (at most 1 MiB), verifies it, and drops repeated delivery IDs. Only one insert into a SQLite table with a unique key decides whether a delivery is a repeat. Your own code runs in the same transaction. If it throws, the transaction rolls back, the ID is not recorded, and the receiver answers 500, so the plugin's retry is handled. A unique-key error in your own code is an error, not a repeat. Put the file next to `verify.php`, and set `SWH_DEDUP_DB` to a path outside the folder your web server serves, or the database could be downloaded. IDs older than 7 days are deleted: the plugin sends one delivery again for at most about 8.6 hours of retries, plus up to 3 days for a delivery that was interrupted. It is a starting point: in production, run it behind HTTPS, and use the database you already have.
+The next file is a complete receiver. It reads the raw body from `php://input` (at most 1 MiB, a limit this example chose; the plugin has no such limit on what it sends), verifies it, and drops repeated delivery IDs. Only one insert into a SQLite table with a unique key decides whether a delivery is a repeat. Your own code runs in the same transaction. If it throws, the transaction rolls back, the ID is not recorded, and the receiver answers 500, so the plugin's retry is handled. A unique-key error in your own code is an error, not a repeat. Put the file next to `verify.php`, and set `SWH_DEDUP_DB` to a path outside the folder your web server serves, or the database could be downloaded. IDs older than 7 days are deleted (keep them at least 7 days, and longer if your cron can stop for days, because an interrupted delivery is sent again when cron runs): the plugin sends one delivery again for at most about 8.6 hours of retries, plus up to 3 days for a delivery that was interrupted. It is a starting point: in production, run it behind HTTPS, and use the database you already have.
 
 <!-- example:receive.php -->
 ```php
@@ -1094,7 +1094,7 @@ The test event. `data` is not a ticket. `X-SWH-Event` is `ping`.
 
 **Deactivating the plugin.** Deliveries that are still queued when the plugin is deactivated are not lost. They are sent after the plugin is activated again, so a delivery can arrive long after the event that caused it. Use `timestamp` to tell how old it is.
 
-**Order is not guaranteed.** Events are sent as they become due, and a retry can arrive after events that happened later. Do not assume that `ticket.created` arrives before `ticket.replied`. Use `data.version`, `data.updated_at` or the body `timestamp` to decide which information is newer.
+**Order is not guaranteed.** Events are sent as they become due, and a retry can arrive after events that happened later. Do not assume that `ticket.created` arrives before `ticket.replied`. Use `data.version`, `data.updated_at` or the body `timestamp` to decide which copy of the ticket is newer, and keep that newer copy. Never drop a `ticket.replied` event because its `version` is lower than one you have: a reply that arrives late is still a reply. Use the delivery ID to find repeats. Changes to SLA or satisfaction (CSAT) data do not raise `version`, so two events can carry the same value.
 
 **What your answer means.**
 
@@ -1119,6 +1119,8 @@ The test event. `data` is not a ticket. `X-SWH-Event` is `ping`.
 **What changes between attempts.** The body and the delivery ID stay the same. The `X-SWH-Timestamp` and the signature are new on every attempt, so your 5-minute check works for retries. The secret is read again for each attempt. If an admin chooses **New secret** while a delivery is waiting, the next attempt uses the new secret, and a receiver that still has the old one rejects it. Change the secret on your side first if you can accept both for a short time.
 
 **Resend.** An admin can resend a finished delivery from the delivery log. The copy has the same body except for a **new** delivery ID, so your duplicate check will not drop it.
+
+**Store before you answer.** Save the event, or put it on a queue, before you send the 2xx. The plugin does not send it again after a 2xx, so work that was only in memory is lost if your process stops.
 
 **Timing.** Answer within 5 seconds. A receiver that takes 5 seconds or more is marked slow, and the plugin sends to other webhooks first, so your deliveries may wait. The hard limit is 10 seconds. At that point the plugin gives up on the attempt and tries again later. Answer with a 2xx status first and do slow work afterwards, in a queue or a background job.
 
@@ -1164,7 +1166,7 @@ See [Troubleshooting](../troubleshooting#outbound-webhooks-arrive-late-or-not-at
 
 **Comparing signatures with `==`.** Use a constant-time function, as in the examples. Check the length and the format first, so that a signature of the wrong length is rejected and does not raise an error.
 
-**Trusting an unchecked body.** Do not parse, log or act on the body before the signature is valid. Cap the size you read, as the receivers do (1 MiB). Do not log the secret or the whole body; both hold sensitive data.
+**Trusting an unchecked body.** Do not parse, log or act on the body before the signature is valid. Cap the size you read, as the receivers do. The 1 MiB limit is the examples' choice, not the plugin's: pick one that fits your events. Do not log the secret or the whole body; both hold sensitive data.
 
 **Changing the secret in the wrong order.** A new secret applies at once, also to deliveries that wait for a retry. See [Retry semantics](#retry-semantics).
 

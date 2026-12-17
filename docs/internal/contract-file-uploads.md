@@ -103,7 +103,7 @@ Both run hourly in micro-batches to avoid timeouts, and include tickets in every
 
 ### Attachment retention
 
-Deletes physical files older than N days, but **keeps** the ticket and its replies, word for word. An internal note records the clean-up.
+Deletes physical files older than N days, but **keeps** the ticket and its replies, word for word. An internal note records the clean-up. It also finds tickets and replies that only have the older keys (`_ticket_attachment_url`, `_ticket_attachment_id`, `_attachment_url`) and clears each key that exists.
 
 ### Ticket retention
 

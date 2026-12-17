@@ -52,6 +52,16 @@ starting from the next release after 1.8.
 - **Database errors stop a deletion** — If the list of tickets could not be read, the purge reported success and Factory Reset erased the settings while the tickets stayed. Every tool now stops and shows an error, and uninstall keeps the plugin. (#564)
 - **Factory Reset resets every setting** — It left the current settings, API keys, the inbound webhook secret and shared views in place. It now deletes them and restores the defaults. Create new API keys and set the webhook secret again after a reset. (#564)
 - **Uninstall leaves no settings behind** — With **Delete all Plugin Data when uninstalled** on, the settings groups, which hold API key hashes and the webhook secret, and the SLA check stayed in the database. (#564)
+- **Admin edits and unchanged REST patches keep the version honest** — Saving a ticket in wp-admin did not raise `version`, so a stale inbox edit was not refused, and a REST PATCH that changed nothing raised it. Both now raise it once, and only when a field really changed.
+- **An internal note is never left public** — If the internal-note flag could not be stored, the reply stayed in the ticket as a public one and the hooks and emails ran. The comment is now deleted and the insert fails before any of that. Automatic notes (auto-close, retention) skip their hook the same way.
+- **The v2 portal reopens a ticket only after the reply is saved** — A reply that failed left a resolved ticket reopened.
+- **A failed comment-type backfill is tried again** — `swh_comment_type_v2` was set even when the `UPDATE` failed.
+- **Attachment retention finds tickets and replies with only the old keys** — Tickets with only `_ticket_attachment_url` or `_ticket_attachment_id`, and replies with only `_attachment_url`, were skipped.
+- **Webhook queue and schedule fixes** — A failed read of the subscriptions no longer deletes a delivery that was just stored. Activation restores the sender schedule. An interrupted test ping is cleaned up with no enabled webhook. A run checks the 30-second budget again before it claims a delivery. A result is recorded for the webhook only when the delivery was finished by that run.
+- **Settings notices do not claim all files are gone** — Purge, GDPR purge and Factory Reset notices now say so when some files may remain.
+- **Webhook screen** — Typing in the webhook form no longer triggers the unsaved-changes warning of the settings form. The secret dialog's Tab order follows the page, the Test and Resend labels return when a request fails, a failed log reload no longer replaces a finished test result, the log uses the newest paused or active state, and a late clipboard answer cannot mark a newer secret as copied.
+- **Inbox bulk skips name the reason** — A ticket that is gone or that you may not edit is no longer reported as a concurrent edit.
+- **Uninstall error guarantee is narrower than stated** — Documented: the database-error stop covers the ticket deletion; the rate-limit and transient cleanups are not checked.
 - **Inbox drawer errors** — An old error message is cleared by the next successful action, errors are announced to screen readers, and the reply box has a label. (#564)
 
 ### Changed
