@@ -8,7 +8,7 @@ Every recurring job the plugin runs, what it does, what it touches, and how it's
 
 ## Job inventory
 
-All four jobs are registered in `swh_activate()` (`simple-wp-helpdesk/includes/class-installer.php`) and cleared in `swh_deactivate()`. All run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick.
+Four jobs are registered in `swh_activate()` (`simple-wp-helpdesk/includes/class-installer.php`) and cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
 
 | Hook | First-fire offset | Handler | Purpose |
 |---|---|---|---|
@@ -16,6 +16,7 @@ All four jobs are registered in `swh_activate()` (`simple-wp-helpdesk/includes/c
 | `swh_retention_tickets_event` | `time() + 1800` (+30 min) | `swh_process_retention_tickets()` | Deletes tickets inactive for N days |
 | `swh_retention_attachments_event` | `time() + 3600` (+60 min) | `swh_process_retention_attachments()` | Deletes physical files older than N days |
 | `swh_sla_check_event` | `time() + 5400` (+90 min) | `swh_process_sla_check()` | Flags tickets exceeding SLA warn / breach thresholds |
+| `swh_webhook_dispatch` (v4.2.0) | Immediate, when a webhook is enabled | `SWH\Webhooks\Dispatcher::run()` | Sends queued webhook deliveries |
 
 The staggered offsets are deliberate. Don't change them without recomputing collisions.
 
@@ -120,15 +121,48 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 ---
 
+## Webhook sender — `swh_webhook_dispatch` (v4.2.0, #373)
+
+**Trigger:** every minute, on the plugin's own `swh_every_minute` schedule.
+
+**When it is scheduled:** while at least one subscription has its stored `enabled` flag on. An auto-paused subscription counts, because deliveries left by a crash still have to be reclaimed. `Dispatcher::sync_schedule()` adds or clears the event. It runs on `admin_init`, so a plugin update needs no reactivation. Code that saves or deletes a subscription must call it too.
+
+`Dispatcher::boot()` registers the schedule on **every** request. WordPress reschedules a recurring event only while its schedule exists, and cron requests are not admin requests.
+
+**Behavior:**
+1. Return deliveries stuck in `swh_sending` for five minutes to the queue, or fail them when their attempts are used up.
+2. List up to 50 due deliveries, earliest first.
+3. For each one, read the subscription from the database again. If it is paused or disabled, fail its queue with `subscription_paused`. If it is gone, delete its deliveries. If the read fails, leave the delivery for the next run.
+4. Claim the delivery, sign the stored body with the current secret and time, and send it.
+5. Store the result:
+
+| Result | What happens |
+|---|---|
+| 2xx | Delivered. Resets the subscription's failure count |
+| 429, 5xx, DNS or connection error, or an exception from another plugin's hook | Queued again after 1 min, 5 min, 30 min, 2 h, then 6 h, counted from the end of the attempt. After the sixth attempt it fails for good |
+| Anything else | Fails for good |
+
+A delivery that fails for good counts once toward auto-pause, however many attempts it took, and fires `swh_webhook_failed`. An auto-pause fails everything else the subscription has queued, without firing the hook.
+
+**Batching:** **50 deliveries per tick**, and none is *started* once 30 seconds have passed since the run began. One that is already being sent may finish.
+
+**No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
+
+**At least once, not exactly once.** If PHP dies after the receiver answered but before the result is stored, the delivery is sent again with the same `X-SWH-Delivery-ID`.
+
+**Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
+
+---
+
 ## Invariants
 
-1. **All four hooks registered on activation, cleared on deactivation.** No orphan jobs after plugin removal. Uninstall clears them too, along with `swh_webhook_dispatch`, the webhook sender's event (reserved in v4.2.0; nothing schedules it yet).
-2. **Offsets are staggered.** 0 / +30 / +60 / +90 min. Don't change without recomputing.
-3. **Each job is idempotent.** Re-firing the same hook for the same ticket in the same tick must produce the same end state.
+1. **No orphan jobs.** The four hourly hooks are registered on activation. `swh_webhook_dispatch` is scheduled on demand and cleared when no subscription is enabled. Deactivation and uninstall clear all five.
+2. **Offsets of the hourly jobs are staggered.** 0 / +30 / +60 / +90 min. Don't change without recomputing.
+3. **Each hourly job is idempotent.** Re-firing the same hook for the same ticket in the same tick must produce the same end state.
 4. **Each job is bounded.** Batch caps exist on every job that touches multiple records.
 5. **All filesystem deletions are `realpath`-validated.**
 6. **Status mutations always use `swh_set_ticket_status()`.** Direct `update_post_meta` would skip lifecycle hooks.
-7. **All four jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
+7. **All four hourly jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
 
 ---
 
@@ -141,6 +175,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
   - Verifies the happy path on a fixture-built ticket.
   - Verifies the batch cap.
 - Tests live in `tests/Unit/Cron/`.
+- The webhook sender is covered by `tests/Unit/Webhooks/DispatcherTest.php`. Its clock is replaced with `Dispatcher::use_clock()`, so no test waits.
 
 ### E2E
 
@@ -159,6 +194,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 |---|---|
 | WordPress cron not firing | Jobs simply don't run. Documented in end-user troubleshooting (set a real cron via `curl wp-cron.php`). |
 | Setting at 0 | Job ticks but no-ops. |
+| Cron runs less than once a minute | Webhooks wait for the next run. Retries come later than scheduled, never earlier. |
+| Last webhook disabled while a crashed delivery is still `swh_sending` | Nothing reclaims it until a webhook is enabled again. The log shows it as sending until then. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
 | Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |

@@ -357,7 +357,19 @@ add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscr
 }, 10, 4 );
 ```
 
-**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). Reasons so far: `queue_full` (1,000 deliveries were already waiting) and `interrupted` (PHP stopped during the last attempt).
+**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). It fires once per delivery, after the last attempt, not for every attempt.
+
+| Reason | Meaning |
+|---|---|
+| `http_404`, `http_503` and so on | The status of the last answer |
+| `dns_failure`, `curl_error_28` and similar | The receiver could not be reached |
+| `blocked_address`, `https_required`, `invalid_url` | The URL is not allowed |
+| `queue_full` | 1,000 deliveries were already waiting |
+| `interrupted` | PHP stopped during the last attempt |
+| `exception` | Code of another plugin threw an exception during the last attempt |
+| `invalid_body`, `invalid_delivery` | The stored delivery is damaged |
+
+More reasons may be added. Treat an unknown one as a failure.
 
 ---
 
