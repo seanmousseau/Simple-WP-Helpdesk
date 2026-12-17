@@ -5,7 +5,10 @@
  * It mimics core where it matters for these tests: autoload is decided when an
  * option is first created and ignored afterwards, update_option() returns false
  * when the value is unchanged, and get_option() returns the default for a
- * missing option. Tests assert on `$calls`, `$options` and `$autoload` instead of
+ * missing option. It also keeps core's per-process cache: a read is served from
+ * the cache until wp_cache_delete() drops it, so a write made by "another
+ * process" with {@see external_write()} stays invisible to a caller that does
+ * not bypass the cache. A missing option is remembered like core's `notoptions`. Tests assert on `$calls`, `$options` and `$autoload` instead of
  * Mockery `times` expectations, which fall through to permissive stubs once used up.
  *
  * @package Simple_WP_Helpdesk
@@ -25,6 +28,12 @@ final class OptionStore {
 	/** @var array<string, string> 'yes' or 'no', set when the option is created. */
 	public array $autoload = array();
 
+	/** @var array<string, mixed> Per-process cache of options that exist. */
+	public array $cache = array();
+
+	/** @var array<string, true> Options remembered as missing (core's `notoptions`). */
+	public array $missing = array();
+
 	/** @var array<int, array<int, mixed>> Every call: [ function, option, ...arguments ]. */
 	public array $calls = array();
 
@@ -38,7 +47,34 @@ final class OptionStore {
 			array(
 				'return' => function ( $key, $fallback = false ) {
 					$this->calls[] = array( 'get_option', $key );
-					return array_key_exists( $key, $this->options ) ? $this->options[ $key ] : $fallback;
+					if ( array_key_exists( $key, $this->cache ) ) {
+						return $this->cache[ $key ];
+					}
+					if ( isset( $this->missing[ $key ] ) ) {
+						return $fallback;
+					}
+					if ( array_key_exists( $key, $this->options ) ) {
+						$this->cache[ $key ] = $this->options[ $key ];
+						return $this->options[ $key ];
+					}
+					$this->missing[ $key ] = true;
+					return $fallback;
+				},
+			)
+		);
+		WP_Mock::userFunction(
+			'wp_cache_delete',
+			array(
+				'return' => function ( $key, $group = '' ) {
+					$this->calls[] = array( 'wp_cache_delete', $key, $group );
+					if ( 'options' === $group ) {
+						if ( 'notoptions' === $key ) {
+							$this->missing = array();
+						} else {
+							unset( $this->cache[ $key ] );
+						}
+					}
+					return true;
 				},
 			)
 		);
@@ -53,6 +89,7 @@ final class OptionStore {
 						$changed = false;
 					} else {
 						$this->options[ $key ] = $value;
+						$this->cache[ $key ]   = $value;
 						$changed               = true;
 					}
 					if ( null !== $this->after_update ) {
@@ -79,15 +116,22 @@ final class OptionStore {
 			array(
 				'return' => function ( $key ) {
 					$this->calls[] = array( 'delete_option', $key );
-					unset( $this->options[ $key ], $this->autoload[ $key ] );
+					unset( $this->options[ $key ], $this->autoload[ $key ], $this->cache[ $key ] );
+					$this->missing[ $key ] = true;
 					return true;
 				},
 			)
 		);
 	}
 
-	/** Seed an option without recording a call. */
+	/** Seed an option without recording a call, as if the process had just started. */
 	public function seed( string $key, $value ): void {
+		$this->options[ $key ] = $value;
+		unset( $this->cache[ $key ], $this->missing[ $key ] );
+	}
+
+	/** Another process writes an option. This process's cache keeps the old value. */
+	public function external_write( string $key, $value ): void {
 		$this->options[ $key ] = $value;
 	}
 
@@ -99,6 +143,8 @@ final class OptionStore {
 	/** @param mixed $autoload As given by the caller (null, bool, 'yes' or 'no'). */
 	private function create( string $key, $value, $autoload ): bool {
 		$this->options[ $key ]  = $value;
+		$this->cache[ $key ]    = $value;
+		unset( $this->missing[ $key ] );
 		$this->autoload[ $key ] = ( false === $autoload || 'no' === $autoload ) ? 'no' : 'yes';
 		return true;
 	}

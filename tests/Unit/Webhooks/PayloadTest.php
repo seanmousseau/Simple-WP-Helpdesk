@@ -38,7 +38,8 @@ final class PayloadTest extends TestCase {
 		$this->posts        = array( 42 => new \WP_Post( array( 'ID' => 42, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject' ) ) );
 		$this->comments     = array();
 
-		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id = 0 ) => $this->posts[ $id ] ?? null ) );
+		// Like core, get_post( 0 ) and get_post( -1 ) fall back to the current post, here a ticket.
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id = 0 ) => $id > 0 ? ( $this->posts[ $id ] ?? null ) : $this->posts[42] ) );
 		WP_Mock::userFunction( 'get_comment', array( 'return' => fn( $id = 0 ) => $this->comments[ $id ] ?? null ) );
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->post_meta[ $id ][ $key ] ?? '' ) );
 		WP_Mock::userFunction( 'get_comment_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '' ) );

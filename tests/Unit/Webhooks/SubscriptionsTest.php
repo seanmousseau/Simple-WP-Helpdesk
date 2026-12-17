@@ -62,6 +62,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertMatchesRegularExpression( '/^swhs_[A-Za-z0-9]{40}$/', $regenerated );
 		$this->assertNotSame( $made['secret'], $regenerated );
 		$this->assertSame( $regenerated, Subscriptions::find( $id )['secret'] ?? null, 'A regenerated secret applies immediately.' );
+		$this->assertNotSame( $regenerated, Subscriptions::regenerate_secret( $id ), 'Each regeneration draws a new secret.' );
 	}
 
 	public function test_regenerate_secret_returns_empty_string_for_unknown_id(): void {
@@ -302,8 +303,7 @@ final class SubscriptionsTest extends TestCase {
 		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false );
 
 		foreach ( array( 'junk', 3, null, array( 'failures' => 'many', 'auto_paused' => 'yes' ) ) as $corrupt ) {
-			$this->seed_state( $id, is_array( $corrupt ) ? $corrupt : array() );
-			$this->store->options[ 'swh_webhook_state_' . $id ] = $corrupt;
+			$this->store->seed( 'swh_webhook_state_' . $id, $corrupt );
 			$this->assertSame( $defaults, Subscriptions::state( $id ) );
 		}
 		$this->assertSame( $defaults, Subscriptions::state( 'not-an-id' ) );
@@ -345,7 +345,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->store->after_update = function ( string $key ) use ( &$raced ): void {
 			if ( ! $raced && 0 === strpos( $key, 'swh_webhook_state_' ) ) {
 				$raced                                             = true;
-				$this->store->options['swh_webhook_subscriptions'] = array();
+				$this->store->external_write( 'swh_webhook_subscriptions', array() );
 			}
 		};
 
@@ -371,7 +371,8 @@ final class SubscriptionsTest extends TestCase {
 		$state = Subscriptions::state( $id );
 		$this->assertTrue( $state['auto_paused'] );
 		$this->assertSame( 20, $state['failures'] );
-		$this->assertFalse( Subscriptions::find( $id )['enabled'] ?? true, 'A paused subscription no longer counts as enabled.' );
+		$this->assertTrue( Subscriptions::find( $id )['enabled'] ?? false, 'The subscription itself is not rewritten by a delivery.' );
+		$this->assertFalse( Subscriptions::is_active( $id ), 'A paused subscription is not active.' );
 	}
 
 	public function test_failures_while_paused_do_not_report_a_second_pause(): void {
@@ -391,6 +392,8 @@ final class SubscriptionsTest extends TestCase {
 			$this->assertSame( $case[1], Subscriptions::pause_threshold(), json_for_message( $case[0] ) );
 		}
 		$this->store->options = array();
+		$this->store->cache   = array();
+		$this->store->missing = array();
 		$this->assertSame( 20, Subscriptions::pause_threshold() );
 	}
 
@@ -438,7 +441,7 @@ final class SubscriptionsTest extends TestCase {
 		Subscriptions::record_success( $id, false );
 
 		$this->assertTrue( Subscriptions::state( $id )['auto_paused'], 'Only enabling the subscription clears the pause.' );
-		$this->assertFalse( Subscriptions::find( $id )['enabled'] ?? true );
+		$this->assertFalse( Subscriptions::is_active( $id ) );
 	}
 
 	public function test_a_disabled_subscription_is_not_auto_paused(): void {
@@ -447,6 +450,119 @@ final class SubscriptionsTest extends TestCase {
 
 		$this->assertFalse( Subscriptions::record_failure( $id ) );
 		$this->assertFalse( Subscriptions::state( $id )['auto_paused'] );
+	}
+
+	// ---- Deliveries never write the subscriptions option --------------------
+
+	public function test_recording_results_never_writes_the_subscriptions_option(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 2 );
+		$this->store->calls = array();
+
+		Subscriptions::record_failure( $id );
+		$paused = Subscriptions::record_failure( $id ); // Auto-pauses.
+		Subscriptions::record_success( $id, false );
+		Subscriptions::record_success( $id, true );
+		Subscriptions::record_failure( $id );
+
+		$this->assertTrue( $paused );
+		$writes = array_merge( $this->store->calls_to( 'update_option' ), $this->store->calls_to( 'add_option' ), $this->store->calls_to( 'delete_option' ) );
+		$this->assertNotEmpty( $writes, 'The state was written, so this loop checks something.' );
+		foreach ( $writes as $call ) {
+			$this->assertSame( 'swh_webhook_state_' . $id, $call[1], 'A delivery may write only its state option.' );
+		}
+	}
+
+	public function test_a_secret_regenerated_between_two_failures_survives_the_auto_pause(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 2 );
+		$this->assertFalse( Subscriptions::record_failure( $id ) ); // Warms this process's cache.
+
+		// Another process regenerates the secret; this one's cache still holds the old option.
+		$stored            = $this->store->options['swh_webhook_subscriptions'];
+		$stored[0]['secret'] = 'swhs_' . str_repeat( 'N', 40 );
+		$this->store->external_write( 'swh_webhook_subscriptions', $stored );
+		$this->assertSame( $made['secret'], $this->store->cache['swh_webhook_subscriptions'][0]['secret'], 'Setup: the cache is stale.' );
+
+		$this->assertTrue( Subscriptions::record_failure( $id ), 'The second failure auto-pauses.' );
+
+		$this->assertSame( 'swhs_' . str_repeat( 'N', 40 ), $this->store->options['swh_webhook_subscriptions'][0]['secret'], 'The revoked secret must not come back.' );
+		$this->assertSame( $stored, $this->store->options['swh_webhook_subscriptions'] );
+	}
+
+	public function test_a_delivery_sees_a_subscription_deleted_by_another_process(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::record_failure( $id ); // Warms the cache.
+		$this->store->external_write( 'swh_webhook_subscriptions', array() );
+		$this->store->calls = array();
+
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		Subscriptions::record_success( $id, false );
+		$this->assertFalse( Subscriptions::is_active( $id ) );
+		$this->assertSame( array(), $this->store->calls_to( 'update_option' ), 'No write for a subscription another process deleted.' );
+	}
+
+	public function test_a_delivery_sees_a_subscription_created_after_it_cached_a_miss(): void {
+		$other = '33333333-3333-4333-8333-333333333333';
+		$this->assertFalse( Subscriptions::record_failure( $other ) ); // Caches the option as missing.
+		$made = Subscriptions::create( 'CRM', self::URL, array( 'ticket.created' ), true );
+		$id   = $made['subscription']['id'];
+		// A second process, with its own stale "missing" note, would otherwise never see it.
+		$this->store->missing['swh_webhook_subscriptions'] = true;
+		unset( $this->store->cache['swh_webhook_subscriptions'] );
+
+		$this->assertTrue( Subscriptions::is_active( $id ) );
+	}
+
+	public function test_is_active_is_true_only_for_an_enabled_unpaused_subscription(): void {
+		$active   = $this->make( 'A' )['subscription']['id'];
+		$disabled = $this->make( 'B', array( 'ticket.created' ), false )['subscription']['id'];
+		$paused   = $this->make( 'C' )['subscription']['id'];
+		$this->seed_state( $paused, array( 'last_delivery_at' => 0, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => false ) );
+
+		$this->assertTrue( Subscriptions::is_active( $active ) );
+		$this->assertFalse( Subscriptions::is_active( $disabled ) );
+		$this->assertFalse( Subscriptions::is_active( $paused ) );
+		$this->assertTrue( Subscriptions::find( $paused )['enabled'] ?? false, 'Setup: an auto-pause leaves enabled true.' );
+		$this->assertFalse( Subscriptions::is_active( '11111111-2222-4333-8444-555555555555' ) );
+		$this->assertFalse( Subscriptions::is_active( 'nope' ) );
+	}
+
+	public function test_reenabling_an_auto_paused_subscription_resets_it_even_though_enabled_stays_true(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 9, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => true ) );
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+
+		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ), Subscriptions::state( $id ) );
+		$this->assertTrue( Subscriptions::is_active( $id ) );
+	}
+
+	public function test_an_ordinary_edit_does_not_reset_an_auto_paused_subscription(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => false ) );
+
+		Subscriptions::update( $id, array( 'label' => 'Renamed' ) );
+
+		$this->assertTrue( Subscriptions::state( $id )['auto_paused'] );
+		$this->assertSame( 20, Subscriptions::state( $id )['failures'] );
+	}
+
+	public function test_admin_writers_read_fresh_data_before_writing(): void {
+		$a = $this->make( 'A' )['subscription']['id'];
+		// Another process adds a subscription this process has not seen.
+		$other = array_merge( $this->store->options['swh_webhook_subscriptions'][0], array( 'id' => '44444444-4444-4444-8444-444444444444', 'label' => 'Other' ) );
+		$this->store->external_write( 'swh_webhook_subscriptions', array( $this->store->options['swh_webhook_subscriptions'][0], $other ) );
+
+		Subscriptions::update( $a, array( 'label' => 'A2' ) );
+
+		$labels = array_column( $this->store->options['swh_webhook_subscriptions'], 'label' );
+		$this->assertSame( array( 'A2', 'Other' ), $labels, 'The other process\'s subscription must survive an edit.' );
+
+		$this->store->external_write( 'swh_webhook_subscriptions', array_merge( $this->store->options['swh_webhook_subscriptions'], array() ) );
+		$this->make( 'C' );
+		$this->assertCount( 3, $this->store->options['swh_webhook_subscriptions'] );
 	}
 
 	// ---- Uninstall / reset -------------------------------------------------

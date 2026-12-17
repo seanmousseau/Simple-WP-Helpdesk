@@ -8,6 +8,7 @@ use function delete_option;
 use function get_option;
 use function sanitize_text_field;
 use function update_option;
+use function wp_cache_delete;
 
 /**
  * Outbound webhook subscriptions and their running state.
@@ -29,6 +30,18 @@ use function update_option;
  * http or https URL. The caller must run the network check (`UrlGuard`: HTTPS,
  * public addresses, no credentials) before it saves a URL, and the sender checks
  * again before every attempt, because DNS can change after a save.
+ *
+ * **Pausing never touches the subscription.** A delivery that runs for minutes
+ * must not write the subscriptions option back, because that would undo an
+ * admin's edit made meanwhile (a regenerated secret, for one). {@see record_success()}
+ * and {@see record_failure()} write only the state option, and an auto-pause is
+ * the `auto_paused` flag in that state: the stored `enabled` stays true. The
+ * queue must therefore ask {@see is_active()}, not read `enabled`, to decide
+ * whether to queue or send. Those two methods also read the options fresh
+ * (bypassing WordPress's per-process cache), because a delivery run can outlive
+ * an admin's save. A small window remains between their check and their write;
+ * the worst it can do is leave one state update for a subscription that was
+ * just changed, never an overwrite of its settings.
  *
  * **Damaged data.** The options may be missing, corrupt or the wrong type.
  * Reads return only well-formed subscriptions and never throw. Writes change
@@ -74,8 +87,18 @@ final class Subscriptions {
 	 * @return list<Subscription>
 	 */
 	public static function all(): array {
+		return self::load( false );
+	}
+
+	/**
+	 * Well-formed subscriptions, optionally bypassing the options cache.
+	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
+	 * @return list<Subscription>
+	 */
+	private static function load( bool $fresh ): array {
 		$out = array();
-		foreach ( self::raw() as $entry ) {
+		foreach ( self::raw( $fresh ) as $entry ) {
 			$sub = self::normalise( $entry );
 			if ( null !== $sub ) {
 				$out[] = $sub;
@@ -90,7 +113,30 @@ final class Subscriptions {
 	 * @return Subscription|null
 	 */
 	public static function find( string $id ): ?array {
-		foreach ( self::all() as $sub ) {
+		return self::locate( $id, false );
+	}
+
+	/**
+	 * Whether the queue may queue or send for this subscription right now.
+	 *
+	 * True only when it exists, is `enabled` and is not auto-paused. The stored
+	 * `enabled` flag alone is not enough: an auto-pause leaves it true. Reads
+	 * fresh data, so a long delivery run sees an admin's delete or disable.
+	 */
+	public static function is_active( string $id ): bool {
+		$sub = self::locate( $id, true );
+		return null !== $sub && $sub['enabled'] && ! self::read_state( $id, true )['auto_paused'];
+	}
+
+	/**
+	 * One subscription by ID, optionally bypassing the options cache.
+	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Bypass the options cache.
+	 * @return Subscription|null
+	 */
+	private static function locate( string $id, bool $fresh ): ?array {
+		foreach ( self::load( $fresh ) as $sub ) {
 			if ( $sub['id'] === $id ) {
 				return $sub;
 			}
@@ -146,7 +192,7 @@ final class Subscriptions {
 			'created_at' => time(),
 		);
 
-		$raw   = self::raw();
+		$raw   = self::raw( true );
 		$raw[] = $sub;
 		self::save( $raw );
 
@@ -167,7 +213,7 @@ final class Subscriptions {
 	 * @param array<mixed> $changes Keys to change.
 	 */
 	public static function update( string $id, array $changes ): bool {
-		$sub = self::find( $id );
+		$sub = self::locate( $id, true );
 		if ( null === $sub ) {
 			return false;
 		}
@@ -204,7 +250,10 @@ final class Subscriptions {
 		if ( ! self::replace( $id, $next ) ) {
 			return false;
 		}
-		if ( $next['enabled'] && ( ! $sub['enabled'] || self::state( $id )['auto_paused'] ) ) {
+		// Switching a subscription on clears its failures. An auto-pause leaves
+		// `enabled` true, so this cannot hinge on `enabled` changing; it hinges on the
+		// caller asking for it. Saving without `enabled` never resets.
+		if ( true === ( $changes['enabled'] ?? null ) && ( ! $sub['enabled'] || self::read_state( $id, true )['auto_paused'] ) ) {
 			self::reset_failures( $id );
 		}
 		return true;
@@ -216,7 +265,7 @@ final class Subscriptions {
 	 * @return string The new secret, to show once; '' when the ID is unknown.
 	 */
 	public static function regenerate_secret( string $id ): string {
-		$sub = self::find( $id );
+		$sub = self::locate( $id, true );
 		if ( null === $sub ) {
 			return '';
 		}
@@ -228,7 +277,7 @@ final class Subscriptions {
 	 * Delete a subscription and its running state.
 	 */
 	public static function delete( string $id ): bool {
-		$raw   = self::raw();
+		$raw   = self::raw( true );
 		$found = false;
 		foreach ( $raw as $key => $entry ) {
 			$sub = self::normalise( $entry );
@@ -250,7 +299,7 @@ final class Subscriptions {
 	 * Delete every webhook option. Used by uninstall and the factory reset.
 	 */
 	public static function purge_all(): void {
-		foreach ( self::raw() as $entry ) {
+		foreach ( self::raw( true ) as $entry ) {
 			if ( is_array( $entry ) && isset( $entry['id'] ) && is_string( $entry['id'] ) && self::is_uuid( $entry['id'] ) ) {
 				delete_option( self::STATE_PREFIX . $entry['id'] );
 			}
@@ -265,6 +314,17 @@ final class Subscriptions {
 	 * @return State
 	 */
 	public static function state( string $id ): array {
+		return self::read_state( $id, false );
+	}
+
+	/**
+	 * Running state, optionally bypassing the options cache.
+	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Read from the database, not the per-process cache.
+	 * @return State
+	 */
+	private static function read_state( string $id, bool $fresh ): array {
 		$state = array(
 			'last_delivery_at' => 0,
 			'failures'         => 0,
@@ -273,6 +333,9 @@ final class Subscriptions {
 		);
 		if ( ! self::is_uuid( $id ) ) {
 			return $state;
+		}
+		if ( $fresh ) {
+			self::flush( self::STATE_PREFIX . $id );
 		}
 		$raw = get_option( self::STATE_PREFIX . $id, array() );
 		if ( ! is_array( $raw ) ) {
@@ -296,10 +359,10 @@ final class Subscriptions {
 	 * receiver is reachable, so it leaves the count alone.
 	 */
 	public static function record_success( string $id, bool $is_ping ): void {
-		if ( null === self::find( $id ) ) {
+		if ( null === self::locate( $id, true ) ) {
 			return;
 		}
-		$state                     = self::state( $id );
+		$state                     = self::read_state( $id, true );
 		$state['last_delivery_at'] = time();
 		$state['ever_delivered']   = true;
 		if ( ! $is_ping ) {
@@ -311,14 +374,17 @@ final class Subscriptions {
 	/**
 	 * Record a delivery that ran out of retries or failed permanently.
 	 *
+	 * Writes only the state option. An auto-pause sets `auto_paused` there and
+	 * leaves the subscription itself alone; see {@see is_active()}.
+	 *
 	 * @return bool True only when this failure auto-paused the subscription.
 	 */
 	public static function record_failure( string $id ): bool {
-		$sub = self::find( $id );
+		$sub = self::locate( $id, true );
 		if ( null === $sub ) {
 			return false;
 		}
-		$state = self::state( $id );
+		$state = self::read_state( $id, true );
 		++$state['failures'];
 
 		$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= self::pause_threshold();
@@ -326,11 +392,6 @@ final class Subscriptions {
 			$state['auto_paused'] = true;
 		}
 		self::write_state( $id, $state );
-
-		if ( $pause ) {
-			$sub['enabled'] = false;
-			self::replace( $id, $sub );
-		}
 		return $pause;
 	}
 
@@ -379,9 +440,13 @@ final class Subscriptions {
 	/**
 	 * The stored list as it is.
 	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
 	 * @return array<mixed> Empty when the option is missing or not an array.
 	 */
-	private static function raw(): array {
+	private static function raw( bool $fresh = false ): array {
+		if ( $fresh ) {
+			self::flush( self::OPTION );
+		}
 		$raw = get_option( self::OPTION, array() );
 		return is_array( $raw ) ? $raw : array();
 	}
@@ -405,7 +470,7 @@ final class Subscriptions {
 	 * @phpstan-param Subscription $replacement
 	 */
 	private static function replace( string $id, array $replacement ): bool {
-		$raw = self::raw();
+		$raw = self::raw( true );
 		foreach ( $raw as $key => $entry ) {
 			$sub = self::normalise( $entry );
 			if ( null !== $sub && $sub['id'] === $id ) {
@@ -428,13 +493,25 @@ final class Subscriptions {
 		update_option( self::STATE_PREFIX . $id, $state, false );
 		// A delete can land between the existence check and this write. Never
 		// leave state behind for a subscription that is gone.
-		if ( null === self::find( $id ) ) {
+		if ( null === self::locate( $id, true ) ) {
 			delete_option( self::STATE_PREFIX . $id );
 		}
 	}
 
+	/**
+	 * Drop the cached copy of one option, so the next get_option() reads the database.
+	 *
+	 * An option that was missing is remembered in the `notoptions` cache, so that
+	 * entry goes too; otherwise a subscription created by another process would
+	 * still look absent.
+	 */
+	private static function flush( string $option ): void {
+		wp_cache_delete( $option, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+	}
+
 	private static function reset_failures( string $id ): void {
-		$state = self::state( $id );
+		$state = self::read_state( $id, true );
 		if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
 			return;
 		}
