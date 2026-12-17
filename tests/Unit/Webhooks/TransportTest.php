@@ -94,6 +94,7 @@ final class TransportTest extends TestCase {
 			static fn ( array $args ) => array_merge(
 				$args,
 				array(
+					'method'              => 'GET',
 					'timeout'             => 600,
 					'redirection'         => 5,
 					'_redirection'        => 5,
@@ -111,6 +112,7 @@ final class TransportTest extends TestCase {
 		$this->assertSame( 'delivered', $this->send()['outcome'] );
 
 		$sent = $this->http->sent[0];
+		$this->assertSame( 'POST', $sent['args']['method'] );
 		$this->assertSame( 10, $sent['args']['timeout'] );
 		$this->assertSame( 0, $sent['args']['redirection'] );
 		$this->assertSame( 0, $sent['args']['_redirection'] );
@@ -323,6 +325,53 @@ final class TransportTest extends TestCase {
 		$this->assertFalse( $curl[ CURLOPT_FOLLOWLOCATION ] );
 		$this->assertTrue( $curl[ CURLOPT_SSL_VERIFYPEER ] );
 		$this->assertSame( 2, $curl[ CURLOPT_SSL_VERIFYHOST ] );
+	}
+
+	/** @return array<string, array{0: string}> Options that PHP only defines for a newer libcurl than can_pin() needs. */
+	public function newer_curl_options(): array {
+		return array(
+			'libcurl below 7.40' => array( 'CURLOPT_UNIX_SOCKET_PATH' ),
+			'libcurl below 7.49' => array( 'CURLOPT_CONNECT_TO' ),
+			'libcurl below 7.52' => array( 'CURLOPT_PRE_PROXY' ),
+		);
+	}
+
+	/** @dataProvider newer_curl_options */
+	public function test_option_unknown_to_an_older_libcurl_is_not_used( string $name ): void {
+		$this->http->missing_constants = array( $name );
+		$this->assertSame( 'delivered', $this->send()['outcome'] );
+		$this->assertArrayNotHasKey( constant( $name ), $this->http->sent[0]['curl'] );
+		$this->assertArrayHasKey( CURLOPT_RESOLVE, $this->http->sent[0]['curl'] );
+	}
+
+	public function test_only_the_unix_socket_option_may_be_refused(): void {
+		$this->send();
+		$this->assertArrayHasKey( CURLOPT_UNIX_SOCKET_PATH, $this->http->sent[0]['curl'] );
+		foreach ( array_keys( $this->http->sent[0]['curl'] ) as $option ) {
+			$this->http->refused_options = array( $option );
+			$this->assertSame(
+				CURLOPT_UNIX_SOCKET_PATH === $option ? '' : 'pin_unavailable',
+				$this->send()['error'],
+				"option {$option} refused"
+			);
+		}
+	}
+
+	public function test_receiver_gets_no_referer(): void {
+		// WordPress before 6.2 sets it to the URL it was given, which carries our mark.
+		$this->http->add(
+			'http_api_curl',
+			function ( $handle, $args, $url ) {
+				$this->http->curl_setopt( CURLOPT_REFERER, $url );
+				return $handle;
+			},
+			1,
+			3
+		);
+		$this->send();
+		$this->assertSame( '', $this->http->sent[0]['curl'][ CURLOPT_REFERER ] );
+		// cURL leaves out a header that is passed with a blank value.
+		$this->assertSame( array( 'X-Test' => 'yes', 'Referer' => '' ), $this->http->sent[0]['args']['headers'] );
 	}
 
 	public function test_response_body_is_never_kept_or_decoded(): void {

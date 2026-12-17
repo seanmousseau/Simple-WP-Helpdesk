@@ -155,7 +155,16 @@ final class Transport {
 	 * @return mixed
 	 */
 	public function lock_args( $args, $url ) {
-		return is_array( $args ) && $this->owns( $url ) ? array_merge( $args, self::settings() ) : $args;
+		if ( ! is_array( $args ) || ! $this->owns( $url ) ) {
+			return $args;
+		}
+		$args    = array_merge( $args, self::settings() );
+		$headers = $args['headers'] ?? array();
+		if ( is_array( $headers ) ) {
+			// A blank value makes cURL leave the header out. See CURLOPT_REFERER in apply_pin().
+			$args['headers'] = array_merge( $headers, array( 'Referer' => '' ) );
+		}
+		return $args;
 	}
 
 	/**
@@ -236,9 +245,11 @@ final class Transport {
 			CURLOPT_URL              => $this->url,
 			CURLOPT_PORT             => 0,
 			CURLOPT_FOLLOWLOCATION   => false,
-			CURLOPT_UNIX_SOCKET_PATH => null,
 			CURLOPT_SSL_VERIFYPEER   => true,
 			CURLOPT_SSL_VERIFYHOST   => 2,
+			// WordPress before 6.2 puts the marked URL here. PHP cannot unset it, and empty alone still sends a
+			// bare "Referer:" line, so lock_args() also adds a blank header.
+			CURLOPT_REFERER          => '',
 			// Drop the body as it arrives. Requests would decompress a kept body with no size limit, so a few
 			// kilobytes could exhaust memory. Dropping it also makes cURL's own decoding pointless: null turns that off.
 			CURLOPT_ENCODING         => null,
@@ -247,6 +258,10 @@ final class Transport {
 			CURLOPT_NOPROGRESS       => false,
 			CURLOPT_PROGRESSFUNCTION => static fn ( $curl ): int => curl_getinfo( $curl, CURLINFO_HEADER_SIZE ) > self::MAX_HEADERS ? 1 : 0,
 		);
+		// PHP only defines the next options when it was built with a new enough libcurl. Without them there is nothing to reset.
+		if ( defined( 'CURLOPT_UNIX_SOCKET_PATH' ) ) {
+			$options[ CURLOPT_UNIX_SOCKET_PATH ] = null;
+		}
 		if ( defined( 'CURLOPT_CONNECT_TO' ) ) {
 			$options[ CURLOPT_CONNECT_TO ] = array();
 		}
@@ -261,7 +276,11 @@ final class Transport {
 			}
 		}
 		foreach ( $options as $option => $value ) {
-			if ( ! curl_setopt( $handle, $option, $value ) ) {
+			if ( curl_setopt( $handle, $option, $value ) ) {
+				continue;
+			}
+			// A libcurl built without Unix sockets refuses this one. It cannot use a socket path either.
+			if ( ! defined( 'CURLOPT_UNIX_SOCKET_PATH' ) || CURLOPT_UNIX_SOCKET_PATH !== $option ) {
 				return false;
 			}
 		}
@@ -344,10 +363,11 @@ final class Transport {
 	/**
 	 * Settings that other code must not change.
 	 *
-	 * @return array{timeout: int, redirection: int, _redirection: int, limit_response_size: int, sslverify: bool, blocking: bool, stream: bool}
+	 * @return array{method: string, timeout: int, redirection: int, _redirection: int, limit_response_size: int, sslverify: bool, blocking: bool, stream: bool}
 	 */
 	private static function settings(): array {
 		return array(
+			'method'              => 'POST',
 			'timeout'             => self::TIMEOUT,
 			'redirection'         => 0,
 			'_redirection'        => 0,

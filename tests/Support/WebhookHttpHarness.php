@@ -75,6 +75,9 @@ namespace SWH\Tests\Support {
 		/** @var list<string> Functions reported as missing. */
 		public array $missing_functions = array();
 
+		/** @var list<string> Constants reported as undefined, as on a PHP built with an older libcurl. */
+		public array $missing_constants = array();
+
 		/** @var list<int> cURL options that curl_setopt() refuses. */
 		public array $refused_options = array();
 
@@ -232,6 +235,12 @@ namespace SWH\Webhooks {
 			return false;
 		}
 		return \function_exists( $name );
+	}
+	function defined( $name ) {
+		if ( Harness::$active && in_array( $name, Harness::$active->missing_constants, true ) ) {
+			return false;
+		}
+		return \defined( $name );
 	}
 	function curl_version() {
 		return Harness::$active ? Harness::$active->curl_version : \curl_version();

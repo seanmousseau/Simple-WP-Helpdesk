@@ -245,6 +245,7 @@ Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for
 - **cURL options are put back.** Another plugin's `http_api_curl` hook may already have changed the handle. `Transport` runs last and resets the options that decide where the connection goes (URL, port, `CONNECT_TO`, Unix socket, proxies, redirects) and whether TLS is checked. Other options are left as they are.
 - **The response body is dropped as it arrives.** Only the status code is used. Requests decompresses any body it keeps, with no size limit, so a reply of about 2 KB could otherwise exhaust PHP's memory. For the same reason cURL's own decompression is off. The transfer stops when the response headers pass 256 KB.
 - **Only its own request.** A random fragment on the URL marks the request. The receiver never sees it, and filters cannot remove it. The hooks ignore every URL without the mark, and a `finally` block removes them.
+- **No Referer.** WordPress before 6.2 would send the webhook URL, which may hold a secret, as the `Referer` header. `Transport` removes it.
 - **No secrets in results.** Error values are short codes. They never contain the URL or a raw error message.
 
 ### Known limitations
