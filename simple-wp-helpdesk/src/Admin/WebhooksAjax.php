@@ -193,8 +193,11 @@ final class WebhooksAjax {
 		}
 
 		// update_option() returns false for a failed write and for an unchanged value alike.
-		if ( ! update_option( Subscriptions::THRESHOLD_OPTION, $value, false ) && (int) get_option( Subscriptions::THRESHOLD_OPTION, 0 ) !== $value ) {
-			self::error( 'swh_webhook_threshold_failed', __( 'Could not save the threshold.', 'simple-wp-helpdesk' ), 500 );
+		if ( ! update_option( Subscriptions::THRESHOLD_OPTION, $value, false ) ) {
+			$stored = get_option( Subscriptions::THRESHOLD_OPTION, 0 );
+			if ( ! is_numeric( $stored ) || (int) $stored !== $value ) {
+				self::error( 'swh_webhook_threshold_failed', __( 'Could not save the threshold.', 'simple-wp-helpdesk' ), 500 );
+			}
 		}
 
 		wp_send_json_success( array( 'threshold' => $value ) );
@@ -205,6 +208,10 @@ final class WebhooksAjax {
 	/**
 	 * Store a new webhook, test it and answer with its secret.
 	 *
+	 * @param string                      $label    Label.
+	 * @param string                      $url      Target URL, already checked.
+	 * @param array<string>               $events   Events.
+	 * @param bool                        $enabled  Whether it receives events.
 	 * @param list<array<string, string>> $warnings Warnings so far.
 	 */
 	private static function create( string $label, string $url, array $events, bool $enabled, array $warnings ): void {
@@ -216,7 +223,7 @@ final class WebhooksAjax {
 			self::error( 'swh_webhook_save_failed', __( 'Could not save the webhook. Nothing was stored.', 'simple-wp-helpdesk' ), 500 );
 		}
 
-		$id = (string) $created['subscription']['id'];
+		$id = is_string( $created['subscription']['id'] ?? null ) ? $created['subscription']['id'] : '';
 		Dispatcher::sync_schedule();
 		$ping = Dispatcher::ping( $id );
 
@@ -234,7 +241,11 @@ final class WebhooksAjax {
 	/**
 	 * Change a webhook, then test it when the form was saved.
 	 *
-	 * @param list<string>|null           $events   Events when sent.
+	 * @param string                      $id       Webhook ID.
+	 * @param string|null                 $label    Label when sent.
+	 * @param string|null                 $url      Target URL when sent, already checked.
+	 * @param array<string>|null          $events   Events when sent.
+	 * @param bool|null                   $enabled  Whether it should receive events, when sent.
 	 * @param list<array<string, string>> $warnings Warnings so far.
 	 */
 	private static function update( string $id, ?string $label, ?string $url, ?array $events, ?bool $enabled, array $warnings ): void {
@@ -266,7 +277,7 @@ final class WebhooksAjax {
 		}
 
 		// Compared with what is active, not with `enabled`: an auto-paused webhook is still enabled.
-		if ( null !== $enabled && $enabled !== Subscriptions::is_active( $id ) && ! Dispatcher::set_enabled( $id, $enabled ) ) {
+		if ( null !== $enabled && Subscriptions::is_active( $id ) !== $enabled && ! Dispatcher::set_enabled( $id, $enabled ) ) {
 			self::error(
 				'swh_webhook_enable_failed',
 				$enabled

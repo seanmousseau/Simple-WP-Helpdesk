@@ -69,6 +69,35 @@ The shared nonce action is `swh_api_keys` (constant: `\SWH\Admin\ApiKeysAjax::NO
 
 **Asset enqueue:** `swh-api-keys.css` + `swh-api-keys.js` (vanilla, no build) load via `swh_api_keys_enqueue()` on hook `helpdesk_ticket_page_swh-settings` only, gated again on `manage_options`. Modal pattern is the **"Shown-once secret modal"** in `component-inventory.md`.
 
+### Outbound webhooks section (Integrations tab)
+
+Added in 4.2.0 (#371 UI, #376). Rendered by `swh_render_webhooks_section()` in `admin/class-webhooks-ui.php`, below the API access audit log. Like API Keys, it is **outside** the main settings form and never posts to `swh_handle_settings_save()`. Its inputs carry `form="swh-webhooks-form"`, an empty anchor form printed after the main form by `swh_render_webhooks_anchor_form()`, so a required webhook field cannot block **Save Changes**.
+
+All changes go through five admin-AJAX actions handled by `SWH\Admin\WebhooksAjax`. Every one needs nonce action `swh_webhooks` in `_nonce` and `manage_options`. There are no `nopriv` variants.
+
+| Action | Body | Success payload |
+|---|---|---|
+| `swh_webhook_save` | Create: `label`, `target_url`, `events[]`, `enabled`. Update: `id`, plus any of `label`, `target_url`, `events[]`, `enabled` | `{ created, subscription, ping, warnings[], secret? }`. `secret` only on create |
+| `swh_webhook_delete` | `id` | `{ id }` |
+| `swh_webhook_regenerate` | `id` | `{ secret, subscription }` |
+| `swh_webhook_ping` | `id` | `{ ping, subscription }` |
+| `swh_webhook_threshold` | `value` (whole number, 1 to 1000) | `{ threshold }` |
+
+Errors use the API Keys envelope `{ code, message[, field] }`. Codes: `swh_webhook_bad_nonce`, `_forbidden`, `_id_invalid`, `_not_found`, `_label_invalid`, `_events_invalid`, `_url_invalid_url`, `_url_https_required`, `_url_blocked_address`, `_save_failed`, `_enable_failed`, `_delete_failed`, `_regenerate_failed`, `_threshold_invalid`, `_threshold_failed`, `_nothing_to_save`. Field errors carry `field`: `label`, `target_url`, `events` or `threshold`. `_save_failed` and `_enable_failed` also carry the current `subscription`, so the page can show its real state. No message contains the target URL, which may hold a token.
+
+**Rules the handlers keep:**
+
+- **The secret** is in the create and regenerate responses only. Every other response, and the localized page data, is built from `Subscriptions::redact()`. It is never rendered, logged or put in a data attribute.
+- **Network check.** `UrlGuard::check()` runs before every create and before every update that sends `target_url`. A rejected address is a field error on `target_url`. `dns_failure` only adds a warning, because DNS may come up later.
+- **Enabling and pausing** go through `Dispatcher::set_enabled()` and nowhere else; `Subscriptions::update()` is never given `enabled`. The request is compared with `Subscriptions::is_active()`, so saving the form of an auto-paused webhook with the box unticked keeps it paused, and ticking it resumes it. A new webhook is created with its `enabled` value and the cron event is then synced with `Dispatcher::sync_schedule()`. A `false` from `set_enabled()` is an error; the webhook keeps its old state.
+- **Saving sends a test.** A create, or an update of `label`, `target_url` or `events`, ends with `Dispatcher::ping()`. A failed test does not undo the save; the row stays **Never delivered** until a delivery succeeds. A request that only changes `enabled` sends nothing.
+- **Delete** removes the webhook first, then its deliveries (`Deliveries::delete_for_subscription()`), then syncs the cron event. If the webhook cannot be deleted, its log stays.
+- **Threshold** is stored in `swh_webhook_pause_threshold`, not autoloaded. Saving an unchanged value is a success.
+
+**Row status** is one word of four, each with its own shape: Enabled, Paused (switched off), Auto-paused (stopped after the threshold), Never delivered (active, nothing delivered yet). Built by `WebhooksAjax::present()`.
+
+**Asset enqueue:** `swh-webhooks.css` + `swh-webhooks.js` (vanilla, no build) load via `swh_webhooks_enqueue()` on `helpdesk_ticket_page_swh-settings` only, gated on `manage_options`. The rows and strings reach the script through `swh_webhooks_script_data()` on the `swhWebhooks` global. The script draws the table with `textContent`; it has no `innerHTML`. Each webhook is its own `<tbody class="swh-webhook-item">` with a hidden `.swh-webhook-detail` row, which the delivery log (#375) opens.
+
 ---
 
 ## Multi-form save pattern

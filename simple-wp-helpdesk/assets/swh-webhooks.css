@@ -14,11 +14,16 @@
 	margin-top: 20px;
 }
 
+/*
+ * Text that sits on the page itself inherits the WordPress colour. The dark
+ * schemes change the shared tokens but not the page, so a token colour there
+ * would be light on light. Panels, the table and the modals set their own
+ * background, so they may use the tokens.
+ */
 .swh-webhooks-subheading {
 	margin: 18px 0 10px;
 	font-size: 14px;
 	font-weight: 600;
-	color: var( --swh-color-text, #333 );
 }
 
 .swh-webhooks-toolbar {
@@ -29,6 +34,7 @@
 
 .swh-webhooks-form-panel {
 	background: var( --swh-color-bg-subtle, #f9f9f9 );
+	color: var( --swh-color-text, #333 );
 	border: 1px solid var( --swh-color-border, #ddd );
 	border-radius: 4px;
 	padding: 12px 16px;
@@ -52,7 +58,10 @@
 	font-weight: 600;
 	margin-bottom: 4px;
 	padding: 0;
-	color: var( --swh-color-text, #333 );
+}
+
+.swh-webhooks-form-panel .description {
+	color: var( --swh-color-text-secondary, #555 );
 }
 
 .swh-webhooks-form-row input[ type='text' ],
@@ -68,7 +77,7 @@
 
 .swh-webhooks-required {
 	color: var( --swh-color-danger, #dc3232 );
-	margin-left: 2px;
+	margin-inline-start: 2px;
 }
 
 .swh-webhooks-events-tools {
@@ -87,7 +96,6 @@
 	flex-wrap: wrap;
 	gap: 4px 8px;
 	font-weight: normal;
-	color: var( --swh-color-text, #333 );
 }
 
 .swh-webhooks-event code,
@@ -108,7 +116,7 @@
 	margin: 4px 0 0;
 	padding: 6px 10px;
 	background: var( --swh-color-error-bg, #f8d7da );
-	border-left: 4px solid var( --swh-color-danger, #dc3232 );
+	border-inline-start: 4px solid var( --swh-color-danger, #dc3232 );
 	color: var( --swh-color-error-text, #721c24 );
 	border-radius: 3px;
 	max-width: 520px;
@@ -135,6 +143,14 @@
 .swh-webhooks-table {
 	margin-top: 8px;
 	border-collapse: collapse;
+	background: var( --swh-color-bg, #fff );
+	color: var( --swh-color-text, #333 );
+	border-color: var( --swh-color-border, #ddd );
+}
+
+.swh-webhooks-table th,
+.swh-webhooks-table td {
+	color: inherit;
 }
 
 .swh-webhooks-table th {
@@ -180,7 +196,6 @@
 	align-items: center;
 	gap: 6px;
 	font-weight: 600;
-	color: var( --swh-color-text, #333 );
 }
 
 .swh-webhook-status-mark {
@@ -233,6 +248,7 @@
 .swh-webhook-row--paused .swh-webhook-cell-events {
 	color: var( --swh-color-text-secondary, #555 );
 }
+
 
 .swh-webhook-detail[ hidden ] {
 	display: none;
@@ -290,11 +306,38 @@ body.swh-admin-theme-dark .swh-webhooks-form-panel {
 	border-color: #475569;
 }
 
+body.swh-admin-theme-dark .swh-webhooks-table {
+	background: #0f172a;
+	color: #f1f5f9;
+	border-color: #334155;
+}
+
+body.swh-admin-theme-dark .swh-webhook-item {
+	border-top-color: #334155;
+}
+
+body.swh-admin-theme-dark .swh-webhooks-table thead th {
+	color: #f1f5f9;
+	background: #1e293b;
+	border-bottom-color: #334155;
+}
+
+body.swh-admin-theme-dark .swh-webhooks-table .button {
+	background: transparent;
+	color: #93c5fd;
+	border-color: #93c5fd;
+}
+
+body.swh-admin-theme-dark .swh-webhooks-table .button.button-link-delete {
+	color: #fca5a5;
+	border-color: #fca5a5;
+}
+
 body.swh-admin-theme-dark .swh-webhooks-field-error,
 body.swh-admin-theme-dark .swh-webhooks-form-error {
 	background: #3b1d22;
 	color: #fecaca;
-	border-left-color: #f87171;
+	border-inline-start-color: #f87171;
 }
 
 body.swh-admin-theme-dark .swh-webhook-status--enabled .swh-webhook-status-mark {

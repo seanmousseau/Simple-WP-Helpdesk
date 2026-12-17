@@ -158,6 +158,11 @@
 		}
 	}
 
+	/** A test result as one sentence: the message says what happened, a failure says it failed. */
+	function pingLine( ping ) {
+		return ping.outcome === 'delivered' ? ping.message : format( i18n.testFailed, ping.message );
+	}
+
 	function succeeded( res ) {
 		return res.ok && res.body && res.body.success;
 	}
@@ -299,7 +304,7 @@
 		if ( ping ) {
 			statusCell.appendChild( el( 'span', {
 				className: 'swh-webhook-ping-result swh-webhook-ping-result--' + ( ping.outcome === 'delivered' ? 'ok' : 'fail' ),
-			}, format( i18n.testResult, ping.message ) ) );
+			}, pingLine( ping ) ) );
 		}
 		tr.appendChild( statusCell );
 
@@ -483,8 +488,9 @@
 					var data = errorData( res );
 					upsert( data.subscription );
 					var shown = data.field && setFieldError( data.field, data.message || i18n.genericError );
-					refs.formError.textContent = shown ? i18n.fixFields : ( data.message || i18n.genericError );
+					// role="alert": show the element first, then set its text, so it is announced.
 					refs.formError.hidden = false;
+					refs.formError.textContent = shown ? i18n.fixFields : ( data.message || i18n.genericError );
 					announce( data.message || i18n.genericError );
 					if ( shown ) {
 						var pair = FIELD_NODES()[ data.field ];
@@ -551,7 +557,7 @@
 				}
 				pings[ id ] = res.body.data.ping;
 				upsert( res.body.data.subscription );
-				var text = format( i18n.testResult, res.body.data.ping.message );
+				var text = pingLine( res.body.data.ping );
 				if ( res.body.data.ping.outcome === 'delivered' ) {
 					notifyOk( text );
 				} else {

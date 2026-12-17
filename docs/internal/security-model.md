@@ -225,6 +225,8 @@ Each subscription has a signing secret, `swhs_` plus 40 letters and digits, draw
 - **Cleanup.** Uninstall and the factory reset both call `Subscriptions::purge_all()`, which deletes the subscriptions, every state option and slow mark found by prefix (including orphans) and the threshold.
 - **Failed saves.** When `update_option()` returns false, the option is read back, because false means either a failed write or an unchanged value. A save that did not store is reported as a failure (`create()` throws `save_failed`, `update()` and `delete()` return false, `regenerate_secret()` returns `''`), so the caller never shows a secret that is not in use.
 
+- **Management screen (#371 UI).** The five `swh_webhook_*` AJAX actions need nonce `swh_webhooks` and `manage_options`, and have no `nopriv` variant. Only the create and regenerate responses carry a secret; every other response and the localized page data go through `redact()`, and the page never renders one. `UrlGuard::check()` runs before every create and every update that sends a URL; a rejected address is a field error, and no message contains the URL. The URL is read as typed (a text sanitiser would drop percent-encoded characters) and validated by `UrlGuard`. The script shows labels and URLs with `textContent`.
+
 ### Related privacy lever
 
 `GET /swh/v1/users/technicians` (also v4.1.0 Phase 5) is gated by `read` scope but the email field can be a privacy concern for some operators. The `swh_hide_staff_email` filter, when it returns `true`, OMITS the `email` key from every object in the response. Default is `false` (email exposed to authenticated `read`-scope callers).

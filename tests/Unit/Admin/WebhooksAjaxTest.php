@@ -292,6 +292,35 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( 'enabled', $again->payload['subscription']['status'], 'Changes once something is delivered.' );
 	}
 
+	public function test_the_url_is_stored_as_typed_not_run_through_a_text_sanitiser(): void {
+		// sanitize_text_field() would drop the percent-encoded octets (and, here, the tag), which changes the address.
+		$url  = 'https://new.example.com/hook/a%2Fb?token=x%20y&q=1<z>2';
+		$stop = $this->call( 'handle_save', $this->form( array( 'target_url' => $url ) ) );
+
+		$this->assertTrue( $stop->is_success, json_encode( $stop->payload ) );
+		$this->assertSame( $url, $this->stored()[1]['target_url'] );
+	}
+
+	/** @dataProvider bad_update_fields */
+	public function test_update_validation_errors_are_field_errors( array $changes, string $field ): void {
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'] ) + $changes );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 400, $field ), array( $stop->status, $stop->payload['field'] ) );
+		$this->assertSame( 'CRM', Subscriptions::find( $this->sub['id'], true )['label'], 'Nothing changed.' );
+		$this->assertSame( array(), $this->http->sent );
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: string}> */
+	public function bad_update_fields(): array {
+		return array(
+			'label blank'      => array( array( 'label' => '  ' ), 'label' ),
+			'label too long'   => array( array( 'label' => str_repeat( 'y', 61 ) ), 'label' ),
+			'no events'        => array( array( 'events' => array() ), 'events' ),
+			'unknown event'    => array( array( 'events' => array( 'ticket.created', 'nope' ), 'label' => 'Changed' ), 'events' ),
+		);
+	}
+
 	public function test_create_validation_errors_are_field_errors(): void {
 		$cases = array(
 			'label missing'    => array( array( 'label' => '   ' ), 'label' ),
