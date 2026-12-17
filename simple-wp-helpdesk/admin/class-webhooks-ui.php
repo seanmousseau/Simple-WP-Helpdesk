@@ -52,7 +52,6 @@ function swh_webhooks_script_data(): array {
 		'ajaxUrl'     => admin_url( 'admin-ajax.php' ),
 		'nonce'       => wp_create_nonce( \SWH\Admin\WebhooksAjax::NONCE_ACTION ),
 		'rows'        => $rows,
-		'threshold'   => \SWH\Webhooks\Subscriptions::pause_threshold(),
 		'eventLabels' => swh_webhooks_event_labels(),
 		'i18n'        => array(
 			'colLabel'          => __( 'Label', 'simple-wp-helpdesk' ),
@@ -86,8 +85,6 @@ function swh_webhooks_script_data(): array {
 			'editHeading'       => __( 'Edit %s', 'simple-wp-helpdesk' ),
 			'save'              => __( 'Save webhook', 'simple-wp-helpdesk' ),
 			'saving'            => __( 'Saving…', 'simple-wp-helpdesk' ),
-			'working'           => __( 'Working…', 'simple-wp-helpdesk' ),
-			'saveThreshold'     => __( 'Save threshold', 'simple-wp-helpdesk' ),
 			'savedCreated'      => __( 'Webhook added.', 'simple-wp-helpdesk' ),
 			'savedUpdated'      => __( 'Webhook saved.', 'simple-wp-helpdesk' ),
 			'paused'            => __( 'Webhook paused.', 'simple-wp-helpdesk' ),
@@ -268,7 +265,7 @@ function swh_render_webhooks_section(): void {
 			</p>
 			<div class="swh-apikey-plaintext-wrap">
 				<label for="swh-webhook-secret-input" class="screen-reader-text"><?php esc_html_e( 'Signing secret (copy now, you will not see it again)', 'simple-wp-helpdesk' ); ?></label>
-				<input type="text" id="swh-webhook-secret-input" class="swh-apikey-plaintext-input" readonly autocomplete="off" spellcheck="false" value="">
+				<input type="text" id="swh-webhook-secret-input" form="swh-webhooks-form" class="swh-apikey-plaintext-input" readonly autocomplete="off" spellcheck="false" value="">
 				<button type="button" id="swh-webhook-secret-copy" class="button button-primary swh-apikey-copy-btn">
 					<span class="swh-apikey-copy-icon" aria-hidden="true">
 						<svg viewBox="0 0 24 24" focusable="false"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>

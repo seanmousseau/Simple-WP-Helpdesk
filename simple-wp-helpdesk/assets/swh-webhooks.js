@@ -41,6 +41,9 @@
 	/** True while a request runs. */
 	var busy = false;
 
+	/** `enabled` of the form when it was opened, or last followed its row. Only a change is sent. */
+	var formEnabled = true;
+
 	/** Where focus goes when the running request ends. Controls are disabled until then, so they cannot take it. */
 	var pendingFocus = null;
 
@@ -60,7 +63,9 @@
 	// ---------------------------------------------------------------------
 
 	function format( template, value ) {
-		return typeof template === 'string' ? template.replace( /%[sd]/, String( value ) ) : '';
+		return typeof template === 'string' ? template.replace( /%[sd]/, function () {
+			return String( value );
+		} ) : '';
 	}
 
 	/**
@@ -182,6 +187,15 @@
 	function toast( message, type ) {
 		if ( typeof swhToast === 'function' ) {
 			swhToast( message, type );
+			// The live region announces the result. Stop the toast announcing it a second time;
+			// its text stays readable and its dismiss button stays reachable.
+			var toasts = document.querySelectorAll( '.swh-toast' );
+			var latest = toasts[ toasts.length - 1 ];
+			if ( latest ) {
+				latest.removeAttribute( 'role' );
+				latest.removeAttribute( 'aria-live' );
+				latest.removeAttribute( 'aria-atomic' );
+			}
 		}
 	}
 
@@ -367,6 +381,23 @@
 			refs.table.appendChild( fresh );
 		}
 		syncEmptyState();
+		followForm( row );
+	}
+
+	/**
+	 * Keep an open edit form in step with its row. When the row was paused or resumed
+	 * elsewhere, an untouched box follows it; a box the admin changed stays as they set it.
+	 * Either way the baseline moves, so only a real change is sent on save.
+	 */
+	function followForm( row ) {
+		if ( editing !== row.id || refs.panel.hidden ) {
+			return;
+		}
+		var touched = refs.enabledBox.checked !== formEnabled;
+		formEnabled = !! row.active;
+		if ( ! touched ) {
+			refs.enabledBox.checked = formEnabled;
+		}
 	}
 
 	function removeRow( id ) {
@@ -437,6 +468,7 @@
 			box.checked = chosen === null ? true : chosen.indexOf( box.value ) !== -1;
 		} );
 		refs.enabledBox.checked = row ? !! row.active : true;
+		formEnabled = refs.enabledBox.checked;
 		refs.saveBtn.textContent = i18n.save;
 		refs.panel.hidden = false;
 		refs.addBtn.setAttribute( 'aria-expanded', 'true' );
@@ -473,10 +505,16 @@
 			} ).map( function ( box ) {
 				return box.value;
 			} ),
-			enabled: refs.enabledBox.checked ? '1' : '0',
 		};
 		if ( editing ) {
 			payload.id = editing;
+			// An edit sends `enabled` only when the admin changed the box. Otherwise the server leaves
+			// the state alone, so a pause or auto-pause since the form opened is not undone.
+			if ( refs.enabledBox.checked !== formEnabled ) {
+				payload.enabled = refs.enabledBox.checked ? '1' : '0';
+			}
+		} else {
+			payload.enabled = refs.enabledBox.checked ? '1' : '0';
 		}
 		var editedId = editing;
 		refs.saveBtn.textContent = i18n.saving;
@@ -491,7 +529,7 @@
 					// role="alert": show the element first, then set its text, so it is announced.
 					refs.formError.hidden = false;
 					refs.formError.textContent = shown ? i18n.fixFields : ( data.message || i18n.genericError );
-					announce( data.message || i18n.genericError );
+					// Not announced here: the alert above says it, and focus reads the field's own error.
 					if ( shown ) {
 						var pair = FIELD_NODES()[ data.field ];
 						window.requestAnimationFrame( function () {
@@ -501,12 +539,15 @@
 					return;
 				}
 				var result = res.body.data;
-				upsert( result.subscription );
-				reportSave( result );
+				var saved  = result.subscription || null;
+				// The secret first: nothing after this may stop it being shown, as it cannot be shown again.
 				if ( result.created && result.secret ) {
 					closeForm( refs.addBtn );
-					openSecretModal( result.secret, i18n.secretCreated, { kind: 'row', cls: 'swh-webhook-edit', id: result.subscription.id } );
-				} else {
+					openSecretModal( result.secret, i18n.secretCreated, { kind: 'row', cls: 'swh-webhook-edit', id: saved ? saved.id : '' } );
+				}
+				upsert( saved );
+				reportSave( result, saved );
+				if ( ! ( result.created && result.secret ) ) {
 					closeForm( null );
 					focusRowControl( editedId, 'swh-webhook-edit' );
 				}
@@ -517,15 +558,17 @@
 	}
 
 	/** Say what a save did, and how the test went. */
-	function reportSave( result ) {
+	function reportSave( result, saved ) {
 		var parts = [ result.created ? i18n.savedCreated : i18n.savedUpdated ];
 		( result.warnings || [] ).forEach( function ( warning ) {
 			parts.push( warning.message );
 		} );
 		var ping = result.ping;
 		if ( ping ) {
-			pings[ result.subscription.id ] = ping;
-			upsert( result.subscription );
+			if ( saved ) {
+				pings[ saved.id ] = ping;
+				upsert( saved );
+			}
 			if ( ping.outcome === 'delivered' ) {
 				parts.push( ping.message );
 				notifyOk( parts.join( ' ' ) );
@@ -630,8 +673,8 @@
 					if ( ! ( data.field && setFieldError( data.field, data.message ) ) ) {
 						notifyError( data.message || i18n.genericError );
 					} else {
-						announce( data.message );
-						refs.thresholdInput.focus();
+						// Focus reads the field's own error; no second announcement.
+						moveFocus( refs.thresholdInput );
 					}
 					return;
 				}
@@ -905,6 +948,12 @@
 		} );
 
 		// Secret modal.
+		// A readonly field still submits its form on Enter. It must do nothing, or the secret could be lost.
+		refs.secretInput.addEventListener( 'keydown', function ( ev ) {
+			if ( ev.key === 'Enter' ) {
+				ev.preventDefault();
+			}
+		} );
 		refs.copyBtn.addEventListener( 'click', doCopy );
 		refs.secretClose.addEventListener( 'click', attemptCloseSecret );
 		refs.secretStay.addEventListener( 'click', function () {

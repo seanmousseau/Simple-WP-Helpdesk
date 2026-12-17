@@ -243,7 +243,7 @@ final class WebhooksAjaxTest extends TestCase {
 			$this->assertSame( 400, $stop->status );
 			$this->assertSame( 'target_url', $stop->payload['field'], $url );
 			$this->assertSame( 'swh_webhook_url_blocked_address', $stop->payload['code'] );
-			$this->assertStringNotContainsString( $url, json_encode( $stop->payload ), 'The URL may hold a token.' );
+			$this->assertStringNotContainsString( $url, json_encode( $stop->payload, JSON_UNESCAPED_SLASHES ), 'The URL may hold a token.' );
 		}
 		$this->assertCount( 1, $this->stored(), 'Nothing saved.' );
 		$this->assertSame( array(), $this->http->sent );
@@ -397,6 +397,131 @@ final class WebhooksAjaxTest extends TestCase {
 		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'] ) );
 
 		$this->assertSame( array( false, 400, 'swh_webhook_nothing_to_save' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+	}
+
+	// ---- Edit forms and odd input ------------------------------------------
+
+	public function test_an_edit_without_enabled_leaves_a_paused_webhook_paused(): void {
+		$this->edit_state_disable_first();
+		$id = $this->enqueue_for( $this->sub );
+		$before = $this->status_of( $id );
+
+		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed' ) ), array( 'enabled' => 1 ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertSame( 'paused', $stop->payload['subscription']['status'] );
+		$this->assertFalse( Subscriptions::find( $this->sub['id'], true )['enabled'] );
+		$this->assertSame( 'Renamed', Subscriptions::find( $this->sub['id'], true )['label'] );
+		$this->assertSame( $before, $this->status_of( $id ), 'Its queue is not touched.' );
+		$this->assertSame( array(), $this->cron, 'No schedule change.' );
+	}
+
+	public function test_an_edit_without_enabled_leaves_an_active_webhook_active(): void {
+		$id = $this->enqueue_for( $this->sub );
+
+		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed' ) ), array( 'enabled' => 1 ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertTrue( Subscriptions::is_active( $this->sub['id'] ) );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+	}
+
+	public function test_an_edit_without_enabled_leaves_an_auto_paused_webhook_as_it_is(): void {
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'auto_paused' => true, 'failures' => 20, 'ever_delivered' => true ) );
+		$id     = $this->enqueue_for( $this->sub );
+		$before = $this->status_of( $id );
+
+		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed' ) ), array( 'enabled' => 1 ) ) );
+
+		$this->assertTrue( $stop->is_success );
+		$state = Subscriptions::state( $this->sub['id'] );
+		$this->assertSame( array( true, 20 ), array( $state['auto_paused'], $state['failures'] ), 'Failure count and auto-pause kept.' );
+		$this->assertSame( 'auto_paused', $stop->payload['subscription']['status'] );
+		$this->assertSame( $before, $this->status_of( $id ), 'Its queue is not abandoned.' );
+	}
+
+	public function test_enable_failure_after_other_changes_were_saved_says_so(): void {
+		$this->edit_state_disable_first();
+		$writes = 0;
+		$this->store->before_write = function ( string $key ) use ( &$writes ): void {
+			if ( 'swh_webhook_subscriptions' === $key && ++$writes > 1 ) {
+				$this->store->writes_fail = true;
+				$this->store->fail_prefix = 'swh_webhook_subscriptions';
+			}
+		};
+
+		$stop = $this->call( 'handle_save', $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed', 'enabled' => '1' ) ) );
+
+		$this->assertSame( 'swh_webhook_enable_failed', $stop->payload['code'] );
+		$this->assertSame( 'Renamed', Subscriptions::find( $this->sub['id'], true )['label'] );
+		$this->assertStringContainsString( 'other changes were saved', $stop->payload['message'] );
+		$this->assertSame( 'Renamed', $stop->payload['subscription']['label'] );
+	}
+
+	/** @dataProvider array_fields */
+	public function test_a_field_sent_as_an_array_is_rejected( string $handler, string $field ): void {
+		$post = $this->form( array( 'id' => $this->sub['id'], 'value' => '30' ) );
+		$post[ $field ] = array( 'x' );
+
+		$stop = $this->call( $handler, $post );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 400, 'swh_webhook_input_invalid', $field ), array( $stop->status, $stop->payload['code'], $stop->payload['field'] ) );
+		$this->assertCount( 1, $this->stored(), 'Not read as a create.' );
+		$this->assertTrue( Subscriptions::is_active( $this->sub['id'] ), 'Not read as a pause.' );
+		$this->assertSame( 'CRM', Subscriptions::find( $this->sub['id'], true )['label'] );
+		$this->assertSame( array(), $this->http->sent );
+		$this->assertArrayNotHasKey( 'swh_webhook_pause_threshold', $this->store->options );
+	}
+
+	/** @return array<string, array{0: string, 1: string}> */
+	public function array_fields(): array {
+		return array(
+			'save id'        => array( 'handle_save', 'id' ),
+			'save enabled'   => array( 'handle_save', 'enabled' ),
+			'save label'     => array( 'handle_save', 'label' ),
+			'save url'       => array( 'handle_save', 'target_url' ),
+			'delete id'      => array( 'handle_delete', 'id' ),
+			'regenerate id'  => array( 'handle_regenerate', 'id' ),
+			'ping id'        => array( 'handle_ping', 'id' ),
+			'threshold'      => array( 'handle_threshold', 'value' ),
+		);
+	}
+
+	public function test_every_input_of_the_rendered_section_is_tied_to_the_anchor_form(): void {
+		$this->stub_render_functions();
+		ob_start();
+		swh_render_webhooks_section();
+		$html = (string) ob_get_clean();
+
+		$doc = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$doc->loadHTML( '<!doctype html><body>' . $html );
+		$fields = array();
+		foreach ( $doc->getElementsByTagName( '*' ) as $node ) {
+			if ( in_array( $node->nodeName, array( 'input', 'select', 'textarea' ), true ) ) {
+				$fields[ $node->getAttribute( 'id' ) ?: $node->getAttribute( 'name' ) ] = $node->getAttribute( 'form' );
+			}
+		}
+
+		$this->assertArrayHasKey( 'swh-webhook-secret-input', $fields, 'The modal field is among them.' );
+		$this->assertGreaterThan( 12, count( $fields ) );
+		foreach ( $fields as $name => $form ) {
+			$this->assertSame( 'swh-webhooks-form', $form, "$name is not tied to the anchor form, so Enter in it would submit the settings form" );
+		}
+	}
+
+	public function test_every_input_of_the_api_keys_section_is_tied_to_its_anchor_form(): void {
+		$source = (string) file_get_contents( SWH_PLUGIN_DIR . 'admin/class-settings.php' );
+		$start  = (int) strpos( $source, 'function swh_render_api_keys_section' );
+		$end    = (int) strpos( $source, 'function swh_render_api_key_row' );
+		$body   = substr( $source, $start, $end - $start );
+
+		$this->assertSame( 1, preg_match_all( '/<input\b[^>]*>/s', $body, $tags ) > 3 ? 1 : 0, 'Found the inputs.' );
+		$this->assertStringContainsString( 'swh-apikey-plaintext-input', $body );
+		foreach ( $tags[0] as $tag ) {
+			$this->assertStringContainsString( 'form="swh-api-keys-generate-form"', $tag, $tag );
+		}
 	}
 
 	// ---- Pause and resume -------------------------------------------------

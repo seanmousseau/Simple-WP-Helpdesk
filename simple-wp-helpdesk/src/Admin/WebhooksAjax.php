@@ -278,11 +278,19 @@ final class WebhooksAjax {
 
 		// Compared with what is active, not with `enabled`: an auto-paused webhook is still enabled.
 		if ( null !== $enabled && Subscriptions::is_active( $id ) !== $enabled && ! Dispatcher::set_enabled( $id, $enabled ) ) {
+			$saved = array() !== $changes;
+			if ( $enabled ) {
+				$message = $saved
+					? __( 'The other changes were saved, but the webhook could not be turned on. It is still paused.', 'simple-wp-helpdesk' )
+					: __( 'Could not turn the webhook on. It is still paused.', 'simple-wp-helpdesk' );
+			} else {
+				$message = $saved
+					? __( 'The other changes were saved, but the webhook could not be paused. It is still active.', 'simple-wp-helpdesk' )
+					: __( 'Could not pause the webhook. It is still active.', 'simple-wp-helpdesk' );
+			}
 			self::error(
 				'swh_webhook_enable_failed',
-				$enabled
-					? __( 'Could not turn the webhook on. It is still paused.', 'simple-wp-helpdesk' )
-					: __( 'Could not pause the webhook. It is still active.', 'simple-wp-helpdesk' ),
+				$message,
 				500,
 				array( 'subscription' => self::fresh_row( $id ) )
 			);
@@ -600,7 +608,10 @@ final class WebhooksAjax {
 			return null;
 		}
 		$raw = wp_unslash( $_POST[ $key ] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		return is_string( $raw ) ? trim( sanitize_text_field( $raw ) ) : '';
+		if ( ! is_string( $raw ) ) {
+			self::not_text( $key );
+		}
+		return trim( sanitize_text_field( $raw ) );
 	}
 
 	/**
@@ -615,7 +626,20 @@ final class WebhooksAjax {
 			return null;
 		}
 		$raw = wp_unslash( $_POST[ $key ] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Validated by UrlGuard.
-		return is_string( $raw ) ? trim( $raw ) : '';
+		if ( ! is_string( $raw ) ) {
+			self::not_text( $key );
+		}
+		return trim( $raw );
+	}
+
+	/**
+	 * Reject a field that was sent as an array. Reading it as '' would make `id[]=x` a create and `enabled[]=1` a pause.
+	 *
+	 * @param string $key POST field name.
+	 * @return never
+	 */
+	private static function not_text( string $key ): void {
+		self::error( 'swh_webhook_input_invalid', __( 'The request was not understood.', 'simple-wp-helpdesk' ), 400, array( 'field' => $key ) );
 	}
 
 	/**

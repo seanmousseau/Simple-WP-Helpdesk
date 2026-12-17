@@ -1463,6 +1463,7 @@ function swh_render_api_keys_section(): void {
 				<input
 					type="text"
 					id="swh-apikey-plaintext-input"
+					form="swh-api-keys-generate-form"
 					class="swh-apikey-plaintext-input"
 					readonly
 					aria-label="<?php esc_attr_e( 'Generated API key (copy now — you will not see this again)', 'simple-wp-helpdesk' ); ?>"
