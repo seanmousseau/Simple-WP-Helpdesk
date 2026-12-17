@@ -410,6 +410,7 @@ Registered at `simple-wp-helpdesk/simple-wp-helpdesk.php:213`. Handler at `simpl
 | `wp_ajax_swh_merge_ticket` | `manage_options` + nonce | Admin-only ticket merge. **Internal.** |
 | `wp_ajax_swh_send_test_email` | `manage_options` + nonce | Admin-only test email sender. **Internal.** |
 | `wp_ajax_swh_report_data` | `manage_options` + nonce | Reporting data fetch with transient caching. **Internal.** |
+| `wp_ajax_swh_webhook_save`, `_delete`, `_regenerate`, `_ping`, `_threshold` | `manage_options` + nonce `swh_webhooks` (field `_nonce`) | Outbound webhook management (4.2.0). The signing secret is returned only by create and regenerate. See `contract-settings.md` → Outbound webhooks section. **Internal.** |
 
 > **Reports v2 (#359):** `swh_report_data` action accepts optional params:
 > - `range_start`, `range_end` (ISO `Y-m-d` dates) — constrain the reporting window.

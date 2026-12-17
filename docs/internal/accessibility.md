@@ -109,6 +109,20 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] The reply box has the accessible name "Reply", not only a placeholder.
 - [x] Errors use `role="alert"` and are cleared by the next successful action.
 
+#### Outbound webhooks section (Integrations tab, 4.2.0)
+
+- [x] Every input has a visible `<label>` or `<legend>`; required fields say "(required)" to screen readers as well as showing `*`.
+- [x] A field error is shown under its field, tied with `aria-describedby`, marked `aria-invalid="true"`, and focus moves to the first invalid field. The error text never contains the URL.
+- [x] The form-level error uses `role="alert"`. It is shown first and its text set second.
+- [x] Results of save, test, pause, delete, new secret and threshold go to a polite live region (`#swh-webhooks-live`) as well as a toast.
+- [x] While a request runs, every control in the section is disabled and the section has `aria-busy="true"`. When it ends, focus goes to a sensible control, not `<body>`.
+- [x] Status is a word plus a shape (solid circle, hollow circle, two bars, triangle); never colour alone.
+- [x] Row buttons carry the label of their webhook in `aria-label` ("Delete CRM"), and the visible text is part of it.
+- [x] The secret modal follows the shown-once checklist above and returns focus to the control that opened it. The confirmation modal for delete and new secret focuses **Cancel**, closes on Escape and returns focus.
+- [x] Escape closes the open form panel and returns focus to the control that opened it.
+- [x] At 200% zoom (640 CSS px) the table becomes cards with no horizontal scroll.
+- [x] Dark scheme and the violet theme checked: table, form, status shapes, buttons and modals keep their contrast.
+
 #### API keys table (Integrations tab)
 
 - [x] Real `<table>` with `<thead>` / `<tbody>` and `<th scope="col">` on every header.

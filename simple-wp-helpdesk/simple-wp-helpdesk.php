@@ -102,6 +102,10 @@ if ( is_admin() ) {
 	// v4.1.0 Phase 6 — API key management AJAX (#365 UI half).
 	require_once SWH_PLUGIN_DIR . 'src/Admin/ApiKeysAjax.php';
 	\SWH\Admin\ApiKeysAjax::boot();
+	// v4.2.0 — outbound webhook management AJAX and settings section (#371 UI, #376).
+	require_once SWH_PLUGIN_DIR . 'src/Admin/WebhooksAjax.php';
+	require_once SWH_PLUGIN_DIR . 'admin/class-webhooks-ui.php';
+	\SWH\Admin\WebhooksAjax::boot();
 	// v4.1.0 Phase 8 — Tools → Helpdesk API Reference page (Redoc viewer, #368).
 	require_once SWH_PLUGIN_DIR . 'src/Admin/ApiReferencePage.php';
 	\SWH\Admin\ApiReferencePage::register();

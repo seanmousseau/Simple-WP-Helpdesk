@@ -208,12 +208,38 @@ Third-party integrations and inbound channels.
 
 Full setup instructions, payload format, response codes, and troubleshooting: **[Inbound Email Webhook](inbound-webhook)**.
 
+### Outbound webhooks
+
+*Since 4.2.0.* Send a signed HTTPS request to your own service when something happens to a ticket. Manage webhooks in **Settings → Integrations → Outbound webhooks**.
+
+| Field | Description |
+|---|---|
+| **Label** | A name for you, 1 to 60 characters. |
+| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. |
+| **Events** | One or more of: ticket created, reply added, status changed, ticket assigned, ticket closed, ticket reopened, SLA breached, satisfaction rating submitted. |
+| **Send events to this webhook** | Untick to keep the webhook saved but paused. |
+
+**Signing secret.** Creating a webhook, or choosing **New secret**, shows its secret once in a dialog. Copy it then; it cannot be shown again. Your receiver uses it to check the `X-SWH-Signature` header. A new secret replaces the old one at once, including for deliveries waiting to be retried.
+
+**Test.** Saving a webhook sends one test event, and the **Test** button sends another. The result appears in the row in plain words. A failed test does not undo a save. A test never counts toward auto-pause, and a webhook shows **Never delivered** until a delivery succeeds.
+
+**Status.**
+
+| Status | Meaning |
+|---|---|
+| **Enabled** | Active, and something has been delivered. |
+| **Never delivered** | Active, but nothing has been delivered yet. |
+| **Paused** | Switched off by you. Nothing is sent. Events that were waiting are dropped. |
+| **Auto-paused** | Stopped after too many failed deliveries in a row. Use **Resume** once the receiver works. |
+
+**Auto-pause threshold.** A webhook pauses after this many failed deliveries in a row. Default 20; allowed 1 to 1000. A delivery counts as failed once its last retry has failed.
+
+**Delete** removes the webhook and its delivery log.
+
 ### Coming soon
 
-The Integrations tab currently lists these planned features as placeholders:
+The Integrations tab lists this planned feature as a placeholder:
 
-- **REST API keys** — scoped key management for the public `/swh/v1` API (v4.1)
-- **Outbound webhooks** — HMAC-signed event subscriptions with delivery log + retry (v4.2)
 - **Native integrations** — Slack, Microsoft Teams, Discord, Zapier (v4.3)
 
 ---
