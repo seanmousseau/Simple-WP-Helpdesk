@@ -135,7 +135,7 @@ Theme: HMAC-SHA256 signed outbound webhooks consuming the v3.7 lifecycle action 
 - [x] [#375](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/375) — Delivery log UI (last 100 per subscription, redeliver button)
 - [x] [#376](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/376) — Per-subscription test event + ping endpoint validation
 - [x] [#377](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/377) — Receiver guide `docs/developer/webhooks.md`, with PHP, Node.js and Python examples that CI runs against one signed fixture
-- [ ] [#378](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/378) — Playwright: 4 new sections (UI, signing, retry, SSRF), sections 83–86, with a receiver container in the Docker stack
+- [x] [#378](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/378) — Playwright: 4 new sections (UI, signing, retry, SSRF), sections 83–86, with a receiver container in the Docker stack
 
 ---
 
