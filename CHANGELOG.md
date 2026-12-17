@@ -10,6 +10,10 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Added
+
+- **Outbound webhook network safety (internal groundwork)** — new `SWH\Webhooks\UrlGuard` and `SWH\Webhooks\Transport`. Webhook URLs must use HTTPS and resolve only to public addresses, the connection is pinned to a checked address, and redirects are never followed. If the pin cannot be applied, nothing is sent. The new `swh_webhook_allowed_hosts` filter exempts exact hostnames. Nothing sends webhooks yet. (#374)
+
 ### Changed
 
 - **Reproducible CI (internal)** — `composer.lock` is now committed and `composer.json` pins `config.platform.php` to `8.1.0`, so CI on PHP 8.1/8.2/8.3 installs the same tool versions. `php-tests.yml` now also runs on pull requests into `release/**`. The `phptest` Docker gate image is pinned to `php:8.2.36-cli-alpine3.23` (plus composer, pcov and Semgrep versions); the floating tag moved to Python 3.14 and broke the Semgrep install.

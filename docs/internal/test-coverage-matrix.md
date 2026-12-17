@@ -56,6 +56,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Capabilities — technician (default) | R (8) | P REST tests assume tech | ✓ `CapabilityMatrixTest` (REST permissions_check: missing edit_posts → false, admin pass, list endpoints skip per-ticket check) | P test_07 | N/A |
 | Capabilities — technician (restricted to assigned) | R (8) | ✓ `CapabilityMatrixTest` (per-ticket edit_post rejection — load-bearing) | ✓ `CapabilityMatrixTest` (5 cases: setting off, non-tech, tech-assigned, tech-not-assigned 403, wrong post type) | P test_21 | N/A |
 | Capabilities — subscriber blocked | N/A | ✓ permission_callback | N/A | ✓ test_26 | N/A |
+| Outbound webhook SSRF guard (`UrlGuard`: URL forms, address ranges, exemptions) | N/A | N/A — no endpoint yet | ✓ `UrlGuardTest` (both edges of every blocked range, as DNS result and as literal) | R (planned: section 86) | N/A |
+| Outbound webhook transport (`Transport`: pin, limits, outcomes) | N/A | N/A — no endpoint yet | ✓ `TransportTest` (through `WebhookHttpHarness`, no network) | R (planned: sections 84–86) | N/A |
 | Rate limiting — per-action keys (`portal_close_`, `portal_reopen_`, `portal_reply_` + id) | ✓ `RateLimitKeyInvariantTest` | R (boundary test 0/N/N+1) | ✓ `RateLimitTest` (1st-call/2nd-call/different-action/different-ticket/expired-lock) | P test_27 | N/A |
 | Comment isolation — `comment_type='helpdesk_reply'` & `_is_internal_note` filtered from frontend | ✓ `CommentIsolationInvariantTest` | N/A | R | R (11) | R (drawer L5 should snapshot with note hidden) |
 | Migration v3→v4 settings schema | N/A | N/A | ✓ `SettingsMigrationTest`, `SwhGetOptionTest` | R (12) | N/A |
