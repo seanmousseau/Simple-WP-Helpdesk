@@ -52,7 +52,7 @@ final class Deliveries {
 
 	/**
 	 * Queued deliveries across the site from which on each subscription may queue only its
-	 * equal share of this number. So the total stays below twice this. Approximate when
+	 * equal share of this number. So the total is at most about twice this. Approximate when
 	 * several requests store at once. See {@see is_full()}.
 	 */
 	public const MAX_QUEUED = 1000;

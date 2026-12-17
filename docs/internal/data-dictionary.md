@@ -79,7 +79,7 @@ Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the on
 
 A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. One left in `swh_sending` for five minutes returns to the queue with the error `interrupted`. It fails for good when its attempts are used up, or when it is three days old, because a database that cannot store the attempt count would otherwise cycle it forever. A subscription's secret is never stored in a delivery. A test ping stays `swh_sending` while it is sent and is never queued.
 
-**Limits:** from 1,000 queued across the site, a subscription may queue more only up to its equal share, 1,000 divided by the number of stored subscriptions. Beyond both limits, deliveries are stored as failed with `queue_full`. So a receiver that is down cannot cost the others their events, and the total stays below 2,000. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
+**Limits:** from 1,000 queued across the site, a subscription may queue more only up to its equal share, 1,000 divided by the number of stored subscriptions. Beyond both limits, deliveries are stored as failed with `queue_full`. So a receiver that is down cannot cost the others their events, and the total stays at about 2,000 at most. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
 
 **Removed by:** permanent deletion of the ticket (by any route), uninstall (when delete-on-uninstall is on) and the factory reset. Moving a ticket to the trash keeps them.
 

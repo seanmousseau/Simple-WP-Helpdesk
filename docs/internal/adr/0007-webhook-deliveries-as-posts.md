@@ -18,7 +18,7 @@ Status changes are single `UPDATE` statements that name the expected status, so 
 
 ### Costs
 
-- Deliveries share `wp_posts` with site content. Limits keep this small: 1,000 queued across the site, 100 finished per subscription. Above 1,000, each subscription may still queue its equal share, so the total stays below 2,000.
+- Deliveries share `wp_posts` with site content. Limits keep this small: 1,000 queued across the site, 100 finished per subscription. Above 1,000, each subscription may still queue its equal share, so the total stays at about 2,000 at most.
 - Base64 makes a stored body a third larger. WordPress would otherwise strip its backslashes and could strip its HTML.
 - Bodies hold personal data from tickets. Deleting a ticket must delete its deliveries.
 - Direct SQL skips post hooks, so other plugins do not see status changes or deletions.
