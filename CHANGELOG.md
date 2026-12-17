@@ -10,6 +10,11 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Changed
+
+- **Reproducible CI (internal)** — `composer.lock` is now committed and `composer.json` pins `config.platform.php` to `8.1.0`, so CI on PHP 8.1/8.2/8.3 installs the same tool versions. `php-tests.yml` now also runs on pull requests into `release/**`. The `phptest` Docker gate image is pinned to `php:8.2.36-cli-alpine3.23` (plus composer, pcov and Semgrep versions); the floating tag moved to Python 3.14 and broke the Semgrep install.
+- **PHPStan upkeep (internal)** — removed six unused `include.fileNotFound` ignores and typed `ApiKeys::all()` rows to match its documented return shape. No runtime change.
+
 ## [4.1.1] — 2026-05-28 — REST polish + admin sweep follow-ups
 
 Fast-follow bug-fix release after the v4.1.0 manual admin sweep. No data-shape changes, no setting changes — drop-in upgrade.

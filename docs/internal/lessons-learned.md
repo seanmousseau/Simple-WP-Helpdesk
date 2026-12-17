@@ -237,6 +237,16 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 **OpenAPI spec single-plugin install gotcha (PR #521).** `OpenApiController::SPEC_PATH = '../docs/openapi.json'` assumed a monorepo checkout structure. On a real plugin install (no `docs/` sibling), the controller fell back to a minimal stub spec. Caught during Phase 10 because the stub-vs-real assertion failed.
 **Lesson:** any file-path constant that's relative to the plugin root must work in a single-plugin install. When in doubt, ship the artifact *inside* `simple-wp-helpdesk/` (we now do — `simple-wp-helpdesk/openapi.json` is the in-plugin canonical copy).
 
+### v4.2.0 upkeep — CI tool drift (2026-12-16)
+
+**An ignored `composer.lock` let tool versions drift.** `composer.lock` was in `.gitignore`, so every CI run resolved the newest PHPStan and its extensions. A PHPStan bump stopped reporting `include.fileNotFound` for the built-asset includes, turning six `@phpstan-ignore-next-line` comments into `ignore.unmatchedLine` errors and failing PHP CI on unchanged code. **Lesson:** commit the lockfile, lock against the lowest supported PHP (`config.platform.php`), and update tools on purpose.
+
+**The floating Docker base tag drifted too.** `php:8.2-cli-alpine` moved to Alpine 3.25 / Python 3.14 and the gate image stopped building (Semgrep's `ruamel.yaml.clib` has no wheel and cannot compile). **Lesson:** pin the PHP patch + Alpine tag and every tool the image installs.
+
+**Line-number allow-lists break on unrelated edits.** Removing one line from `frontend/class-portal.php` shifted the `RateLimitKeyInvariantTest` and `TokenComparisonInvariantTest` allow-lists and failed the gate. Update them in the same commit.
+
+**PRs into `release/**` ran no PHP checks.** `php-tests.yml` only triggered on PRs into `main` and `dev`. It now includes `release/**`.
+
 ---
 
 ## Cross-project gotchas (apply everywhere, not just SWH)

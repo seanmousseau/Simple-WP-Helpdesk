@@ -28,11 +28,11 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 	public function test_hash_equals_call_sites_are_present(): void {
 		$pattern = '/hash_equals\s*\(/';
 		// Allow-list — every legitimate constant-time comparison in the plugin:
-		//   class-portal.php:144 — portal page render
-		//   class-portal.php:536 — portal reply
-		//   class-portal.php:671 — portal close
-		//   class-portal.php:755 — portal reopen
-		//   class-portal.php:836 — portal lookup
+		//   class-portal.php:143 — portal page render
+		//   class-portal.php:535 — portal reply
+		//   class-portal.php:670 — portal close
+		//   class-portal.php:754 — portal reopen
+		//   class-portal.php:835 — portal lookup
 		//   class-ticket.php:52  — file proxy token check
 		//   class-email.php:247  — inbound-email bearer auth
 		//   class-email.php:310  — inbound-email From-address match
@@ -43,11 +43,11 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		// the portal v2 wrapper added an unconditional CSAT render block to close
 		// the gap that the v4.0.3 settings UI couldn't surface; no semantic change.
 		$allow = array(
-			'frontend/class-portal.php:144',
-			'frontend/class-portal.php:536',
-			'frontend/class-portal.php:671',
-			'frontend/class-portal.php:755',
-			'frontend/class-portal.php:836',
+			'frontend/class-portal.php:143',
+			'frontend/class-portal.php:535',
+			'frontend/class-portal.php:670',
+			'frontend/class-portal.php:754',
+			'frontend/class-portal.php:835',
 			'includes/class-ticket.php:52',
 			'includes/class-email.php:247',
 			'includes/class-email.php:310',
