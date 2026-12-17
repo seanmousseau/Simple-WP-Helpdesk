@@ -212,6 +212,13 @@ trait ReplyPathHarness {
 				unlink( $path );
 			},
 			'wp_max_upload_size'    => fn() => 64 * 1048576,
+			// A CAPTCHA provider that accepts only the answer "good".
+			'wp_remote_post'        => function ( $url, $args = array() ) {
+				$this->events[] = array( 'http', $url );
+				return array( 'body' => (string) json_encode( array( 'success' => 'good' === ( $args['body']['response'] ?? '' ) ) ) );
+			},
+			'wp_remote_retrieve_body' => fn( $response ) => $response['body'],
+			'wp_json_encode'        => fn( $v ) => json_encode( $v ),
 			'wp_verify_nonce'       => fn() => true,
 			'is_wp_error'           => fn( $v ) => $v instanceof \WP_Error,
 			'wp_safe_redirect'      => function ( $url ) {

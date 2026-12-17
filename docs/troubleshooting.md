@@ -78,7 +78,7 @@ Tokens also rotate automatically on each lookup. If a client bookmarks a link, i
 
 1. For **reCAPTCHA v2** and **Turnstile**, confirm both the Site Key and Secret Key are saved in **Settings → Anti-Spam**.
 2. Check for Content Security Policy (CSP) headers on your site that may be blocking scripts from `google.com` or `challenges.cloudflare.com`.
-3. The widget only renders on the submission form, lookup form, and portal reply form — not on other pages.
+3. The widget only renders on the new ticket form. The lookup form and the portal have no CAPTCHA.
 
 ---
 

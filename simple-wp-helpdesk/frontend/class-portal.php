@@ -293,7 +293,7 @@ function swh_render_client_portal() {
 			$data['status'] = $reopened_status;
 		} // end anti-spam else
 	} elseif ( $is_post_action && isset( $_POST['swh_user_reply_submit'], $_POST['swh_reply_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_reply_nonce'] ) ? $_POST['swh_reply_nonce'] : '' ) ), 'swh_user_reply' ) ) {
-		if ( swh_check_antispam( true ) ) {
+		if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
 		} else {
@@ -676,7 +676,7 @@ function swh_handle_portal_v2_reply() {
 		swh_portal_v2_refuse( __( 'Please type a message or attach a file.', 'simple-wp-helpdesk' ), 400, $portal_url );
 	}
 
-	if ( swh_check_antispam( true ) ) {
+	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 		swh_release_rate_limit( $rl_key );
 		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
 	}

@@ -47,6 +47,7 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 
 | Threat | Mitigation | Code location |
 |---|---|---|
+| Reply spam with a leaked ticket link | Accepted risk. The portal has no CAPTCHA, so someone who has the link can post replies on that ticket, at most one every 30 seconds per IP address. Token expiry ends access, and "Resend my ticket links" creates a new token. | `swh_check_antispam( false )` in `frontend/class-portal.php`. |
 | Spam ticket submission | Honeypot field (`swh_website_url_hp`) zero-config + optional reCAPTCHA v2/Enterprise / Cloudflare Turnstile + per-IP rate limit. | `swh_check_antispam()` at `includes/helpers.php:375-458`; `swh_is_rate_limited()` at `helpers.php:777-794`. |
 | Portal token replay | Constant-time compare with `hash_equals`; optional TTL via `swh_token_expiration_days` (default 90; 0 disables). Pre-v1.9.0 tickets grandfathered (no `_ticket_token_created` → never expired). | `swh_is_token_expired()` at `helpers.php:336-346`; portal handlers in `frontend/class-portal.php`. |
 | Direct file URL access | `swh_serve_file()` proxy validates the resolved path starts inside `wp_get_upload_dir()['basedir']`. Attached files are served only through this proxy. `.htaccess` + `index.php` are written under `wp-content/uploads/swh-helpdesk/` to block direct listing. | `includes/class-ticket.php:21` (action priority 1 on `init`); `swh_ensure_upload_protection()` called from `swh_activate()` at `class-installer.php:55`. |
@@ -68,7 +69,7 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 |---|---|---|
 | Submit a ticket | none (anonymous) | nonce + antispam + rate limit |
 | View own ticket via portal | none (token-authenticated) | `hash_equals` on token + TTL |
-| Reply via portal | none (token-authenticated) | `hash_equals` + rate limit (per-action key) |
+| Reply via portal | none (token-authenticated) | `hash_equals` + honeypot check (no CAPTCHA) + rate limit (per-action key) |
 | Close own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_close_*`) |
 | Reopen own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_reopen_*` — distinct from close so immediate reopen is not blocked) |
 | Submit CSAT rating | none (nopriv AJAX) | nonce + ticket_id match |

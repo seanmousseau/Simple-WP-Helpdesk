@@ -50,8 +50,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | File proxy auth (token OR cap, expiration check, path traversal guard) | ✓ `FileProxyInvariantTest` | R (6) | P `TicketTest` (upload path only) | P test_23 (download happy path) | N/A |
 | File upload validation (mime, size, count, double-extension, SVG) | R | N/A | P `TicketTest` (size+count only — R for mime exhaustion, SVG, double-extension) | P test_23 | N/A |
 | Anti-spam — honeypot | R | N/A | ✓ `AntispamTest` (3 cases: legit + bot-fills + lookup-forms) | P test_16 | N/A |
-| Anti-spam — reCAPTCHA v2 + Enterprise | R | N/A | ✓ `AntispamTest` (8 cases: v2 happy/fail/non-JSON/skipped, Enterprise missing-creds/below-threshold/above-threshold/invalid-token) | R | N/A |
-| Anti-spam — Turnstile | R | N/A | ✓ `AntispamTest` (3 cases: success/fail/non-JSON fail-closed) | R | N/A |
+| Anti-spam — reCAPTCHA v2 + Enterprise | R | N/A | ✓ `AntispamTest` (8 cases: v2 happy/fail/non-JSON/skipped, Enterprise missing-creds/below-threshold/above-threshold/invalid-token), `SubmissionFormCaptchaTest` (new ticket form), `PortalReplyPathsTest` (portal replies need none) | R | N/A |
+| Anti-spam — Turnstile | R | N/A | ✓ `AntispamTest` (3 cases: success/fail/non-JSON fail-closed), `SubmissionFormCaptchaTest` (new ticket form), `PortalReplyPathsTest` (portal replies need none) | R | N/A |
 | Capabilities — administrator | N/A — WP built-in | ✓ implicit via REST tests | N/A | P test_11 | N/A |
 | Capabilities — technician (default) | R (8) | P REST tests assume tech | ✓ `CapabilityMatrixTest` (REST permissions_check: missing edit_posts → false, admin pass, list endpoints skip per-ticket check) | P test_07 | N/A |
 | Capabilities — technician (restricted to assigned) | R (8) | ✓ `CapabilityMatrixTest` (per-ticket edit_post rejection — load-bearing) | ✓ `CapabilityMatrixTest` (5 cases: setting off, non-tech, tech-assigned, tech-not-assigned 403, wrong post type) | P test_21 | N/A |

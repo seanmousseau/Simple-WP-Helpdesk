@@ -628,7 +628,7 @@ function swh_ip_in_list( string $ip, array $cidrs ): bool {
  *
  * Returns true if spam is detected (i.e., the submission should be blocked).
  *
- * @param bool $check_captcha Whether to check CAPTCHA (skip on lookup forms that have no CAPTCHA).
+ * @param bool $check_captcha Whether to check CAPTCHA (skip on the lookup and portal forms, which show none).
  * @return bool True if the submission is spam, false if it is legitimate.
  */
 function swh_check_antispam( $check_captcha = true ) {

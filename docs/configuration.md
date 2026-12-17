@@ -189,7 +189,9 @@ Customize the frontend text shown to clients after form actions:
 | **Google reCAPTCHA Enterprise** | Score-based; requires Site Key, Project ID, API Key, and a score threshold (0.0 = likely bot, 1.0 = likely human) |
 | **Cloudflare Turnstile** | Privacy-friendly CAPTCHA alternative; requires Site Key + Secret Key |
 
-Protection applies to: the ticket submission form, the ticket lookup form, and the portal reply/close/reopen forms.
+reCAPTCHA and Turnstile protect the **new ticket form** only. Clients reach the portal through the private link to their ticket, so replying, closing, and re-opening need no CAPTCHA. Anyone who has a ticket link can post replies on that ticket, at most one every 30 seconds per IP address.
+
+The honeypot check runs for new tickets, the ticket lookup form, and portal replies.
 
 ---
 

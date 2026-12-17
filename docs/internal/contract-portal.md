@@ -83,6 +83,7 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 
 ### Reply
 
+- Runs the honeypot check but no CAPTCHA, whatever the spam method is. Someone who has the ticket link can post replies within the rate limit; see `contract-anti-spam.md`.
 - Body sanitized as plain text with `sanitize_textarea_field`, so `&` and `>` are stored as typed.
 - Optional file uploads; see `contract-file-uploads.md`. A reply with files and no text is stored with the body "Attached file(s)".
 - Uploads files first, then inserts the reply through `swh_insert_helpdesk_reply()`, which stores all comment meta (including `_attachments`) before the event fires.
@@ -98,7 +99,7 @@ The script sends `Accept: application/json`. A saved reply returns `{ success: t
 | Status | Cause |
 |---|---|
 | 400 | No text and no files, or every file was refused and there is no text |
-| 403 | Invalid or expired link, invalid nonce, or rejected as spam |
+| 403 | Invalid or expired link, invalid nonce, or rejected by the honeypot check |
 | 429 | Within 30 seconds of the last reply |
 | 500 | The reply could not be saved |
 
@@ -169,7 +170,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Token missing/wrong/expired | Lookup form rendered; focus jumps to email field |
 | Reply during rate-limit window | Error (HTTP 429 in v2); no DB write |
 | Empty reply, or every file refused and no text | Error (HTTP 400 in v2); no DB write; can be sent again at once |
-| Reply rejected as spam | Error (HTTP 403 in v2); no DB write; can be sent again at once |
+| Reply rejected by the honeypot check | Error (HTTP 403 in v2); no DB write; can be sent again at once |
 | Close or reopen during rate-limit window (v2) | HTTP 429 message page. If the ticket already has the requested status, as after a double click, the client is redirected to the portal |
 | Classic form with a missing or expired nonce | Error asking the client to reload; nothing is done |
 | Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |

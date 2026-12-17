@@ -572,4 +572,39 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( array( 'json_error', 403, 'Invalid request.' ), array( $end->how, $end->status, $end->payload['message'] ) );
 		$this->assert_nothing_happened();
 	}
+
+	// ---------- Portal replies need no CAPTCHA: neither portal page shows one ---------- //
+
+	/** @return array<string, array{string, string, string}> */
+	public static function captcha_methods_by_portal(): array {
+		$out = array();
+		foreach ( array( 'classic', 'v2' ) as $portal ) {
+			$out[ "$portal, reCAPTCHA v2" ]         = array( $portal, 'recaptcha', 'v2' );
+			$out[ "$portal, reCAPTCHA Enterprise" ] = array( $portal, 'recaptcha', 'enterprise' );
+			$out[ "$portal, Turnstile" ]            = array( $portal, 'turnstile', 'v2' );
+		}
+		return $out;
+	}
+
+	/** @dataProvider captcha_methods_by_portal */
+	public function test_reply_is_saved_without_asking_the_captcha_provider( string $portal, string $method, string $type ): void {
+		$this->options['swh_settings_tools']       = array( 'spam_method' => $method );
+		$this->options['swh_recaptcha_type']       = $type;
+		$this->options['swh_recaptcha_project_id'] = 'project';
+		$this->options['swh_recaptcha_api_key']    = 'key';
+
+		$this->reply( $portal, 'Hello' );
+		$this->assertCount( 1, $this->events_of( 'insert' ) );
+		$this->assertSame( array(), $this->events_of( 'http' ) );
+
+		$this->assertStringContainsString( 'Please wait a moment', $this->reply( $portal, 'Again' ), 'The rate limit still applies.' );
+		$this->assertCount( 1, $this->events_of( 'insert' ) );
+	}
+
+	/** @dataProvider portals */
+	public function test_reply_with_a_filled_honeypot_is_rejected( string $portal ): void {
+		$this->options['swh_settings_tools'] = array( 'spam_method' => 'honeypot' );
+		$this->assertStringContainsString( 'Anti-spam verification failed', $this->reply( $portal, 'Buy now', array(), true ) );
+		$this->assert_nothing_happened();
+	}
 }
