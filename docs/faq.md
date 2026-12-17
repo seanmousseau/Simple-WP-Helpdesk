@@ -76,7 +76,7 @@ Yes, with the [Inbound Email Webhook](inbound-webhook). Configure your mail prov
 
 ### Can technicians be restricted to only their assigned tickets?
 
-Yes. Enable **Restrict Technicians** in **Settings → General**. Users with the `technician` role then only see tickets where `_ticket_assigned_to` matches their user ID. Administrators always see all tickets.
+Yes. Enable **Restrict Technicians** in **Settings → Assignment & Routing**. Users with the `technician` role then only see and open tickets assigned to them, in the inbox, the search palette, the ticket drawer and edit screen, the bulk actions and the REST API (a ticket that is not theirs is reported as not found). Administrators always see all tickets. Counts such as "All (12)" above the classic list still show site-wide totals.
 
 ### Can I automatically assign tickets based on category?
 

@@ -305,10 +305,11 @@ function swh_render_submission_form( $atts = array() ) {
                 // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 				$lookup_tickets = get_posts(
 					array(
-						'post_type'      => 'helpdesk_ticket',
-						'posts_per_page' => -1,
-						'post_status'    => 'publish',
-						'meta_query'     => array(
+						'post_type'        => 'helpdesk_ticket',
+						'swh_portal_query' => true, // Client view by email: not staff access, see swh_ticket_access_restrict_query().
+						'posts_per_page'   => -1,
+						'post_status'      => 'publish',
+						'meta_query'       => array(
 							'relation' => 'AND',
 							array(
 								'key'   => '_ticket_email',

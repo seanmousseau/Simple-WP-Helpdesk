@@ -1121,13 +1121,17 @@ function swh_format_comment_date( WP_Comment $comment ): string {
  *
  * A ticket is "unread" when `_swh_unread` post meta equals `1`, set whenever
  * a client posts a reply via the portal or inbound email webhook.
- * Result is cached in a 5-minute transient to avoid per-request WP_Query overhead.
+ * Result is cached in a 5-minute transient to avoid per-request WP_Query overhead. A
+ * technician restricted to assigned tickets gets their own count, uncached.
  *
  * @since 3.1.0
  * @return int Number of tickets with unread client replies.
  */
 function swh_get_unread_reply_count(): int {
-	$cached = get_transient( 'swh_unread_count' );
+	// A technician restricted to assigned tickets counts only their own, so the
+	// shared cached total (all tickets) is neither read nor written for them.
+	$restricted = swh_is_restricted_to_assigned();
+	$cached     = $restricted ? false : get_transient( 'swh_unread_count' );
 	if ( false !== $cached ) {
 		return is_scalar( $cached ) ? intval( $cached ) : 0;
 	}
@@ -1148,7 +1152,9 @@ function swh_get_unread_reply_count(): int {
 		)
 	);
 	$count = count( $query->posts );
-	set_transient( 'swh_unread_count', $count, 5 * MINUTE_IN_SECONDS );
+	if ( ! $restricted ) {
+		set_transient( 'swh_unread_count', $count, 5 * MINUTE_IN_SECONDS );
+	}
 	return $count;
 }
 

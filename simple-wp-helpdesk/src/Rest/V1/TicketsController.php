@@ -30,6 +30,7 @@ use function swh_get_string_option;
 use function swh_rest_require;
 use function swh_set_ticket_status;
 use function swh_ticket_fields_snapshot;
+use function swh_user_can_access_ticket;
 use function swh_update_ticket_fields;
 use function update_post_meta;
 use function wp_delete_post;
@@ -581,6 +582,9 @@ final class TicketsController extends WP_REST_Controller {
 	/**
 	 * Resolve a post ID to a `helpdesk_ticket` post, or return null when not
 	 * found or wrong type.
+	 *
+	 * A ticket the caller may not open (the "restrict technicians to assigned tickets"
+	 * setting) answers null too, so it looks exactly like a ticket that does not exist.
 	 */
 	private function resolve_ticket( int $id ): ?WP_Post {
 		if ( $id <= 0 ) {
@@ -588,6 +592,9 @@ final class TicketsController extends WP_REST_Controller {
 		}
 		$post = get_post( $id );
 		if ( ! $post instanceof WP_Post || 'helpdesk_ticket' !== $post->post_type ) {
+			return null;
+		}
+		if ( ! swh_user_can_access_ticket( $id ) ) {
 			return null;
 		}
 		return $post;

@@ -14,7 +14,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | PHPUnit | `make phpunit` (`tests/Unit/`) | Pure-PHP logic in isolation. WordPress functions stubbed via `10up/wp_mock`. | seconds |
 | Semgrep | `make semgrep` | SAST rules from `--config=auto` and the bundled MCP server. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
-| Playwright E2E | `make e2e` / `make e2e-docker` | 86 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
+| Playwright E2E | `make e2e` / `make e2e-docker` | 87 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
 `make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
@@ -154,7 +154,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 
 ## Playwright test taxonomy
 
-86 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
+87 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
 
 | # | Name | Marks |
 |---|------|-------|
@@ -242,6 +242,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 84 | webhooks_signing | security |
 | 85 | webhooks_retry | |
 | 86 | webhooks_ssrf | security |
+| 87 | restrict_assigned_everywhere | security |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
 

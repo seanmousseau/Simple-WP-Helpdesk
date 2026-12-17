@@ -31,7 +31,7 @@
                        └──────────────────────┘
 
                        ┌──────────────────────┐
-  Technician           ┤ Admin ticket editor  │── edit_post + (optional) restrict-to-assigned
+  Technician           ┤ Admin ticket editor  │── edit_post + (optional) restrict-to-assigned (all surfaces)
                        │                      │
                        └──────────────────────┘
 
@@ -77,7 +77,8 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | Reopen own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_reopen_*` — distinct from close so immediate reopen is not blocked) |
 | Submit CSAT rating | none (nopriv AJAX) | nonce + ticket_id match |
 | View "My Tickets" dashboard | logged-in user | `wp_get_current_user()->user_email` equals `_ticket_email` of each shown ticket |
-| Edit a ticket (admin) | `edit_post` on the ticket | (optional) `swh_restrict_to_assigned=yes` filters to the technician's own tickets in the list query and direct `load-post.php` |
+| Edit a ticket (admin) | `edit_post` on the ticket | (optional) `routing/restrict_to_assigned = yes` (4.2.0+): a `technician` who is not an `administrator` gets `do_not_allow` for `read_post`, `edit_post` and `delete_post` on a ticket not assigned to them (`map_meta_cap`), and every ticket query is narrowed by `pre_get_posts` (see `includes/ticket-access.php`). Covers the classic list and edit screen, the inbox, palette, drawer, bulk actions and REST. |
+| Read or change a ticket (REST `swh/v1`) | logged-in `edit_posts`, or API key | A restricted technician gets 404 `swh_rest_not_found` for a ticket not assigned to them, the same answer as a missing ticket. The `swh-admin/v1` routes answer 403 through the `edit_post` check. API keys and other callers with no technician as current user are not narrowed. |
 | Bulk status change | `edit_post` on each ticket | nonce |
 | Inbound email webhook | none (Bearer-authenticated) | `Authorization: Bearer` + subject `[TKT-XXXX]` + sender `hash_equals` |
 | Merge tickets | `manage_options` | nonce |

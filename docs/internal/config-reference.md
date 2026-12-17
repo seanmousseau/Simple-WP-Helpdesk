@@ -59,7 +59,7 @@ The group argument is one of: `general`, `email`, `portal`, `notifications`, `to
 | `swh_fallback_email` | `''` | string (email) | Assignment & Routing | Email address that receives admin notifications when no assignee is set. |
 | `swh_ticket_page_id` | `0` | int (post id) | Assignment & Routing | Page hosting `[helpdesk_portal]`. `0` falls back to `_ticket_url` post meta. |
 | `swh_token_expiration_days` | `90` | int | Assignment & Routing | Portal token TTL in days. `0` disables expiration. |
-| `swh_restrict_to_assigned` | `no` | `yes`/`no` | Assignment & Routing | Technicians see only assigned tickets in admin list and via `load-post.php`. See invariant #13. |
+| `swh_restrict_to_assigned` | `no` | `yes`/`no` | Assignment & Routing | A `technician` (not also an `administrator`) reaches only tickets assigned to them, on every surface: classic list and edit screen, inbox, palette, drawer, bulk actions, REST. Stored as `routing/restrict_to_assigned`. See invariant #13 and `includes/ticket-access.php`. |
 | `swh_assignment_rules` | `[]` | array of `{category_term_id, assignee_user_id}` | Assignment & Routing | First matching rule wins; falls back to `swh_default_assignee`. |
 
 ### Email Format

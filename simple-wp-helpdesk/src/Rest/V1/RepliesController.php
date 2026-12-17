@@ -25,6 +25,7 @@ use function register_rest_route;
 use function swh_insert_helpdesk_reply;
 use function swh_insert_helpdesk_reply_last_error;
 use function swh_rest_require;
+use function swh_user_can_access_ticket;
 
 /**
  * Public REST controller for `swh/v1/tickets/{id}/replies`.
@@ -290,6 +291,9 @@ final class RepliesController extends WP_REST_Controller {
 
 	/**
 	 * Resolve a post ID to a `helpdesk_ticket` post or null.
+	 *
+	 * A ticket the caller may not open (the "restrict technicians to assigned tickets"
+	 * setting) answers null too, so it looks exactly like a ticket that does not exist.
 	 */
 	private function resolve_ticket( int $id ): ?WP_Post {
 		if ( $id <= 0 ) {
@@ -297,6 +301,9 @@ final class RepliesController extends WP_REST_Controller {
 		}
 		$post = get_post( $id );
 		if ( ! $post instanceof WP_Post || 'helpdesk_ticket' !== $post->post_type ) {
+			return null;
+		}
+		if ( ! swh_user_can_access_ticket( $id ) ) {
 			return null;
 		}
 		return $post;

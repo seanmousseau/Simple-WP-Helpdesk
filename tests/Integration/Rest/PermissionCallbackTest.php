@@ -96,11 +96,24 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		$request->set_param( 'id', $ticket );
 		$response = rest_do_request( $request );
 
-		$this->assertEquals(
-			403,
-			$response->get_status(),
-			'Technician without edit_post on this ticket must be rejected in restricted-to-assigned mode.'
-		);
+		// swh/v1: an unreachable ticket answers exactly like a missing one (4.2.0).
+		$missing = new WP_REST_Request( 'GET', '/swh/v1/tickets/999999999' );
+		$missing->set_param( 'id', 999999999 );
+		$missing_response = rest_do_request( $missing );
+		$this->assertEquals( 404, $response->get_status(), 'Restricted technician must get not-found for an unassigned ticket.' );
+		$this->assertEquals( $missing_response->get_status(), $response->get_status() );
+		$this->assertEquals( $missing_response->get_data()['code'] ?? null, $response->get_data()['code'] ?? null );
+
+		// swh-admin/v1 (drawer): refused by the per-ticket edit_post gate.
+		$drawer = new WP_REST_Request( 'GET', "/swh-admin/v1/tickets/{$ticket}" );
+		$drawer->set_param( 'id', $ticket );
+		$this->assertEquals( 403, rest_do_request( $drawer )->get_status(), 'Drawer endpoint must refuse the unassigned ticket.' );
+
+		// The assignee still reads it.
+		wp_set_current_user( $user_a );
+		$own = new WP_REST_Request( 'GET', "/swh/v1/tickets/{$ticket}" );
+		$own->set_param( 'id', $ticket );
+		$this->assertEquals( 200, rest_do_request( $own )->get_status() );
 
 		// Cleanup so other tests don't inherit the setting.
 		delete_option( 'swh_settings_routing' );
