@@ -6028,10 +6028,19 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: Escape asks to confirm before hiding an uncopied secret",
               page.locator("#swh-webhook-secret-confirm").is_visible()
               and page.locator("#swh-webhook-secret-modal").is_visible())
-        for _ in range(3):
+        # The dialog moves focus to Cancel in a later animation frame: wait for it, no fixed sleep.
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "() => document.activeElement && document.activeElement.id === 'swh-webhook-secret-stay'",
+                timeout=5000,
+            )
+        check("83 crud: with the confirmation shown, focus starts on Cancel",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-stay",
+              page.evaluate("document.activeElement && document.activeElement.id"))
+        for expected in ("swh-webhook-secret-leave", "swh-webhook-secret-close", "swh-webhook-secret-input"):
             page.keyboard.press("Tab")
-        check("83 crud: with the confirmation shown, Tab runs Cancel, Close anyway, Close, then the secret field",
-              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-input")
+            got = page.evaluate("document.activeElement && document.activeElement.id")
+            check(f"83 crud: with the confirmation shown, Tab reaches {expected}", got == expected, f"focus is on {got!r}")
         _wh_close_secret(page)
         check("83 crud: after the dialog closes the secret is wiped from the field",
               page.input_value("#swh-webhook-secret-input") == "")
