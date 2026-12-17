@@ -231,6 +231,8 @@ function swh_handle_settings_save() {
 		foreach ( $options_list as $opt ) {
 			delete_option( $opt );
 		}
+		// Webhook subscriptions hold signing secrets and are not in the defaults list.
+		\SWH\Webhooks\Subscriptions::purge_all();
 		delete_option( 'swh_db_version' );
 		wp_safe_redirect(
 			add_query_arg(
