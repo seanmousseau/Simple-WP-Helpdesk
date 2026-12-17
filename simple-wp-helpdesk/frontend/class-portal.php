@@ -178,9 +178,10 @@ function swh_render_client_portal() {
 	$is_reopen      = isset( $_POST['swh_user_reopen_submit'] );
 	$is_reply       = isset( $_POST['swh_user_reply_submit'] );
 	$is_post_action = $is_close || $is_reopen || $is_reply;
+	$rl_key         = '';
 	if ( $is_post_action ) {
-		$rl_action = $is_close ? 'portal_close_' : ( $is_reopen ? 'portal_reopen_' : 'portal_reply_' );
-		if ( swh_is_rate_limited( $rl_action . $ticket_id, 30 ) ) {
+		$rl_key = ( $is_close ? 'portal_close_' : ( $is_reopen ? 'portal_reopen_' : 'portal_reply_' ) ) . $ticket_id;
+		if ( swh_is_rate_limited( $rl_key, 30 ) ) {
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ) . '</div>';
 			$is_post_action = false;
 		}
@@ -229,6 +230,7 @@ function swh_render_client_portal() {
 		$data['status'] = $closed_status;
 	} elseif ( $is_post_action && isset( $_POST['swh_user_reopen_submit'], $_POST['swh_reopen_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_reopen_nonce'] ) ? $_POST['swh_reopen_nonce'] : '' ) ), 'swh_user_reopen' ) ) {
 		if ( swh_check_antispam( false ) ) {
+			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
 		} else {
 			$reply_text = isset( $_POST['ticket_reopen_text'] ) && is_string( $_POST['ticket_reopen_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reopen_text'] ) ) : '';
@@ -236,8 +238,9 @@ function swh_render_client_portal() {
 			$reopen_files     = isset( $_FILES['swh_reopen_attachments'] ) && is_array( $_FILES['swh_reopen_attachments'] ) ? $_FILES['swh_reopen_attachments'] : array();
 			$reopen_orignames = null;
 			$reopen_skipped   = 0;
+			$reopen_rejected  = array();
 			// $_FILES array is validated and sanitized inside swh_handle_multiple_uploads(); cannot apply sanitize_text_field() to a file array.
-			$attach_urls = swh_handle_multiple_uploads( $reopen_files, $reopen_orignames, $reopen_skipped );
+			$attach_urls = swh_handle_multiple_uploads( $reopen_files, $reopen_orignames, $reopen_skipped, $reopen_rejected );
 			$has_files   = ! empty( $attach_urls ); // Derive from actual upload result, not raw file names.
 			swh_set_ticket_status( $ticket_id, $reopened_status );
 			delete_post_meta( $ticket_id, '_resolved_timestamp' );
@@ -269,25 +272,29 @@ function swh_render_client_portal() {
 				},
 				$attach_urls
 			);
-			swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
-			swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 			if ( $comment_id || ! $has_message ) {
+				swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
+				swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reopen', is_string( $defs['swh_msg_success_reopen'] ) ? $defs['swh_msg_success_reopen'] : '' ) ) . '</div>';
 			} else {
 				// The ticket is open again and the admin email carries the message.
+				$emailed = false;
+				if ( swh_portal_may_email_unsaved( $rl_key ) ) {
+					$emailed = swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
+					swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
+				}
+				swh_portal_discard_unsaved( $rl_key, $emailed ? array() : $attach_urls );
 				echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your ticket was re-opened, but your message could not be saved. Please send it again as a reply.', 'simple-wp-helpdesk' ) . '</div>';
 			}
-			if ( $reopen_skipped > 0 ) {
-				$max_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
-				echo '<div class="swh-alert swh-alert-warning" role="status">' . esc_html(
-					/* translators: 1: number of skipped files, 2: upload size limit in MB */
-					sprintf( _n( '%1$d file was not uploaded because it exceeds the %2$dMB size limit.', '%1$d files were not uploaded because they exceed the %2$dMB size limit.', $reopen_skipped, 'simple-wp-helpdesk' ), $reopen_skipped, $max_mb )
-				) . '</div>';
+			$reopen_notice = swh_upload_rejection_message( $reopen_rejected );
+			if ( '' !== $reopen_notice ) {
+				echo '<div class="swh-alert swh-alert-warning" role="status">' . esc_html( $reopen_notice ) . '</div>';
 			}
 			$data['status'] = $reopened_status;
 		} // end anti-spam else
 	} elseif ( $is_post_action && isset( $_POST['swh_user_reply_submit'], $_POST['swh_reply_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_reply_nonce'] ) ? $_POST['swh_reply_nonce'] : '' ) ), 'swh_user_reply' ) ) {
-		if ( swh_check_antispam( true ) ) {
+		if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
 		} else {
 			$reply_text = isset( $_POST['ticket_reply_text'] ) && is_string( $_POST['ticket_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reply_text'] ) ) : '';
@@ -295,8 +302,9 @@ function swh_render_client_portal() {
 			$reply_files     = isset( $_FILES['swh_user_reply_attachments'] ) && is_array( $_FILES['swh_user_reply_attachments'] ) ? $_FILES['swh_user_reply_attachments'] : array();
 			$reply_orignames = null;
 			$reply_skipped   = 0;
+			$reply_rejected  = array();
 			// $_FILES array is validated and sanitized inside swh_handle_multiple_uploads(); cannot apply sanitize_text_field() to a file array.
-			$attach_urls = swh_handle_multiple_uploads( $reply_files, $reply_orignames, $reply_skipped );
+			$attach_urls = swh_handle_multiple_uploads( $reply_files, $reply_orignames, $reply_skipped, $reply_rejected );
 			$has_files   = ! empty( $attach_urls ); // Derive from actual upload result, not raw file names.
 			if ( $reply_text || $has_files ) {
 				if ( $resolved_status === $data['status'] ) {
@@ -323,22 +331,29 @@ function swh_render_client_portal() {
 					},
 					$attach_urls
 				);
-				swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
 				if ( $comment_id ) {
+					swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
 					echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reply', is_string( $defs['swh_msg_success_reply'] ) ? $defs['swh_msg_success_reply'] : '' ) ) . '</div>';
 				} else {
-					// The admin email above carries the message, so the text is not lost.
+					// The admin email carries the message, so the text is not lost.
+					$emailed = swh_portal_may_email_unsaved( $rl_key ) && swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
+					swh_portal_discard_unsaved( $rl_key, $emailed ? array() : $attach_urls );
 					echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' ) . '</div>';
 				}
-				if ( $reply_skipped > 0 ) {
-					$max_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
-					echo '<div class="swh-alert swh-alert-warning" role="status">' . esc_html(
-						/* translators: 1: number of skipped files, 2: upload size limit in MB */
-						sprintf( _n( '%1$d file was not uploaded because it exceeds the %2$dMB size limit.', '%1$d files were not uploaded because they exceed the %2$dMB size limit.', $reply_skipped, 'simple-wp-helpdesk' ), $reply_skipped, $max_mb )
-					) . '</div>';
+				$reply_notice = swh_upload_rejection_message( $reply_rejected );
+				if ( '' !== $reply_notice ) {
+					echo '<div class="swh-alert swh-alert-warning" role="status">' . esc_html( $reply_notice ) . '</div>';
 				}
+			} else {
+				swh_release_rate_limit( $rl_key );
+				$refused = swh_upload_rejection_message( $reply_rejected );
+				echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( '' !== $refused ? $refused : __( 'Please type a message or attach a file.', 'simple-wp-helpdesk' ) ) . '</div>';
 			}
 		} // end anti-spam else
+	} elseif ( $is_post_action ) {
+		// The form is out of date (nonce missing or expired), so nothing was done.
+		swh_release_rate_limit( $rl_key );
+		echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'This page is out of date, so nothing was sent. Please reload it and try again.', 'simple-wp-helpdesk' ) . '</div>';
 	}
 	// v4.0.0 #354 — Portal v2 messenger layout.
 	$meta_status = get_post_meta( $ticket_id, '_ticket_status', true );
@@ -511,6 +526,90 @@ function swh_portal_insert_reply( int $ticket_id, string $name, string $email, a
 	);
 }
 
+/**
+ * Tells whether staff may be emailed about a portal message that could not be saved.
+ *
+ * A failed save releases the action's rate-limit lock, so a client who can make
+ * saves fail on purpose could otherwise flood staff with email. This separate
+ * lock keeps the limit at one such email per 30 seconds.
+ *
+ * @since 4.2.0
+ * @param string $rl_key Rate-limit key of the action, e.g. `portal_reply_42`.
+ * @return bool True when the email may be sent.
+ */
+function swh_portal_may_email_unsaved( string $rl_key ): bool {
+	return ! swh_is_rate_limited( $rl_key . '_unsaved', 30 );
+}
+
+/**
+ * Cleans up after a portal message that could not be saved, so the client can send
+ * it again at once.
+ *
+ * @since 4.2.0
+ * @param string   $rl_key    Rate-limit key to release.
+ * @param string[] $file_urls Uploaded files that nothing links to.
+ * @return void
+ */
+function swh_portal_discard_unsaved( string $rl_key, array $file_urls ): void {
+	foreach ( $file_urls as $url ) {
+		swh_delete_file_by_url( $url );
+	}
+	swh_release_rate_limit( $rl_key );
+}
+
+/**
+ * Tells whether the portal v2 script sent this request and expects JSON.
+ *
+ * @since 4.2.0
+ * @return bool
+ */
+function swh_portal_v2_wants_json(): bool {
+	$accept_header = isset( $_SERVER['HTTP_ACCEPT'] ) && is_string( $_SERVER['HTTP_ACCEPT'] )
+		? sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT'] ) )
+		: '';
+	$xhr_header    = isset( $_SERVER['HTTP_X_REQUESTED_WITH'] ) && is_string( $_SERVER['HTTP_X_REQUESTED_WITH'] )
+		? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_REQUESTED_WITH'] ) )
+		: '';
+	return ( false !== strpos( $accept_header, 'application/json' ) ) || ( 'XMLHttpRequest' === $xhr_header );
+}
+
+/**
+ * Ends a portal v2 request with a message: JSON for the script, a page otherwise.
+ *
+ * Never redirects to the portal. A redirect looks like success, both to the script
+ * and to a client without JavaScript.
+ *
+ * @since 4.2.0
+ * @param string       $message    Translated plain-text message.
+ * @param int          $status     HTTP status code.
+ * @param string|false $portal_url Optional. Portal link to offer on the page.
+ * @return never
+ */
+function swh_portal_v2_refuse( string $message, int $status, $portal_url = '' ) {
+	if ( swh_portal_v2_wants_json() ) {
+		wp_send_json_error( array( 'message' => $message ), $status );
+	}
+	swh_portal_v2_message_page( $message, $status, $portal_url );
+}
+
+/**
+ * Ends a portal v2 request with a plain message page that links back to the ticket.
+ *
+ * @since 4.2.0
+ * @param string       $message    Translated plain-text message.
+ * @param int          $status     HTTP status code.
+ * @param string|false $portal_url Portal link, or an empty value for no link.
+ * @return never
+ */
+function swh_portal_v2_message_page( string $message, int $status, $portal_url ) {
+	$args = array( 'response' => $status );
+	if ( $portal_url ) {
+		$args['link_url']  = $portal_url;
+		$args['link_text'] = __( 'Back to your ticket', 'simple-wp-helpdesk' );
+	}
+	wp_die( esc_html( $message ), '', $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $args holds a status code, a URL and a label that wp_die() escapes.
+}
+
 // ── admin-post.php handlers for portal v2 actions ────────────────────────────
 // These are registered as nopriv so unauthenticated portal visitors can
 // submit without being redirected to wp-login.php.
@@ -521,7 +620,9 @@ add_action( 'admin_post_swh_portal_reply', 'swh_handle_portal_v2_reply' );
 /**
  * Handles the portal v2 reply form submission (admin-post.php pathway).
  *
- * Validates the token, processes the reply, then redirects back to the portal.
+ * Validates the token and saves the reply. The portal script gets JSON; a client
+ * without JavaScript is redirected back to the portal. Every request that saves
+ * nothing ends with an error (see swh_portal_v2_refuse()).
  * Mirrors the inline POST logic in swh_render_client_portal() for the reply case.
  *
  * @return void
@@ -545,11 +646,11 @@ function swh_handle_portal_v2_reply() {
 		! hash_equals( $db_token, $token ) ||
 		! wp_verify_nonce( $nonce_val, 'swh_portal_reply' )
 	) {
-		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
+		swh_portal_v2_refuse( __( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
 	}
 
 	if ( swh_is_token_expired( $ticket_id ) ) {
-		wp_die( esc_html__( 'This link has expired. Please request a new link.', 'simple-wp-helpdesk' ), 403 );
+		swh_portal_v2_refuse( __( 'This link has expired. Please request a new link.', 'simple-wp-helpdesk' ), 403 );
 	}
 
 	$defs            = swh_get_defaults();
@@ -560,37 +661,41 @@ function swh_handle_portal_v2_reply() {
 	$ticket_name     = swh_get_string_meta( $ticket_id, '_ticket_name' );
 	$reply_text      = isset( $_POST['reply_body'] ) && is_string( $_POST['reply_body'] ) ? sanitize_textarea_field( wp_unslash( $_POST['reply_body'] ) ) : '';
 
-	if ( swh_is_rate_limited( 'portal_reply_' . $ticket_id, 30 ) || ! $reply_text ) {
-		if ( $portal_url ) {
-			wp_safe_redirect( $portal_url );
-			exit;
-		}
-		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 400 );
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Validated inside swh_handle_multiple_uploads().
+	$attach_files = isset( $_FILES['attachments'] ) && is_array( $_FILES['attachments'] ) ? $_FILES['attachments'] : array();
+
+	// The lock is held while the request is processed and released when nothing was
+	// saved. A client can retry at once, but only one attempt at a time.
+	$rl_key = 'portal_reply_' . $ticket_id;
+	if ( swh_is_rate_limited( 'portal_reply_' . $ticket_id, 30 ) ) {
+		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
 	}
 
-	if ( swh_check_antispam( true ) ) {
-		if ( $portal_url ) {
-			wp_safe_redirect( $portal_url );
-			exit;
-		}
-		wp_die( esc_html__( 'Spam detected.', 'simple-wp-helpdesk' ), 403 );
+	if ( '' === $reply_text && array() === swh_normalize_files_array( $attach_files ) ) {
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( __( 'Please type a message or attach a file.', 'simple-wp-helpdesk' ), 400, $portal_url );
 	}
+
+	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// Upload first so the helper stores the files before it fires the event.
+	$attach_names  = null;
+	$skipped       = 0;
+	$rejected      = array();
+	$attach_urls   = swh_handle_multiple_uploads( $attach_files, $attach_names, $skipped, $rejected );
+	$upload_notice = swh_upload_rejection_message( $rejected );
+	if ( '' === $reply_text && empty( $attach_urls ) ) {
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( $upload_notice, 400, $portal_url );
+	}
+	$reply_body = '' !== $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 
 	if ( $resolved_status === $meta_status ) {
 		swh_set_ticket_status( $ticket_id, $reopened_status );
 		delete_post_meta( $ticket_id, '_resolved_timestamp' );
-	}
-
-	// Process attachments from the portal v2 composer (input name="attachments[]").
-	// Upload first so the helper stores the files before it fires the event.
-	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-	$attach_files = isset( $_FILES['attachments'] ) && is_array( $_FILES['attachments'] ) ? $_FILES['attachments'] : array();
-	$attach_names = null;
-	$attach_urls  = array();
-	$skipped      = 0;
-	if ( isset( $attach_files['name'] ) && is_array( $attach_files['name'] ) && ! empty( $attach_files['name'][0] ) ) {
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		$attach_urls = swh_handle_multiple_uploads( $attach_files, $attach_names, $skipped );
 	}
 
 	$client_name = $ticket_name ? $ticket_name : 'Client';
@@ -599,7 +704,7 @@ function swh_handle_portal_v2_reply() {
 		$client_name,
 		$meta_email,
 		array(
-			'body'             => $reply_text,
+			'body'             => $reply_body,
 			'attachment_urls'  => $attach_urls,
 			'attachment_names' => is_array( $attach_names ) ? $attach_names : array(),
 		)
@@ -614,36 +719,38 @@ function swh_handle_portal_v2_reply() {
 		'priority'   => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
 		'ticket_url' => $portal_url,
 		'admin_url'  => swh_admin_ticket_url( $ticket_id ),
-		'message'    => $reply_text,
+		'message'    => $reply_body,
 	);
 	$admin_email = swh_get_admin_email( $ticket_id );
+	if ( ! $comment_id ) {
+		// This email carries the text but no file links, so the files are removed.
+		if ( swh_portal_may_email_unsaved( $rl_key ) ) {
+			swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
+		}
+		swh_portal_discard_unsaved( $rl_key, $attach_urls );
+		swh_portal_v2_refuse( __( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' ), 500, $portal_url );
+	}
 	swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
 
-	// JS-driven fetch sends Accept: application/json — respond in kind so the
-	// frontend gets a clean success signal instead of following the redirect.
-	$accept_header = isset( $_SERVER['HTTP_ACCEPT'] ) && is_string( $_SERVER['HTTP_ACCEPT'] )
-		? sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT'] ) )
-		: '';
-	$xhr_header    = isset( $_SERVER['HTTP_X_REQUESTED_WITH'] ) && is_string( $_SERVER['HTTP_X_REQUESTED_WITH'] )
-		? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_REQUESTED_WITH'] ) )
-		: '';
-	$wants_json    = ( false !== strpos( $accept_header, 'application/json' ) ) || ( 'XMLHttpRequest' === $xhr_header );
-	if ( ! $comment_id ) {
-		// The admin email above carries the message, so the text is not lost. The
-		// portal script restores it in the composer on an error response.
-		$error = __( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' );
-		if ( $wants_json ) {
-			wp_send_json_error( array( 'message' => $error ), 500 );
-		}
-		wp_die( esc_html( $error ), 500 );
+	$notice = '';
+	if ( '' !== $upload_notice ) {
+		/* translators: %s: which files were refused and why */
+		$notice = sprintf( __( 'Your reply was sent. %s', 'simple-wp-helpdesk' ), $upload_notice );
 	}
-	if ( $wants_json ) {
+	// The script sends Accept: application/json and treats anything but this
+	// response as a failure.
+	if ( swh_portal_v2_wants_json() ) {
 		wp_send_json_success(
 			array(
 				'ticket_id'  => $ticket_id,
 				'comment_id' => $comment_id,
+				'body'       => $reply_body,
+				'notice'     => $notice,
 			)
 		);
+	}
+	if ( '' !== $notice ) {
+		swh_portal_v2_message_page( $notice, 200, $portal_url );
 	}
 	if ( $portal_url ) {
 		wp_safe_redirect( $portal_url );
@@ -682,18 +789,19 @@ function swh_handle_portal_v2_close() {
 		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
 	}
 
+	$defs          = swh_get_defaults();
+	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
 	if ( swh_is_rate_limited( 'portal_close_' . $ticket_id, 30 ) ) {
-		if ( $portal_url ) {
+		// After a double click the ticket is already closed, so the portal shows the truth.
+		if ( $portal_url && 0 === strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
 			wp_safe_redirect( $portal_url );
 			exit;
 		}
-		wp_die( esc_html__( 'Please wait before submitting again.', 'simple-wp-helpdesk' ), 429 );
+		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
 	}
 
-	$defs          = swh_get_defaults();
-	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
-	$ticket_name   = swh_get_string_meta( $ticket_id, '_ticket_name' );
-	$meta_email    = swh_get_string_meta( $ticket_id, '_ticket_email' );
+	$ticket_name = swh_get_string_meta( $ticket_id, '_ticket_name' );
+	$meta_email  = swh_get_string_meta( $ticket_id, '_ticket_email' );
 
 	swh_set_ticket_status( $ticket_id, $closed_status );
 	delete_post_meta( $ticket_id, '_resolved_timestamp' );
@@ -762,15 +870,17 @@ function swh_handle_portal_v2_reopen() {
 		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
 	}
 
+	$defs          = swh_get_defaults();
+	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
 	if ( swh_is_rate_limited( 'portal_reopen_' . $ticket_id, 30 ) ) {
-		if ( $portal_url ) {
+		// After a double click the ticket is already open, so the portal shows the truth.
+		if ( $portal_url && 0 !== strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
 			wp_safe_redirect( $portal_url );
 			exit;
 		}
-		wp_die( esc_html__( 'Please wait before submitting again.', 'simple-wp-helpdesk' ), 429 );
+		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
 	}
 
-	$defs            = swh_get_defaults();
 	$reopened_status = swh_get_string_option( 'swh_reopened_status', is_string( $defs['swh_reopened_status'] ) ? $defs['swh_reopened_status'] : '' );
 	$ticket_name     = swh_get_string_meta( $ticket_id, '_ticket_name' );
 	$meta_email      = swh_get_string_meta( $ticket_id, '_ticket_email' );

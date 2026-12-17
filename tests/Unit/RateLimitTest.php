@@ -28,6 +28,7 @@ final class RateLimitTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		$this->option_store = array();
+		unset( $GLOBALS['_swh_held_rate_limits'] );
 
 		// Wire the plugin helpers up only once per test process.
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
@@ -48,6 +49,16 @@ final class RateLimitTest extends TestCase {
 			array(
 				'return' => function ( $key, $value ) {
 					$this->option_store[ $key ] = $value;
+					return true;
+				},
+			)
+		);
+
+		WP_Mock::userFunction(
+			'delete_option',
+			array(
+				'return' => function ( $key ) {
+					unset( $this->option_store[ $key ] );
 					return true;
 				},
 			)
@@ -122,4 +133,28 @@ final class RateLimitTest extends TestCase {
 		);
 	}
 
+	public function test_released_lock_allows_the_next_call_for_that_action_only(): void {
+		swh_is_rate_limited( 'portal_reply_42', 30 );
+		swh_is_rate_limited( 'portal_close_42', 30 );
+		swh_release_rate_limit( 'portal_reply_42' );
+		$this->assertFalse( swh_is_rate_limited( 'portal_reply_42', 30 ) );
+		$this->assertTrue( swh_is_rate_limited( 'portal_close_42', 30 ) );
+	}
+
+	public function test_a_request_cannot_release_a_lock_it_does_not_hold(): void {
+		swh_is_rate_limited( 'portal_reply_42', 30 );
+		unset( $GLOBALS['_swh_held_rate_limits'] ); // The next request is a new process.
+		$this->assertTrue( swh_is_rate_limited( 'portal_reply_42', 30 ) );
+		swh_release_rate_limit( 'portal_reply_42' );
+		$this->assertTrue( swh_is_rate_limited( 'portal_reply_42', 30 ) );
+	}
+
+	public function test_an_expired_lock_is_not_released(): void {
+		// The request took longer than the lock, and a later request locked since.
+		swh_is_rate_limited( 'portal_reply_42', 0 );
+		$this->assertCount( 1, $this->option_store );
+		$this->option_store[ array_key_first( $this->option_store ) ] = time() + 30;
+		swh_release_rate_limit( 'portal_reply_42' );
+		$this->assertTrue( swh_is_rate_limited( 'portal_reply_42', 30 ) );
+	}
 }

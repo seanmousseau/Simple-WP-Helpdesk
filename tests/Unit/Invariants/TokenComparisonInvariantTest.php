@@ -29,10 +29,10 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		$pattern = '/hash_equals\s*\(/';
 		// Allow-list — every legitimate constant-time comparison in the plugin:
 		//   class-portal.php:143 — portal page render
-		//   class-portal.php:545 — portal reply
-		//   class-portal.php:679 — portal close
-		//   class-portal.php:759 — portal reopen
-		//   class-portal.php:833 — portal v2 CSAT redirect
+		//   class-portal.php:646 — portal reply
+		//   class-portal.php:786 — portal close
+		//   class-portal.php:867 — portal reopen
+		//   class-portal.php:943 — portal v2 CSAT redirect
 		//   class-ticket.php:52  — file proxy token check
 		//   class-email.php:247  — inbound-email bearer auth
 		//   class-email.php:310  — inbound-email From-address match
@@ -44,10 +44,10 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		// the gap that the v4.0.3 settings UI couldn't surface; no semantic change.
 		$allow = array(
 			'frontend/class-portal.php:143',
-			'frontend/class-portal.php:545',
-			'frontend/class-portal.php:679',
-			'frontend/class-portal.php:759',
-			'frontend/class-portal.php:833',
+			'frontend/class-portal.php:646',
+			'frontend/class-portal.php:786',
+			'frontend/class-portal.php:867',
+			'frontend/class-portal.php:943',
 			'includes/class-ticket.php:52',
 			'includes/class-email.php:247',
 			'includes/class-email.php:310',
