@@ -7,8 +7,8 @@ help: ## Show available targets
 
 js-build: ## Build JS assets via @wordpress/scripts (writes assets/dist/)
 	@echo "→ Building JS assets..."
-	@if [ ! -d node_modules ]; then \
-	  echo "  installing npm deps (one-time)..."; \
+	@if ! npm ls @wordpress/scripts >/dev/null 2>&1; then \
+	  echo "  installing npm deps..."; \
 	  npm ci --silent || npm install --silent; \
 	fi
 	@npm run build

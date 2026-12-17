@@ -44,6 +44,7 @@ starting from the next release after 1.8.
 
 ### Changed
 
+- **New build tool for the JavaScript (internal)** — `@wordpress/scripts` 32.2.0 → 37.3.0. Known issues in the build packages drop from 102 to 16, with none critical or high. None of them shipped with the plugin. Building needs Node 22.22.2+, 24.15+ or 26+.
 - **Pinned GitHub Actions and newer test tools (internal)** — Every workflow step uses a fixed commit. Dependabot waits 7 days before it proposes a new release. Playwright 1.65.3, pytest 9.2.0, pytest-playwright 0.10.0. The browser suite no longer prints the inbound webhook test secret.
 - **`swh_ticket_created` fires once from every source (#565)** — It used to fire only for tickets from the public form. It now also fires for tickets created in wp-admin and through `POST /swh/v1/tickets`, so listeners (and the webhooks added later in 4.2) see all new tickets. It fires after the UID, portal token, default status and priority are saved, and never for a REST create that is rolled back. A ticket created through REST in v4.1 and saved in wp-admin for the first time does not fire it. REST-created tickets now get a UID and portal token at creation, as other tickets do; REST create still sends no email.
 - **Create helpers (internal)** — `swh_bootstrap_ticket_identity()` writes the UID, token and portal URL for all three create paths, and `swh_fire_ticket_created()` fires the action with the form's data shape (`ticket_url` is an empty string when no link can be built).
