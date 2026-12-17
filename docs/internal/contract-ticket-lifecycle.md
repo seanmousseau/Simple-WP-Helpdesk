@@ -149,6 +149,18 @@ The event never comes with a status-changed event: initial-create sites write th
 
 ---
 
+## Outbound webhook events (v4.2.0)
+
+`SWH\Webhooks\Events` listens to the eight lifecycle actions at priority 20. A listener only notes the event. On `shutdown` the plugin reads the finished ticket and stores one delivery per active webhook that wants the event.
+
+- `ticket.created` is stored before the ticket's other events. The rest keep the order in which they fired.
+- The body describes the ticket as it was at the end of the request. Its `timestamp` is when the action fired.
+- `changes` is present on `ticket.status_changed` (`status`) and `ticket.assigned` (`assignee`, where `null` means unassigned).
+- A ticket or reply that is gone by then sends nothing. Internal notes and portal status lines are never sent.
+- A fatal error can lose the events of that request.
+
+---
+
 ## What integrators may rely on
 
 - The hook signatures listed above will not change within v4.x.

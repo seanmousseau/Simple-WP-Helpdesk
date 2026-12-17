@@ -122,7 +122,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 ## Invariants
 
-1. **All four hooks registered on activation, cleared on deactivation.** No orphan jobs after plugin removal.
+1. **All four hooks registered on activation, cleared on deactivation.** No orphan jobs after plugin removal. Uninstall clears them too, along with `swh_webhook_dispatch`, the webhook sender's event (reserved in v4.2.0; nothing schedules it yet).
 2. **Offsets are staggered.** 0 / +30 / +60 / +90 min. Don't change without recomputing.
 3. **Each job is idempotent.** Re-firing the same hook for the same ticket in the same tick must produce the same end state.
 4. **Each job is bounded.** Batch caps exist on every job that touches multiple records.

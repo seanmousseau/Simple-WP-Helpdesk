@@ -62,6 +62,7 @@ Listed in `docs/hooks.md`. Enumerated for reference:
 | `swh_ticket_assigned` | `(int $ticket_id, int $old_user_id, int $new_user_id)` | 3.7.0 |
 | `swh_csat_submitted` | `(int $ticket_id, int $rating)` | 3.7.0 |
 | `swh_sla_breached` | `(int $ticket_id, int $minutes_over)` | 3.7.0 |
+| `swh_webhook_failed` | `(string $delivery_id, string $subscription_id, string $event, string $reason)` | 4.2.0 |
 
 See `docs/hooks.md` for usage examples and full documentation.
 

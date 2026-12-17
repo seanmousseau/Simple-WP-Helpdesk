@@ -14,6 +14,7 @@ The plugin uses **no custom database tables**. State lives in standard WordPress
 | Reply / internal note | Comment (`comment_type = 'helpdesk_reply'`) | `wp_comments` |
 | Ticket field | Post meta | `wp_postmeta` |
 | Reply field | Comment meta | `wp_commentmeta` |
+| Webhook delivery | CPT (`swh_webhook_delivery`), child of its ticket | `wp_posts`, `wp_postmeta` |
 | Plugin setting | Option | `wp_options` (autoloaded by default) |
 | Cache / lock | Transient | `wp_options` (or object cache if available) |
 | Rate-limit lock | Option `swh_rl_<hash>` (NOT a transient — survives cache flush) | `wp_options` |
@@ -52,6 +53,35 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 | `_swh_version` | int | absent on pre-4.0 tickets (treated as 1 by `TicketVersion::current()`) | Optimistic-concurrency version counter. **Every user-visible ticket mutation MUST bump this** (invariant #18) — use `TicketVersion::bump()`. Mismatch with client-supplied `expected_version` returns 409 from the REST drawer endpoints. New in 4.0.0; absent on pre-4.0 tickets is expected and safe. See invariant #18. | 4.0.0 (#350) |
 | `_swh_api_access_log` | `array<int, array>` (max 10) | optional | Opt-in per-ticket REST API access audit log. Written by `SWH\Admin\ApiAccessLog::record()` (Phase 9, #369) **only when** `swh_settings_integrations.api_audit_log_enabled` is `true`. FIFO-trimmed at 10 entries — oldest dropped on insert. Each entry: `{ ts: int (unix), key_id: string ('k_<uuid>' or 'wp_application_password'), key_label: string (operator-set label or current user_login), action: 'read'\|'write', route: string (path only, query string stripped) }`. **Privacy contract:** never contains request body, query string, IP address, or response body. Cascades on `wp_delete_post`. Disabling the toggle does NOT delete existing entries. Surfaced read-only via the "API Access" meta box on the ticket editor (also gated by the toggle). MUST NOT leak via any public REST surface — the v1 Ticket schema explicitly omits it. | 4.1.0 (#369) |
 | `_edit_lock` | string | WP core | WordPress's own concurrent-edit lock. Not owned by this plugin. | WP core |
+
+### Webhook deliveries — `swh_webhook_delivery` (v4.2.0, #373)
+
+Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the only reader and writer. It has no admin screen, REST route, search result or export, and no role has its capabilities. See [ADR-0007](adr/0007-webhook-deliveries-as-posts.md).
+
+| Post field | Holds |
+|---|---|
+| `post_parent` | Ticket ID, or 0 for a test ping |
+| `post_content` | The JSON body, base64-encoded. **Contains personal data from the ticket** |
+| `post_name` | The delivery UUID |
+| `post_modified_gmt` | Time of the last status change. While sending, this is the claim time |
+| `post_status` | `swh_queued`, `swh_sending`, `swh_delivered` or `swh_failed` |
+
+| Key | Type | Purpose |
+|---|---|---|
+| `_swh_webhook_subscription_id` | string (UUID) | Subscription the delivery belongs to |
+| `_swh_webhook_event` | string | Event name, or `ping` |
+| `_swh_webhook_delivery_id` | string (UUID) | Same as `delivery_id` in the body |
+| `_swh_webhook_attempts` | int | Attempts started. Counted when claimed, before sending |
+| `_swh_webhook_next_attempt_at` | int (unix ts) | Earliest time of the next attempt. A missing or impossible value counts as due |
+| `_swh_webhook_code` | int | HTTP status of the last attempt, 0 for none |
+| `_swh_webhook_duration_ms` | int | Duration of the last attempt |
+| `_swh_webhook_error` | string | Short code only, such as `queue_full`, `interrupted` or `subscription_paused`. Response text is never stored |
+
+A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. A subscription's secret is never stored in a delivery.
+
+**Limits:** 1,000 queued across the site; later deliveries are stored as failed with `queue_full`. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
+
+**Removed by:** permanent deletion of the ticket (by any route), uninstall (when delete-on-uninstall is on) and the factory reset. Moving a ticket to the trash keeps them.
 
 ## Comment meta keys
 

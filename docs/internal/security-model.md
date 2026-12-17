@@ -225,6 +225,16 @@ Each subscription has a signing secret, `swhs_` plus 40 letters and digits, draw
 
 `GET /swh/v1/users/technicians` (also v4.1.0 Phase 5) is gated by `read` scope but the email field can be a privacy concern for some operators. The `swh_hide_staff_email` filter, when it returns `true`, OMITS the `email` key from every object in the response. Default is `false` (email exposed to authenticated `read`-scope callers).
 
+### Stored webhook deliveries (v4.2.0, #373)
+
+A delivery holds the ticket's data: subject, requester name and email, and the reply text.
+
+- **No access from outside the plugin.** The post type has no screen, REST route, search result or export. Its capabilities belong to no role, so generic post tools and XML-RPC refuse it, also for administrators.
+- **Internal notes are checked last.** `Events` reads the note flag at the end of the request, when comment meta is final, and `Payload::ticket_data()` checks again.
+- **Removed with the ticket.** `Events` deletes a ticket's deliveries on `before_delete_post` and again on `deleted_post`, to catch one that another request stored in between. This covers the admin trash, the retention job, the per-email purge and a rolled-back REST create.
+- **Logs stay empty of data.** A failure to store logs only the event name and the exception class.
+- **No WordPress privacy tools.** The plugin registers no personal data exporter or eraser, for tickets or deliveries. Use the per-email purge on the Tools tab.
+
 ## Outbound webhook requests (v4.2.0, #374)
 
 An administrator chooses the webhook URL and the server sends the request, so the URL is treated as untrusted. `UrlGuard` decides whether a URL may be contacted. `Transport` sends the request. Both run on every attempt, not only when the URL is saved.
