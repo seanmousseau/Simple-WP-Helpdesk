@@ -45,7 +45,7 @@ function swh_process_autoclose() {
 	/**
 	 * Filters the number of days before a resolved ticket is automatically closed.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param int $days Number of inactivity days. 0 disables auto-close.
 	 */
@@ -54,7 +54,7 @@ function swh_process_autoclose() {
 		array( $days ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$days          = is_scalar( $filtered_days ) ? intval( $filtered_days ) : $days;
 	if ( $days <= 0 ) {

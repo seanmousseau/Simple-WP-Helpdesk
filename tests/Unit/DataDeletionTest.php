@@ -60,6 +60,7 @@ final class DataDeletionTest extends TestCase {
 		$this->log = $this->uploads . '.log';
 		ini_set( 'error_log', $this->log );
 
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
 			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),

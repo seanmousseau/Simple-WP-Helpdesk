@@ -392,7 +392,7 @@ function swh_get_statuses() {
 	/**
 	 * Filters the list of available ticket statuses.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $statuses Array of status label strings.
 	 */
@@ -401,7 +401,7 @@ function swh_get_statuses() {
 		array( $statuses ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -417,7 +417,7 @@ function swh_get_priorities() {
 	/**
 	 * Filters the list of available ticket priorities.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $priorities Array of priority label strings.
 	 */
@@ -426,7 +426,7 @@ function swh_get_priorities() {
 		array( $priorities ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -1094,7 +1094,7 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	/**
 	 * Filters the rate-limit TTL (in seconds) for a given action.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param int    $ttl    Lock duration in seconds.
 	 * @param string $action The action identifier being rate-limited.
@@ -1104,7 +1104,7 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 		array( $ttl, $action ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$ttl          = is_scalar( $filtered_ttl ) ? intval( $filtered_ttl ) : $ttl;
 	$key          = 'swh_rl_' . md5( $action . '_' . swh_get_client_ip() );
@@ -1364,6 +1364,8 @@ function swh_fire_ticket_created( int $ticket_id, array $data = array() ): void 
 	 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
 	 *
 	 * Fires once per ticket from the public form, the admin editor and the REST API.
+	 * A ticket first saved as a draft in wp-admin fires at that first save, not when it
+	 * is published later (see docs/hooks.md).
 	 *
 	 * @since 2.1.0
 	 * @since 4.2.0 Also fires for tickets created in wp-admin and through REST v1.

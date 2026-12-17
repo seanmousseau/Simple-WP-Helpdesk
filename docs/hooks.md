@@ -12,7 +12,7 @@ Simple WP Helpdesk exposes the following WordPress filters and actions for custo
 
 ## Filters
 
-> ⚠️ **All filters on this page except `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are deprecated as of v4.0** and continue to fire only for back-compatibility (they emit `_doing_it_wrong` notices under `WP_DEBUG`). Earliest scheduled removal: **v4.2**, per the two-minor-release deprecation window. New integrations should subscribe to **action hooks** (next section) and watch the [Deprecation Policy](developer/deprecations) for replacements as v4.1 / v4.2 land. If you're already hooked into one of these filters, please open a feature request describing your use case so we can shape the right replacement before removal.
+> ⚠️ **All filters on this page except `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are deprecated as of v4.0** and continue to fire only for back-compatibility (they emit `_doing_it_wrong` notices under `WP_DEBUG`). They still work in v4.2. Earliest scheduled removal: **v5.0**. New integrations should subscribe to **action hooks** (next section) and watch the [Deprecation Policy](developer/deprecations) for replacements as they land. If you're already hooked into one of these filters, please open a feature request describing your use case so we can shape the right replacement before removal.
 
 ### `swh_ticket_statuses`
 
@@ -199,6 +199,8 @@ add_action( 'swh_pre_ticket_create', function ( array $data ) {
 Fires once for each new ticket, whether it comes from the public form, the wp-admin editor or `POST /swh/v1/tickets`. It fires after the ticket's identity (UID, portal token) and default status and priority are saved. For the public form it also fires after attachments are stored, assignment rules applied and confirmation emails sent.
 
 Before 4.2.0 only the public form fired it. Listeners now also receive admin-created and REST-created tickets. A ticket that was created through REST in v4.1 and is saved in wp-admin for the first time does not fire it.
+
+A ticket that is first saved as a **draft** in wp-admin fires `swh_ticket_created` (and sends the `ticket.created` webhook) at that first save, not when it is published later. Publishing the draft fires nothing more.
 
 A REST create that is rolled back because a field was invalid fires nothing.
 

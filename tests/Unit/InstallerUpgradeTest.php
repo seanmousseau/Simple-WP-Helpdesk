@@ -32,7 +32,7 @@ final class InstallerUpgradeTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
-		foreach ( array( 'helpers', 'deprecations', 'class-installer' ) as $file ) {
+		foreach ( array( 'helpers', 'deprecations', 'class-ticket', 'class-installer' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}
 		$this->options = new OptionStore();
@@ -60,11 +60,15 @@ final class InstallerUpgradeTest extends TestCase {
 				$this->test->record_query( $q );
 				return 0;
 			}
+			public function get_col() {
+				return array();
+			}
 			public function get_results( string $q ) {
 				$this->test->record_query( $q );
 				return array();
 			}
 		};
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => fn( $hook ) => $this->scheduled[ $hook ] ?? false ) );
 		WP_Mock::userFunction(
 			'wp_schedule_event',

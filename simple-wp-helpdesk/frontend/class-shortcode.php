@@ -50,7 +50,7 @@ function swh_ticket_frontend( $atts = array() ) {
 	/**
 	 * Filters the list of allowed file extensions for ticket attachments.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $exts Array of lowercase file extension strings.
 	 */
@@ -59,7 +59,7 @@ function swh_ticket_frontend( $atts = array() ) {
 		array( array( 'jpg', 'jpeg', 'jpe', 'png', 'gif', 'pdf', 'doc', 'docx', 'txt' ) ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$tmpl_raw     = swh_get_option( 'tools', 'ticket_templates', array() );
 	$tmpl_raw     = is_array( $tmpl_raw ) ? $tmpl_raw : array();
@@ -196,7 +196,7 @@ function swh_render_submission_form( $atts = array() ) {
 				array( $data ),
 				'4.0',
 				'',
-				'Filter is retained for back-compat through SWH 4.2; subscribe via the v4.1 REST API events instead.'
+				'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); subscribe via the v4.1 REST API events instead.'
 			);
 			/**
 			 * Fires immediately before a new ticket is inserted.
@@ -530,7 +530,7 @@ function swh_helpdesk_portal_shortcode( $atts = array() ) {
 		array( array( 'jpg', 'jpeg', 'jpe', 'png', 'gif', 'pdf', 'doc', 'docx', 'txt' ) ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	wp_localize_script(
 		'swh-frontend',

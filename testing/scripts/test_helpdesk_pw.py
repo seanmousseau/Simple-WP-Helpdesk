@@ -198,6 +198,68 @@ def wpcli(cmd):
     return clean.strip()
 
 
+def _upload_dir_exec(shell_cmd):
+    """Run a shell command as root in the WordPress container (docker mode only).
+
+    The WP-CLI container runs as another user than the web server and cannot write
+    to the uploads folder, so test files are written here. Returns False when not
+    in docker mode.
+    """
+    if WP_MODE != "docker":
+        return False
+    repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    result = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.test.yml", "exec", "-T", "-u", "0", "wordpress",
+         "sh", "-c", shell_cmd],
+        capture_output=True, text=True, timeout=30, cwd=repo_root, check=False
+    )
+    return result.returncode == 0
+
+
+def _write_upload_file(name, body):
+    """Write a stored file as the web server's user. Returns True when it exists."""
+    d = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    return _upload_dir_exec(
+        f"mkdir -p {d} && printf %s '{body}' > {d}/{name} && chown www-data:www-data {d} {d}/{name}"
+    )
+
+
+def _make_ticket_with_file(title, name, body):
+    """Create a ticket with a token and one stored file (final review I2). Returns the ticket ID or ''."""
+    if not _write_upload_file(name, body):
+        return ""
+    code = (
+        '$u = wp_get_upload_dir();'
+        f' $id = wp_insert_post( array( "post_type" => "helpdesk_ticket", "post_status" => "publish", "post_title" => "{title}" ) );'
+        ' update_post_meta( $id, "_ticket_token", wp_generate_password( 20, false ) );'
+        ' update_post_meta( $id, "_ticket_status", "Open" );'
+        f' update_post_meta( $id, "_ticket_attachments", array( $u["baseurl"] . "/swh-helpdesk/{name}" ) );'
+        ' echo $id;'
+    )
+    return wpcli(f"eval '{code}'").strip()
+
+
+def _file_link(ticket_id, name):
+    """The proxy URL (with this ticket's token) asking for the file called name."""
+    return wpcli(
+        f"eval 'echo swh_get_file_proxy_url( \"x/{name}\", {ticket_id} );'"
+    ).strip()
+
+
+def _anon_status(page, url):
+    """HTTP status of a GET with no cookies (a client who only has the link)."""
+    ctx = page.context.browser.new_context()
+    try:
+        return ctx.request.get(url).status
+    finally:
+        ctx.close()
+
+
+def _remove_test_files(*names):
+    for n in names:
+        _upload_dir_exec(f"rm -f {WP_PATH}/wp-content/uploads/swh-helpdesk/{n}")
+
+
 def screenshot(page: Page, name: str):
     path = f"{OUT}/{name}.png"
     page.screenshot(path=path, full_page=False)
@@ -1421,6 +1483,29 @@ def test_23_file_attachments(page: Page):
                 screenshot(page, "31_attachment_proxy")
                 wp_logout(page)
 
+                # Final review I2: a link opens its own ticket's file and nothing else.
+                stamp = int(time.time())
+                other_name = f"other-ticket-{stamp}.txt"
+                own_name = f"own-file-{stamp}.txt"
+                other_id = _make_ticket_with_file(f"PW File Other {stamp}", other_name, "other ticket secret")
+                own_id = _make_ticket_with_file(f"PW File Own {stamp}", own_name, "own ticket file")
+                try:
+                    check("attachment: two tickets with files created for the ownership check",
+                          other_id.isdigit() and own_id.isdigit(), f"ids: {other_id!r}, {own_id!r}")
+                    if other_id.isdigit() and own_id.isdigit():
+                        own_link = _file_link(own_id, own_name)
+                        check("attachment: a client's own file opens with the ticket link",
+                              _anon_status(page, own_link) == 200, f"got {_anon_status(page, own_link)}")
+                        stolen_link = _file_link(own_id, other_name)
+                        stolen = _anon_status(page, stolen_link)
+                        check("attachment: another ticket's file does not open with this ticket's token",
+                              stolen == 404, f"got HTTP {stolen} for {stolen_link!r}")
+                finally:
+                    for t in (other_id, own_id):
+                        if t.isdigit():
+                            wpcli(f"post delete {t} --force")
+                    _remove_test_files(other_name, own_name)
+
         # ── Part 2: Disallowed .php file bypassing the accept attribute ───────
 
         with tempfile.NamedTemporaryFile(suffix=".php", delete=False, mode="w") as pf:
@@ -2578,6 +2663,21 @@ def test_43_ticket_merge(page: Page):
     wpcli(f"post meta update {source_id} _ticket_name 'Merge Test Client'")
     wpcli(f"post meta update {source_id} _ticket_uid 'TKT-MERGE-{source_id}'")
 
+    # A file on the source ticket, to check that its old link keeps working after the merge (I2).
+    merge_file = f"merge-old-link-{source_id}.txt"
+    file_written = _write_upload_file(merge_file, "moved with the merge")
+    wpcli(
+        "eval '"
+        '$u = wp_get_upload_dir();'
+        f' update_post_meta( {source_id}, "_ticket_token", wp_generate_password( 20, false ) );'
+        f' update_post_meta( {source_id}, "_ticket_attachments", array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" ) );'
+        "'"
+    )
+    old_link = _file_link(source_id, merge_file)
+    before_merge = _anon_status(page, old_link)
+    check("ticket merge: the source's file opens with its own link before the merge",
+          file_written and before_merge == 200, f"written={file_written}, got HTTP {before_merge}")
+
     # Add a reply comment to the source ticket so we can verify it moves
     wpcli(
         f"comment create --comment_post_ID={source_id} "
@@ -2627,6 +2727,11 @@ def test_43_ticket_merge(page: Page):
               source_status in ("Closed", "Resolved", "Merged") or source_status != "Open",
               f"source status: {source_status!r}")
 
+        # The merged source's old link still opens the file that moved to the target.
+        after_merge = _anon_status(page, old_link)
+        check("ticket merge: the merged ticket's old link still opens the moved file",
+              after_merge == 200, f"got HTTP {after_merge}")
+
         # Verify target ticket has the merged reply
         target_comments = wpcli(
             f"comment list --post_id={target_id} --comment_type=helpdesk_reply "
@@ -2638,6 +2743,7 @@ def test_43_ticket_merge(page: Page):
 
     finally:
         wpcli(f"post delete {source_id} --force 2>/dev/null")
+        _remove_test_files(merge_file)
 
 
 def test_44_sla_breach_detection(page: Page):
@@ -4525,6 +4631,21 @@ def test_69_bulk_bar_closes_selected_tickets(page):
                 bar.wait_for(state="detached", timeout=5000)
             check("bulk #353: bulk bar vanishes after Close",
                   bulk_bar(page).count() == 0)
+            # The stored value must be the configured closed status, not a literal
+            # such as "closed" (final review I1).
+            expected_closed = wpcli(
+                "eval '$d = swh_get_defaults(); $c = swh_get_option(\"general\", \"closed_status\", $d[\"swh_closed_status\"]);"
+                " if ( is_array( $c ) ) { $c = reset( $c ); } echo $c;'"
+            ).strip()
+            stored = {}
+            for _ in range(10):
+                stored = {t: wpcli(f"post meta get {t} _ticket_status").strip() for t in (ticket_a, ticket_b)}
+                if all(v == expected_closed for v in stored.values()):
+                    break
+                page.wait_for_timeout(500)
+            check("bulk #353: Close stores the configured closed status on both tickets",
+                  bool(expected_closed) and all(v == expected_closed for v in stored.values()),
+                  f"expected {expected_closed!r}, stored {stored!r}")
         else:
             skip("bulk #353: close button", "no Close button in bulk-actions toolbar")
 

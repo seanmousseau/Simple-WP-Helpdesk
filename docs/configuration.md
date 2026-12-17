@@ -299,14 +299,14 @@ No tool deletes files in your Media Library, or files that another ticket still 
 
 ### Uninstallation
 
-Check **Delete all plugin data on uninstall** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
+Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
 
 ### Danger Zone
 
 | Action | Effect |
 |--------|--------|
 | **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
-| **GDPR Email Purge** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
+| **Delete Client Data** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
 | **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
 
 If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.

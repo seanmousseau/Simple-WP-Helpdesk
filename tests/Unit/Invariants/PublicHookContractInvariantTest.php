@@ -43,7 +43,7 @@ class PublicHookContractInvariantTest extends SourceScanTestCase {
 
 	/**
 	 * Documented filter hooks. Deprecated filters are still on the public
-	 * surface until v4.2 — see api-contract.md filter table.
+	 * surface until v5.0 — see api-contract.md filter table.
 	 *
 	 * @return string[]
 	 */
@@ -52,7 +52,7 @@ class PublicHookContractInvariantTest extends SourceScanTestCase {
 			// Active (non-deprecated):
 			'swh_sla_open_statuses',
 			'swh_webhook_allowed_hosts',
-			// Deprecated through 4.2, still on the public surface:
+			// Deprecated, removal earliest in 5.0, still on the public surface:
 			'swh_ticket_statuses',
 			'swh_ticket_priorities',
 			'swh_allowed_file_types',

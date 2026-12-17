@@ -789,6 +789,11 @@ function swh_handle_portal_v2_close() {
 		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
 	}
 
+	// Same expiry rule as the reply handler: an expired link may not change the ticket.
+	if ( swh_is_token_expired( $ticket_id ) ) {
+		swh_portal_v2_refuse( __( 'This link has expired. Please request a new link.', 'simple-wp-helpdesk' ), 403 );
+	}
+
 	$defs          = swh_get_defaults();
 	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
 	if ( swh_is_rate_limited( 'portal_close_' . $ticket_id, 30 ) ) {
@@ -868,6 +873,11 @@ function swh_handle_portal_v2_reopen() {
 		! wp_verify_nonce( $nonce_val, 'swh_portal_reply' )
 	) {
 		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
+	}
+
+	// Same expiry rule as the reply handler: an expired link may not change the ticket.
+	if ( swh_is_token_expired( $ticket_id ) ) {
+		swh_portal_v2_refuse( __( 'This link has expired. Please request a new link.', 'simple-wp-helpdesk' ), 403 );
 	}
 
 	$defs          = swh_get_defaults();

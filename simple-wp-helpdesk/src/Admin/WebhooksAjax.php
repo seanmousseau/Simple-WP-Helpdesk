@@ -292,7 +292,7 @@ final class WebhooksAjax {
 		$copy_id = Dispatcher::redeliver( $delivery_id );
 		$copy    = $copy_id > 0 ? Deliveries::get( $copy_id ) : null;
 		if ( null === $copy ) {
-			self::error( 'swh_webhook_redeliver_failed', __( 'Could not queue the delivery again. Nothing was sent. Try again.', 'simple-wp-helpdesk' ), 500 );
+			self::error( 'swh_webhook_redeliver_failed', __( 'Could not confirm that the delivery was queued again. Check the delivery log first: a copy may already be queued.', 'simple-wp-helpdesk' ), 500 );
 		}
 		if ( Deliveries::FAILED === $copy['status'] ) {
 			if ( 'queue_full' === $copy['error'] ) {

@@ -41,6 +41,8 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 | `_ticket_attachments` | string[] (URLs) | no | URLs of root-level attachments (uploaded with the new ticket). | 1.0 |
 | `_ticket_attachment_url` | string | legacy | Pre-v2 single-attachment field. Still referenced for migration. | 1.0 |
 | `_ticket_attachment_id` | int | legacy | Pre-v2 single-attachment field. | 1.0 |
+| `_swh_merged_into` | int[] | optional | On a merged source ticket: IDs of the tickets its content moved to (appended on each merge, so a chain A into B into C is walked from A). | 4.2.0 |
+| `_swh_merged_files` | array<{name:string, sha1:string, comment:int}> | optional | On a merged source ticket: one grant per moved file the source's own portal link may still open. `name` is the stored file name, `sha1` the file's SHA-1 when merged, `comment` the moved reply's comment ID (0 for a ticket-level file). A grant only counts while the file, the target chain and the reply it names still exist and still list the file. Public replies only; internal notes are never granted. | 4.2.0 |
 | `_swh_attachment_orignames` | array<string,string> | optional | Map of attachment URL → original filename for new-ticket uploads. Falls back to `basename($url)` if missing (pre-v2.3.0). | 2.3.0 |
 | `_resolved_timestamp` | int (unix ts) | optional | Set when ticket transitions to the resolved status; used by the auto-close cron to detect tickets eligible for auto-close. | 1.0 |
 | `_ticket_first_response_at` | int (unix ts) | optional | Unix timestamp of the first staff reply. Used by first-response-time reporting. | 3.0.0 |
@@ -162,7 +164,8 @@ Additionally:
 
 - `swh_db_version` — installed plugin version; updated by `swh_run_upgrade_routine()` at `class-installer.php:147` AND by `\SWH\Settings\Migration::run()` (v4.0.0+, sets to `'4.0.0'` after grouped-options migration). **Not** in `swh_get_defaults()` and **excluded** from bulk operations (`swh_get_all_option_keys()` filters it out).
 - `swh_global_views` — array of admin-managed global saved views (`{ id, name, filters, sort, columns }`). Managed via `ViewsRepository::save_global()` / `update_global()` / `delete_global()`. Requires `manage_options`. Introduced 4.0.0 (#352).
-- `swh_comment_type_v2`, `swh_tech_caps_v2` — one-time migration flags. Cleaned on uninstall.
+- `swh_comment_type_v2`, `swh_tech_caps_v2` — one-time migration flags. Plain (flat) options read with `get_option()`; the installer sets each only after its migration ran. Cleaned on uninstall and on factory reset.
+- `swh_labels_repaired_v1` — one-time flag for the repair of wrongly stored `_ticket_status` / `_ticket_priority` values (4.2.0). Flat option, set only after a run without errors. Cleaned on uninstall and on factory reset (so the repair can run once more on the reset data).
 
 Factory reset and uninstall delete all of these, plus every `swh_settings_*` group (`swh_delete_all_settings()`). A factory reset then writes the defaults again.
 

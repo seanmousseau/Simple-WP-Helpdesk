@@ -1286,7 +1286,8 @@ final class WebhooksAjaxTest extends TestCase {
 
 		$this->assertFalse( $stop->is_success );
 		$this->assertSame( array( 500, 'swh_webhook_redeliver_failed' ), array( $stop->status, $stop->payload['code'] ) );
-		$this->assertStringContainsString( 'Nothing was sent', $stop->payload['message'] );
+		$this->assertStringContainsString( 'Check the delivery log first', $stop->payload['message'] );
+		$this->assertStringNotContainsString( 'Try again', $stop->payload['message'] );
 		$this->assertSame( $before, $this->rows() );
 	}
 

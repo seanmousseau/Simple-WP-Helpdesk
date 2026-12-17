@@ -60,7 +60,7 @@ Every entry point below ultimately routes through `swh_update_ticket_fields()` (
 | Admin save-post (`save_post_helpdesk_ticket`) | `admin/class-ticket-editor.php` (`swh_save_ticket_data`) | WP nonce + `edit_post` capability |
 | Internal REST drawer (`PATCH /swh/v1/tickets/{id}`) | `src/Rest/TicketController.php` | Logged-in `edit_posts` capability |
 | **Public REST v1** (`POST /swh/v1/tickets`, `PATCH /swh/v1/tickets/{id}`) | `src/Rest/V1/TicketsController.php` | `swh_rest_require( 'write' )` — logged-in `edit_posts` or `write`-scoped API key |
-| Bulk action controller (`POST /swh/v1/bulk-action`) | `src/Rest/BulkController.php` | Logged-in `edit_posts` |
+| Bulk action controller (`POST /swh/v1/bulk-action`) | `src/Rest/BulkController.php` | Logged-in `edit_posts`. Goes through `swh_update_ticket_fields()` with the configured labels; `close` stores the first configured closed status; a value that is not configured is reported as a `invalid_value` conflict |
 | Inbound email webhook | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token (`swh_inbound_secret`) |
 | Portal close / reopen | `frontend/class-portal.php` (admin-post handlers) | `_ticket_token` (`hash_equals`) + WP nonce |
 | Auto-close cron | `includes/class-cron.php` | n/a (server-side) |
@@ -78,7 +78,9 @@ Every entry point below except inbound email routes through `swh_insert_helpdesk
 | Inbound email webhook (when matched to an existing ticket) | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token. Inserts directly; stores its metadata before firing the event |
 | Merge breadcrumb | `includes/helpers.php` (`swh_merge_tickets`) | n/a (server-side, fired by admin merge UI) |
 
-Close and empty-reopen comments carry `_swh_status_marker = 1`. Merge notes are system notes: internal, with no version bump, unread flag or activity update. The merge moves `_ticket_attachments` and `_swh_attachment_orignames`: the source no longer lists the files, so deleting it leaves them alone.
+Close and empty-reopen comments carry `_swh_status_marker = 1`. Merge notes are system notes: internal, with no version bump, unread flag or activity update. The merge moves `_ticket_attachments` and `_swh_attachment_orignames`: the source no longer lists the files, so deleting it leaves them alone. It also records `_swh_merged_into` and one `_swh_merged_files` grant per moved public file, so the source's old link still opens them (see `contract-file-uploads.md`).
+
+**One-time repair of stored labels (4.2.0).** Before 4.2.0 the inbox bulk actions stored values such as `closed` or `in_progress` instead of the configured label. `swh_repair_stored_ticket_labels()`, called once from `swh_run_upgrade_routine()` (flag `swh_labels_repaired_v1`), rewrites a stored `_ticket_status` / `_ticket_priority` only when it is not a configured label and exactly one configured label equals it after lower-casing and treating space, hyphen and underscore alike. No match, or more than one, leaves it unchanged; `closed` is not mapped onto a renamed closed status. It compares case-sensitively, covers `helpdesk_ticket` posts in every post status including Trash, and runs one UPDATE per wrong value. It is a deliberate exception to invariants #1 and #19: it writes `_ticket_status` / `_ticket_priority` in SQL, fires no hooks, writes no `_resolved_timestamp` and changes no other field. Effects: a repaired In Progress ticket rejoins the SLA check and staff may get a breach email; a repaired Resolved ticket still has no resolved time, so auto-close keeps skipping it.
 
 **Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email.
 

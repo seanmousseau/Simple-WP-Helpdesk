@@ -81,8 +81,13 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: Receiver guide with PHP, Node.js and Python examples, linked from the settings screen. Delivery is at least once, so receivers must drop repeated delivery IDs. (#377)
 * Added: `version` on REST tickets and an optional `expected_version` on PATCH. (#565)
 * Security: Webhook requests go only to public HTTPS addresses, are pinned to the address that was checked, and never follow redirects. (#374)
+* Security: A ticket link now opens only that ticket's own attachments (and files of its visible replies), not the files of other tickets. Staff are not affected. Tickets merged before this update: their old link no longer opens the files that moved to the target; use the target ticket's link.
 * Security: Internal notes are never sent in a webhook. Webhook secrets are shown once and never returned again.
 * Changed: `swh_ticket_created` now also fires for tickets created in wp-admin and through the REST API, and `swh_ticket_replied` now also fires for inbox drawer replies. Portal replies and merge notes fire it after their files are saved. Existing listeners will receive events they did not get before.
+* Changed: With Attachment Retention Days on, this update starts to permanently delete the files of old replies (older versions only deleted ticket files).
+* Changed: Client replies in the portal no longer need a CAPTCHA (the honeypot and the 30-second limit stay).
+* Fixed: Inbox bulk actions and the command palette store the configured status and priority labels, and fire the closed/reopened events. Statuses and priorities that were stored as `closed`, `in_progress` or `high` are repaired once. A repaired In Progress ticket counts for the SLA check again, so you may get a breach email.
+* Fixed: SLA breaches are found on time east of UTC. Sites never reactivated since before 3.0 now get the hourly events and may send a first SLA email for old tickets. wp-admin no longer rewrites all ticket comments on every request.
 * Fixed: Report charts now load Chart.js from the plugin and not from a CDN. Deleting data now includes tickets in the Trash. Factory Reset and uninstall remove every setting and webhook. Several reply paths (drawer, portal, merge) no longer lose attachments or fire events too early. See CHANGELOG.md for the full list.
 * Note: The plugin does not register WordPress's personal data exporter or eraser. Use Settings → Tools → Delete Client Data.
 
@@ -402,6 +407,9 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: Internationalization (i18n) support
 
 == Upgrade Notice ==
+
+= 4.2.0 =
+Attachment Retention Days, if on, now deletes files of old replies. A ticket link opens only its own files; links of tickets merged earlier lose their files. Wrongly stored statuses are repaired once. Back up first.
 
 = 4.0.7 =
 Security + documentation maintenance release. Cleared 7 Dependabot alerts on build-time devDeps (none ship in the plugin). REST API docs scaffolded ahead of v4.1.0. Multi-agent fact-check audit of internal docs caught and fixed factual errors. CHANGELOG CI gate now auto-skips docs-only PRs. No data-shape changes; safe drop-in upgrade.

@@ -1090,6 +1090,10 @@ The test event. `data` is not a ticket. `X-SWH-Event` is `ping`.
 
 **Delivery is at least once.** The plugin sends the request, then saves the result. If PHP stops between the two, for example when the server restarts, the plugin cannot know that the receiver got the request. After about 5 minutes it sends it again, with the same `X-SWH-Delivery-ID`. So your service **must** drop a delivery ID it has already handled. The receivers above do this.
 
+**Drafts.** A ticket that is first saved as a draft in wp-admin sends `ticket.created` at that first save, not when you publish it.
+
+**Deactivating the plugin.** Deliveries that are still queued when the plugin is deactivated are not lost. They are sent after the plugin is activated again, so a delivery can arrive long after the event that caused it. Use `timestamp` to tell how old it is.
+
 **Order is not guaranteed.** Events are sent as they become due, and a retry can arrive after events that happened later. Do not assume that `ticket.created` arrives before `ticket.replied`. Use `data.version`, `data.updated_at` or the body `timestamp` to decide which information is newer.
 
 **What your answer means.**

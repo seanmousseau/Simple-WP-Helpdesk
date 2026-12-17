@@ -47,7 +47,7 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Direct `_ticket_status` writes (allow-list) | ✓ `StatusMutatorInvariantTest` | N/A | N/A | N/A | N/A |
 | Portal token comparison (`hash_equals` invariant) | ✓ `TokenComparisonInvariantTest` | ✓ inbound-email path covered indirectly | P test_24 (token expiration) | P test_24 | N/A |
 | Inbound-email bearer auth (`hash_equals`) | ✓ `TokenComparisonInvariantTest` | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R (4) | N/A |
-| File proxy auth (token OR cap, expiration check, path traversal guard) | ✓ `FileProxyInvariantTest` | R (6) | P `TicketTest` (upload path only) | P test_23 (download happy path) | N/A |
+| File proxy auth (token OR cap, expiration check, path traversal guard) | ✓ `FileProxyInvariantTest` | R (6) | ✓ `FileAccessTest` (own, reply, another ticket's, internal note, trashed/spam/pending reply, expired, wrong token, merged and chained, name reuse, damaged data) | ✓ test_23 (own file opens, another ticket's file is 404), test_43 (merged ticket's old link opens the moved file) | N/A |
 | File upload validation (mime, size, count, double-extension, SVG) | R | N/A | P `TicketTest` (size+count only — R for mime exhaustion, SVG, double-extension) | P test_23 | N/A |
 | Anti-spam — honeypot | R | N/A | ✓ `AntispamTest` (3 cases: legit + bot-fills + lookup-forms) | P test_16 | N/A |
 | Anti-spam — reCAPTCHA v2 + Enterprise | R | N/A | ✓ `AntispamTest` (8 cases: v2 happy/fail/non-JSON/skipped, Enterprise missing-creds/below-threshold/above-threshold/invalid-token), `SubmissionFormCaptchaTest` (new ticket form), `PortalReplyPathsTest` (portal replies need none) | R | N/A |
@@ -61,8 +61,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Rate limiting — per-action keys (`portal_close_`, `portal_reopen_`, `portal_reply_` + id) | ✓ `RateLimitKeyInvariantTest` | R (boundary test 0/N/N+1) | ✓ `RateLimitTest` (1st-call/2nd-call/different-action/different-ticket/expired-lock/release), `PortalReplyPathsTest` (lock after success, refusal and failed save) | P test_27, test_72 (second reply within 30 s) | N/A |
 | Comment isolation — `comment_type='helpdesk_reply'` & `_is_internal_note` filtered from frontend | ✓ `CommentIsolationInvariantTest` | N/A | R | R (11) | R (drawer L5 should snapshot with note hidden) |
 | Migration v3→v4 settings schema | N/A | N/A | ✓ `SettingsMigrationTest`, `SwhGetOptionTest` | R (12) | N/A |
-| Migration: comment_type_v2, tech_caps_v2 | N/A | N/A | P `LifecycleActionsTest` (activation only) | R | N/A |
-| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (7 cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
+| Migration: comment_type_v2, tech_caps_v2 | N/A | N/A | ✓ `InstallerUpgradeTest` (flags are flat options, run once; missing hourly events scheduled by the upgrade routine), ✓ `LabelRepairTest` (one-time repair of stored status and priority labels), P `LifecycleActionsTest` (activation only) | R | N/A |
+| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (grants for moved files, 7 base cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
 | Optimistic locking (`TicketVersion::check`, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest` | R | N/A |
 
 ### Tier 2 — user-facing breakage
@@ -78,11 +78,11 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Reply — inbound email | R (15) | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R | N/A |
 | Internal note | R (10) | P `TicketControllerTest` | ✓ `TicketControllerTest` (no email, marked before the event) | P test_06 | R (drawer must hide for portal screenshot) |
 | Assign / reassign / unassign | R (16) | P `TicketControllerTest` | R | P test_06, test_21 | R |
-| Bulk actions — status change | N/A | ✓ `BulkControllerContractTest` (400/200 envelopes, conflict shape) | ✓ `BulkControllerTest` | ✓ test_20 | R |
-| Bulk actions — assign, delete | N/A | P `BulkControllerTest` | P | R | R |
+| Bulk actions — status change | N/A | ✓ `BulkControllerContractTest` (400/200 envelopes, conflict shape) | ✓ `BulkControllerTest`, ✓ `BulkControllerStateTest` (stored value is the configured label; close uses the closed status; invalid value is reported) | ✓ test_20, ✓ test_69 (Close stores the configured closed status) | R |
+| Bulk actions — assign, delete | N/A | P `BulkControllerTest`, ✓ `BulkControllerStateTest` (assign, priority) | P | R | R |
 | Delete / trash / restore | N/A | N/A (WP default REST) | R | R | N/A |
 | Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | P test_66 (drawer-resolved ticket closes) | N/A — cron |
-| SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds) | R | N/A |
+| SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds), ✓ `SlaCheckTest` (UTC column, oldest first, already-breached tickets skipped) | R | N/A |
 | Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness), `DataDeletionTest` (every status, recent replies, UTC age, database errors) | R | N/A |
 | Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held), `DataDeletionTest` (every status, reply files and their age, shared and Media Library files, reply text unchanged) | R | N/A |
 | Portal — token link entry (valid/expired/revoked/mismatched) | ✓ (via L1 token invariant) | N/A | P | P test_05, test_24 | R |
