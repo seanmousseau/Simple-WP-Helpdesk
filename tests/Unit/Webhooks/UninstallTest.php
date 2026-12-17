@@ -29,6 +29,7 @@ final class UninstallTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
 
 		$this->store = new OptionStore();
