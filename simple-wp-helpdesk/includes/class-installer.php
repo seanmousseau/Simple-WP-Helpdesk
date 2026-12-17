@@ -213,7 +213,7 @@ function swh_run_upgrade_routine() {
 	// instead never finds it, and the UPDATE would run on every admin request.
 	if ( ! get_option( 'swh_comment_type_v2' ) ) {
 		global $wpdb;
-		$wpdb->query(
+		$converted = $wpdb->query(
 			$wpdb->prepare(
 				"UPDATE {$wpdb->comments} c
              INNER JOIN {$wpdb->posts} p ON c.comment_post_ID = p.ID
@@ -223,7 +223,10 @@ function swh_run_upgrade_routine() {
 				'helpdesk_ticket'
 			)
 		);
-		update_option( 'swh_comment_type_v2', '1' );
+		// Zero changed rows is a success; only a failed query (false) is retried next request.
+		if ( false !== $converted ) {
+			update_option( 'swh_comment_type_v2', '1' );
+		}
 	}
 
 	$db_version = swh_get_string_option( 'swh_db_version', '0.0' );
