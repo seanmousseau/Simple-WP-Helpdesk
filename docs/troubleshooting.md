@@ -136,6 +136,7 @@ If cron works and webhooks still do not arrive:
 - **The receiver answers 429 or 5xx, or cannot be reached.** The plugin tries again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours, then gives up.
 - **The receiver answers anything else that is not 2xx**, including a redirect. The plugin does not try again. Use the final URL.
 - **The webhook was paused.** After 20 failed deliveries in a row the plugin pauses a webhook and drops what it had queued. Enable it again once the receiver works.
+- **The queue is full.** When 1,000 deliveries are waiting, a webhook that has its equal share of them queued gets no more. Its new deliveries fail with `queue_full`. This usually means that cron does not run or that the receiver is down.
 
 A delivery can arrive twice if the server crashes at the wrong moment. Use the `X-SWH-Delivery-ID` header to ignore repeats.
 

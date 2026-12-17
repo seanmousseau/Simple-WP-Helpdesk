@@ -364,7 +364,7 @@ add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscr
 | `http_404`, `http_503` and so on | The status of the last answer |
 | `dns_failure`, `curl_error_28` and similar | The receiver could not be reached |
 | `blocked_address`, `https_required`, `invalid_url` | The URL is not allowed |
-| `queue_full` | 1,000 deliveries were already waiting |
+| `queue_full` | 1,000 deliveries were already waiting, and this webhook had its equal share of them |
 | `interrupted` | PHP stopped during the last attempt |
 | `exception` | Code of another plugin threw an exception during the last attempt |
 | `invalid_body`, `invalid_delivery` | The stored delivery is damaged |

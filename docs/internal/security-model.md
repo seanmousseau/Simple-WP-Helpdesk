@@ -197,7 +197,7 @@ The drift-detector suite also asserts that **none** of the following option keys
 
 - `swh_inbound_secret` / `inbound_webhook_secret` — bearer token for the inbound email webhook.
 - `api_keys` — v4.1.0 API key entries (Phase 6 surface).
-- `swh_webhook_subscriptions` — v4.2.0 outbound webhook subscriptions; every entry holds a signing secret. The per-subscription `swh_webhook_state_{id}` options and `swh_webhook_pause_threshold` are never read by the public endpoint either; `test_webhook_options_are_not_in_public_settings` fails if a webhook option is read or its content appears in the response.
+- `swh_webhook_subscriptions` — v4.2.0 outbound webhook subscriptions; every entry holds a signing secret. The per-subscription `swh_webhook_state_{id}` and `swh_webhook_slow_{id}` options and `swh_webhook_pause_threshold` are never read by the public endpoint either; `test_webhook_options_are_not_in_public_settings` fails if a webhook option is read or its content appears in the response.
 - `smtp_password`, `smtp_user`, `smtp_host` — third-party SMTP-plugin patterns.
 - `swh_recaptcha_secret_key`, `swh_recaptcha_api_key`, `swh_turnstile_secret_key` — anti-spam provider secrets.
 - `swh_em_user_new_body`, `swh_em_admin_new_body`, etc. — operator-authored email template bodies, which may contain internal phrasing, signed URLs, or workflow details.
@@ -218,7 +218,7 @@ Each subscription has a signing secret, `swhs_` plus 40 letters and digits, draw
 - **Delivery results cannot undo it.** `record_success()` and `record_failure()` write only the state option. An auto-pause is a flag in the state, not a rewrite of the subscription, so a delivery that runs for minutes cannot restore a secret the admin has since regenerated. These two methods read past WordPress's per-process options cache, and the admin writers read fresh just before writing. A small window remains between a check and a write; the worst outcome is one stray state update, not an overwrite of settings.
 - **Internal notes are never sent.** `Payload::ticket_data()` throws for a reply whose `_is_internal_note` meta is anything other than empty or zero, so an unexpected value fails closed.
 - **URL checks are not here.** `Subscriptions` checks only that a URL is well formed http or https. The caller must run the network check before saving, and the sender checks again before every attempt.
-- **Cleanup.** Uninstall and the factory reset both call `Subscriptions::purge_all()`, which deletes the subscriptions, every state option found by prefix (including orphans) and the threshold.
+- **Cleanup.** Uninstall and the factory reset both call `Subscriptions::purge_all()`, which deletes the subscriptions, every state option and slow mark found by prefix (including orphans) and the threshold.
 - **Failed saves.** When `update_option()` returns false, the option is read back, because false means either a failed write or an unchanged value. A save that did not store is reported as a failure (`create()` throws `save_failed`, `update()` and `delete()` return false, `regenerate_secret()` returns `''`), so the caller never shows a secret that is not in use.
 
 ### Related privacy lever
