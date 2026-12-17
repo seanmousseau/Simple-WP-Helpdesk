@@ -1484,27 +1484,31 @@ def test_23_file_attachments(page: Page):
                 wp_logout(page)
 
                 # Final review I2: a link opens its own ticket's file and nothing else.
-                stamp = int(time.time())
-                other_name = f"other-ticket-{stamp}.txt"
-                own_name = f"own-file-{stamp}.txt"
-                other_id = _make_ticket_with_file(f"PW File Other {stamp}", other_name, "other ticket secret")
-                own_id = _make_ticket_with_file(f"PW File Own {stamp}", own_name, "own ticket file")
-                try:
-                    check("attachment: two tickets with files created for the ownership check",
-                          other_id.isdigit() and own_id.isdigit(), f"ids: {other_id!r}, {own_id!r}")
-                    if other_id.isdigit() and own_id.isdigit():
-                        own_link = _file_link(own_id, own_name)
-                        check("attachment: a client's own file opens with the ticket link",
-                              _anon_status(page, own_link) == 200, f"got {_anon_status(page, own_link)}")
-                        stolen_link = _file_link(own_id, other_name)
-                        stolen = _anon_status(page, stolen_link)
-                        check("attachment: another ticket's file does not open with this ticket's token",
-                              stolen == 404, f"got HTTP {stolen} for {stolen_link!r}")
-                finally:
-                    for t in (other_id, own_id):
-                        if t.isdigit():
-                            wpcli(f"post delete {t} --force")
-                    _remove_test_files(other_name, own_name)
+                # SSH mode cannot write into the uploads folder: skip only these file checks.
+                if WP_MODE != "docker":
+                    skip("attachment: a link opens only its own ticket's file", "needs to write files into the uploads folder (Docker mode only)")
+                else:
+                    stamp = int(time.time())
+                    other_name = f"other-ticket-{stamp}.txt"
+                    own_name = f"own-file-{stamp}.txt"
+                    other_id = _make_ticket_with_file(f"PW File Other {stamp}", other_name, "other ticket secret")
+                    own_id = _make_ticket_with_file(f"PW File Own {stamp}", own_name, "own ticket file")
+                    try:
+                        check("attachment: two tickets with files created for the ownership check",
+                              other_id.isdigit() and own_id.isdigit(), f"ids: {other_id!r}, {own_id!r}")
+                        if other_id.isdigit() and own_id.isdigit():
+                            own_link = _file_link(own_id, own_name)
+                            check("attachment: a client's own file opens with the ticket link",
+                                  _anon_status(page, own_link) == 200, f"got {_anon_status(page, own_link)}")
+                            stolen_link = _file_link(own_id, other_name)
+                            stolen = _anon_status(page, stolen_link)
+                            check("attachment: another ticket's file does not open with this ticket's token",
+                                  stolen == 404, f"got HTTP {stolen} for {stolen_link!r}")
+                    finally:
+                        for t in (other_id, own_id):
+                            if t.isdigit():
+                                wpcli(f"post delete {t} --force")
+                        _remove_test_files(other_name, own_name)
 
         # ── Part 2: Disallowed .php file bypassing the accept attribute ───────
 
@@ -2675,8 +2679,13 @@ def test_43_ticket_merge(page: Page):
     )
     old_link = _file_link(source_id, merge_file)
     before_merge = _anon_status(page, old_link)
-    check("ticket merge: the source's file opens with its own link before the merge",
-          file_written and before_merge == 200, f"written={file_written}, got HTTP {before_merge}")
+    # SSH mode cannot write into the uploads folder: skip only the file checks, keep the merge checks.
+    files_checked = WP_MODE == "docker"
+    if files_checked:
+        check("ticket merge: the source's file opens with its own link before the merge",
+              file_written and before_merge == 200, f"written={file_written}, got HTTP {before_merge}")
+    else:
+        skip("ticket merge: the source's file opens before the merge", "needs to write files into the uploads folder (Docker mode only)")
 
     # Add a reply comment to the source ticket so we can verify it moves
     wpcli(
@@ -2728,9 +2737,12 @@ def test_43_ticket_merge(page: Page):
               f"source status: {source_status!r}")
 
         # The merged source's old link still opens the file that moved to the target.
-        after_merge = _anon_status(page, old_link)
-        check("ticket merge: the merged ticket's old link still opens the moved file",
-              after_merge == 200, f"got HTTP {after_merge}")
+        if files_checked:
+            after_merge = _anon_status(page, old_link)
+            check("ticket merge: the merged ticket's old link still opens the moved file",
+                  after_merge == 200, f"got HTTP {after_merge}")
+        else:
+            skip("ticket merge: the merged ticket's old link opens the moved file", "needs to write files into the uploads folder (Docker mode only)")
 
         # Verify target ticket has the merged reply
         target_comments = wpcli(
