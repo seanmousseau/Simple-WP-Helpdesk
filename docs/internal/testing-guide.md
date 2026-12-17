@@ -14,7 +14,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | PHPUnit | `make phpunit` (`tests/Unit/`) | Pure-PHP logic in isolation. WordPress functions stubbed via `10up/wp_mock`. | seconds |
 | Semgrep | `make semgrep` | SAST rules from `--config=auto` and the bundled MCP server. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
-| Playwright E2E | `make e2e` / `make e2e-docker` | 64 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
+| Playwright E2E | `make e2e` / `make e2e-docker` | 86 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
 `make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
@@ -31,7 +31,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 
 If a change touches both logic and UX, both layers get tests.
 
-New Playwright sections continue from the next available number (currently 65). Add the section to the taxonomy table below.
+New Playwright sections continue from the next available number (currently 87). Add the section to the taxonomy table below.
 
 ## Coverage matrix is the source of truth
 
@@ -140,7 +140,7 @@ make e2e-docker
 Or manually:
 
 ```bash
-docker compose -f docker-compose.test.yml up -d db wordpress wpcli mailhog
+docker compose -f docker-compose.test.yml up -d db wordpress wpcli mailhog webhook-receiver
 bash docker/setup-test-wp.sh
 WP_MODE=docker MAILHOG_URL=http://localhost:8025 make e2e
 docker compose -f docker-compose.test.yml down -v
@@ -154,7 +154,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 
 ## Playwright test taxonomy
 
-82 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
+86 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
 
 | # | Name | Marks |
 |---|------|-------|
@@ -238,6 +238,10 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 80 | rest_rate_limit | security |
 | 81 | rest_capability | security |
 | 82 | rest_openapi | |
+| 83 | webhooks_crud | |
+| 84 | webhooks_signing | security |
+| 85 | webhooks_retry | |
+| 86 | webhooks_ssrf | security |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
 
@@ -253,6 +257,28 @@ All seven sections drive the `swh/v1` REST API via Playwright's request context.
 Teardown — `revoke_all_test_keys()` + `clear_rate_limits()` — is wired into the session-scoped finalizer in `conftest.py` and runs unconditionally, even on `KeyboardInterrupt`. Sections 80 and 81 additionally call `clear_rate_limits()` in setup so prior rate-limit state can't poison the run.
 
 Cookie-auth note: WP's REST API requires `X-WP-Nonce` header alongside the `auth_logged_in` cookies. Sections 76 (admin cookie path) and 81 (subscriber capability path) mint a fresh `wp_rest` nonce via `admin-ajax.php?action=rest-nonce` before issuing the cookie-auth call.
+
+### v4.2.0 sections 83–86 — outbound webhooks
+
+The four sections need the **mock receiver**, a container of the Docker stack (`docker/webhook-receiver/router.php`, service `webhook-receiver`, `php -S 0.0.0.0:8090`). It records the raw body and headers of every request and answers with a scripted status code (default 200). Tests control it on `http://127.0.0.1:8090` (override with `WEBHOOK_RECEIVER_URL`). The published port is bound to `127.0.0.1` only.
+
+WordPress reaches it as `http://webhook-receiver:8090/hook`. The test-only mu-plugin `docker/webhook-allowed-hosts.php` adds that one host name to `swh_webhook_allowed_hosts`. Nothing is added to the plugin, and `127.0.0.1` and private addresses stay blocked, so section 86 tests the real guard.
+
+Helpers are in `testing/scripts/webhook_helpers.py`:
+
+- `reset_receiver()`, `script_responses(codes)`, `received(path=None)` — control and read the receiver. `script_responses` takes status codes, or `{"code": 302, "location": "/x"}`.
+- `make_due(wpcli)` — moves every queued delivery to now, so no test waits for a retry delay.
+- `run_dispatch(wpcli)` — runs the cron handler once, through WP-CLI.
+- `dispatch_until(wpcli, condition)` — repeats both until a condition on the receiver holds. Waits are on conditions, never fixed times.
+- `signature_ok(request, secret)` — recomputes `sha256=` plus HMAC-SHA256 of `<X-SWH-Timestamp>.<raw body>` in Python. It never calls plugin code.
+- `create_subscription()`, `delete_subscriptions()`, `deliveries()` and similar — read and clean up state.
+
+Rules for these sections:
+
+- **Skip and fail.** In SSH mode the sections skip with a reason. In Docker mode an unreachable receiver is a **failure** (after waiting up to 20 s for it to start), so CI cannot silently lose the coverage.
+- **Cron.** The test-only mu-plugin defines `DISABLE_WP_CRON`, so a page load never runs the delivery job in the background and exact-count assertions cannot race with it. Each section checks that the constant is set and fails if not. The helpers send through WP-CLI (`wp cron event run` and `Dispatcher::run()` ignore the constant). No other section relies on page-load cron. A delivery is claimed with one conditional update, and tests assert on what the receiver recorded.
+- **Clean up.** Each section deletes its webhooks (labels start with `e2e-8x`), tickets and API keys in a `finally` block and resets the receiver. No section depends on another.
+- **Secrets.** Print lengths or match results, never the secret.
 
 ## Test architecture
 

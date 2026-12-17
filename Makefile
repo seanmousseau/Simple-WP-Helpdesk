@@ -118,7 +118,7 @@ e2e: ## Playwright E2E tests (requires WP environment — set WP_MODE=docker or 
 e2e-docker: js-build ## Full E2E in Docker — spin up stack, run suite, tear down
 	@trap 'docker compose -f $(CURDIR)/docker-compose.test.yml down -v' EXIT; \
 	 echo "→ Starting Docker stack..."; \
-	 docker compose -f $(CURDIR)/docker-compose.test.yml up -d db wordpress wpcli mailhog; \
+	 docker compose -f $(CURDIR)/docker-compose.test.yml up -d db wordpress wpcli mailhog webhook-receiver; \
 	 echo "→ Waiting for WordPress (up to 90s)..."; \
 	 i=0; until curl -sf http://localhost:8080/wp-login.php >/dev/null 2>&1; do \
 	   sleep 3; i=$$((i+3)); if [ $$i -ge 90 ]; then echo "ERROR: WordPress did not start in 90s"; exit 1; fi; \

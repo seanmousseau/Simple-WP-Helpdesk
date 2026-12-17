@@ -8,7 +8,8 @@ bulk actions, canned responses, file attachments, portal token security,
 XSS escaping, rate limiting, and email trigger verification.
 
 34 original + 11 v3.0.0 + 7 v3.1.0 + 1 v3.2.0 + 1 v3.3.0 + 2 v3.4.0 + 2 v3.5.0 + 6 v3.6.0
-+ 9 v4.0.0 (inbox/drawer/palette/bulk/views/violet/portal-v2/reports/csat) + 2 v4.0.3 + 7 v4.1.0 = 82 sections
++ 9 v4.0.0 (inbox/drawer/palette/bulk/views/violet/portal-v2/reports/csat) + 2 v4.0.3 + 7 v4.1.0
++ 4 v4.2.0 (outbound webhooks) = 86 sections
 
 Running with pytest (recommended):
     source testing/.venv/bin/activate
@@ -2602,10 +2603,17 @@ def test_43_ticket_merge(page: Page):
                 merge_toggle.click(force=True)
                 page.wait_for_timeout(300)
             merge_input.fill(str(target_id))
-            page.locator('#swh-merge-btn').click(force=True)
-            page.wait_for_timeout(2000)  # AJAX
-            merge_msg = page.locator('#swh-merge-msg').inner_text() if \
-                page.locator('#swh-merge-msg').count() > 0 else ""
+            # Click through the DOM: a forced mouse click can miss the button when
+            # the sidebar moves, and then nothing is sent.
+            page.locator('#swh-merge-btn').evaluate("b => b.click()")
+            # On a timeout, the check below reports the message as it is.
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_function(
+                    "() => { const m = document.querySelector('#swh-merge-msg');"
+                    " return m && m.style.color !== ''; }",
+                    timeout=20000,
+                )
+            merge_msg = page.locator('#swh-merge-msg').inner_text()
             check("ticket merge: AJAX returns success message",
                   "merged" in merge_msg.lower() or "success" in merge_msg.lower(),
                   f"merge message: {merge_msg!r}")
@@ -5669,6 +5677,691 @@ def test_82_rest_openapi(page: Page):
     screenshot(page, "82_rest_openapi")
 
 
+# ── v4.2.0 outbound webhooks (#378): sections 83-86 ──────────────────────────
+#
+# The receiver is a container of the Docker test stack. WordPress reaches it as
+# http://webhook-receiver:8090/hook, allowed by a test-only mu-plugin; 127.0.0.1
+# and private addresses stay blocked. Cron is driven through WP-CLI helpers in
+# webhook_helpers.py, never by sleeping. Each section removes its own webhooks,
+# tickets and API keys, also when it fails, and none depends on another.
+
+def _wh_ready(tag: str) -> bool:
+    """True when the mock receiver can be used.
+
+    SSH mode has no receiver, so the section is skipped with the reason. In Docker
+    mode an unreachable receiver is a FAILURE: a quiet skip would let CI pass
+    without any webhook coverage.
+    """
+    if WP_MODE != "docker":
+        skip(tag, "needs the Docker test stack (mock webhook receiver); WP_MODE is not docker")
+        return False
+    import webhook_helpers as wh
+    # CI starts the receiver with the rest of the stack and has no readiness wait, so give it time.
+    if not wh.wait_until(wh.receiver_reachable, timeout=20, interval=1):
+        check(f"{tag}: mock receiver reachable at {wh.RECEIVER_URL}", False,
+              "start it with `docker compose -f docker-compose.test.yml up -d webhook-receiver` "
+              "(or set WEBHOOK_RECEIVER_URL)")
+        return False
+    # The test-only mu-plugin turns page-load WP-Cron off, so a background run cannot send between
+    # two exact-count assertions. Without it these sections could pass or fail by timing.
+    cron_off = wpcli("eval 'echo (defined(\"DISABLE_WP_CRON\") && DISABLE_WP_CRON) ? \"yes\" : \"no\";'").strip().splitlines()
+    if cron_off[-1:] != ["yes"]:
+        check(f"{tag}: DISABLE_WP_CRON is set by the test mu-plugin", False,
+              "docker/webhook-allowed-hosts.php must be mounted into wordpress and wpcli and define it")
+        return False
+    return True
+
+
+def _wh_note_saved(ticket_id: str, marker: str) -> bool:
+    """True when a reply with this text exists on the ticket and is flagged as an internal note."""
+    out = wpcli(f'eval \'$c = get_comments(array("post_id"=>{int(ticket_id)},"search"=>"{marker}")); '
+                'echo (count($c) === 1 && (string) get_comment_meta($c[0]->comment_ID, "_is_internal_note", true) === "1") ? "yes" : "no";\'')
+    return out.strip().splitlines()[-1:] == ["yes"]
+
+
+def _wh_open_integrations(page: Page) -> None:
+    _navigate_settings(page)
+    page.locator("#swh-tab-integrations").click()
+    page.wait_for_selector("#swh-webhooks-add", state="visible", timeout=10000)
+
+
+def _wh_item(page: Page, label: str):
+    """The table body of the webhook with this label."""
+    return page.locator("tbody.swh-webhook-item").filter(has_text=label)
+
+
+def _wh_sub_id(page: Page, label: str) -> str:
+    item = _wh_item(page, label)
+    return (item.first.get_attribute("data-swh-webhook-id") or "") if item.count() else ""
+
+
+def _wh_close_secret(page: Page) -> None:
+    """Close the shown-once dialog, confirming that the secret was not copied."""
+    page.locator("#swh-webhook-secret-close").click()
+    leave = page.locator("#swh-webhook-secret-leave")
+    if leave.is_visible():
+        leave.click()
+    page.wait_for_selector("#swh-webhook-secret-modal", state="hidden", timeout=5000)
+
+
+def _wh_create_ui(page: Page, label: str, url: str) -> str:
+    """Add a webhook through the screen and return its secret (kept in memory, never printed)."""
+    page.locator("#swh-webhooks-add").click()
+    page.fill("#swh-webhook-label", label)
+    page.fill("#swh-webhook-url", url)
+    page.click("#swh-webhook-save")
+    page.wait_for_selector("#swh-webhook-secret-modal:not([hidden])", timeout=20000)
+    secret = page.input_value("#swh-webhook-secret-input")
+    _wh_close_secret(page)
+    return secret
+
+
+def _wh_ticket_id_by_title(title: str) -> str:
+    raw = wpcli(f"post list --post_type=helpdesk_ticket --post_status=any "
+                f"--title={shlex.quote(title)} --fields=ID --format=ids").strip()
+    ids = [t for t in raw.split() if t.isdigit()]
+    return ids[0] if ids else ""
+
+
+def _wh_delete_tickets(ids) -> None:
+    for tid in ids:
+        if tid:
+            wpcli(f"post delete {tid} --force")
+
+
+def _wh_form_ticket(page: Page, title: str, desc: str) -> str:
+    """Submit a ticket through the public form. Returns its ID ('' when it was not created)."""
+    _clear_rate_limits()
+    page.goto(WP_SUBMIT_PAGE)
+    page.wait_for_load_state("load")
+    page.fill('[name="ticket_name"]', CLIENT1_NAME)
+    page.fill('[name="ticket_email"]', CLIENT1_EMAIL)
+    page.fill('[name="ticket_title"]', title)
+    page.fill('[name="ticket_desc"]', desc)
+    page.click('[name="swh_submit_ticket"]')
+    page.wait_for_selector(".swh-alert-success, .swh-alert-error")
+    return _wh_ticket_id_by_title(title)
+
+
+def _wh_admin_ticket(page: Page, title: str) -> str:
+    """Create a ticket in the admin editor. Returns its ID ('' when it was not created)."""
+    page.goto(f"{WP_ADMIN_URL}/post-new.php?post_type=helpdesk_ticket")
+    page.wait_for_load_state("load")
+    page.wait_for_selector("#publish")
+    page.evaluate("document.querySelectorAll('.wp-pointer').forEach(el => el.remove())")
+    page.fill("#title", title)
+    page.fill("#swh-client-name", CLIENT2_NAME)
+    page.fill("#swh-client-email", CLIENT2_EMAIL)
+    page.click("#publish")
+    page.wait_for_load_state("load")
+    return _wh_ticket_id_by_title(title)
+
+
+def _wh_body(request: dict) -> dict:
+    try:
+        return json.loads(request["body"].decode("utf-8"))
+    except Exception:
+        return {}
+
+
+def _wh_events(requests: list, event: str) -> list:
+    return [r for r in requests if r["headers"].get("x-swh-event") == event]
+
+
+def test_83_webhooks_crud(page: Page):
+    """v4.2.0 #371/#376/#378 — webhook screen: create, edit, pause, delete; secret shown once; ping in log; keyboard."""
+    print("\n[83] Outbound webhooks — management screen")
+    if not _wh_ready("83 webhooks crud"):
+        return
+    import webhook_helpers as wh
+    label, label2 = f"e2e-83 CRM {_ts}", f"e2e-83 CRM renamed {_ts}"
+    sub_id = ""
+    secret = ""
+    try:
+        wh.delete_subscriptions(wpcli, "e2e-83")
+        wh.reset_receiver()
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _wh_open_integrations(page)
+
+        # ── Create, by keyboard only ────────────────────────────────────
+        page.locator("#swh-webhooks-add").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#swh-webhooks-form-panel:not([hidden])", timeout=5000)
+        check("83 crud: Enter on Add opens the form with focus in the label field",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-label")
+        page.keyboard.type(label)
+        page.keyboard.press("Tab")
+        check("83 crud: Tab moves from label to URL",
+              page.evaluate("document.activeElement.id") == "swh-webhook-url")
+        page.keyboard.type(wh.RECEIVER_TARGET)
+        page.locator("#swh-webhook-save").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#swh-webhook-secret-modal:not([hidden])", timeout=20000)
+        secret = page.input_value("#swh-webhook-secret-input")
+        check("83 crud: secret is shown once in the dialog", len(secret) >= 24, f"length {len(secret)}")
+        check("83 crud: focus moves into the dialog (Copy button)",
+              page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-copy")
+        for _ in range(6):
+            page.keyboard.press("Tab")
+        check("83 crud: Tab stays inside the dialog",
+              page.evaluate("!!document.activeElement.closest('#swh-webhook-secret-modal')"))
+        page.keyboard.press("Escape")
+        check("83 crud: Escape asks to confirm before hiding an uncopied secret",
+              page.locator("#swh-webhook-secret-confirm").is_visible()
+              and page.locator("#swh-webhook-secret-modal").is_visible())
+        _wh_close_secret(page)
+        check("83 crud: after the dialog closes the secret is wiped from the field",
+              page.input_value("#swh-webhook-secret-input") == "")
+
+        item = _wh_item(page, label)
+        check("83 crud: the new webhook is a row of the table", item.count() == 1)
+        sub_id = _wh_sub_id(page, label)
+        check("83 crud: the row carries the webhook ID", wh.is_uuid(sub_id), sub_id)
+        row_text = item.first.inner_text()
+        check("83 crud: row shows the host, not the full URL or the secret",
+              "webhook-receiver" in row_text and "/hook" not in row_text and secret not in row_text)
+        check("83 crud: status reads Enabled after the saving ping succeeded",
+              item.first.locator(".swh-webhook-status-text").inner_text().strip().lower() == "enabled",
+              item.first.locator(".swh-webhook-status-text").inner_text())
+        page_html = page.content()
+        check("83 crud: the secret is not anywhere in the page", secret not in page_html)
+        page.reload()
+        page.wait_for_selector("#swh-webhooks-add", state="attached")
+        check("83 crud: the secret is not in the page after a reload", secret not in page.content())
+        _wh_open_integrations(page)
+
+        # ── The saving ping reached the receiver and is in the log ──────
+        pings = wh.received("/hook")
+        check("83 crud: saving sent one ping to the receiver",
+              len(pings) == 1 and pings[0]["headers"].get("x-swh-event") == "ping",
+              f"{len(pings)} request(s)")
+        check("83 crud: the ping is signed with the secret from the dialog",
+              bool(pings) and wh.signature_ok(pings[0], secret))
+        item = _wh_item(page, label)
+        item.locator(".swh-webhook-deliveries").click()
+        try:
+            page.wait_for_selector(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row", timeout=10000)
+        except PlaywrightTimeoutError:
+            pass
+        log_rows = page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row")
+        check("83 crud: the ping appears in the delivery log", log_rows.count() == 1, f"{log_rows.count()} rows")
+        check("83 crud: the log row says Test event and delivered",
+              log_rows.count() == 1 and "test" in log_rows.first.inner_text().lower()
+              and "delivered" in log_rows.first.inner_text().lower(), log_rows.first.inner_text() if log_rows.count() else "")
+        item.locator(".swh-webhook-deliveries").click()
+
+        # ── Edit ────────────────────────────────────────────────────────
+        item.locator(".swh-webhook-edit").click()
+        page.wait_for_selector("#swh-webhooks-form-panel:not([hidden])")
+        check("83 crud: edit form is filled with the saved label",
+              page.input_value("#swh-webhook-label") == label)
+        check("83 crud: edit form never holds the secret field",
+              page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
+        page.fill("#swh-webhook-label", label2)
+        page.click("#swh-webhook-save")
+        page.wait_for_function("(l) => document.querySelector('.swh-webhooks-table') && "
+                               "Array.from(document.querySelectorAll('tbody.swh-webhook-item')).some(t => t.textContent.includes(l))",
+                               arg=label2, timeout=20000)
+        check("83 crud: edit renames the row", _wh_item(page, label2).count() == 1 and _wh_item(page, label).count() == 0)
+        check("83 crud: an edit does not show a new secret",
+              page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
+        state = wh.subscription_state(wpcli, sub_id)
+        check("83 crud: edit is stored", bool(state) and state.get("label") == label2, str(state))
+        check("83 crud: saving again sent a second ping",
+              wh.wait_until(lambda: len(wh.received("/hook")) == 2, 10), f"{len(wh.received('/hook'))} request(s)")
+
+        # ── Pause and resume ────────────────────────────────────────────
+        item = _wh_item(page, label2)
+        item.locator(".swh-webhook-pause").click()
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-resume", timeout=15000)
+        check("83 crud: pause shows Paused", "paused" in item.first.locator(".swh-webhook-status-text").inner_text().lower())
+        state = wh.subscription_state(wpcli, sub_id)
+        check("83 crud: pause is stored (enabled=false)", bool(state) and state.get("enabled") is False, str(state))
+        _wh_item(page, label2).locator(".swh-webhook-resume").click()
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-pause", timeout=15000)
+        state = wh.subscription_state(wpcli, sub_id)
+        check("83 crud: resume is stored (enabled=true)", bool(state) and state.get("enabled") is True, str(state))
+
+        # ── Delete asks first ───────────────────────────────────────────
+        _wh_item(page, label2).locator(".swh-webhook-delete").click()
+        page.wait_for_selector("#swh-webhook-confirm-modal:not([hidden])", timeout=5000)
+        check("83 crud: delete opens an in-page confirmation, not a browser dialog",
+              page.locator("#swh-webhook-confirm-modal").is_visible())
+        page.click("#swh-webhook-confirm-cancel")
+        page.wait_for_selector("#swh-webhook-confirm-modal", state="hidden", timeout=5000)
+        check("83 crud: Cancel keeps the webhook",
+              _wh_item(page, label2).count() == 1 and wh.subscription_state(wpcli, sub_id) is not None)
+        _wh_item(page, label2).locator(".swh-webhook-delete").click()
+        page.wait_for_selector("#swh-webhook-confirm-modal:not([hidden])", timeout=5000)
+        page.click("#swh-webhook-confirm-ok")
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id}", state="detached", timeout=15000)
+        check("83 crud: confirming removes the row", _wh_item(page, label2).count() == 0)
+        check("83 crud: delete is stored", wh.subscription_state(wpcli, sub_id) is None)
+        check("83 crud: delete also removes the webhook's deliveries", wh.count_delivery_posts(wpcli, sub_id) == 0)
+        screenshot(page, "83_webhooks_crud")
+    finally:
+        wh.delete_subscriptions(wpcli, "e2e-83")
+        wh.reset_receiver()
+
+
+def _wh_check_delivery(tag: str, req: dict, secret: str, sub_id: str, event: str) -> dict:
+    """Assert headers, signature and envelope of one recorded delivery. Returns the parsed body."""
+    import webhook_helpers as wh
+    h = req["headers"]
+    body = _wh_body(req)
+    check(f"{tag}: X-SWH-Event is {event}", h.get("x-swh-event") == event, h.get("x-swh-event", ""))
+    check(f"{tag}: Content-Type is application/json", h.get("content-type", "").startswith("application/json"))
+    check(f"{tag}: User-Agent names the plugin", h.get("user-agent", "").startswith("Simple-WP-Helpdesk/"))
+    check(f"{tag}: X-SWH-Delivery-ID is a UUID", wh.is_uuid(h.get("x-swh-delivery-id", "")))
+    check(f"{tag}: X-SWH-Subscription-ID is the webhook", h.get("x-swh-subscription-id") == sub_id)
+    ts = h.get("x-swh-timestamp", "")
+    check(f"{tag}: X-SWH-Timestamp is current Unix seconds",
+          ts.isdigit() and abs(int(ts) - time.time()) < 600, ts)
+    check(f"{tag}: signature has the documented shape",
+          re.fullmatch(r"sha256=[0-9a-f]{64}", h.get("x-swh-signature", "")) is not None)
+    check(f"{tag}: signature matches HMAC-SHA256 of '<timestamp>.<raw body>' (recomputed in Python)",
+          wh.signature_ok(req, secret))
+    check(f"{tag}: a wrong secret does not verify", not wh.signature_ok(req, secret + "x"))
+    check(f"{tag}: body event and delivery ID match the headers",
+          body.get("event") == event and body.get("delivery_id") == h.get("x-swh-delivery-id"))
+    check(f"{tag}: body has version, integer timestamp and data object",
+          isinstance(body.get("version"), str) and isinstance(body.get("timestamp"), int)
+          and isinstance(body.get("data"), dict))
+    return body
+
+
+def test_84_webhooks_signing(page: Page):
+    """v4.2.0 #372/#378 — signature recomputed in Python; headers; payload for form, REST and admin tickets; no internal notes."""
+    print("\n[84] Outbound webhooks — signing and payload")
+    if not _wh_ready("84 webhooks signing"):
+        return
+    import webhook_helpers as wh
+    from rest_helpers import api_request, create_api_key, revoke_all_test_keys
+    label = f"e2e-84 signing {_ts}"
+    sub_id = ""
+    ticket_ids = []
+    int_rest, int_admin = f"INTERNAL_84_REST_{_ts}", f"INTERNAL_84_ADMIN_{_ts}"
+    pub_rest, pub_admin = f"PUBLIC_84_REST_{_ts}", f"PUBLIC_84_ADMIN_{_ts}"
+    try:
+        wh.delete_subscriptions(wpcli, "e2e-84")
+        wh.reset_receiver()
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _wh_open_integrations(page)
+        secret = _wh_create_ui(page, label, wh.RECEIVER_TARGET)
+        sub_id = _wh_sub_id(page, label)
+        check("84 signing: webhook created through the screen", wh.is_uuid(sub_id) and len(secret) >= 24)
+
+        # The ping sent by saving is signed with the secret the admin was shown.
+        pings = wh.received("/hook")
+        check("84 signing: saving sent a ping", len(pings) == 1)
+        if pings:
+            ping_body = _wh_check_delivery("84 signing ping", pings[0], secret, sub_id, "ping")
+            check("84 signing ping: data names the site and plugin version",
+                  isinstance(ping_body.get("data"), dict) and "plugin_version" in ping_body["data"])
+        wh.reset_receiver()
+
+        # ── Form ticket ─────────────────────────────────────────────────
+        form_title = f"PW WH84 form {_ts}"
+        form_id = _wh_form_ticket(page, form_title, "Form ticket for the webhook signing section.")
+        ticket_ids.append(form_id)
+        check("84 signing: form ticket created", form_id.isdigit(), form_id)
+
+        def created_for(title):
+            return [r for r in _wh_events(wh.received("/hook"), "ticket.created")
+                    if _wh_body(r).get("data", {}).get("subject") == title]
+
+        ok = wh.dispatch_until(wpcli, lambda: len(created_for(form_title)) >= 1)
+        check("84 signing: form ticket sends ticket.created", ok)
+        if created_for(form_title):
+            req = created_for(form_title)[0]
+            body = _wh_check_delivery("84 signing form", req, secret, sub_id, "ticket.created")
+            data = body.get("data", {})
+            check("84 signing form: data is the REST ticket object (id, subject, requester, links)",
+                  str(data.get("id")) == form_id and data.get("requester", {}).get("email") == CLIENT1_EMAIL
+                  and "links" in data)
+            check("84 signing form: no reply object on a created event", "reply" not in data)
+            check("84 signing form: no portal token in the body", b"token" not in req["body"].lower())
+
+        # ── REST ticket, public reply and internal note ─────────────────
+        key = create_api_key(page, scope="write", label=f"test_84_{_ts}")
+        r = api_request(page, "POST", "/tickets", key=key["plaintext"], body={
+            "subject": f"PW WH84 rest {_ts}", "body": "REST ticket for the signing section.",
+            "requester_email": CLIENT1_EMAIL, "requester_name": CLIENT1_NAME, "priority": "Medium"})
+        rest_id = str(r.json().get("id")) if r.status == 201 else ""
+        ticket_ids.append(rest_id)
+        check("84 signing: REST ticket created", rest_id.isdigit(), f"status {r.status}")
+        r1 = api_request(page, "POST", f"/tickets/{rest_id}/replies", key=key["plaintext"],
+                         body={"body": pub_rest, "is_internal_note": False})
+        r2 = api_request(page, "POST", f"/tickets/{rest_id}/replies", key=key["plaintext"],
+                         body={"body": int_rest, "is_internal_note": True})
+        check("84 signing: REST public reply and internal note accepted", r1.status == 201 and r2.status == 201,
+              f"{r1.status}/{r2.status}")
+
+        # ── Admin ticket, public reply and internal note ────────────────
+        admin_title = f"PW WH84 admin {_ts}"
+        admin_id = _wh_admin_ticket(page, admin_title)
+        ticket_ids.append(admin_id)
+        check("84 signing: admin ticket created", admin_id.isdigit(), admin_id)
+        if admin_id.isdigit():
+            admin_update_ticket(page, admin_id, tech_reply=pub_admin)
+            admin_update_ticket(page, admin_id, internal_note=int_admin)
+
+        def seen_created(title):
+            return len(created_for(title)) >= 1
+
+        def seen_reply(marker):
+            return any(marker in (_wh_body(r).get("data", {}).get("reply", {}) or {}).get("body", "")
+                       for r in _wh_events(wh.received("/hook"), "ticket.replied"))
+
+        ok = wh.dispatch_until(wpcli, lambda: seen_created(f"PW WH84 rest {_ts}") and seen_created(admin_title)
+                               and seen_reply(pub_rest) and seen_reply(pub_admin))
+        check("84 signing: REST create, admin create, REST reply and admin reply all arrive", ok)
+        # Drain whatever is still queued so that a leaking internal note would have been sent by now.
+        wh.dispatch_until(wpcli, lambda: not any(d.get("status") in ("swh_queued", "swh_sending")
+                                                 for d in wh.deliveries(wpcli, sub_id)), timeout=30)
+        check("84 signing: nothing is left in the queue", not any(
+            d.get("status") in ("swh_queued", "swh_sending") for d in wh.deliveries(wpcli, sub_id)))
+
+        everything = wh.received("/hook")
+        check("84 signing: the receiver got public replies first (the internal-note check is not on an empty log)",
+              seen_reply(pub_rest) and seen_reply(pub_admin) and len(everything) >= 5, f"{len(everything)} request(s)")
+        for req in _wh_events(everything, "ticket.replied"):
+            body = _wh_body(req)
+            if pub_rest in json.dumps(body):
+                reply = body["data"]["reply"]
+                check("84 signing reply: reply object is in the REST reply shape and public",
+                      reply.get("is_internal_note") is False and "author" in reply and "created_at" in reply)
+                _wh_check_delivery("84 signing reply", req, secret, sub_id, "ticket.replied")
+                break
+        for tag, tid, title, email in (("REST", rest_id, f"PW WH84 rest {_ts}", CLIENT1_EMAIL),
+                                       ("admin", admin_id, admin_title, CLIENT2_EMAIL)):
+            made = created_for(title)
+            data = _wh_body(made[0]).get("data", {}) if made else {}
+            check(f"84 signing {tag}: ticket.created carries the ticket (id, subject, requester email)",
+                  str(data.get("id")) == tid and data.get("subject") == title
+                  and data.get("requester", {}).get("email") == email, str(data.get("id")))
+            if made:
+                _wh_check_delivery(f"84 signing {tag}", made[0], secret, sub_id, "ticket.created")
+        admin_replies = [_wh_body(r)["data"]["reply"] for r in _wh_events(everything, "ticket.replied")
+                         if pub_admin in json.dumps(_wh_body(r))]
+        check("84 signing admin: the staff reply names a staff author and is public",
+              len(admin_replies) >= 1 and admin_replies[0].get("author", {}).get("type") == "staff"
+              and admin_replies[0].get("is_internal_note") is False)
+        check("84 signing: both internal notes were really saved as internal notes (so their absence is meaningful)",
+              _wh_note_saved(rest_id, int_rest) and _wh_note_saved(admin_id, int_admin),
+              f"REST {_wh_note_saved(rest_id, int_rest)}, admin {_wh_note_saved(admin_id, int_admin)}")
+        bad = [r for r in everything if not wh.signature_ok(r, secret)]
+        check("84 signing: every request that arrived verifies against the secret", not bad, f"{len(bad)} bad")
+        leaked = [m for m in (int_rest, int_admin) if any(m.encode() in r["body"] for r in everything)]
+        check("84 signing: no internal note text reached the receiver (any event, any body)", not leaked,
+              f"{len(leaked)} marker(s) found")
+        check("84 signing: no body carries an internal-note flag set to true",
+              not any(b'"is_internal_note":true' in r["body"].replace(b" ", b"") for r in everything))
+        screenshot(page, "84_webhooks_signing")
+    finally:
+        try:
+            wh.delete_subscriptions(wpcli, "e2e-84")
+            _wh_delete_tickets(ticket_ids)
+            revoke_all_test_keys(page)
+        finally:
+            wh.reset_receiver()
+
+
+def test_85_webhooks_retry(page: Page):
+    """v4.2.0 #373/#375/#378 — retries keep the delivery ID; six failures end as failed; resend gets a new ID."""
+    print("\n[85] Outbound webhooks — retries and resend")
+    if not _wh_ready("85 webhooks retry"):
+        return
+    import webhook_helpers as wh
+    from rest_helpers import api_request, create_api_key, revoke_all_test_keys
+    label = f"e2e-85 retry {_ts}"
+    ticket_ids = []
+    try:
+        wh.delete_subscriptions(wpcli, "e2e-85")
+        wh.reset_receiver()
+        sub = wh.create_subscription(wpcli, label, ["ticket.created"])
+        check("85 retry: webhook created for ticket.created only", bool(sub and wh.is_uuid(sub.get("id", ""))))
+        if not sub:
+            return
+        sub_id = sub["id"]
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        key = create_api_key(page, scope="write", label=f"test_85_{_ts}")
+
+        def new_ticket(tag):
+            r = api_request(page, "POST", "/tickets", key=key["plaintext"], body={
+                "subject": f"PW WH85 {tag} {_ts}", "body": "Ticket for the retry section.",
+                "requester_email": CLIENT1_EMAIL, "requester_name": CLIENT1_NAME, "priority": "Medium"})
+            tid = str(r.json().get("id")) if r.status == 201 else ""
+            ticket_ids.append(tid)
+            return tid
+
+        def hooks():
+            return wh.received("/hook")
+
+        # ── 500, 500, 200: delivered on the third attempt, same delivery ID ──
+        wh.script_responses([500, 500, 200])
+        check("85 retry: ticket A created", new_ticket("A").isdigit())
+        wh.run_dispatch(wpcli)
+        check("85 retry: first attempt is sent on the next run", len(hooks()) == 1, f"{len(hooks())} request(s)")
+        wh.run_dispatch(wpcli)
+        check("85 retry: a retry waits for its delay (an immediate run sends nothing)", len(hooks()) == 1)
+        wh.make_due(wpcli)
+        wh.run_dispatch(wpcli)
+        check("85 retry: second attempt after the delay", len(hooks()) == 2)
+        wh.make_due(wpcli)
+        wh.run_dispatch(wpcli)
+        sent = hooks()
+        check("85 retry: third attempt sent", len(sent) == 3, f"{len(sent)} request(s)")
+        ids = {r["headers"].get("x-swh-delivery-id") for r in sent}
+        check("85 retry: all three attempts carry the same delivery ID", len(ids) == 1 and wh.is_uuid(next(iter(ids), "")))
+        check("85 retry: every attempt sent the same body bytes", len({r["body"] for r in sent}) == 1)
+        check("85 retry: every attempt is signed", all(wh.signature_ok(r, sub["secret"]) for r in sent))
+        wh.make_due(wpcli)
+        wh.run_dispatch(wpcli)
+        check("85 retry: a delivered event is not sent again", len(hooks()) == 3)
+        stored = wh.deliveries(wpcli, sub_id)
+        delivered = [d for d in stored if d.get("status") == "swh_delivered"]
+        check("85 retry: stored as delivered after 3 attempts with code 200",
+              len(delivered) == 1 and delivered[0].get("attempts") == 3 and delivered[0].get("code") == 200, str(stored)[:200])
+        first_id = next(iter(ids))
+        first_body = sent[0]["body"]
+        delivered_post = delivered[0]["id"] if delivered else 0
+
+        # ── Six 500s: failed, and nothing more is sent ──────────────────
+        wh.reset_receiver()
+        wh.script_responses([500] * 6)
+        check("85 retry: ticket B created", new_ticket("B").isdigit())
+        wh.run_dispatch(wpcli)
+        for _ in range(5):
+            wh.make_due(wpcli)
+            wh.run_dispatch(wpcli)
+        sent = hooks()
+        check("85 retry: six attempts in total", len(sent) == 6, f"{len(sent)} request(s)")
+        check("85 retry: all six carry one delivery ID",
+              len({r["headers"].get("x-swh-delivery-id") for r in sent}) == 1)
+        wh.make_due(wpcli)
+        wh.run_dispatch(wpcli)
+        check("85 retry: no seventh attempt", len(hooks()) == 6)
+        failed = [d for d in wh.deliveries(wpcli, sub_id) if d.get("status") == "swh_failed"]
+        check("85 retry: stored as failed after 6 attempts with the last HTTP code",
+              len(failed) == 1 and failed[0].get("attempts") == 6 and failed[0].get("code") == 500
+              and failed[0].get("error") == "http_500", str(failed)[:200])
+        failed_post = failed[0]["id"] if failed else 0
+
+        # ── The log shows both, and Resend queues a copy with a new ID ──
+        _wh_open_integrations(page)
+        item = page.locator(f"#swh-webhook-item-{sub_id}")
+        item.locator(".swh-webhook-deliveries").click()
+        page.wait_for_selector(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row", timeout=10000)
+        rows_text = page.locator(f"#swh-webhook-detail-{sub_id}").inner_text().lower()
+        check("85 retry: the log shows a delivered and a failed event", "delivered" in rows_text and "failed" in rows_text)
+        wh.reset_receiver()
+        page.locator(f".swh-webhook-resend[data-swh-delivery='{delivered_post}']").click()
+        try:
+            page.wait_for_function("document.getElementById('swh-webhooks-live').textContent.toLowerCase().includes('queued')",
+                                   timeout=15000)
+            queued_msg = True
+        except PlaywrightTimeoutError:
+            queued_msg = False
+        check("85 retry: Resend reports that a copy is queued", queued_msg)
+        check("85 retry: Resend queued but did not send at once", len(hooks()) == 0)
+        ok = wh.dispatch_until(wpcli, lambda: len(hooks()) >= 1)
+        check("85 retry: the copy arrives on the next run", ok and len(hooks()) == 1, f"{len(hooks())} request(s)")
+        if hooks():
+            copy = hooks()[0]
+            new_id = copy["headers"].get("x-swh-delivery-id", "")
+            check("85 retry: the redelivery has a new delivery ID", wh.is_uuid(new_id) and new_id != first_id)
+            check("85 retry: its body is the original with only the delivery ID replaced",
+                  copy["body"] == first_body.replace(first_id.encode(), new_id.encode()))
+            check("85 retry: the redelivery is signed", wh.signature_ok(copy, sub["secret"]))
+
+        # ── Resend succeeds, then the log reload fails at network level ─
+        wh.reset_receiver()
+        armed = {"redeliver": False, "aborted": 0}
+
+        def _handler(route):
+            data = route.request.post_data or ""
+            if "swh_webhook_redeliver" in data:
+                armed["redeliver"] = True
+            elif armed["redeliver"] and "swh_webhook_log" in data:
+                armed["redeliver"] = False
+                armed["aborted"] += 1
+                route.abort("failed")
+                return
+            route.continue_()
+
+        # The region still holds the first resend's text. Clear it, so the waits below see only this result.
+        page.evaluate("document.getElementById('swh-webhooks-live').textContent = ''")
+        page.route("**/admin-ajax.php", _handler)
+        try:
+            page.locator(f".swh-webhook-resend[data-swh-delivery='{failed_post}']").click()
+            page.wait_for_function("document.querySelector('#swh-webhook-detail-%s .swh-webhook-log-retry') !== null" % sub_id,
+                                   timeout=15000)
+            # The result is announced after the log redraws, so wait for the announcement.
+            page.wait_for_function("document.getElementById('swh-webhooks-live').textContent.trim() !== ''", timeout=10000)
+        finally:
+            page.unroute("**/admin-ajax.php", _handler)
+        live = page.locator("#swh-webhooks-live").inner_text().lower()
+        check("85 retry: the log request after the resend was cut off", armed["aborted"] == 1)
+        check("85 retry: the result still says the copy was queued", "queued" in live, live[:120])
+        check("85 retry: no 'network error' hides it (an admin would resend a second copy)", "network error" not in live, live[:120])
+        check("85 retry: the log shows its own error state with Try again",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-retry").is_visible())
+        queued_copies = [d for d in wh.deliveries(wpcli, sub_id) if d.get("status") == "swh_queued"]
+        check("85 retry: exactly one copy is queued", len(queued_copies) == 1, f"{len(queued_copies)}")
+        page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-retry").click()
+        page.wait_for_selector(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row", timeout=10000)
+        check("85 retry: Try again loads the log, with the queued copy in it",
+              "queued" in page.locator(f"#swh-webhook-detail-{sub_id}").inner_text().lower())
+        ok = wh.dispatch_until(wpcli, lambda: len(hooks()) >= 1)
+        wh.make_due(wpcli)
+        wh.run_dispatch(wpcli)
+        check("85 retry: the receiver got exactly one copy, not two", ok and len(hooks()) == 1, f"{len(hooks())} request(s)")
+        screenshot(page, "85_webhooks_retry")
+    finally:
+        try:
+            wh.delete_subscriptions(wpcli, "e2e-85")
+            _wh_delete_tickets(ticket_ids)
+            revoke_all_test_keys(page)
+        finally:
+            wh.reset_receiver()
+
+
+def test_86_webhooks_ssrf(page: Page):
+    """v4.2.0 #374/#378 — private and metadata addresses are refused with an explicit error; a 302 is not followed."""
+    print("\n[86] Outbound webhooks — network safety")
+    if not _wh_ready("86 webhooks ssrf"):
+        return
+    import webhook_helpers as wh
+    from rest_helpers import api_request, create_api_key, revoke_all_test_keys
+    ticket_ids = []
+    try:
+        wh.delete_subscriptions(wpcli, "e2e-86")
+        wh.reset_receiver()
+        debug = wpcli("eval 'echo (defined(\"WP_DEBUG\") && WP_DEBUG) ? \"on\" : \"off\";'").strip().splitlines()
+        check("86 ssrf: WP_DEBUG is off (with it on, http://127.0.0.1 is a documented exception)",
+              debug[-1:] == ["off"], str(debug[-1:]))
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _wh_open_integrations(page)
+        total_before = wh.count_subscriptions(wpcli)
+        posts_before = wh.count_delivery_posts(wpcli)
+
+        cases = [
+            ("http://127.0.0.1/", "https://"), ("https://127.0.0.1/", "not allowed"),
+            ("http://169.254.169.254/", "https://"), ("https://169.254.169.254/", "not allowed"),
+            ("http://10.0.0.1/", "https://"), ("https://10.0.0.1/", "not allowed"),
+        ]
+        for i, (url, needle) in enumerate(cases):
+            page.locator("#swh-webhooks-add").click()
+            page.fill("#swh-webhook-label", f"e2e-86 blocked {i}")
+            page.fill("#swh-webhook-url", url)
+            page.click("#swh-webhook-save")
+            err = page.locator("#swh-webhook-url-error")
+            try:
+                err.wait_for(state="visible", timeout=15000)
+            except PlaywrightTimeoutError:
+                pass
+            text = err.inner_text().strip() if err.is_visible() else ""
+            check(f"86 ssrf: {url} shows an explicit error on the URL field", needle in text, text[:100])
+            check(f"86 ssrf: {url} marks the URL field invalid and no secret dialog opens",
+                  page.get_attribute("#swh-webhook-url", "aria-invalid") == "true"
+                  and page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
+            check(f"86 ssrf: {url} does not echo the address back in the message", "169.254" not in text and "10.0.0.1" not in text)
+            check(f"86 ssrf: {url} adds no row", _wh_item(page, f"e2e-86 blocked {i}").count() == 0)
+            if page.locator("#swh-webhook-secret-modal:not([hidden])").count():
+                _wh_close_secret(page)  # only when the guard failed: keep the loop going to report every address
+            if page.locator("#swh-webhooks-form-panel:not([hidden])").count():
+                page.click("#swh-webhook-cancel")
+        check("86 ssrf: nothing was stored (no webhook, no delivery record)",
+              wh.count_subscriptions(wpcli) == total_before and wh.count_subscriptions(wpcli, "e2e-86") == 0
+              and wh.count_delivery_posts(wpcli) == posts_before)
+        check("86 ssrf: the receiver logged nothing", wh.received() == [], f"{len(wh.received())} request(s)")
+        screenshot(page, "86_webhooks_ssrf")
+
+        # ── A 302 from the receiver is not followed ─────────────────────
+        sub = wh.create_subscription(wpcli, f"e2e-86 redirect {_ts}", ["ticket.created"])
+        check("86 ssrf: webhook to the exempted receiver host created", bool(sub))
+        if not sub:
+            return
+        key = create_api_key(page, scope="write", label=f"test_86_{_ts}")
+        wh.script_responses([{"code": 302, "location": "/second"}])
+        r = api_request(page, "POST", "/tickets", key=key["plaintext"], body={
+            "subject": f"PW WH86 redirect {_ts}", "body": "Ticket for the redirect check.",
+            "requester_email": CLIENT1_EMAIL, "requester_name": CLIENT1_NAME, "priority": "Medium"})
+        ticket_ids.append(str(r.json().get("id")) if r.status == 201 else "")
+        check("86 ssrf: ticket created", r.status == 201, f"status {r.status}")
+        ok = wh.dispatch_until(wpcli, lambda: len(wh.received("/hook")) >= 1)
+        check("86 ssrf: the receiver got the POST once", ok and len(wh.received("/hook")) == 1)
+        for _ in range(2):
+            wh.make_due(wpcli)
+            wh.run_dispatch(wpcli)
+        everything = wh.received()
+        check("86 ssrf: the redirect target was never requested",
+              [r for r in everything if r["path"] != "/hook"] == [], str([r["path"] for r in everything]))
+        check("86 ssrf: no retry after a redirect (one request in total)", len(everything) == 1)
+        stored = wh.deliveries(wpcli, sub["id"])
+        # A 302 answer is a permanent failure with the code http_302. `redirect_refused` is for a client that tried to follow.
+        check("86 ssrf: the delivery is failed (permanent, http_302) after one attempt",
+              len(stored) == 1 and stored[0].get("status") == "swh_failed" and stored[0].get("error") == "http_302"
+              and stored[0].get("attempts") == 1,
+              str([(d.get("status"), d.get("error"), d.get("attempts")) for d in stored]))
+        _wh_open_integrations(page)
+        item = page.locator(f"#swh-webhook-item-{sub['id']}")
+        item.locator(".swh-webhook-deliveries").click()
+        page.wait_for_selector(f"#swh-webhook-detail-{sub['id']} .swh-webhook-log-row", timeout=10000)
+        log_text = page.locator(f"#swh-webhook-detail-{sub['id']}").inner_text().lower()
+        check("86 ssrf: the log explains it: failed, the receiver redirects elsewhere, redirects are not followed",
+              "failed" in log_text and "redirects elsewhere" in log_text and "do not follow redirects" in log_text,
+              log_text[-200:])
+    finally:
+        try:
+            wh.delete_subscriptions(wpcli, "e2e-86")
+            _wh_delete_tickets(ticket_ids)
+            revoke_all_test_keys(page)
+        finally:
+            wh.reset_receiver()
+
+
 # ── Section registry ──────────────────────────────────────────────────────────
 
 SECTIONS = [
@@ -5751,6 +6444,10 @@ SECTIONS = [
     test_80_rest_rate_limit,                   # 80 — v4.1.0 rate limit + 429 headers (#367)
     test_81_rest_capability,                   # 81 — v4.1.0 capability + scope rejection (#366)
     test_82_rest_openapi,                      # 82 — v4.1.0 OpenAPI + Redoc offline (#368)
+    test_83_webhooks_crud,                     # 83 — v4.2.0 webhook screen (#371, #376)
+    test_84_webhooks_signing,                  # 84 — v4.2.0 signing + payload (#372)
+    test_85_webhooks_retry,                    # 85 — v4.2.0 retries + resend (#373, #375)
+    test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_28_cleanup,                  # 28 — always last
 ]
 
