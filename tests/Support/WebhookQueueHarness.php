@@ -43,6 +43,12 @@ trait WebhookQueueHarness {
 	/** @var (callable(array<string, mixed>): mixed)|null Changes the post data like wp_insert_post_data, or returns false to refuse it. */
 	private $insert_filter = null;
 
+	/** @var (callable(int): void)|null Runs at the end of wp_insert_post(), like a save_post listener. */
+	private $after_insert = null;
+
+	/** @var (callable(int, string): bool)|null Post meta writes for which this returns true fail and store nothing. */
+	private $meta_write_fails = null;
+
 	/** File that receives error_log() output during the test. */
 	private string $log_file = '';
 
@@ -57,6 +63,7 @@ trait WebhookQueueHarness {
 		$this->store = new OptionStore();
 		$this->store->install();
 		$this->db            = new SqliteWpdb( $this->store );
+		$this->db->comment_meta = fn() => $this->comment_meta;
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wpdb']     = $this->db;
 		$this->log_file      = (string) tempnam( sys_get_temp_dir(), 'swh' );
@@ -78,6 +85,9 @@ trait WebhookQueueHarness {
 			},
 			'get_post_meta'      => fn( $id, $key = '', $single = false ) => $this->cached_meta( (int) $id )[ $key ][0] ?? '',
 			'update_post_meta'   => function ( $id, $key, $value ) {
+				if ( null !== $this->meta_write_fails && ( $this->meta_write_fails )( (int) $id, $key ) ) {
+					return false;
+				}
 				$changed          = $this->write_meta( (int) $id, $key, $value );
 				$this->meta_cache = array();
 				return $changed;
@@ -130,6 +140,9 @@ trait WebhookQueueHarness {
 		$id   = $this->db->seed( 'wp_posts', $args + array( 'post_date' => $now, 'post_date_gmt' => $now, 'post_modified' => $now, 'post_modified_gmt' => $now ) );
 		foreach ( $meta as $key => $value ) {
 			$this->write_meta( $id, $key, $value );
+		}
+		if ( null !== $this->after_insert ) {
+			( $this->after_insert )( $id );
 		}
 		return $id;
 	}

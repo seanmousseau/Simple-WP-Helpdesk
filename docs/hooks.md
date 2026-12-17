@@ -357,7 +357,7 @@ add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscr
 }, 10, 4 );
 ```
 
-**Args:** `$delivery_id` (string, UUID of the delivery), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). Reasons so far: `queue_full` (1,000 deliveries were already waiting) and `interrupted` (PHP stopped during the last attempt).
+**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). Reasons so far: `queue_full` (1,000 deliveries were already waiting) and `interrupted` (PHP stopped during the last attempt).
 
 ---
 

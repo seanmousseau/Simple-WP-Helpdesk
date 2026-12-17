@@ -62,6 +62,9 @@ final class Deliveries {
 	/** A next attempt further away than this cannot be real (the longest retry delay is 6 hours). */
 	private const MAX_DELAY = 86400;
 
+	/** An interrupted delivery older than this is given up, even if its attempts could not be counted. */
+	private const MAX_AGE = 3 * 86400;
+
 	private const META_SUBSCRIPTION = '_swh_webhook_subscription_id';
 	private const META_EVENT        = '_swh_webhook_event';
 	private const META_DELIVERY_ID  = '_swh_webhook_delivery_id';
@@ -128,7 +131,7 @@ final class Deliveries {
 	 * The row is inserted as `swh_sending` and queued only once its meta is
 	 * written, so a cron run in between cannot pick up half a delivery. When the
 	 * site-wide queue is full, the delivery is stored as failed with `queue_full`
-	 * and `swh_webhook_failed` fires.
+	 * and `swh_webhook_failed` fires, except for a ping.
 	 *
 	 * @param array<string, mixed> $subscription Subscription as stored; only its ID is used.
 	 * @param string               $event        One of {@see Subscriptions::EVENTS}, or `ping`.
@@ -139,8 +142,10 @@ final class Deliveries {
 	 * @return int Post ID, or 0 when the ticket was deleted meanwhile and nothing is kept.
 	 * @throws \InvalidArgumentException With `invalid_subscription`, `invalid_event` or `invalid_delivery_id`; \JsonException when the data cannot be encoded.
 	 * @throws \RuntimeException With `save_failed` when the delivery could not be stored.
+	 * @throws \Throwable Whatever another plugin's save hook threw. Nothing is kept then.
 	 */
 	public static function enqueue( array $subscription, string $event, int $ticket_id, int $occurred_at, array $data, array $changes = array() ): int {
+		global $wpdb;
 		$subscription_id = $subscription['id'] ?? null;
 		if ( ! is_string( $subscription_id ) || ! Subscriptions::is_uuid( $subscription_id ) ) {
 			throw new \InvalidArgumentException( 'invalid_subscription' );
@@ -149,29 +154,35 @@ final class Deliveries {
 		$body        = Payload::build( $event, $delivery_id, $occurred_at, $data, $changes );
 		$full        = self::count_queued() >= self::MAX_QUEUED;
 
-		$id = wp_insert_post(
-			array(
-				'post_type'      => self::POST_TYPE,
-				'post_status'    => self::SENDING,
-				'post_parent'    => $ticket_id,
-				'post_author'    => 0,
-				'post_name'      => $delivery_id,
-				'post_content'   => base64_encode( $body ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Keeps the bytes intact; see the class docblock.
-				'comment_status' => 'closed',
-				'ping_status'    => 'closed',
-				'meta_input'     => array(
-					self::META_SUBSCRIPTION => $subscription_id,
-					self::META_EVENT        => $event,
-					self::META_DELIVERY_ID  => $delivery_id,
-					self::META_ATTEMPTS     => 0,
-					self::META_NEXT         => time(),
-					self::META_CODE         => 0,
-					self::META_DURATION     => 0,
-					self::META_ERROR        => '',
+		try {
+			$id = wp_insert_post(
+				array(
+					'post_type'      => self::POST_TYPE,
+					'post_status'    => self::SENDING,
+					'post_parent'    => $ticket_id,
+					'post_author'    => 0,
+					'post_name'      => $delivery_id,
+					'post_content'   => base64_encode( $body ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Keeps the bytes intact; see the class docblock.
+					'comment_status' => 'closed',
+					'ping_status'    => 'closed',
+					'meta_input'     => array(
+						self::META_SUBSCRIPTION => $subscription_id,
+						self::META_EVENT        => $event,
+						self::META_DELIVERY_ID  => $delivery_id,
+						self::META_ATTEMPTS     => 0,
+						self::META_NEXT         => time(),
+						self::META_CODE         => 0,
+						self::META_DURATION     => 0,
+						self::META_ERROR        => '',
+					),
 				),
-			),
-			true
-		);
+				true
+			);
+		} catch ( \Throwable $e ) {
+			// A save hook of another plugin threw. The row may exist; left alone it would be sent later.
+			self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_name = %s", $delivery_id ) ) );
+			throw $e;
+		}
 		if ( is_wp_error( $id ) || $id <= 0 ) {
 			throw new \RuntimeException( 'save_failed' );
 		}
@@ -194,7 +205,9 @@ final class Deliveries {
 
 		if ( $full ) {
 			self::finish( $id, self::FAILED, array( 'error' => 'queue_full' ) );
-			self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
+			if ( Payload::PING !== $event ) {
+				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
+			}
 		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED ) ) {
 			self::remove( array( $id ) );
 			throw new \RuntimeException( 'save_failed' );
@@ -234,17 +247,33 @@ final class Deliveries {
 	}
 
 	/**
-	 * Take one queued delivery for sending. Only one process can succeed.
+	 * Take one queued delivery that is due. Only one process can succeed.
+	 *
+	 * Whether it is due is checked by the claiming UPDATE itself: since the caller
+	 * listed it, another run may have tried it and rescheduled it.
 	 *
 	 * The attempt is counted here, before anything is sent, so a delivery that
 	 * crashes PHP every time still runs out of attempts.
+	 *
+	 * @param int      $id  Delivery post ID.
+	 * @param int|null $now Unix time; the current time when null.
 	 */
-	public static function claim( int $id ): bool {
-		$claimed_at = gmdate( 'Y-m-d H:i:s' );
-		if ( ! self::move( $id, self::QUEUED, self::SENDING, null, $claimed_at ) ) {
+	public static function claim( int $id, ?int $now = null ): bool {
+		global $wpdb;
+		$now        = $now ?? time();
+		$claimed_at = gmdate( 'Y-m-d H:i:s', $now );
+		// The same rule as due(), the other way round.
+		$is_due = $wpdb->prepare(
+			" AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = {$wpdb->posts}.ID AND m.meta_key = %s AND CAST( m.meta_value AS SIGNED ) > %d AND CAST( m.meta_value AS SIGNED ) <= %d )",
+			self::META_NEXT,
+			$now,
+			$now + self::MAX_DELAY
+		);
+		if ( ! self::move( $id, self::QUEUED, self::SENDING, null, $claimed_at, (string) $is_due ) ) {
 			return false;
 		}
-		// When the attempt cannot be counted, do not send. The delivery returns to the queue as stale.
+		// When the attempt cannot be counted, do not send. The delivery returns to the queue as
+		// stale. If this never gets better, reclaim_stale() gives it up after MAX_AGE.
 		if ( ! update_post_meta( $id, self::META_ATTEMPTS, self::meta_int( $id, self::META_ATTEMPTS ) + 1 ) ) {
 			return false;
 		}
@@ -256,8 +285,10 @@ final class Deliveries {
 	 * Deal with deliveries left in `swh_sending` by a process that died.
 	 *
 	 * They go back to the queue, or fail as `interrupted` when all attempts are
-	 * used; that counts toward auto-pause and fires `swh_webhook_failed`. An interrupted
-	 * ping always fails, and does neither, because pings are never retried.
+	 * used or the delivery is three days old; that counts toward auto-pause and fires
+	 * `swh_webhook_failed`. An interrupted ping always fails, and does neither, because
+	 * pings are never retried. An exception from another plugin's hook is logged and
+	 * leaves that delivery for the next sweep.
 	 *
 	 * @param int $now Unix time.
 	 * @return int Deliveries moved out of `swh_sending`.
@@ -270,36 +301,59 @@ final class Deliveries {
 			if ( ! is_object( $row ) || ! isset( $row->ID, $row->post_modified_gmt ) || ! is_numeric( $row->ID ) || ! is_string( $row->post_modified_gmt ) ) {
 				continue;
 			}
-			$id       = (int) $row->ID;
-			$delivery = self::get( $id );
-			if ( null === $delivery ) {
-				continue;
+			try {
+				$moved += self::reclaim( (int) $row->ID, $row->post_modified_gmt, $now ) ? 1 : 0;
+			} catch ( \Throwable $e ) {
+				Events::log( 'delivery', $e );
 			}
-			if ( '' === $delivery['subscription_id'] || '' === $delivery['event'] || '' === $delivery['delivery_id'] ) {
-				// The request that was storing it died half way. It can neither be sent nor shown.
-				self::remove( array( $id ) );
-				++$moved;
-				continue;
-			}
-			$is_ping = Payload::PING === $delivery['event'];
-			$spent   = $is_ping || $delivery['attempts'] >= self::MAX_ATTEMPTS;
-			if ( ! self::move( $id, self::SENDING, $spent ? self::FAILED : self::QUEUED, $row->post_modified_gmt ) ) {
-				continue;
-			}
-			++$moved;
-			if ( ! $spent ) {
-				continue;
-			}
-			update_post_meta( $id, self::META_ERROR, 'interrupted' );
-			if ( ! $is_ping ) {
-				if ( Subscriptions::record_failure( $delivery['subscription_id'] ) ) {
-					self::fail_queued( $delivery['subscription_id'], 'subscription_paused' );
-				}
-				self::announce_failure( $delivery['delivery_id'], $delivery['subscription_id'], $delivery['event'], 'interrupted' );
-			}
-			self::trim( $delivery['subscription_id'] );
 		}
 		return $moved;
+	}
+
+	/**
+	 * Move one abandoned delivery out of `swh_sending`; see {@see reclaim_stale()}.
+	 *
+	 * @param int    $id    Delivery post ID.
+	 * @param string $claim Claim time of the process that died.
+	 * @param int    $now   Unix time.
+	 * @return bool Whether it was moved.
+	 */
+	private static function reclaim( int $id, string $claim, int $now ): bool {
+		$delivery = self::get( $id );
+		if ( null === $delivery ) {
+			return false;
+		}
+		if ( '' === $delivery['subscription_id'] || '' === $delivery['event'] || '' === $delivery['delivery_id'] ) {
+			// The request that was storing it died half way. It can neither be sent nor shown.
+			self::remove( array( $id ) );
+			return true;
+		}
+
+		// Take over the claim first, so that nobody else writes to the delivery. The reason is
+		// stored before the status changes: if this process dies too, the next sweep starts over.
+		$taken = gmdate( 'Y-m-d H:i:s', $now );
+		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $taken ) ) {
+			return false;
+		}
+		foreach ( self::result_meta( array( 'error' => 'interrupted' ) ) as $key => $value ) {
+			update_post_meta( $id, $key, $value );
+		}
+		$is_ping = Payload::PING === $delivery['event'];
+		$spent   = $is_ping || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
+		if ( ! self::move( $id, self::SENDING, $spent ? self::FAILED : self::QUEUED, $taken ) ) {
+			return false;
+		}
+		if ( ! $spent ) {
+			return true;
+		}
+		if ( ! $is_ping ) {
+			if ( Subscriptions::record_failure( $delivery['subscription_id'] ) ) {
+				self::fail_queued( $delivery['subscription_id'], 'subscription_paused' );
+			}
+			self::announce_failure( $delivery['delivery_id'], $delivery['subscription_id'], $delivery['event'], 'interrupted' );
+		}
+		self::trim( $delivery['subscription_id'] );
+		return true;
 	}
 
 	/**
@@ -442,7 +496,7 @@ final class Deliveries {
 			 * subscription was paused.
 			 *
 			 * @since 4.2.0
-			 * @param string $delivery_id     Delivery UUID, as sent in `X-SWH-Delivery`.
+			 * @param string $delivery_id     Delivery UUID, as sent in `X-SWH-Delivery-ID`.
 			 * @param string $subscription_id Subscription UUID.
 			 * @param string $event           Event name, for example `ticket.created`.
 			 * @param string $reason          Short code, for example `queue_full` or `interrupted`.
@@ -490,16 +544,17 @@ final class Deliveries {
 	 * @param string      $to    New status.
 	 * @param string|null $claim Expected `post_modified_gmt`, or null for any.
 	 * @param string|null $at    New `post_modified_gmt`; now when null.
+	 * @param string      $extra Prepared SQL with one more condition, or ''.
 	 * @return bool Whether this call made the change.
 	 */
-	private static function move( int $id, string $from, string $to, ?string $claim = null, ?string $at = null ): bool {
+	private static function move( int $id, string $from, string $to, ?string $claim = null, ?string $at = null, string $extra = '' ): bool {
 		global $wpdb;
 		$at  = $at ?? gmdate( 'Y-m-d H:i:s' );
 		$sql = $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_status = %s, post_modified = %s, post_modified_gmt = %s WHERE ID = %d AND post_type = %s AND post_status = %s", $to, get_date_from_gmt( $at ), $at, $id, self::POST_TYPE, $from );
 		if ( null !== $claim ) {
 			$sql .= $wpdb->prepare( ' AND post_modified_gmt = %s', $claim );
 		}
-		$changed = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Both parts are prepared above.
+		$changed = $wpdb->query( $sql . $extra ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- All parts are prepared.
 		self::forget( $id );
 		return 1 === $changed;
 	}

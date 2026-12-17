@@ -77,7 +77,7 @@ Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the on
 | `_swh_webhook_duration_ms` | int | Duration of the last attempt |
 | `_swh_webhook_error` | string | Short code only, such as `queue_full`, `interrupted` or `subscription_paused`. Response text is never stored |
 
-A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. A subscription's secret is never stored in a delivery.
+A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. One left in `swh_sending` for five minutes returns to the queue with the error `interrupted`. It fails for good when its attempts are used up, or when it is three days old, because a database that cannot store the attempt count would otherwise cycle it forever. A subscription's secret is never stored in a delivery.
 
 **Limits:** 1,000 queued across the site; later deliveries are stored as failed with `queue_full`. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
 

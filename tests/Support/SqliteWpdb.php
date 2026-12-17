@@ -20,6 +20,17 @@ final class SqliteWpdb {
 	public string $postmeta = 'wp_postmeta';
 	public string $options  = 'wp_options';
 
+	public string $commentmeta = 'wp_commentmeta';
+
+	/** Error of the last statement, '' when it worked. Like core, every statement resets it. */
+	public string $last_error = '';
+
+	/** @var (callable(string): bool)|null Statements for which this returns true fail the way a database error does. */
+	public $fails = null;
+
+	/** @var (callable(): array<int, array<string, mixed>>)|null Comment meta by comment ID, copied into the table before each query on it. */
+	public $comment_meta = null;
+
 	/** @var array<int, string> Every statement, placeholders filled in. */
 	public array $queries = array();
 
@@ -37,6 +48,7 @@ final class SqliteWpdb {
 		$this->pdo->setAttribute( \PDO::ATTR_STRINGIFY_FETCHES, true );
 		$this->pdo->exec( "CREATE TABLE wp_posts ( ID INTEGER PRIMARY KEY AUTOINCREMENT, post_author INTEGER DEFAULT 0, post_date TEXT DEFAULT '', post_date_gmt TEXT DEFAULT '', post_content TEXT DEFAULT '', post_title TEXT DEFAULT '', post_status TEXT DEFAULT 'publish', post_name TEXT DEFAULT '', post_modified TEXT DEFAULT '', post_modified_gmt TEXT DEFAULT '', post_parent INTEGER DEFAULT 0, post_type TEXT DEFAULT 'post', comment_status TEXT DEFAULT '', ping_status TEXT DEFAULT '' )" );
 		$this->pdo->exec( 'CREATE TABLE wp_postmeta ( meta_id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, meta_key TEXT, meta_value TEXT )' );
+		$this->pdo->exec( 'CREATE TABLE wp_commentmeta ( meta_id INTEGER PRIMARY KEY AUTOINCREMENT, comment_id INTEGER, meta_key TEXT, meta_value TEXT )' );
 	}
 
 	public function esc_like( string $text ): string {
@@ -60,7 +72,8 @@ final class SqliteWpdb {
 		if ( str_contains( $sql, $this->options ) ) {
 			return $this->option_queries->query( $sql );
 		}
-		return $this->run( $sql )->rowCount();
+		$result = $this->run( $sql );
+		return null === $result ? false : $result->rowCount();
 	}
 
 	/** @return array<int, string> */
@@ -68,24 +81,28 @@ final class SqliteWpdb {
 		if ( str_contains( $sql, $this->options ) ) {
 			return $this->option_queries->get_col( $sql );
 		}
-		return $this->run( $sql )->fetchAll( \PDO::FETCH_COLUMN );
+		$result = $this->run( $sql );
+		return null === $result ? array() : $result->fetchAll( \PDO::FETCH_COLUMN );
 	}
 
 	/** @return string|null */
 	public function get_var( string $sql ) {
-		$value = $this->run( $sql )->fetchColumn();
+		$result = $this->run( $sql );
+		$value  = null === $result ? false : $result->fetchColumn();
 		return false === $value ? null : $value;
 	}
 
 	/** @return object|null */
 	public function get_row( string $sql ) {
-		$row = $this->run( $sql )->fetch( \PDO::FETCH_OBJ );
+		$result = $this->run( $sql );
+		$row    = null === $result ? false : $result->fetch( \PDO::FETCH_OBJ );
 		return false === $row ? null : $row;
 	}
 
 	/** @return array<int, object> */
 	public function get_results( string $sql ): array {
-		return $this->run( $sql )->fetchAll( \PDO::FETCH_OBJ );
+		$result = $this->run( $sql );
+		return null === $result ? array() : $result->fetchAll( \PDO::FETCH_OBJ );
 	}
 
 	/**
@@ -105,11 +122,25 @@ final class SqliteWpdb {
 		return array_values( array_filter( $this->queries, fn( $q ) => 0 === strpos( $q, $start ) ) );
 	}
 
-	private function run( string $sql ): \PDOStatement {
+	/** Null stands for a database error. */
+	private function run( string $sql ): ?\PDOStatement {
 		if ( null !== $this->before_query ) {
 			( $this->before_query )( $sql );
 		}
-		$this->queries[] = $sql;
+		$this->queries[]  = $sql;
+		$this->last_error = '';
+		if ( null !== $this->fails && ( $this->fails )( $sql ) ) {
+			$this->last_error = 'simulated database error';
+			return null;
+		}
+		if ( null !== $this->comment_meta && str_contains( $sql, $this->commentmeta ) ) {
+			$this->pdo->exec( 'DELETE FROM wp_commentmeta' );
+			foreach ( ( $this->comment_meta )() as $comment_id => $meta ) {
+				foreach ( $meta as $key => $value ) {
+					$this->seed( 'wp_commentmeta', array( 'comment_id' => $comment_id, 'meta_key' => $key, 'meta_value' => (string) $value ) );
+				}
+			}
+		}
 		return $this->pdo->query( $sql );
 	}
 }

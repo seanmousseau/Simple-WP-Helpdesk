@@ -230,7 +230,7 @@ Each subscription has a signing secret, `swhs_` plus 40 letters and digits, draw
 A delivery holds the ticket's data: subject, requester name and email, and the reply text.
 
 - **No access from outside the plugin.** The post type has no screen, REST route, search result or export. Its capabilities belong to no role, so generic post tools and XML-RPC refuse it, also for administrators.
-- **Internal notes are checked last.** `Events` reads the note flag at the end of the request, when comment meta is final, and `Payload::ticket_data()` checks again.
+- **Internal notes are checked last.** `Events` reads the note flag at the end of the request, when comment meta is final, and `Payload::ticket_data()` checks again. WordPress returns an empty value for a meta read that failed, which looks like a public reply. `Payload::is_internal()` therefore also asks the database directly, and a reply whose flag cannot be read is not sent.
 - **Removed with the ticket.** `Events` deletes a ticket's deliveries on `before_delete_post` and again on `deleted_post`, to catch one that another request stored in between. This covers the admin trash, the retention job, the per-email purge and a rolled-back REST create.
 - **Logs stay empty of data.** A failure to store logs only the event name and the exception class.
 - **No WordPress privacy tools.** The plugin registers no personal data exporter or eraser, for tickets or deliveries. Use the per-email purge on the Tools tab.

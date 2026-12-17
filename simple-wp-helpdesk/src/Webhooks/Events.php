@@ -292,6 +292,7 @@ final class Events {
 	 *
 	 * @param array $record Event.
 	 * @phpstan-param Record $record
+	 * @throws \RuntimeException With `note_unreadable`; the caller then skips the event.
 	 */
 	private static function can_be_sent( array $record ): bool {
 		if ( null === get_post( $record['ticket'] ) ) {
@@ -303,8 +304,7 @@ final class Events {
 		if ( null === get_comment( $record['comment'] ) ) {
 			return false;
 		}
-		// Any flag but empty or zero counts as internal, as in Payload::ticket_data().
-		return in_array( get_comment_meta( $record['comment'], '_is_internal_note', true ), array( '', '0', 0, false, null ), true )
+		return ! Payload::is_internal( $record['comment'] )
 			&& '1' !== get_comment_meta( $record['comment'], '_swh_status_marker', true );
 	}
 

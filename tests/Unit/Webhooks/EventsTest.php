@@ -123,6 +123,33 @@ final class EventsTest extends TestCase {
 		$this->assert_only_the_plain_reply_is_sent( '_is_internal_note', 'yes' );
 	}
 
+	public function test_reply_is_not_sent_when_its_internal_flag_cannot_be_read(): void {
+		$this->subscribe();
+		$this->add_reply( 7, 42, array( '_is_internal_note' => '1' ) );
+		$this->add_reply( 8 );
+		do_action( 'swh_ticket_replied', 42, 7, false );
+		do_action( 'swh_ticket_replied', 42, 8, false );
+		// WordPress returns '' for a meta read that failed, and caches that answer. The first read here fails.
+		$real = $this->comment_meta;
+		unset( $this->comment_meta[7]['_is_internal_note'] );
+		$this->db->comment_meta = fn() => $real;
+		$this->db->fails        = fn( $sql ) => str_contains( $sql, 'wp_commentmeta' ) && str_contains( $sql, '7' );
+		$this->end_request();
+
+		$this->assertSame( array( 8 ), array_map( fn( $b ) => $b['data']['reply']['id'], $this->bodies() ) );
+		$this->assertStringContainsString( 'ticket.replied', $this->log() );
+	}
+
+	public function test_internal_flag_is_read_past_a_cache_that_lost_it(): void {
+		$this->subscribe();
+		$this->add_reply( 7 );
+		$this->db->comment_meta = fn() => array( 7 => array( '_is_internal_note' => '1' ) );
+		do_action( 'swh_ticket_replied', 42, 7, false );
+		$this->end_request();
+
+		$this->assertSame( array(), $this->rows() );
+	}
+
 	public function test_status_marker_enqueues_nothing(): void {
 		$this->assert_only_the_plain_reply_is_sent( '_swh_status_marker', '1' );
 	}

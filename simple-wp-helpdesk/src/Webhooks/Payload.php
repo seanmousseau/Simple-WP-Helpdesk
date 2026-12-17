@@ -70,7 +70,7 @@ final class Payload {
 	 * @param int $ticket_id  Ticket post ID.
 	 * @param int $comment_id Reply comment ID, or 0 for none.
 	 * @return array<string, mixed>
-	 * @throws \InvalidArgumentException With `invalid_ticket`, `invalid_reply` or `internal_note`.
+	 * @throws \InvalidArgumentException With `invalid_ticket`, `invalid_reply` or `internal_note`; \RuntimeException with `note_unreadable` when the database could not tell whether the reply is internal.
 	 */
 	public static function ticket_data( int $ticket_id, int $comment_id = 0 ): array {
 		$post = $ticket_id > 0 ? get_post( $ticket_id ) : null;
@@ -87,12 +87,33 @@ final class Payload {
 		if ( ! $comment instanceof \WP_Comment || 'helpdesk_reply' !== $comment->comment_type || (int) $comment->comment_post_ID !== $ticket_id ) {
 			throw new \InvalidArgumentException( 'invalid_reply' );
 		}
-		$flag = get_comment_meta( $comment_id, '_is_internal_note', true );
-		if ( ! in_array( $flag, array( '', '0', 0, false, null ), true ) ) {
+		if ( self::is_internal( $comment_id ) ) {
 			throw new \InvalidArgumentException( 'internal_note' );
 		}
 
 		$data['reply'] = Reply::from_comment( $comment );
 		return $data;
+	}
+
+	/**
+	 * Whether a reply is an internal note. When that cannot be read, it throws, so nothing is sent.
+	 *
+	 * WordPress returns '' for a meta read that failed, the same as for a missing flag, and
+	 * then caches that answer. So the database is asked too, with a query that returns a
+	 * number whenever it works.
+	 *
+	 * @param int $comment_id Reply comment ID.
+	 * @throws \RuntimeException With `note_unreadable`.
+	 */
+	public static function is_internal( int $comment_id ): bool {
+		global $wpdb;
+		if ( ! in_array( get_comment_meta( $comment_id, '_is_internal_note', true ), array( '', '0', 0, false, null ), true ) ) {
+			return true;
+		}
+		$flags = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key = '_is_internal_note' AND meta_value NOT IN ( '', '0' )", $comment_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( ! is_numeric( $flags ) ) {
+			throw new \RuntimeException( 'note_unreadable' );
+		}
+		return (int) $flags > 0;
 	}
 }
