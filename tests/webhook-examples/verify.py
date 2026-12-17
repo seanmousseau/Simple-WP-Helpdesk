@@ -48,7 +48,11 @@ def main(argv):
         return 2
     timestamp = argv[2] if len(argv) > 2 else None
     signature = argv[3] if len(argv) > 3 else None
-    now = int(os.environ["SWH_NOW"]) if os.environ.get("SWH_NOW") else None
+    raw_now = os.environ.get("SWH_NOW")
+    if raw_now is not None and not re.fullmatch(r"[0-9]{1,12}", raw_now):
+        sys.stderr.write("usage: SWH_NOW must be Unix seconds\n")
+        return 2
+    now = int(raw_now) if raw_now is not None else None
     valid = verify(body, timestamp, signature, secret, now)
     sys.stderr.write("valid\n" if valid else "invalid\n")
     return 0 if valid else 1

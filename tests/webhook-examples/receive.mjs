@@ -15,11 +15,14 @@ if (!secret) {
   process.exit(2);
 }
 
-// Delivery IDs seen so far. This is lost on restart. In production, use a database
-// with a unique key on the ID, and write it in the same transaction as your own changes.
-const seen = new Set();
+// Delivery IDs seen so far, with the time. This is lost on restart. In production, use a
+// database with a unique key on the ID, and write it in the same transaction as your own changes.
+// Forget an ID after 7 days. The plugin sends the same ID again for at most about 8.6 hours
+// of retries plus 3 days for a delivery that was interrupted, so 7 days is safe.
+const SEEN_KEEP_MS = 7 * 86400 * 1000;
+const seen = new Map();
 
-// Your own work goes here.
+// Your own work goes here. Throw to answer 500, so that the plugin tries again.
 function handleEvent(event) {
   console.log('webhook', event.event); // never log the body or the secret
 }
@@ -56,13 +59,15 @@ createServer((req, res) => {
     if (typeof event?.event !== 'string' || typeof event?.delivery_id !== 'string') return end(400);
 
     // The plugin delivers at least once. A repeated delivery has the same ID.
-    if (seen.has(event.delivery_id)) return end(200);
+    const now = Date.now();
+    for (const [id, at] of seen) if (now - at > SEEN_KEEP_MS) seen.delete(id);
+    if (seen.has(event.delivery_id)) return end(200); // already handled
     try {
       handleEvent(event);
     } catch {
-      return end(500); // The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
+      return end(500); // Not recorded, so the retry is handled. The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
     }
-    seen.add(event.delivery_id);
+    seen.set(event.delivery_id, now); // only after the handler succeeded
     end(204);
   });
 }).listen(8000, '127.0.0.1');

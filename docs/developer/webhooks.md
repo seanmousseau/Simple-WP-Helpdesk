@@ -85,10 +85,10 @@ The `reply` object:
 |---|---|---|
 | `id` | integer | Reply ID. |
 | `body` | string | The reply text as stored. Treat it as untrusted text and escape it before you show it. |
-| `author` | object | `type` (`staff` or `client`), `id` (user ID, or `null` for a client), `display_name` and `email`. |
+| `author` | object | `type` (`staff` or `client`), `id` (user ID, or `null` for a client), `display_name` and `email`. `display_name` and `email` are `null` when the reply has none. |
 | `is_internal_note` | boolean | Always `false`. |
 | `created_at` | integer | Unix time in seconds. |
-| `attachments` | list | Each item has `id`, `url`, `filename`, `mime` and `size`. Only `url` and `filename` are filled in; the rest are `null`. These are the same URLs as in the REST API. The plugin does not make them downloadable for your service. |
+| `attachments` | list | Each item has `id`, `url`, `filename`, `mime` and `size`. `id`, `mime` and `size` are always `null`. `filename` is `null` when the original name is not known. `url` is the address of the stored file, as in the REST API. It is not a portal link with a token, and the uploads folder is protected, so a request from your service may be refused. The plugin does not add a way to download it. |
 | `links` | object | `self` and `ticket`: REST API URLs. |
 
 **Internal notes are never sent.** Neither the note nor an event caused by it leaves the site. The automatic lines "ticket closed by client" and "re-opened by client" are not sent as replies either; the status events cover them. A re-open that comes with a message from the client is sent as `ticket.replied`.
@@ -127,6 +127,8 @@ Notes:
 - **Step 6 must be constant-time.** A normal `==` stops at the first different character, and that lets an attacker find a signature one character at a time. Use `hash_equals()` in PHP, `timingSafeEqual()` in Node.js and `hmac.compare_digest()` in Python. The comparison functions need two values of the same length, which steps 2 and 3 guarantee.
 - **Steps 8 to 10 are about repeats.** See [Retry semantics](#retry-semantics).
 - **Answer with the right status.** Use 401 for a failed signature and 400 for a body you cannot read. The plugin does not retry either, because it treats any answer other than 2xx, 429 or 5xx as final. If your own code fails for a temporary reason, answer 500 so that the plugin tries again.
+
+To try a receiver on your own machine, run the WordPress site with `WP_DEBUG` set to `true`, start the receiver, and give the webhook a URL such as `http://127.0.0.1:8000/`. Without `WP_DEBUG` the plugin refuses that address. If WordPress runs in a container, `127.0.0.1` is the container itself, not your computer. Then use **Test** to send a `ping`. Turn `WP_DEBUG` off again, and never leave a production site with it on.
 
 Test your code against the fixture in [`tests/fixtures/webhook-signature.json`](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/tests/fixtures/webhook-signature.json). It holds a secret, a timestamp, a body and the signature that the plugin makes for them. The body has quotes, backslashes, HTML and emoji on purpose. If your code accepts this fixture, and rejects it after you change one byte of the body, it handles raw bodies correctly. The fixture is old, so the replay check would reject it today. Set the clock: the `verify` examples below read it from `SWH_NOW`, and the functions take it as an optional last argument.
 
@@ -179,7 +181,11 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         fwrite(STDERR, "usage: SWH_WEBHOOK_SECRET=... php verify.php BODY_FILE TIMESTAMP SIGNATURE\n");
         exit(2);
     }
-    $now   = getenv('SWH_NOW');
+    $now = getenv('SWH_NOW');
+    if ($now !== false && !preg_match('/\A[0-9]{1,12}\z/', $now)) {
+        fwrite(STDERR, "usage: SWH_NOW must be Unix seconds\n");
+        exit(2);
+    }
     $valid = swh_verify($body, $argv[2] ?? null, $argv[3] ?? null, $secret, $now === false ? null : (int) $now);
     fwrite(STDERR, $valid ? "valid\n" : "invalid\n");
     exit($valid ? 0 : 1);
@@ -195,21 +201,27 @@ $ SWH_NOW=1766000010 SWH_WEBHOOK_SECRET="$(jq -j .secret tests/fixtures/webhook-
 valid
 ```
 
-The next file is a complete receiver. It reads the raw body from `php://input`, verifies it, drops repeated delivery IDs with a unique key in SQLite, and writes the ID in the same transaction as your own work. Put it next to `verify.php`. It is a starting point: in production, run it behind HTTPS, and use the database you already have.
+The next file is a complete receiver. It reads the raw body from `php://input` (at most 1 MiB), verifies it, and drops repeated delivery IDs. Only one insert into a SQLite table with a unique key decides whether a delivery is a repeat. Your own code runs in the same transaction. If it throws, the transaction rolls back, the ID is not recorded, and the receiver answers 500, so the plugin's retry is handled. A unique-key error in your own code is an error, not a repeat. Put the file next to `verify.php`, and set `SWH_DEDUP_DB` to a path outside the folder your web server serves, or the database could be downloaded. IDs older than 7 days are deleted: the plugin sends one delivery again for at most about 8.6 hours of retries, plus up to 3 days for a delivery that was interrupted. It is a starting point: in production, run it behind HTTPS, and use the database you already have.
 
 <!-- example:receive.php -->
 ```php
 <?php
 // A receiver for Simple WP Helpdesk webhooks. Put it next to verify.php.
 //
-//   SWH_WEBHOOK_SECRET=swhs_... php -S 127.0.0.1:8000 receive.php
+//   SWH_WEBHOOK_SECRET=swhs_... SWH_DEDUP_DB=/var/lib/swh/seen.sqlite php -S 127.0.0.1:8000 receive.php
 //
 // It checks the signature, drops repeated deliveries and answers quickly.
 // Run it behind HTTPS. A real receiver must serve the URL you give the plugin over TLS.
+//
+// SWH_DEDUP_DB is the path of the database of seen delivery IDs. Keep it outside the
+// folder that your web server serves: a file inside it could be downloaded.
 
 require __DIR__ . '/verify.php';
 
 const MAX_BODY_BYTES = 1048576;
+// Forget a delivery ID after 7 days. The plugin sends the same ID again for at most
+// about 8.6 hours of retries plus 3 days for a delivery that was interrupted, so 7 days is safe.
+const SEEN_KEEP_SECONDS = 7 * 86400;
 
 function reply(int $status): void
 {
@@ -218,6 +230,7 @@ function reply(int $status): void
 }
 
 // Your own work goes here. Use $db for your own changes, so they commit with the delivery ID.
+// Throw to answer 500, so that the plugin tries again.
 function handle_event(array $event, PDO $db): void
 {
     error_log('webhook ' . $event['event']); // never log the body or the secret
@@ -231,9 +244,18 @@ if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > MAX_BODY_BYTES) {
 }
 
 $secret = getenv('SWH_WEBHOOK_SECRET');
-$body   = file_get_contents('php://input'); // the raw bytes, before any JSON decoding
-if (!is_string($secret) || $secret === '' || !is_string($body) || strlen($body) > MAX_BODY_BYTES) {
+$dbPath = getenv('SWH_DEDUP_DB');
+if (!is_string($secret) || $secret === '' || !is_string($dbPath) || $dbPath === '') {
+    error_log('Set SWH_WEBHOOK_SECRET and SWH_DEDUP_DB.');
+    reply(500);
+}
+// Read at most one byte more than the limit: a chunked body has no Content-Length.
+$body = file_get_contents('php://input', false, null, 0, MAX_BODY_BYTES + 1); // the raw bytes, before any JSON decoding
+if (!is_string($body)) {
     reply(400);
+}
+if (strlen($body) > MAX_BODY_BYTES) {
+    reply(413);
 }
 
 $timestamp = $_SERVER['HTTP_X_SWH_TIMESTAMP'] ?? null;
@@ -248,23 +270,27 @@ if (!is_array($event) || !is_string($event['event'] ?? null) || !is_string($even
     reply(400);
 }
 
-$db = new PDO('sqlite:' . __DIR__ . '/seen-deliveries.sqlite');
-$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-$db->exec('CREATE TABLE IF NOT EXISTS seen (delivery_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)');
-
-$db->beginTransaction();
 try {
+    $db = new PDO('sqlite:' . $dbPath);
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $db->exec('CREATE TABLE IF NOT EXISTS seen (delivery_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)');
+
+    $db->beginTransaction();
+    $db->prepare('DELETE FROM seen WHERE seen_at < ?')->execute([time() - SEEN_KEEP_SECONDS]);
     // The plugin delivers at least once. A repeated delivery has the same ID.
-    $db->prepare('INSERT INTO seen (delivery_id, seen_at) VALUES (?, ?)')
-        ->execute([$event['delivery_id'], time()]);
-    handle_event($event, $db);
+    // Only this insert decides whether it is a repeat: no row inserted means seen before.
+    $insert = $db->prepare('INSERT OR IGNORE INTO seen (delivery_id, seen_at) VALUES (?, ?)');
+    $insert->execute([$event['delivery_id'], time()]);
+    if ($insert->rowCount() === 0) {
+        $db->commit();
+        reply(200); // already handled
+    }
+    handle_event($event, $db); // any error here, including one of your own, rolls everything back
     $db->commit();
-} catch (PDOException $e) {
-    $db->rollBack();
-    // 23000 is a unique-key violation: this delivery was already handled. Answer 2xx.
-    reply($e->getCode() === '23000' ? 200 : 500);
 } catch (Throwable $e) {
-    $db->rollBack();
+    if (isset($db) && $db->inTransaction()) {
+        $db->rollBack(); // the ID is not recorded, so the retry is handled
+    }
     reply(500); // The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
 }
 reply(204);
@@ -328,7 +354,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error('usage: SWH_WEBHOOK_SECRET=... node verify.mjs BODY_FILE TIMESTAMP SIGNATURE');
     process.exit(2);
   }
-  const now = process.env.SWH_NOW ? Number(process.env.SWH_NOW) : undefined;
+  const rawNow = process.env.SWH_NOW;
+  if (rawNow !== undefined && !/^[0-9]{1,12}$/.test(rawNow)) {
+    console.error('usage: SWH_NOW must be Unix seconds');
+    process.exit(2);
+  }
+  const now = rawNow === undefined ? undefined : Number(rawNow);
   const valid = verify(body, timestamp, signature, secret, now);
   console.error(valid ? 'valid' : 'invalid');
   process.exit(valid ? 0 : 1);
@@ -337,7 +368,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
 
 Run it the same way as the PHP version: `node tests/webhook-examples/verify.mjs /tmp/body "$TIMESTAMP" "$SIGNATURE"` with `SWH_WEBHOOK_SECRET` and `SWH_NOW` set.
 
-A receiver on `node:http`. It collects the raw chunks and passes the buffer to `verify()` before anything parses it. If you use Express, do not put `express.json()` in front of this route; use `express.raw({ type: 'application/json' })` and pass `req.body` (a Buffer) to `verify()`.
+A receiver on `node:http`. It collects the raw chunks and passes the buffer to `verify()` before anything parses it. It keeps the IDs in memory for 7 days, and records an ID only after your handler succeeded. If you use Express, do not put `express.json()` in front of this route; use `express.raw({ type: 'application/json' })` and pass `req.body` (a Buffer) to `verify()`.
 
 <!-- example:receive.mjs -->
 ```js
@@ -358,11 +389,14 @@ if (!secret) {
   process.exit(2);
 }
 
-// Delivery IDs seen so far. This is lost on restart. In production, use a database
-// with a unique key on the ID, and write it in the same transaction as your own changes.
-const seen = new Set();
+// Delivery IDs seen so far, with the time. This is lost on restart. In production, use a
+// database with a unique key on the ID, and write it in the same transaction as your own changes.
+// Forget an ID after 7 days. The plugin sends the same ID again for at most about 8.6 hours
+// of retries plus 3 days for a delivery that was interrupted, so 7 days is safe.
+const SEEN_KEEP_MS = 7 * 86400 * 1000;
+const seen = new Map();
 
-// Your own work goes here.
+// Your own work goes here. Throw to answer 500, so that the plugin tries again.
 function handleEvent(event) {
   console.log('webhook', event.event); // never log the body or the secret
 }
@@ -399,13 +433,15 @@ createServer((req, res) => {
     if (typeof event?.event !== 'string' || typeof event?.delivery_id !== 'string') return end(400);
 
     // The plugin delivers at least once. A repeated delivery has the same ID.
-    if (seen.has(event.delivery_id)) return end(200);
+    const now = Date.now();
+    for (const [id, at] of seen) if (now - at > SEEN_KEEP_MS) seen.delete(id);
+    if (seen.has(event.delivery_id)) return end(200); // already handled
     try {
       handleEvent(event);
     } catch {
-      return end(500); // The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
+      return end(500); // Not recorded, so the retry is handled. The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
     }
-    seen.add(event.delivery_id);
+    seen.set(event.delivery_id, now); // only after the handler succeeded
     end(204);
   });
 }).listen(8000, '127.0.0.1');
@@ -469,7 +505,11 @@ def main(argv):
         return 2
     timestamp = argv[2] if len(argv) > 2 else None
     signature = argv[3] if len(argv) > 3 else None
-    now = int(os.environ["SWH_NOW"]) if os.environ.get("SWH_NOW") else None
+    raw_now = os.environ.get("SWH_NOW")
+    if raw_now is not None and not re.fullmatch(r"[0-9]{1,12}", raw_now):
+        sys.stderr.write("usage: SWH_NOW must be Unix seconds\n")
+        return 2
+    now = int(raw_now) if raw_now is not None else None
     valid = verify(body, timestamp, signature, secret, now)
     sys.stderr.write("valid\n" if valid else "invalid\n")
     return 0 if valid else 1
@@ -481,13 +521,13 @@ if __name__ == "__main__":
 
 Run it the same way as the PHP version: `python3 tests/webhook-examples/verify.py /tmp/body "$TIMESTAMP" "$SIGNATURE"` with `SWH_WEBHOOK_SECRET` and `SWH_NOW` set.
 
-A receiver on `http.server`, with the delivery IDs in SQLite. Put it next to `verify.py`. If you use Flask, call `request.get_data()` before anything else reads the body, and do not use `request.json`. In Django, use `request.body`.
+A receiver on `http.server`, with the delivery IDs in SQLite. It works like the PHP one: one insert decides if a delivery is a repeat, a failure in your code rolls back and answers 500, and `SWH_DEDUP_DB` must point outside your web folder. Put it next to `verify.py`. If you use Flask, call `request.get_data()` before anything else reads the body, and do not use `request.json`. In Django, use `request.body`.
 
 <!-- example:receive.py -->
 ```python
 # A receiver for Simple WP Helpdesk webhooks. Put it next to verify.py. Python 3.8 or later.
 #
-#   SWH_WEBHOOK_SECRET=swhs_... python3 receive.py
+#   SWH_WEBHOOK_SECRET=swhs_... SWH_DEDUP_DB=/var/lib/swh/seen.sqlite python3 receive.py
 #
 # It checks the signature, drops repeated deliveries and answers quickly.
 # Run it behind HTTPS. A real receiver must serve the URL you give the plugin over TLS.
@@ -503,11 +543,17 @@ from verify import verify
 
 MAX_BODY_BYTES = 1048576
 SECRET = os.environ.get("SWH_WEBHOOK_SECRET", "")
-DATABASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen-deliveries.sqlite")
+# The database of seen delivery IDs. Keep it outside the folder that your web server serves:
+# a file inside it could be downloaded.
+DATABASE = os.environ.get("SWH_DEDUP_DB", "")
+# Forget a delivery ID after 7 days. The plugin sends the same ID again for at most about
+# 8.6 hours of retries plus 3 days for a delivery that was interrupted, so 7 days is safe.
+SEEN_KEEP_SECONDS = 7 * 86400
 
 
 def handle_event(event, db):
-    """Your own work goes here. Use db for your own changes, so they commit with the delivery ID."""
+    """Your own work goes here. Use db for your own changes, so they commit with the delivery ID.
+    Raise to answer 500, so that the plugin tries again."""
     print("webhook", event["event"])  # never log the body or the secret
 
 
@@ -540,20 +586,28 @@ class Receiver(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             return self.reply(400)
 
+        repeated = False
         db = sqlite3.connect(DATABASE)
         try:
             with db:  # one transaction: the delivery ID and your own changes commit together
                 db.execute("CREATE TABLE IF NOT EXISTS seen (delivery_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)")
+                db.execute("DELETE FROM seen WHERE seen_at < ?", (int(time.time()) - SEEN_KEEP_SECONDS,))
                 # The plugin delivers at least once. A repeated delivery has the same ID.
-                db.execute("INSERT INTO seen (delivery_id, seen_at) VALUES (?, ?)", (delivery_id, int(time.time())))
-                handle_event(event, db)
-        except sqlite3.IntegrityError:
-            return self.reply(200)  # already handled
+                # Only this insert decides whether it is a repeat: no row inserted means seen before.
+                inserted = db.execute(
+                    "INSERT OR IGNORE INTO seen (delivery_id, seen_at) VALUES (?, ?)", (delivery_id, int(time.time()))
+                )
+                if inserted.rowcount == 0:
+                    repeated = True
+                else:
+                    handle_event(event, db)  # any error here, including one of your own, rolls everything back
         except Exception:
-            return self.reply(500)  # The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
+            # The ID is not recorded, so the retry is handled. The plugin tries again after
+            # 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
+            return self.reply(500)
         finally:
             db.close()
-        self.reply(204)
+        self.reply(200 if repeated else 204)
 
     def do_GET(self):
         self.reply(405)
@@ -563,8 +617,8 @@ class Receiver(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if not SECRET:
-        sys.stderr.write("Set SWH_WEBHOOK_SECRET.\n")
+    if not SECRET or not DATABASE:
+        sys.stderr.write("Set SWH_WEBHOOK_SECRET and SWH_DEDUP_DB.\n")
         sys.exit(2)
     HTTPServer(("127.0.0.1", 8000), Receiver).serve_forever()
 ```
@@ -1081,7 +1135,8 @@ See [Troubleshooting](../troubleshooting#outbound-webhooks-arrive-late-or-not-at
 - The plugin needs the PHP cURL extension. Without it, nothing is sent.
 - A proxy that is set only through environment variables such as `HTTPS_PROXY` is ignored. A proxy set in WordPress (`WP_PROXY_HOST`) is used.
 - Events are stored at the end of the request that caused them. If PHP stops with a fatal error before that, the webhooks of that request are lost.
-- Only a public HTTPS address is allowed, and the plugin checks it again before every attempt. Private and loopback addresses are refused unless site code adds the host with the `swh_webhook_allowed_hosts` filter ([Hooks Reference](../hooks#swh_webhook_allowed_hosts)).
+- Only a public HTTPS address is allowed, and the plugin checks it again before every attempt. Private and loopback addresses are refused, with two exceptions. **While `WP_DEBUG` is on**, `http://localhost` and `http://127.0.0.1` (any port) are accepted. Site code can also allow exact host names with the `swh_webhook_allowed_hosts` filter ([Hooks Reference](../hooks#swh_webhook_allowed_hosts)).
+- At most 1,000 deliveries wait across the site. Beyond that, a webhook that already has its equal share of them waiting (1,000 divided by the number of webhooks, at least 1) gets its new events stored as **failed** with the reason `queue_full`, and `swh_webhook_failed` fires. They are not sent and not retried; after the receiver works again, an admin can resend them from the log. Other webhooks keep queuing. This usually means that cron does not run or that your receiver is down.
 - A factory reset, and uninstalling with **Delete all Plugin Data when uninstalled**, delete every webhook and delivery. Deleting a ticket deletes its deliveries.
 - The plugin stores each delivery, with its body, in the site's database. It keeps the newest 100 finished deliveries of each webhook and deletes older ones. Deliveries that are still waiting are kept.
 

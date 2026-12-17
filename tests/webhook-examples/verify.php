@@ -39,7 +39,11 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         fwrite(STDERR, "usage: SWH_WEBHOOK_SECRET=... php verify.php BODY_FILE TIMESTAMP SIGNATURE\n");
         exit(2);
     }
-    $now   = getenv('SWH_NOW');
+    $now = getenv('SWH_NOW');
+    if ($now !== false && !preg_match('/\A[0-9]{1,12}\z/', $now)) {
+        fwrite(STDERR, "usage: SWH_NOW must be Unix seconds\n");
+        exit(2);
+    }
     $valid = swh_verify($body, $argv[2] ?? null, $argv[3] ?? null, $secret, $now === false ? null : (int) $now);
     fwrite(STDERR, $valid ? "valid\n" : "invalid\n");
     exit($valid ? 0 : 1);

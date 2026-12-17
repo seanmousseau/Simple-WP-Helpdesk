@@ -48,7 +48,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error('usage: SWH_WEBHOOK_SECRET=... node verify.mjs BODY_FILE TIMESTAMP SIGNATURE');
     process.exit(2);
   }
-  const now = process.env.SWH_NOW ? Number(process.env.SWH_NOW) : undefined;
+  const rawNow = process.env.SWH_NOW;
+  if (rawNow !== undefined && !/^[0-9]{1,12}$/.test(rawNow)) {
+    console.error('usage: SWH_NOW must be Unix seconds');
+    process.exit(2);
+  }
+  const now = rawNow === undefined ? undefined : Number(rawNow);
   const valid = verify(body, timestamp, signature, secret, now);
   console.error(valid ? 'valid' : 'invalid');
   process.exit(valid ? 0 : 1);

@@ -64,7 +64,6 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 7. **Comment isolation:** `comment_type='helpdesk_reply'` segregates ticket activity; internal notes carry `_is_internal_note=1` and must be filtered from frontend.
 8. **`swh_update_ticket_fields()` is the only correct way to mutate ticket fields** (v4.1+, invariant #19). Both `swh_save_ticket_data()` (admin) and the REST PATCH path delegate to this helper for status/priority/assignee/client name+email/CC list/resolved-timestamp. Direct `update_post_meta()` bypasses the same lifecycle hooks that #1 protects.
 9. **`swh_insert_helpdesk_reply()` is the only correct way to insert a reply** (v4.1+, invariant #20). Admin reply, REST replies endpoint, inbox drawer, portal and ticket merge all go through this helper (only inbound email and cron notes insert directly) — keeps comment-type, internal-note flagging, and downstream hooks consistent.
-
 10. **Webhook deliveries are stored only by `SWH\Webhooks\Deliveries` and sent only by `Transport::send()`** (v4.2+, invariant #21). Never `wp_remote_post()` to a webhook URL: it would skip the address check. Receiver docs and examples: `docs/developer/webhooks.md` (kept in step with `tests/webhook-examples/` by `ReceiverGuideTest`).
 
 ## Dev commands

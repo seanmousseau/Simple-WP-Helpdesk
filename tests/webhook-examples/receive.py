@@ -1,6 +1,6 @@
 # A receiver for Simple WP Helpdesk webhooks. Put it next to verify.py. Python 3.8 or later.
 #
-#   SWH_WEBHOOK_SECRET=swhs_... python3 receive.py
+#   SWH_WEBHOOK_SECRET=swhs_... SWH_DEDUP_DB=/var/lib/swh/seen.sqlite python3 receive.py
 #
 # It checks the signature, drops repeated deliveries and answers quickly.
 # Run it behind HTTPS. A real receiver must serve the URL you give the plugin over TLS.
@@ -16,11 +16,17 @@ from verify import verify
 
 MAX_BODY_BYTES = 1048576
 SECRET = os.environ.get("SWH_WEBHOOK_SECRET", "")
-DATABASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen-deliveries.sqlite")
+# The database of seen delivery IDs. Keep it outside the folder that your web server serves:
+# a file inside it could be downloaded.
+DATABASE = os.environ.get("SWH_DEDUP_DB", "")
+# Forget a delivery ID after 7 days. The plugin sends the same ID again for at most about
+# 8.6 hours of retries plus 3 days for a delivery that was interrupted, so 7 days is safe.
+SEEN_KEEP_SECONDS = 7 * 86400
 
 
 def handle_event(event, db):
-    """Your own work goes here. Use db for your own changes, so they commit with the delivery ID."""
+    """Your own work goes here. Use db for your own changes, so they commit with the delivery ID.
+    Raise to answer 500, so that the plugin tries again."""
     print("webhook", event["event"])  # never log the body or the secret
 
 
@@ -53,20 +59,28 @@ class Receiver(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             return self.reply(400)
 
+        repeated = False
         db = sqlite3.connect(DATABASE)
         try:
             with db:  # one transaction: the delivery ID and your own changes commit together
                 db.execute("CREATE TABLE IF NOT EXISTS seen (delivery_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)")
+                db.execute("DELETE FROM seen WHERE seen_at < ?", (int(time.time()) - SEEN_KEEP_SECONDS,))
                 # The plugin delivers at least once. A repeated delivery has the same ID.
-                db.execute("INSERT INTO seen (delivery_id, seen_at) VALUES (?, ?)", (delivery_id, int(time.time())))
-                handle_event(event, db)
-        except sqlite3.IntegrityError:
-            return self.reply(200)  # already handled
+                # Only this insert decides whether it is a repeat: no row inserted means seen before.
+                inserted = db.execute(
+                    "INSERT OR IGNORE INTO seen (delivery_id, seen_at) VALUES (?, ?)", (delivery_id, int(time.time()))
+                )
+                if inserted.rowcount == 0:
+                    repeated = True
+                else:
+                    handle_event(event, db)  # any error here, including one of your own, rolls everything back
         except Exception:
-            return self.reply(500)  # The plugin tries again after 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
+            # The ID is not recorded, so the retry is handled. The plugin tries again after
+            # 1 minute, then 5, 30 minutes, 2 hours and 6 hours.
+            return self.reply(500)
         finally:
             db.close()
-        self.reply(204)
+        self.reply(200 if repeated else 204)
 
     def do_GET(self):
         self.reply(405)
@@ -76,7 +90,7 @@ class Receiver(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if not SECRET:
-        sys.stderr.write("Set SWH_WEBHOOK_SECRET.\n")
+    if not SECRET or not DATABASE:
+        sys.stderr.write("Set SWH_WEBHOOK_SECRET and SWH_DEDUP_DB.\n")
         sys.exit(2)
     HTTPServer(("127.0.0.1", 8000), Receiver).serve_forever()

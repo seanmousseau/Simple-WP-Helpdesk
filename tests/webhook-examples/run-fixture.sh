@@ -3,8 +3,8 @@
 #
 #   bash tests/webhook-examples/run-fixture.sh php tests/webhook-examples/verify.php
 #
-# The valid case must exit 0. Every rejected case must exit exactly 1, which also
-# shows that the example does not crash on bad input. Needs jq.
+# The valid case must exit 0 and print "valid". Every rejected case must exit 1 and print
+# "invalid", which also shows that the example does not crash on bad input. Needs jq.
 set -u
 
 if [ "$#" -eq 0 ]; then
@@ -25,15 +25,23 @@ jq -j .body "$fixture" > "$work/body"
 failures=0
 
 # check NAME EXPECTED_EXIT NOW SECRET BODY_FILE [TIMESTAMP [SIGNATURE]]
+# The exit code alone is not enough: a crash can also exit 1. So the message on stderr must be
+# exactly "valid" for 0, exactly "invalid" for 1, and start with "usage:" for 2.
 check() {
-  local name="$1" expected="$2" now="$3" key="$4" body="$5"
+  local name="$1" expected="$2" now="$3" key="$4" body="$5" message code
   shift 5
-  SWH_NOW="$now" SWH_WEBHOOK_SECRET="$key" "${RUN[@]}" "$body" "$@" 2>/dev/null
-  local code=$?
-  if [ "$code" -eq "$expected" ]; then
-    echo "ok   $name (exit $code)"
+  message="$(SWH_NOW="$now" SWH_WEBHOOK_SECRET="$key" "${RUN[@]}" "$body" "$@" 2>&1 >/dev/null)"
+  code=$?
+  local ok=0
+  case "$expected" in
+    0) [ "$code" -eq 0 ] && [ "$message" = "valid" ] && ok=1 ;;
+    1) [ "$code" -eq 1 ] && [ "$message" = "invalid" ] && ok=1 ;;
+    2) [ "$code" -eq 2 ] && [ "${message#usage:}" != "$message" ] && ok=1 ;;
+  esac
+  if [ "$ok" -eq 1 ]; then
+    echo "ok   $name (exit $code: $(printf '%s' "$message" | head -c 20))"
   else
-    echo "FAIL $name: expected exit $expected, got $code"
+    echo "FAIL $name: expected exit $expected, got $code, stderr: $(printf '%s' "$message" | head -c 200)"
     failures=$((failures + 1))
   fi
 }
@@ -59,6 +67,8 @@ check "uppercase signature"        1 "$now" "$secret"       "$work/body"        
 check "non-ASCII signature"        1 "$now" "$secret"       "$work/body"         "$timestamp" "sha256=é"
 check "malformed timestamp"        1 "$now" "$secret"       "$work/body"         "abc" "$signature"
 check "bad usage: no secret"       2 "$now" ""              "$work/body"         "$timestamp" "$signature"
+check "bad usage: SWH_NOW text"    2 "abc"  "$secret"       "$work/body"         "$timestamp" "$signature"
+check "bad usage: SWH_NOW minus"   2 "-5"   "$secret"       "$work/body"         "$timestamp" "$signature"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures check(s) failed"

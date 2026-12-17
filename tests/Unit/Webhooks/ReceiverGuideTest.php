@@ -194,12 +194,15 @@ final class ReceiverGuideTest extends TestCase {
 
 		$samples = $this->samples();
 		$this->assertSame( array_merge( Subscriptions::EVENTS, array( 'ping' ) ), array_keys( $samples ), 'One sample per event, in the order of the catalog.' );
+		$flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 		foreach ( $samples as $event => $body ) {
 			$shown = $this->block_after( $guide, 'sample:' . $event );
-			$this->assertEquals(
-				json_decode( $body, false, 512, JSON_THROW_ON_ERROR ),
-				json_decode( $shown, false, 512, JSON_THROW_ON_ERROR ),
-				'The sample for ' . $event . ' in the guide is out of date. It should be:' . "\n" . json_encode( json_decode( $body ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )
+			// Strict: both are decoded to objects and written out again compactly, so a
+			// different type ("1" for 1, "" for null), key order or spelling of a value fails.
+			$this->assertSame(
+				json_encode( json_decode( $body, false, 512, JSON_THROW_ON_ERROR ), $flags ),
+				json_encode( json_decode( $shown, false, 512, JSON_THROW_ON_ERROR ), $flags ),
+				'The sample for ' . $event . ' in the guide is out of date. It should be:' . "\n" . json_encode( json_decode( $body ), JSON_PRETTY_PRINT | $flags )
 			);
 		}
 	}

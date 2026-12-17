@@ -82,7 +82,7 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: `version` on REST tickets and an optional `expected_version` on PATCH. (#565)
 * Security: Webhook requests go only to public HTTPS addresses, are pinned to the address that was checked, and never follow redirects. (#374)
 * Security: Internal notes are never sent in a webhook. Webhook secrets are shown once and never returned again.
-* Changed: `swh_ticket_created` and `swh_ticket_replied` now fire for every source of tickets and replies. Existing listeners will receive events they did not get before.
+* Changed: `swh_ticket_created` now also fires for tickets created in wp-admin and through the REST API, and `swh_ticket_replied` now also fires for inbox drawer replies. Portal replies and merge notes fire it after their files are saved. Existing listeners will receive events they did not get before.
 * Fixed: Report charts now load Chart.js from the plugin and not from a CDN. Deleting data now includes tickets in the Trash. Factory Reset and uninstall remove every setting and webhook. Several reply paths (drawer, portal, merge) no longer lose attachments or fire events too early. See CHANGELOG.md for the full list.
 * Note: The plugin does not register WordPress's personal data exporter or eraser. Use Settings → Tools → Delete Client Data.
 
