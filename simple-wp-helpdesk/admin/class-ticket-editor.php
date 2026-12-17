@@ -388,6 +388,59 @@ function swh_conversation_meta_box_html( $post ) {
  * @see swh_save_ticket_data()
  */
 add_action( 'save_post_helpdesk_ticket', 'swh_save_ticket_data', 10, 3 );
+
+/**
+ * Remember a ticket's stored values before core writes the edit form.
+ *
+ * Core writes the title, content and categories before `save_post_helpdesk_ticket`
+ * runs, so only this earlier hook can see what they were. It does nothing unless
+ * the request is an editor save or Quick Edit of this very ticket: a REST PATCH, a
+ * merge or other code that calls `wp_update_post()` raises the version itself.
+ * It does not fire for a new post, which starts at version 1.
+ *
+ * @since 4.2.0
+ * @param int $post_id Ticket post ID.
+ * @return void
+ */
+function swh_capture_ticket_before_save( $post_id ) {
+	$post_id = (int) $post_id;
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only compares the ID; nothing is stored from it.
+	$posted = isset( $_POST['post_ID'] ) && is_scalar( $_POST['post_ID'] ) ? (int) $_POST['post_ID'] : 0;
+	if ( $post_id <= 0 || $posted !== $post_id || 'helpdesk_ticket' !== get_post_type( $post_id ) ) {
+		return;
+	}
+	// The first save of a new ticket turns an auto-draft into a ticket. It is not an edit.
+	if ( 'auto-draft' === get_post_status( $post_id ) ) {
+		return;
+	}
+	$GLOBALS['swh_ticket_save_state'][ $post_id ] = array(
+		'fields'  => swh_ticket_fields_snapshot( $post_id ),
+		'version' => \SWH\Concurrency\TicketVersion::current( $post_id ),
+	);
+}
+add_action( 'pre_post_update', 'swh_capture_ticket_before_save', 10, 1 );
+
+/**
+ * Raise the version once when an editor save or Quick Edit changed the ticket.
+ *
+ * Runs after `swh_save_ticket_data()` so that the status, priority, assignee and
+ * requester changes made there count too. A save that changed nothing, an
+ * autosave, or a save during which something else already bumped adds nothing.
+ *
+ * @since 4.2.0
+ * @param int $post_id Ticket post ID.
+ * @return void
+ */
+function swh_finish_ticket_save( $post_id ) {
+	$post_id = (int) $post_id;
+	$state   = $GLOBALS['swh_ticket_save_state'][ $post_id ] ?? null;
+	unset( $GLOBALS['swh_ticket_save_state'][ $post_id ] );
+	if ( ! is_array( $state ) || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || wp_is_post_revision( $post_id ) ) {
+		return;
+	}
+	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['version'] );
+}
+add_action( 'save_post_helpdesk_ticket', 'swh_finish_ticket_save', 99, 1 );
 /**
  * Handles saving ticket meta, reply comments, file uploads, and outbound emails on post save.
  *
@@ -434,9 +487,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	// new public REST v1 surface all share one mutation choke point. This is
 	// the *only* correct way to mutate these fields (invariant — see
 	// docs/internal/design-document.md).
-	$fields_before  = swh_ticket_fields_snapshot( $post_id );
-	$version_before = \SWH\Concurrency\TicketVersion::current( $post_id );
-	$_field_patch   = array();
+	$_field_patch = array();
 	if ( isset( $_POST['ticket_status'] ) && is_string( $_POST['ticket_status'] ) ) {
 		$_field_patch['status'] = sanitize_text_field( wp_unslash( $_POST['ticket_status'] ) );
 	}
@@ -504,9 +555,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		);
 	}
 
-	// One bump for the whole save when a stored field changed. A status change has
-	// already bumped inside swh_set_ticket_status(), so it adds nothing.
-	swh_bump_version_if_fields_changed( $post_id, $fields_before, $version_before );
+	// The version is raised once for the whole save by swh_finish_ticket_save().
 
 	// For admin-created tickets that have no UID yet, bootstrap the ticket identity.
 	// Must run before the assignment notification so _ticket_token exists when

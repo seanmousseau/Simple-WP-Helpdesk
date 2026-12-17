@@ -86,6 +86,12 @@ trait ReplyPathHarness {
 	/** @var callable(string): bool|null Called with the meta key: true makes update_comment_meta() fail (return false). */
 	private $comment_meta_fails = null;
 
+	/** @var array<int, int[]> Category term IDs per ticket, as wp_get_post_terms() returns them. */
+	private array $terms = array();
+
+	/** @var array<int, string> Post status per ticket, 'publish' when absent. */
+	private array $post_status = array();
+
 	/** When true, wp_mail() returns false. */
 	private bool $mail_fails = false;
 
@@ -120,6 +126,8 @@ trait ReplyPathHarness {
 		$this->events       = array();
 		$this->insert_fails = false;
 		$this->comment_meta_fails = null;
+		$this->terms        = array();
+		$this->post_status  = array();
 		$this->next_post_id = 77;
 		$this->next_token   = 1;
 		$this->inserted     = array();
@@ -207,9 +215,11 @@ trait ReplyPathHarness {
 			'user_can'              => fn() => true,
 			'current_user_can'      => fn() => true,
 			'get_comments'          => fn() => array(),
-			'wp_get_post_terms'     => fn() => array(),
+			'wp_get_post_terms'     => fn( $id = 0 ) => $this->terms[ $id ] ?? array(),
 			'apply_filters_deprecated' => fn( $tag, $args ) => $args[0],
 			'has_filter'            => fn() => false,
+			'get_post_status'       => fn( $id = 0 ) => $this->post_status[ $id ] ?? 'publish',
+			'get_post_type'         => fn( $id = 0 ) => isset( $this->post_meta[ $id ] ) ? 'helpdesk_ticket' : false,
 			'admin_url'             => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path,
 			'site_url'              => fn( $path = '' ) => 'https://example.com' . $path,
 			'add_query_arg'         => fn( $args, $url ) => $url . '?' . http_build_query( $args ),

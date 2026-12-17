@@ -71,7 +71,19 @@ final class TicketsControllerTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => function ( $tag, $args ) { return $args[0]; } ) );
 		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
 		WP_Mock::userFunction( '_deprecated_hook', array( 'return' => null ) );
-		WP_Mock::userFunction( 'wp_update_post', array( 'return' => 42 ) );
+		WP_Mock::userFunction(
+			'wp_update_post',
+			array(
+				'return' => function ( $args ) {
+					// Like core: the title and content are stored, which get_post() then returns.
+					$this->inserted[42] = array(
+						'post_title'   => $args['post_title'] ?? 'Subject',
+						'post_content' => $args['post_content'] ?? 'Body',
+					);
+					return 42;
+				},
+			)
+		);
 		WP_Mock::userFunction( 'wp_set_post_terms', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'sanitize_email', array( 'return' => function ( $v ) { return strtolower( trim( (string) $v ) ); } ) );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => function ( $v ) { return trim( (string) $v ); } ) );
@@ -636,6 +648,15 @@ final class TicketsControllerTest extends TestCase {
 		$this->boot_rest_update( array( '_ticket_name' => 'Cleo' ) );
 
 		( new TicketsController() )->update_item( $this->patch_request( array( 'requester_name' => 'Cleo B', 'status' => 'Open' ) ) );
+
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	/** A subject PATCH goes through wp_update_post() and raises the version exactly once. */
+	public function test_subject_patch_bumps_once(): void {
+		$this->boot_rest_update();
+
+		( new TicketsController() )->update_item( $this->patch_request( array( 'subject' => 'A new subject' ) ) );
 
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
 	}

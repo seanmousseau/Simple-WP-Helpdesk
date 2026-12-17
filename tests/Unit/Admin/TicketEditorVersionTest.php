@@ -39,11 +39,92 @@ final class TicketEditorVersionTest extends TestCase {
 		$_FILES = array();
 	}
 
-	/** @param array<string,string> $post Editor fields. */
-	private function admin_save( array $post ): void {
-		$_POST = $post + array( 'swh_ticket_nonce' => 'n' );
-		$obj   = new \WP_Post( array( 'ID' => 80, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject', 'post_status' => 'publish' ) );
+	/**
+	 * One editor save, in core's order: the before-update hook, core's own writes,
+	 * the plugin's save handler, then the late version hook.
+	 *
+	 * @param array<string,string> $post  Editor fields.
+	 * @param callable|null        $core  What core writes before save_post (title, content, terms).
+	 * @param bool                 $nonce Whether the plugin's nonce is posted (false for Quick Edit).
+	 */
+	private function admin_save( array $post, ?callable $core = null, bool $nonce = true ): void {
+		$_POST = $post + array( 'post_ID' => '80' );
+		if ( $nonce ) {
+			$_POST['swh_ticket_nonce'] = 'n';
+		}
+		swh_capture_ticket_before_save( 80 );
+		if ( null !== $core ) {
+			$core();
+		}
+		$obj = new \WP_Post( array( 'ID' => 80, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject', 'post_status' => 'publish' ) );
 		swh_save_ticket_data( 80, $obj, true );
+		swh_finish_ticket_save( 80 );
+	}
+
+	public function tearDown(): void {
+		unset( $GLOBALS['swh_ticket_save_state'] );
+		$_POST = array();
+		parent::tearDown();
+	}
+
+	public function test_title_change_bumps_version_once(): void {
+		$this->boot();
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium' ), function (): void {
+			$this->inserted[80] = array( 'post_title' => 'A new subject' );
+		} );
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	public function test_content_change_bumps_version_once(): void {
+		$this->boot();
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium' ), function (): void {
+			$this->inserted[80] = array( 'post_content' => 'New description' );
+		} );
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	public function test_category_change_bumps_version_once(): void {
+		$this->boot();
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium' ), function (): void {
+			$this->terms[80] = array( 12 );
+		} );
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	/** Quick Edit posts no plugin nonce, so swh_save_ticket_data() returns early. */
+	public function test_quick_edit_title_change_bumps_version_once(): void {
+		$this->boot();
+		$this->admin_save( array(), function (): void {
+			$this->inserted[80] = array( 'post_title' => 'Renamed in Quick Edit' );
+		}, false );
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	public function test_title_and_status_together_bump_once(): void {
+		$this->boot();
+		$this->admin_save( array( 'ticket_status' => 'Closed', 'ticket_priority' => 'Medium' ), function (): void {
+			$this->inserted[80] = array( 'post_title' => 'Both' );
+		} );
+		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	public function test_first_save_of_an_auto_draft_is_not_an_edit(): void {
+		$this->boot();
+		$this->post_status[80] = 'auto-draft';
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium' ), function (): void {
+			$this->inserted[80] = array( 'post_title' => 'Brand new' );
+		} );
+		$this->assertSame( 0, $this->version_bumps( 80 ) );
+	}
+
+	/** A REST PATCH or merge calls wp_update_post() without the editor's post_ID: nothing is captured. */
+	public function test_update_outside_the_editor_is_not_captured(): void {
+		$this->boot();
+		$_POST = array();
+		swh_capture_ticket_before_save( 80 );
+		$this->inserted[80] = array( 'post_title' => 'Changed by REST' );
+		swh_finish_ticket_save( 80 );
+		$this->assertSame( 0, $this->version_bumps( 80 ) );
 	}
 
 	public function test_priority_change_bumps_version_once(): void {
