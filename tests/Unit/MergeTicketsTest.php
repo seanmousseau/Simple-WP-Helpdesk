@@ -89,6 +89,10 @@ final class MergeTicketsTest extends TestCase {
 			)
 		);
 		WP_Mock::userFunction(
+			'get_comment_meta',
+			array( 'return' => fn( $comment_id, $key = '', $single = false ) => $this->comment_meta[ $comment_id ][ $key ] ?? '' )
+		);
+		WP_Mock::userFunction(
 			'update_comment_meta',
 			array(
 				'return' => function ( $comment_id, $key, $value ) {
@@ -438,5 +442,69 @@ final class MergeTicketsTest extends TestCase {
 		$this->assertArrayNotHasKey( '_swh_last_activity_at', $this->post_meta[22] );
 		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[22] );
 		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[1] );
+	}
+
+	/**
+	 * Two approved replies on the source: 101 public with a file, 102 an internal note with a file.
+	 *
+	 * @return array<int, \WP_Comment>
+	 */
+	private function two_replies(): array {
+		$public = new \WP_Comment( array() );
+		$note   = new \WP_Comment( array() );
+		// @phpstan-ignore-next-line -- dynamic property, intentional for fixture
+		$public->comment_ID = '101';
+		// @phpstan-ignore-next-line -- dynamic property, intentional for fixture
+		$note->comment_ID = '102';
+		$this->comment_meta[101]['_attachments'] = array( 'https://example.com/up/swh-helpdesk/reply.pdf' );
+		$this->comment_meta[102]['_attachments'] = array( 'https://example.com/up/swh-helpdesk/secret.pdf' );
+		$this->comment_meta[102]['_is_internal_note'] = '1';
+		return array( $public, $note );
+	}
+
+	public function test_merge_records_public_files_on_source_and_never_internal_note_files(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => $this->two_replies() ) );
+		$this->stub_meta( 1, 22, array( '_ticket_attachments' => array( 'http://old.example/up/swh-helpdesk/own.pdf' ) ), array() );
+
+		swh_merge_tickets( 1, 22 );
+
+		$recorded = $this->meta_writes['1:_swh_merged_files'] ?? null;
+		$this->assertSame(
+			array( 'http://old.example/up/swh-helpdesk/own.pdf', 'https://example.com/up/swh-helpdesk/reply.pdf' ),
+			$recorded,
+			'Own and public reply files are recorded; the internal note file is not.'
+		);
+		$this->assertNotContains( '1:_swh_merged_files', $this->meta_deletes );
+	}
+
+	public function test_chained_merge_keeps_the_earlier_sources_list_and_adds_the_new_files(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		// B (id 1) already took A's file and now merges into C (id 22).
+		$this->stub_meta(
+			1,
+			22,
+			array(
+				'_ticket_attachments' => array( 'https://example.com/up/swh-helpdesk/from-a.pdf', 'https://example.com/up/swh-helpdesk/b.pdf' ),
+				'_swh_merged_files'   => array( 'https://example.com/up/swh-helpdesk/older.pdf' ),
+			),
+			array()
+		);
+
+		swh_merge_tickets( 1, 22 );
+
+		$this->assertSame(
+			array( 'https://example.com/up/swh-helpdesk/older.pdf', 'https://example.com/up/swh-helpdesk/from-a.pdf', 'https://example.com/up/swh-helpdesk/b.pdf' ),
+			$this->meta_writes['1:_swh_merged_files']
+		);
+	}
+
+	public function test_merge_without_files_writes_no_list(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta( 1, 22, array(), array() );
+		swh_merge_tickets( 1, 22 );
+		$this->assertArrayNotHasKey( '1:_swh_merged_files', $this->meta_writes );
 	}
 }

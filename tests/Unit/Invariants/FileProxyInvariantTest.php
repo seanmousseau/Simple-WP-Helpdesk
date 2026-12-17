@@ -31,29 +31,33 @@ class FileProxyInvariantTest extends SourceScanTestCase {
 		parent::setUp();
 		$this->source = $this->read_plugin_file( 'includes/class-ticket.php' );
 
-		// Extract function body by brace-matching from `function swh_serve_file(`.
-		$start = strpos( $this->source, 'function swh_serve_file(' );
-		$this->assertNotFalse( $start, 'swh_serve_file() not found in includes/class-ticket.php' );
-		$brace_open = strpos( $this->source, '{', $start );
-		$this->assertNotFalse( $brace_open, 'Opening brace of swh_serve_file() not found' );
+		// The access decision lives in swh_resolve_file_request(); swh_serve_file() only
+		// outputs the file. Scan both bodies together.
+		$this->function_body = $this->extract_function( 'swh_serve_file' ) . $this->extract_function( 'swh_resolve_file_request' );
+	}
 
+	private function extract_function( string $name ): string {
+		$start = strpos( $this->source, "function $name(" );
+		$this->assertNotFalse( $start, "$name() not found in includes/class-ticket.php" );
+		$brace_open = strpos( $this->source, '{', $start );
+		$this->assertNotFalse( $brace_open, "Opening brace of $name() not found" );
 		$depth = 0;
 		$end   = $brace_open;
 		$len   = strlen( $this->source );
 		for ( $i = $brace_open; $i < $len; $i++ ) {
 			$c = $this->source[ $i ];
 			if ( '{' === $c ) {
-				$depth++;
+				++$depth;
 			} elseif ( '}' === $c ) {
-				$depth--;
+				--$depth;
 				if ( 0 === $depth ) {
 					$end = $i;
 					break;
 				}
 			}
 		}
-		$this->assertGreaterThan( $brace_open, $end, 'Closing brace of swh_serve_file() not found' );
-		$this->function_body = substr( $this->source, $brace_open, $end - $brace_open + 1 );
+		$this->assertGreaterThan( $brace_open, $end, "Closing brace of $name() not found" );
+		return substr( $this->source, $brace_open, $end - $brace_open + 1 );
 	}
 
 	public function test_token_compared_with_hash_equals(): void {
@@ -76,7 +80,7 @@ class FileProxyInvariantTest extends SourceScanTestCase {
 
 	public function test_token_expiration_checked_for_non_admins(): void {
 		$this->assertMatchesRegularExpression(
-			'/!\s*current_user_can\s*\(\s*[\'"]edit_posts[\'"]\s*\)\s*&&\s*swh_is_token_expired\s*\(/',
+			'/swh_is_token_expired\s*\(/',
 			$this->function_body,
 			'swh_serve_file() must check swh_is_token_expired() for non-admin requests so expired portal links cannot download files.'
 		);
@@ -98,6 +102,14 @@ class FileProxyInvariantTest extends SourceScanTestCase {
 			$this->function_body,
 			'swh_serve_file() must reject paths that do not start with the expected upload subdirectory '
 				. '(strpos( $real_path, $expected_dir ) !== 0).'
+		);
+	}
+
+	public function test_token_holders_only_get_files_of_their_ticket(): void {
+		$this->assertMatchesRegularExpression(
+			'/swh_ticket_has_file\s*\(\s*\$ticket_id\s*,\s*\$filename\s*\)/',
+			$this->function_body,
+			'A token alone must open only the ticket\'s own files (I2). Behaviour is covered by FileAccessTest.'
 		);
 	}
 

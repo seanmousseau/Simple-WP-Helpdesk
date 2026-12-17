@@ -899,6 +899,40 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		)
 	);
 	$comments = is_array( $comments ) ? $comments : array();
+
+	// The source ticket's old link must keep opening the files it had. Record the public
+	// files that are about to move (never those of internal notes) on the source, before
+	// anything moves. A chained merge (A into B, then B into C) keeps A's own list and
+	// adds B's, which then includes the files A brought. See swh_ticket_has_file().
+	$moved_files = array();
+	$own_files   = get_post_meta( $source_id, '_ticket_attachments', true );
+	if ( is_array( $own_files ) ) {
+		$moved_files = array_merge( $moved_files, $own_files );
+	}
+	foreach ( $comments as $comment ) {
+		if ( ! $comment instanceof WP_Comment ) {
+			continue;
+		}
+		$internal = get_comment_meta( (int) $comment->comment_ID, '_is_internal_note', true );
+		if ( is_scalar( $internal ) && ! in_array( (string) $internal, array( '', '0' ), true ) ) {
+			continue;
+		}
+		$reply_files = get_comment_meta( (int) $comment->comment_ID, '_attachments', true );
+		if ( is_array( $reply_files ) ) {
+			$moved_files = array_merge( $moved_files, $reply_files );
+		}
+		$legacy_file = get_comment_meta( (int) $comment->comment_ID, '_attachment_url', true );
+		if ( is_string( $legacy_file ) ) {
+			$moved_files[] = $legacy_file;
+		}
+	}
+	$moved_files = array_values( array_unique( array_filter( $moved_files, static fn( $f ): bool => is_string( $f ) && '' !== $f ) ) );
+	if ( array() !== $moved_files ) {
+		$kept_files = get_post_meta( $source_id, '_swh_merged_files', true );
+		$kept_files = is_array( $kept_files ) ? $kept_files : array();
+		update_post_meta( $source_id, '_swh_merged_files', array_values( array_unique( array_merge( $kept_files, $moved_files ) ) ) );
+	}
+
 	foreach ( $comments as $comment ) {
 		if ( ! $comment instanceof WP_Comment ) {
 			continue;

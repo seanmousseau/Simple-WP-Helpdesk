@@ -14,6 +14,112 @@ if ( ! defined( 'ABSPATH' ) ) {
 // ==============================================================================
 
 /**
+ * Tells whether a file belongs to a ticket, for a client who only has the ticket link.
+ *
+ * A file belongs to a ticket when the ticket's own attachment list (including the legacy
+ * key), the attachments of its replies that are not internal notes, or the list of files
+ * the ticket moved away in a merge (`_swh_merged_files`) names it. Stored values may be
+ * full URLs of another host or scheme; only the name in the plugin's folder counts.
+ *
+ * @since 4.2.0
+ * @param int    $ticket_id Ticket post ID.
+ * @param string $name      File name in the `swh-helpdesk/` folder, as requested.
+ * @return bool False when the file is not the ticket's, and also when the database or a
+ *              stored value is damaged: the answer must never be "yes" by mistake.
+ */
+function swh_ticket_has_file( int $ticket_id, string $name ): bool {
+	global $wpdb;
+	if ( '' === $name || $ticket_id <= 0 ) {
+		return false;
+	}
+	$damaged = false;
+	try {
+		$urls = array_merge(
+			swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url', '_swh_merged_files')", $ticket_id ), $ticket_id, $damaged ),
+			swh_query_file_urls(
+				(string) $wpdb->prepare(
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ('_attachments', '_attachment_url') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} i WHERE i.comment_id = c.comment_ID AND i.meta_key = '_is_internal_note' AND i.meta_value NOT IN ('', '0') )",
+					$ticket_id
+				),
+				$ticket_id,
+				$damaged
+			)
+		);
+	} catch ( RuntimeException $e ) {
+		return false;
+	}
+	$base_url = (string) wp_get_upload_dir()['baseurl'];
+	foreach ( $urls as $url ) {
+		if ( 1 !== preg_match( '#^swh-helpdesk/([^/]+)$#', swh_upload_url_to_relative_path( $url, $base_url ), $match ) ) {
+			continue;
+		}
+		if ( $match[1] === $name || rawurldecode( $match[1] ) === $name ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Decides a file request: who may read which file.
+ *
+ * Staff (`edit_posts`) may read every file in the plugin's folder. Anyone else needs the
+ * ticket's token, an unexpired link, and the file must belong to that ticket; see
+ * swh_ticket_has_file(). A file of another ticket and a file that does not exist get the
+ * same answer, so a valid link cannot be used to probe for file names.
+ *
+ * @since 4.2.0
+ * @param int    $ticket_id Ticket post ID from the link.
+ * @param string $filename  Sanitized file name from the link.
+ * @param string $token     Ticket token from the link.
+ * @return array{status: int, message: string, path: string} Status 200 with the real path, or the error.
+ */
+function swh_resolve_file_request( int $ticket_id, string $filename, string $token ): array {
+	$deny = static function ( int $status, string $message ): array {
+		return array(
+			'status'  => $status,
+			'message' => $message,
+			'path'    => '',
+		);
+	};
+
+	$post = get_post( $ticket_id );
+	if ( ! $post || 'helpdesk_ticket' !== $post->post_type ) {
+		return $deny( 404, __( 'Invalid ticket.', 'simple-wp-helpdesk' ) );
+	}
+
+	$is_staff = current_user_can( 'edit_posts' );
+	if ( ! $is_staff ) {
+		$db_token = swh_get_string_meta( $ticket_id, '_ticket_token' );
+		if ( ! $db_token || ! hash_equals( $db_token, $token ) ) {
+			return $deny( 403, __( 'Access denied.', 'simple-wp-helpdesk' ) );
+		}
+		if ( swh_is_token_expired( $ticket_id ) ) {
+			return $deny( 403, __( 'This link has expired.', 'simple-wp-helpdesk' ) );
+		}
+		if ( ! swh_ticket_has_file( $ticket_id, $filename ) ) {
+			return $deny( 404, __( 'File not found.', 'simple-wp-helpdesk' ) );
+		}
+	}
+
+	// Resolve file path within the protected upload directory.
+	$upload_dir = wp_get_upload_dir();
+	$file_path  = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk/' . $filename;
+
+	// Path traversal prevention.
+	$real_path    = realpath( $file_path );
+	$expected_dir = realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
+	if ( ! $real_path || ! $expected_dir || strpos( $real_path, $expected_dir ) !== 0 ) {
+		return $deny( 404, __( 'File not found.', 'simple-wp-helpdesk' ) );
+	}
+	return array(
+		'status'  => 200,
+		'message' => '',
+		'path'    => $real_path,
+	);
+}
+
+/**
  * Serves protected attachment files via token-based auth before WordPress bootstraps fully.
  *
  * @see swh_serve_file()
@@ -41,37 +147,12 @@ function swh_serve_file() {
 		wp_die( esc_html__( 'Invalid request.', 'simple-wp-helpdesk' ), 403 );
 	}
 
-	$post = get_post( $ticket_id );
-	if ( ! $post || 'helpdesk_ticket' !== $post->post_type ) {
-		wp_die( esc_html__( 'Invalid ticket.', 'simple-wp-helpdesk' ), 404 );
+	// One decision for every outcome; see swh_resolve_file_request().
+	$decision = swh_resolve_file_request( $ticket_id, $filename, $token );
+	if ( 200 !== $decision['status'] ) {
+		wp_die( esc_html( $decision['message'] ), (int) $decision['status'] );
 	}
-
-	// Access check: valid portal token OR admin/technician capability.
-	$db_token   = swh_get_string_meta( $ticket_id, '_ticket_token' );
-	$has_access = false;
-	if ( $db_token && hash_equals( $db_token, $token ) ) {
-		$has_access = true;
-	} elseif ( current_user_can( 'edit_posts' ) ) {
-		$has_access = true;
-	}
-	if ( ! $has_access ) {
-		wp_die( esc_html__( 'Access denied.', 'simple-wp-helpdesk' ), 403 );
-	}
-
-	if ( ! current_user_can( 'edit_posts' ) && swh_is_token_expired( $ticket_id ) ) {
-		wp_die( esc_html__( 'This link has expired.', 'simple-wp-helpdesk' ), 403 );
-	}
-
-	// Resolve file path within the protected upload directory.
-	$upload_dir = wp_get_upload_dir();
-	$file_path  = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk/' . $filename;
-
-	// Path traversal prevention.
-	$real_path    = realpath( $file_path );
-	$expected_dir = realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! $real_path || ! $expected_dir || strpos( $real_path, $expected_dir ) !== 0 ) {
-		wp_die( esc_html__( 'File not found.', 'simple-wp-helpdesk' ), 404 );
-	}
+	$real_path = $decision['path'];
 
 	$filetype = wp_check_filetype( $filename );
 	$mimetype = $filetype['type'] ? $filetype['type'] : 'application/octet-stream';
