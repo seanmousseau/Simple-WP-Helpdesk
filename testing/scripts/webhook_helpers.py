@@ -52,7 +52,7 @@ def _call(method: str, path: str, payload=None, timeout: float = 5.0) -> bytes:
     req = urllib.request.Request(RECEIVER_URL + path, data=data, method=method)
     if data is not None:
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed http URL
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosemgrep -- local test receiver, not user-controlled
         return resp.read()
 
 
