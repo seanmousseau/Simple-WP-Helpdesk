@@ -334,7 +334,14 @@ function swh_serve_file() {
 	if ( 200 !== $decision['status'] ) {
 		wp_die( esc_html( $decision['message'] ), (int) $decision['status'] );
 	}
-	$real_path = $decision['path'];
+	// The decision already checked the path. Checked again here, next to the read,
+	// so that a change in the decision code can never serve a file from outside the folder.
+	$upload_dir   = wp_get_upload_dir();
+	$real_path    = realpath( $decision['path'] );
+	$expected_dir = realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
+	if ( ! $real_path || ! $expected_dir || strpos( $real_path, $expected_dir ) !== 0 ) {
+		wp_die( esc_html__( 'File not found.', 'simple-wp-helpdesk' ), 404 );
+	}
 
 	$filetype = wp_check_filetype( $filename );
 	$mimetype = $filetype['type'] ? $filetype['type'] : 'application/octet-stream';
