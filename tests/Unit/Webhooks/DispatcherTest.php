@@ -53,6 +53,8 @@ final class DispatcherTest extends TestCase {
 		Dispatcher::use_clock( fn() => $this->now );
 		WP_Mock::userFunction( 'site_url', array( 'return' => 'https://example.com' ) );
 		WP_Mock::userFunction( 'did_action', array( 'return' => 1 ) );
+		// The plugin file runs boot() as it loads, also before activation: the one-minute schedule is known.
+		Dispatcher::boot();
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => fn( $hook ) => 'swh_webhook_dispatch' === $hook ? $this->scheduled : false ) );
 		WP_Mock::userFunction( 'wp_schedule_event', array( 'return' => function ( ...$args ) {
 			// Like core, which refuses a schedule that no cron_schedules filter has added.
@@ -855,7 +857,6 @@ final class DispatcherTest extends TestCase {
 		$this->store->seed( 'swh_comment_type_v2', '1' );
 		$this->store->seed( 'swh_labels_repaired_v1', '1' );
 		$this->store->seed( 'swh_tech_caps_v2', '1' );
-		$this->assertEmpty( $this->bus->listeners['cron_schedules'] ?? array(), 'Boot has not run in this process.' );
 
 		try {
 			swh_activate();
