@@ -39,6 +39,29 @@ final class RequestEnded extends \RuntimeException {
 	}
 }
 
+/**
+ * An action that reports every call, whatever its arguments.
+ *
+ * `WP_Mock::onAction()->with()` silently ignores calls whose arguments were not
+ * registered, so a test asserting "no event fired" could never fail.
+ */
+final class RecordingAction extends \WP_Mock\Action {
+	/** @var callable(array<int, mixed>): void */
+	private $recorder;
+
+	/** @param callable(array<int, mixed>): void $recorder Receives the action's arguments. */
+	public function __construct( string $name, callable $recorder ) {
+		parent::__construct( $name );
+		$this->recorder = $recorder;
+	}
+
+	/** @param array<int, mixed> $args */
+	public function react( $args ) {
+		( $this->recorder )( $args );
+		parent::react( $args );
+	}
+}
+
 trait ReplyPathHarness {
 
 	/** @var array<int, array<string, mixed>> Post meta by post ID. */
@@ -97,6 +120,7 @@ trait ReplyPathHarness {
 			'get_comment_meta'      => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 			'update_comment_meta'   => function ( $id, $key, $value ) {
 				$this->comment_meta[ $id ][ $key ] = $value;
+				$this->events[]                    = array( 'comment_meta', $id, $key, $value );
 				return true;
 			},
 			'wp_insert_comment'     => function ( $args ) {
@@ -105,7 +129,6 @@ trait ReplyPathHarness {
 				}
 				$id             = $this->next_comment_id++;
 				$this->events[] = array( 'insert', $id, $args );
-				$this->watch_replied( (int) $args['comment_post_ID'], $id );
 				return $id;
 			},
 			'delete_transient'      => function ( $key ) {
@@ -184,6 +207,7 @@ trait ReplyPathHarness {
 		foreach ( $stubs as $name => $callback ) {
 			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
 		}
+		$this->record_actions();
 		if ( ! is_dir( sys_get_temp_dir() . '/swh-helpdesk' ) ) {
 			mkdir( sys_get_temp_dir() . '/swh-helpdesk', 0755, true );
 		}
@@ -203,15 +227,45 @@ trait ReplyPathHarness {
 		);
 	}
 
-	/** Record swh_ticket_replied with the comment meta a listener would see. */
-	private function watch_replied( int $ticket_id, int $comment_id ): void {
-		foreach ( array( true, false ) as $is_staff ) {
-			WP_Mock::onAction( 'swh_ticket_replied' )->with( $ticket_id, $comment_id, $is_staff )->perform(
-				function () use ( $ticket_id, $comment_id, $is_staff ) {
-					$this->events[] = array( 'replied', $ticket_id, $is_staff, $this->comment_meta[ $comment_id ] ?? array() );
-				}
-			);
+	/**
+	 * Record every lifecycle action, whatever its arguments. WP_Mock flushes its
+	 * actions in tearDown(), so this lasts for one test.
+	 */
+	private function record_actions(): void {
+		$manager = ( new \ReflectionClass( WP_Mock::class ) )->getProperty( 'event_manager' );
+		$manager->setAccessible( true );
+		$actions = new \ReflectionProperty( \WP_Mock\EventManager::class, 'actions' );
+		$actions->setAccessible( true );
+
+		$recorders = array( 'swh_ticket_replied' => fn( array $args ) => $this->record_replied( ...$args ) );
+		foreach ( array( 'swh_ticket_status_changed', 'swh_ticket_closed', 'swh_ticket_reopened', 'swh_ticket_assigned' ) as $name ) {
+			$recorders[ $name ] = function ( array $args ) use ( $name ): void {
+				$this->events[] = array( 'action', $name, $args );
+			};
 		}
+		$recording = array();
+		foreach ( $recorders as $name => $recorder ) {
+			$recording[ $name ] = new RecordingAction( $name, $recorder );
+		}
+		$actions->setValue( $manager->getValue(), $recording );
+	}
+
+	/**
+	 * Record swh_ticket_replied with the comment meta a listener would see. The meta
+	 * is empty when the comment was not saved on that ticket.
+	 *
+	 * @param mixed $ticket_id  First action argument.
+	 * @param mixed $comment_id Second action argument.
+	 * @param mixed $is_staff   Third action argument.
+	 */
+	private function record_replied( $ticket_id = null, $comment_id = null, $is_staff = null ): void {
+		$meta = array();
+		foreach ( $this->events_of( 'insert' ) as $insert ) {
+			if ( $comment_id === $insert[1] && $ticket_id === $insert[2]['comment_post_ID'] ) {
+				$meta = $this->comment_meta[ $comment_id ] ?? array();
+			}
+		}
+		$this->events[] = array( 'replied', $ticket_id, $is_staff, $meta, $comment_id );
 	}
 
 	/**

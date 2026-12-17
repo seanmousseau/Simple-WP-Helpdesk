@@ -32,7 +32,7 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		//   class-portal.php:545 — portal reply
 		//   class-portal.php:679 — portal close
 		//   class-portal.php:759 — portal reopen
-		//   class-portal.php:833 — portal lookup
+		//   class-portal.php:833 — portal v2 CSAT redirect
 		//   class-ticket.php:52  — file proxy token check
 		//   class-email.php:247  — inbound-email bearer auth
 		//   class-email.php:310  — inbound-email From-address match
