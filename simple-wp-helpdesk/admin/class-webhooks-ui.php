@@ -178,6 +178,10 @@ function swh_render_webhooks_section(): void {
 		<legend id="swh-webhooks-legend"><?php esc_html_e( 'Outbound webhooks', 'simple-wp-helpdesk' ); ?></legend>
 		<p class="description">
 			<?php esc_html_e( 'Send a signed HTTPS request to your own service when something happens to a ticket. Each request carries an HMAC-SHA256 signature made with the secret of the webhook. Failed deliveries are retried, and a webhook that keeps failing is paused.', 'simple-wp-helpdesk' ); ?>
+			<a href="<?php echo esc_url( 'https://seanmousseau.github.io/Simple-WP-Helpdesk/developer/webhooks.html' ); ?>" target="_blank" rel="noopener noreferrer">
+				<?php esc_html_e( 'Guide for the developer who receives webhooks', 'simple-wp-helpdesk' ); ?>
+				<span class="screen-reader-text"><?php esc_html_e( '(opens in a new tab)', 'simple-wp-helpdesk' ); ?></span>
+			</a>
 		</p>
 		<noscript><p class="description"><?php esc_html_e( 'JavaScript is needed to manage webhooks.', 'simple-wp-helpdesk' ); ?></p></noscript>
 

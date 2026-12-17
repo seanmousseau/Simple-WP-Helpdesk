@@ -185,6 +185,38 @@ The taxonomy used by `swh_get_option( $group, $key, $default )`. Not 1:1 with ta
 
 ---
 
+## Webhooks
+
+### Webhook (outbound webhook)
+
+A saved URL, a secret and a list of events. When one of those events happens, the plugin sends a signed HTTPS request to the URL. Also called a *subscription* in code (`SWH\Webhooks\Subscriptions`). Not the same as the **inbound email webhook**, which receives replies from a mail provider.
+
+### Delivery
+
+One event for one webhook: a stored body, a delivery ID, a status (`swh_queued`, `swh_sending`, `swh_delivered` or `swh_failed`) and a number of attempts. Stored as a `swh_webhook_delivery` post.
+
+### Delivery ID
+
+A UUID in the `X-SWH-Delivery-ID` header and in the body. A delivery keeps it across retries. A Resend gets a new one. Receivers use it to drop repeats.
+
+### Attempt
+
+One request to the receiver for one delivery. A delivery has up to six: the first, and five retries.
+
+### Resend
+
+Queues a copy of a finished delivery with the same body and a new delivery ID.
+
+### Ping
+
+The test event. It is sent when a webhook is saved and by **Test**. It is not one of the eight events, cannot be subscribed to, never retried, and never counts as a failure.
+
+### Signature
+
+`sha256=` plus the HMAC-SHA256 of `<timestamp>.<raw body>`, in the `X-SWH-Signature` header. The secret is the key.
+
+---
+
 ## Storage
 
 ### Meta

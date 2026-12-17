@@ -3,7 +3,7 @@ Contributors: seanmousseau
 Tags: helpdesk, tickets, support, customer service, ticketing
 Requires at least: 6.0
 Tested up to: 6.7
-Stable tag: 4.1.1
+Stable tag: 4.2.0
 Requires PHP: 8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -73,6 +73,18 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 5. Settings page — Email Templates tab
 
 == Changelog ==
+
+= 4.2.0 =
+* Added: Outbound webhooks. Send a signed HTTPS request to your own service when a ticket is created, replied to, changes status, is assigned, is closed or re-opened, breaches its SLA, or gets a satisfaction rating. Manage them under Settings → Integrations → Outbound webhooks. (#371, #372, #376)
+* Added: Delivery queue sent by cron once a minute. After a 429, a 5xx or a connection error the plugin tries again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours. A webhook that fails 20 deliveries in a row (adjustable) is paused. Quiet sites need a system cron. (#373)
+* Added: Delivery log with a Resend button for the newest 100 deliveries of each webhook. (#375)
+* Added: Receiver guide with PHP, Node.js and Python examples, linked from the settings screen. Delivery is at least once, so receivers must drop repeated delivery IDs. (#377)
+* Added: `version` on REST tickets and an optional `expected_version` on PATCH. (#565)
+* Security: Webhook requests go only to public HTTPS addresses, are pinned to the address that was checked, and never follow redirects. (#374)
+* Security: Internal notes are never sent in a webhook. Webhook secrets are shown once and never returned again.
+* Changed: `swh_ticket_created` now also fires for tickets created in wp-admin and through the REST API, and `swh_ticket_replied` now also fires for inbox drawer replies. Portal replies and merge notes fire it after their files are saved. Existing listeners will receive events they did not get before.
+* Fixed: Report charts now load Chart.js from the plugin and not from a CDN. Deleting data now includes tickets in the Trash. Factory Reset and uninstall remove every setting and webhook. Several reply paths (drawer, portal, merge) no longer lose attachments or fire events too early. See CHANGELOG.md for the full list.
+* Note: The plugin does not register WordPress's personal data exporter or eraser. Use Settings → Tools → Delete Client Data.
 
 = 4.1.1 =
 * Fixed: REST API attachment-URL validation in `swh_insert_helpdesk_reply()` now rejects path-traversal segments (`..`, `%2e%2e`, single-dot) in addition to the existing uploads-baseurl prefix check. (#530)

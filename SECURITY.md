@@ -54,6 +54,7 @@ In scope:
 - The inbound email webhook endpoint and any other REST/AJAX endpoint we register.
 - The public REST API v1 surface (`swh/v1`) — bearer auth, scope checks, rate limiting, public-settings allowlist.
 - The API key management surface — storage, generation, revocation, plaintext lifecycle.
+- Outbound webhooks (v4.2.0+) — the address check that keeps requests off private networks (SSRF, DNS rebinding, redirects), request signing, secret storage and display, and what a delivery body can hold. See [`docs/security.md`](docs/security.md#outbound-webhooks).
 - The token-based portal authentication and download proxy.
 - Anti-spam handling, rate limiting, and CSRF (nonce) gating.
 - File upload validation and the protected uploads directory.

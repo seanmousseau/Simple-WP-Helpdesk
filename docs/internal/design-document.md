@@ -38,6 +38,7 @@ simple-wp-helpdesk/                     # repo root (dev tooling)
 │   │   ├── class-ticket-list.php       # Columns, sorting, filters, admin styles
 │   │   ├── class-reporting.php         # Reporting AJAX endpoints
 │   │   ├── class-reporting-ui.php      # Reports submenu page + Chart.js
+│   │   ├── class-webhooks-ui.php       # Outbound webhooks screen + AJAX (Settings → Integrations)
 │   │   └── class-plugin-action-links.php
 │   ├── frontend/
 │   │   ├── class-shortcode.php         # [submit_ticket] + [helpdesk_portal] shortcodes
@@ -63,7 +64,7 @@ Plugin-internal constants (defined in `simple-wp-helpdesk/simple-wp-helpdesk.php
 
 | Constant | Purpose |
 |---|---|
-| `SWH_VERSION` | Single source of truth for the version string (`4.0.6` at HEAD). |
+| `SWH_VERSION` | Single source of truth for the version string (`4.2.0` at HEAD). |
 | `SWH_PLUGIN_DIR` | `plugin_dir_path(__FILE__)` of the bootstrap. Module files use this, never `__FILE__`. |
 | `SWH_PLUGIN_URL` | `plugin_dir_url(__FILE__)`. |
 | `SWH_PLUGIN_FILE` | The bootstrap path. Passed to `register_*_hook()` and `plugin_basename()`. |
@@ -85,7 +86,15 @@ Plugin-internal constants (defined in `simple-wp-helpdesk/simple-wp-helpdesk.php
 | `admin/class-ticket-list.php` | Admin list table customisation: columns, sorting, filters, badges. |
 | `admin/class-reporting.php` | `wp_ajax_swh_report_data` endpoint; caches via `swh_report_*` transients. |
 | `admin/class-reporting-ui.php` | Reports submenu render + Chart.js enqueue. |
+| `admin/class-webhooks-ui.php` | Outbound webhooks section of Settings → Integrations: management, test ping, delivery log, Resend. Admin-AJAX only; nonce `swh_webhooks`, `manage_options`. |
 | `admin/class-plugin-action-links.php` | "Settings" link on the Plugins screen row. |
+| `src/Webhooks/Subscriptions.php` | Stored webhooks, their secrets and running state (failures, auto-pause, slow mark). |
+| `src/Webhooks/Events.php` | Listens to the eight ticket actions, collects events during a request, stores them as deliveries on `shutdown`. |
+| `src/Webhooks/Payload.php` | Builds the JSON body of an event. Never returns an internal note. |
+| `src/Webhooks/Signer.php` | The `X-SWH-*` headers and the HMAC-SHA256 signature. |
+| `src/Webhooks/Deliveries.php` | The `swh_webhook_delivery` post type: queue, claims, log, limits, cleanup. |
+| `src/Webhooks/Dispatcher.php` | The one-minute cron run: retries, auto-pause, ping, redelivery. |
+| `src/Webhooks/UrlGuard.php`, `src/Webhooks/Transport.php` | The address check, and the one request that goes to the receiver, pinned to a checked address. |
 | `frontend/class-shortcode.php` | `[submit_ticket]` and `[helpdesk_portal]` rendering and POST handling. |
 | `frontend/class-portal.php` | Token-authenticated portal: conversation view, reply, close/reopen, CSAT prompt. |
 
@@ -116,6 +125,7 @@ If you violate one of these, something visible breaks. Cite line ranges before c
 | 18 | Every user-visible ticket mutation MUST bump `_swh_version` via `SWH\Concurrency\TicketVersion::bump( $id )`. `swh_set_ticket_status()` bumps internally; reply insert sites and direct meta edits (REST PATCH) must call it explicitly. System-generated breadcrumb comments MUST NOT bump — they are informational only and bumping would invalidate user drafts spuriously. Portal status markers (`is_status_marker`) MUST NOT bump either: `swh_set_ticket_status()` has already bumped for the change they describe. | Stale drafts, silently dropped concurrent edits, 409 false positives or false negatives on REST save. | `src/Concurrency/TicketVersion.php`; `includes/helpers.php:195`; `admin/class-ticket-editor.php`; `frontend/class-portal.php`; `includes/class-email.php`; `src/Rest/TicketController.php`. | 4.0.0 (#350) |
 | 19 | `swh_update_ticket_fields( int $ticket_id, array $fields, array $context = [] ): array` is the only correct way to mutate ticket fields (status, priority, assignee, category, subject, body, requester email/name, CC list) from feature code. Direct `update_post_meta()` writes to `_ticket_status` / `_ticket_priority` / `_ticket_assigned_to` / `_ticket_email` / `_ticket_name` / `_ticket_cc_emails` are forbidden in all callers (admin save, internal REST drawer, public REST v1). The helper is the single mutation choke point so validation, status hooks, assignment hooks, and resolved-timestamp bookkeeping all live in exactly one place. Callers are responsible for their own capability + nonce checks before calling. | Bypasses status-change lifecycle hooks (invariant #3); skips role validation on assignee; duplicates resolved-timestamp logic; makes the v4.1 OpenAPI spec lie about behaviour. | `includes/ticket-update-fields.php`; called from `admin/class-ticket-editor.php` (save-post path), `src/Rest/TicketController.php` (internal drawer PATCH), `src/Rest/V1/TicketsController.php` (public REST v1 POST/PATCH). | 4.1.0 (#362) |
 | 20 | `swh_insert_helpdesk_reply( int $ticket_id, array $data, array $context = [] ): int\|false` is the only correct way to insert a `helpdesk_reply` comment. Direct `wp_insert_comment()` calls with `comment_type='helpdesk_reply'` are forbidden in all callers (admin form, portal, internal REST drawer, public REST v1, ticket merge). `ReplyInsertInvariantTest` allows only two exceptions: inbound email (`includes/class-email.php`) and cron notes (`includes/class-cron.php`). The helper is the single insertion choke point so body sanitisation (`wp_kses_post`, or `sanitize_textarea_field` for plain-text portal bodies), attachment validation, email dispatch via `swh_send_email()` (invariant #2), `_swh_unread` semantics, `_ticket_first_response_at` bookkeeping, the `swh_ticket_replied` lifecycle action, and `_swh_version` bump all happen in exactly one place. Callers are responsible for their own capability + nonce checks before calling. | Bypasses attachment validation; skips email dispatch or fires `wp_mail()` directly (invariant #2 violation); leaves `_swh_unread` / `_ticket_first_response_at` inconsistent; never fires `swh_ticket_replied` so v3.7 listeners miss the reply. | `includes/insert-helpdesk-reply.php`; called from `admin/class-ticket-editor.php` (save-post path), `src/Rest/V1/RepliesController.php` (public REST v1 POST). Since v4.2.0 also called from `src/Rest/TicketController.php` (internal drawer), `frontend/class-portal.php` (through `swh_portal_insert_reply()`) and `swh_merge_tickets()` in `includes/helpers.php`. | 4.1.0 (#363) |
+| 21 | Webhook deliveries are stored only by `SWH\Webhooks\Deliveries` and sent only by `SWH\Webhooks\Transport::send()`. Events get in through `Deliveries::enqueue()`; the only other ways in are `Deliveries::copy()` (Resend) and `Deliveries::open_ping()` (a test), and `Dispatcher` is the only caller of `Transport::send()`. Never call `wp_remote_post()` for a webhook, and never insert a `swh_webhook_delivery` post yourself. | The address check (SSRF) and the pin to the checked address are skipped, redirects may be followed, internal notes can leave the site, and the queue limits and cleanup on ticket deletion do not apply. | `src/Webhooks/Deliveries.php`, `src/Webhooks/Transport.php`, `src/Webhooks/Dispatcher.php` | 4.2.0 |
 
 ## Design decisions
 
@@ -165,6 +175,8 @@ Recorded as [ADR-0004](adr/0004-two-form-save-on-settings.md) (which now describ
 1. `simple-wp-helpdesk/simple-wp-helpdesk.php` — `Version:` header (line 5) and `SWH_VERSION` constant (line 19).
 2. `simple-wp-helpdesk/readme.txt` — `Stable tag:` line.
 3. `CHANGELOG.md` — new entry at the top.
+
+Also keep the version in `docs/openapi.yaml` (then run `bash bin/openapi-sync.sh`), `README.md`, `CLAUDE.md` and `docs/index.md` in step.
 
 `docs/` files for any changed behaviour are also updated in the same PR.
 

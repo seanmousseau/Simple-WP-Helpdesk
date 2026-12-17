@@ -240,7 +240,9 @@ A delivery holds the ticket's data: subject, requester name and email, and the r
 - **Internal notes are checked last.** `Events` reads the note flag at the end of the request, when comment meta is final, and `Payload::ticket_data()` checks again. WordPress returns an empty value for a meta read that failed, which looks like a public reply. `Payload::is_internal()` therefore also asks the database directly, and a reply whose flag cannot be read is not sent.
 - **Removed with the ticket.** `Events` deletes a ticket's deliveries on `before_delete_post` and again on `deleted_post`, to catch one that another request stored in between. This covers the admin trash, the retention job, the per-email purge and a rolled-back REST create.
 - **Logs stay empty of data.** A failure to store or send logs only the event name and the exception class.
-- **No WordPress privacy tools.** The plugin registers no personal data exporter or eraser, for tickets or deliveries. Use the per-email purge on the Tools tab.
+- **No WordPress privacy tools.** The plugin registers no personal data exporter or eraser, for tickets or deliveries. Use **Delete Client Data** on the Tools tab; it deletes the deliveries of the tickets it deletes.
+- **How long a body stays.** A delivery's body is kept for as long as the delivery exists. A delivery that is waiting is never trimmed. Once finished (delivered or failed) it is one of the newest 100 finished deliveries of its webhook; each new one pushes the oldest out and deletes it. It is also deleted with its ticket, with its webhook, by the factory reset, and by uninstalling with **Delete all Plugin Data when uninstalled**. A webhook that rarely fires keeps old bodies for a long time. The body has the requester's name and email and the text of replies. A receiver stores its own copy, which this plugin cannot delete.
+- **The receiver guide** is [docs/developer/webhooks.md](../developer/webhooks.md). It tells receivers to check the signature on the raw body, to limit replays to five minutes and to drop repeated delivery IDs.
 
 ## Outbound webhook requests (v4.2.0, #374)
 
