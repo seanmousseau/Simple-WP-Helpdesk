@@ -106,17 +106,6 @@ final class DispatcherTest extends TestCase {
 		return Subscriptions::state( ( $sub ?? $this->sub )['id'] )['failures'];
 	}
 
-	/** Answer like WordPress does when the receiver does not. */
-	private function hang( string $host, string $message = 'cURL error 28: Operation timed out', int $seconds = 10 ): void {
-		$this->http->response = function ( $http ) use ( $host, $message, $seconds ) {
-			if ( ! str_contains( $http->sent[ count( $http->sent ) - 1 ]['url'], $host ) ) {
-				return array( 'response' => array( 'code' => 200 ) );
-			}
-			$this->now += $seconds;
-			return new \WP_Error( 'http_request_failed', $message );
-		};
-	}
-
 	/** Change the stored subscription the way another process would, past this process's cache. */
 	private function edit_elsewhere( array $sub, array $changes ): void {
 		$all = $this->store->options['swh_webhook_subscriptions'];
@@ -340,6 +329,21 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 'swh_delivered', 200, '', 2 ), $this->result_of( $id ) );
 	}
 
+	public function test_delivery_that_another_run_claims_first_is_left_to_it(): void {
+		$id                     = $this->enqueue();
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_sending'" ) ) {
+				$this->db->before_query = null;
+				Dispatcher::run();
+			}
+		};
+
+		Dispatcher::run();
+
+		$this->assertSame( array( $this->uuid( $id ) ), $this->sent_ids() );
+		$this->assertSame( array( 'swh_delivered', 200, '', 1 ), $this->result_of( $id ) );
+	}
+
 	public function test_overlapping_run_sends_nothing_twice(): void {
 		$ids   = array( $this->enqueue(), $this->enqueue(), $this->enqueue() );
 		$codes = array( $this->uuid( $ids[0] ) => 200, $this->uuid( $ids[1] ) => 503, $this->uuid( $ids[2] ) => 200 );
@@ -360,88 +364,172 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( 1, $this->result_of( $ids[1] )[3] );
 	}
 
-	/** @return array<string, array{0: string, 1: string}> */
-	public function no_answers(): array {
-		return array(
-			'timeout'   => array( 'cURL error 28: Operation timed out', 'curl_error_28' ),
-			'refused'   => array( 'cURL error 7: Failed to connect', 'curl_error_7' ),
-			'transport' => array( 'something else', 'transport_error' ),
-		);
+	/** A second subscription with its own receiver, new.example.com. */
+	private function other(): array {
+		$other = $this->subscribe();
+		$this->edit_elsewhere( $other, array( 'target_url' => 'https://new.example.com/y' ) );
+		return $other;
 	}
 
-	/** @dataProvider no_answers */
-	public function test_receiver_that_does_not_answer_is_tried_once_per_run( string $message, string $error ): void {
-		$healthy = $this->subscribe();
-		$this->edit_elsewhere( $healthy, array( 'target_url' => 'https://new.example.com/y' ) );
-		$hanging = array();
+	/**
+	 * Receivers by host: seconds to answer, and the status (0 for a timeout). The others answer 200 at once.
+	 *
+	 * @param array<string, array{0: int, 1: int}> $receivers
+	 */
+	private function receivers( array $receivers ): void {
+		$this->http->response = function ( $http ) use ( $receivers ) {
+			$host                  = (string) parse_url( $http->sent[ count( $http->sent ) - 1 ]['url'], PHP_URL_HOST );
+			list( $seconds, $code ) = $receivers[ $host ] ?? array( 0, 200 );
+			$this->now            += $seconds;
+			return 0 === $code ? new \WP_Error( 'http_request_failed', 'cURL error 28: x' ) : array( 'response' => array( 'code' => $code ) );
+		};
+	}
+
+	private function is_slow( ?array $sub = null ): bool {
+		return Subscriptions::state( ( $sub ?? $this->sub )['id'] )['slow'];
+	}
+
+	/** @param array<int, int> $ids */
+	private function uuids( array $ids ): array {
+		return array_map( fn( $id ) => $this->uuid( $id ), $ids );
+	}
+
+	/** @return array<string, array{0: int, 1: int}> */
+	public function slow_receivers(): array {
+		return array( 'hangs' => array( 10, 0 ), '503 after 9 seconds' => array( 9, 503 ), '200 after 5 seconds' => array( 5, 200 ) );
+	}
+
+	/** @dataProvider slow_receivers */
+	public function test_slow_receiver_goes_last_in_this_run_and_the_next( int $seconds, int $code ): void {
+		$healthy = $this->other();
+		$slow    = array();
 		for ( $i = 0; $i < 60; $i++ ) {
-			$hanging[] = $this->enqueue(); // More than one batch, and all of it earlier.
+			$slow[] = $this->enqueue(); // More than one batch, and all of it earlier.
 		}
 		$waiting = array( $this->enqueue( $healthy ), $this->enqueue( $healthy ) );
-		$this->hang( 'hooks.example.com', $message );
+		$this->receivers( array( 'hooks.example.com' => array( $seconds, $code ) ) );
 
 		Dispatcher::run();
 
-		$this->assertSame( array( $this->uuid( $hanging[0] ), $this->uuid( $waiting[0] ), $this->uuid( $waiting[1] ) ), $this->sent_ids() );
-		$this->assertSame( array( 'swh_queued', 0, $error, 1 ), $this->result_of( $hanging[0] ) );
-		$this->assertSame( array( 'swh_queued', 0, '', 0 ), $this->result_of( $hanging[1] ), 'Skipped, not tried.' );
-		$this->assertSame( 'swh_delivered', $this->status_of( $waiting[1] ) );
+		$this->assertSame( $this->uuids( array( $slow[0], $waiting[0], $waiting[1], $slow[1], $slow[2] ) ), array_slice( $this->sent_ids(), 0, 5 ), 'What is left of the run goes to the slow one.' );
+		$this->assertTrue( $this->is_slow() );
+		$this->assertFalse( $this->is_slow( $healthy ) );
+
+		$before = count( $this->http->sent );
+		$new    = $this->enqueue( $healthy );
 		Dispatcher::run();
-		$this->assertSame( $this->uuid( $hanging[1] ), $this->sent_ids()[3], 'The next run tries again.' );
+		$this->assertSame( $this->uuid( $new ), $this->sent_ids()[ $before ] );
 	}
 
-	public function test_batch_limit_holds_when_the_list_is_read_again(): void {
-		$healthy = $this->subscribe();
-		$this->edit_elsewhere( $healthy, array( 'target_url' => 'https://new.example.com/y' ) );
+	public function test_slow_name_lookup_counts(): void {
 		$this->enqueue();
-		for ( $i = 0; $i < 60; $i++ ) {
+		$this->http->dns['hooks.example.com'] = array( false, false );
+		$this->http->on_dns                   = function (): void {
+			$this->now += 5;
+		};
+
+		Dispatcher::run();
+
+		$this->assertTrue( $this->is_slow() );
+	}
+
+	/** @return array<string, array{0: int, 1: int}> */
+	public function fast_failures(): array {
+		return array( 'refuses at once' => array( 0, 0 ), '503 after 4 seconds' => array( 4, 503 ) );
+	}
+
+	/** @dataProvider fast_failures */
+	public function test_receiver_that_fails_fast_is_not_held_back( int $seconds, int $code ): void {
+		$healthy = $this->other();
+		$ids     = array( $this->enqueue(), $this->enqueue(), $this->enqueue( $healthy ) );
+		$this->receivers( array( 'hooks.example.com' => array( $seconds, $code ) ) );
+
+		Dispatcher::run();
+
+		$this->assertSame( $this->uuids( $ids ), $this->sent_ids() );
+		$this->assertFalse( $this->is_slow() );
+	}
+
+	public function test_fast_attempt_clears_the_mark(): void {
+		Subscriptions::mark_slow( $this->sub['id'], true );
+		$healthy = $this->other();
+		$ids     = array( $this->enqueue(), $this->enqueue(), $this->enqueue( $healthy ) );
+		$this->receivers( array( 'hooks.example.com' => array( 4, 503 ) ) );
+
+		Dispatcher::run();
+
+		$this->assertSame( $this->uuids( array( $ids[2], $ids[0], $ids[1] ) ), $this->sent_ids() );
+		$this->assertFalse( $this->is_slow() );
+	}
+
+	public function test_delivery_that_is_not_sent_says_nothing_about_speed(): void {
+		Subscriptions::mark_slow( $this->sub['id'], true );
+		$this->set_column( $this->enqueue(), 'post_content', '' );
+
+		Dispatcher::run();
+
+		$this->assertSame( array(), $this->http->sent );
+		$this->assertTrue( $this->is_slow() );
+	}
+
+	public function test_slow_subscriptions_take_turns(): void {
+		$other = $this->other();
+		Subscriptions::mark_slow( $this->sub['id'], true );
+		Subscriptions::mark_slow( $other['id'], true );
+		$backlog = array( $this->enqueue(), $this->enqueue(), $this->enqueue(), $this->enqueue() );
+		$theirs  = array( $this->enqueue( $other ), $this->enqueue( $other ) );
+		$this->receivers( array( 'hooks.example.com' => array( 6, 0 ), 'new.example.com' => array( 6, 200 ) ) );
+
+		Dispatcher::run();
+
+		$this->assertSame( $this->uuids( array( $backlog[0], $theirs[0], $backlog[1], $theirs[1], $backlog[2] ) ), $this->sent_ids() );
+	}
+
+	public function test_mark_that_cannot_be_stored_does_not_change_the_result(): void {
+		$id = $this->enqueue();
+		$this->receivers( array( 'hooks.example.com' => array( 9, 200 ) ) );
+		$thrown                  = false;
+		$this->store->before_get = function ( string $key ) use ( &$thrown ): void {
+			if ( ! $thrown && array() !== $this->http->sent && str_starts_with( $key, 'swh_webhook_state_' ) ) {
+				$thrown = true;
+				throw new \DomainException( 'private detail' );
+			}
+		};
+
+		Dispatcher::run();
+
+		$this->assertTrue( $thrown );
+		$this->assertSame( array( 'swh_delivered', 200, '', 1 ), $this->result_of( $id ) );
+	}
+
+	public function test_batch_limit_covers_both_groups(): void {
+		Subscriptions::mark_slow( $this->sub['id'], true );
+		$healthy = $this->other();
+		for ( $i = 0; $i < 30; $i++ ) {
+			$this->enqueue();
 			$this->enqueue( $healthy );
 		}
-		$this->hang( 'hooks.example.com' );
 
 		Dispatcher::run();
 
 		$this->assertCount( 50, $this->http->sent );
 	}
 
-	public function test_name_that_does_not_resolve_is_tried_once_per_run(): void {
-		$this->http->dns['hooks.example.com'] = array( false, false );
-		$first                                = $this->enqueue();
-		$second                               = $this->enqueue();
-
-		Dispatcher::run();
-
-		$this->assertSame( array( 1, 0 ), array( $this->result_of( $first )[3], $this->result_of( $second )[3] ) );
-	}
-
-	public function test_receiver_that_answers_with_an_error_is_still_sent_the_rest(): void {
-		$this->enqueue();
-		$this->enqueue();
-		$this->answer( array( 503 ) );
-
-		Dispatcher::run();
-
-		$this->assertCount( 2, $this->http->sent );
-	}
-
-	public function test_delivery_is_tried_once_per_run_even_when_the_list_is_read_again(): void {
-		$other = $this->subscribe();
-		$this->edit_elsewhere( $other, array( 'target_url' => 'https://new.example.com/y' ) );
-		$retried                                   = $this->enqueue( $other );
-		$this->http->dns['new.example.com'] = array( array( '93.184.216.34' ), array() );
-		$this->enqueue();
-		$this->http->response = function ( $http ) use ( $retried ) {
-			if ( str_contains( $http->sent[ count( $http->sent ) - 1 ]['url'], 'new.example.com' ) ) {
-				return array( 'response' => array( 'code' => 503 ) );
-			}
-			$this->write_meta( $retried, '_swh_webhook_next_attempt_at', $this->now ); // Its retry comes due at once.
-			return new \WP_Error( 'http_request_failed', 'cURL error 28: x' );
+	public function test_delivery_is_tried_once_per_run_even_when_it_is_due_again(): void {
+		$other   = $this->other();
+		$retried = array( $this->enqueue( $other ), $this->enqueue() );
+		$this->receivers( array( 'new.example.com' => array( 0, 503 ), 'hooks.example.com' => array( 10, 0 ) ) );
+		$answer               = $this->http->response;
+		$this->http->response = function ( $http ) use ( $answer, $retried ) {
+			$this->write_meta( $retried[0], '_swh_webhook_next_attempt_at', $this->now );
+			return $answer( $http );
 		};
+		$this->enqueue();
 
 		Dispatcher::run();
 
-		$this->assertCount( 2, $this->http->sent );
-		$this->assertSame( 1, $this->result_of( $retried )[3] );
+		$this->assertCount( 3, $this->http->sent );
+		$this->assertSame( 1, $this->result_of( $retried[0] )[3] );
 	}
 
 	// ---- Changes while a run is busy ----------------------------------------
@@ -957,6 +1045,16 @@ final class DispatcherTest extends TestCase {
 		};
 		$this->assertSame( array( 'failed', 'exception' ), array_values( array_intersect_key( Dispatcher::ping( $this->sub['id'] ), array( 'outcome' => 1, 'error' => 1 ) ) ) );
 		$this->assertStringNotContainsString( 'private detail', $this->log() );
+	}
+
+	public function test_ping_measures_the_speed_too(): void {
+		$this->receivers( array( 'hooks.example.com' => array( 5, 200 ) ) );
+		Dispatcher::ping( $this->sub['id'] );
+		$this->assertTrue( $this->is_slow() );
+
+		$this->receivers( array() );
+		Dispatcher::ping( $this->sub['id'] );
+		$this->assertFalse( $this->is_slow() );
 	}
 
 	public function test_ping_works_when_the_queue_is_full(): void {

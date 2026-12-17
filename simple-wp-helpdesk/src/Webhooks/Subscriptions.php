@@ -15,7 +15,7 @@ use function wp_cache_set;
  * Outbound webhook subscriptions and their running state.
  *
  * Subscriptions live in `swh_webhook_subscriptions`; running state (last delivery,
- * failures, auto-pause) in one `swh_webhook_state_{id}` option each. Neither is
+ * failures, auto-pause, slow) in one `swh_webhook_state_{id}` option each. Neither is
  * autoloaded.
  *
  * **Secrets.** Stored recoverably, because signing needs them. {@see all()} and
@@ -46,7 +46,7 @@ use function wp_cache_set;
  * they target and keep a malformed entry as it is.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
- * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool}
+ * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, slow: bool}
  *
  * @since 4.2.0
  */
@@ -354,6 +354,7 @@ final class Subscriptions {
 			'failures'         => 0,
 			'auto_paused'      => false,
 			'ever_delivered'   => false,
+			'slow'             => false,
 		);
 		if ( ! self::is_uuid( $id ) ) {
 			return $state;
@@ -373,6 +374,7 @@ final class Subscriptions {
 		}
 		$state['auto_paused']    = isset( $raw['auto_paused'] ) && true === $raw['auto_paused'];
 		$state['ever_delivered'] = isset( $raw['ever_delivered'] ) && true === $raw['ever_delivered'];
+		$state['slow']           = isset( $raw['slow'] ) && true === $raw['slow'];
 		return $state;
 	}
 
@@ -417,6 +419,30 @@ final class Subscriptions {
 		}
 		// Report a pause only when it was really stored.
 		return self::write_state( $id, $state ) && $pause;
+	}
+
+	/**
+	 * Remember whether the last attempt was slow. The sender serves slow subscriptions last.
+	 *
+	 * Not a setting, and never a reason to pause. Writes only a change, and nothing when
+	 * the state cannot be read, as that would lose the failure count and auto-pause.
+	 */
+	public static function mark_slow( string $id, bool $slow ): void {
+		$state = self::read_state( $id, true );
+		if ( self::read_failed() || $slow === $state['slow'] ) {
+			return;
+		}
+		$state['slow'] = $slow;
+		self::write_state( $id, $state );
+	}
+
+	/**
+	 * Subscriptions marked by {@see mark_slow()}.
+	 *
+	 * @return list<string> Subscription IDs.
+	 */
+	public static function slow(): array {
+		return array_values( array_filter( array_column( self::all(), 'id' ), static fn( string $id ): bool => self::state( $id )['slow'] ) );
 	}
 
 	/**

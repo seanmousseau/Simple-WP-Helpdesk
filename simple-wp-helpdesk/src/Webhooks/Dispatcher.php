@@ -49,6 +49,9 @@ final class Dispatcher {
 	/** Seconds after which a run starts no more deliveries. One already started may finish. */
 	private const BUDGET = 30;
 
+	/** Seconds an attempt may take before its subscription counts as slow. */
+	private const SLOW = 5;
+
 	/**
 	 * Replacement for time() in tests.
 	 *
@@ -104,37 +107,53 @@ final class Dispatcher {
 	/**
 	 * Send what is due. The cron handler.
 	 *
-	 * Tries each delivery at most once. After a subscription's receiver did not answer, the
-	 * run starts no more of its deliveries, so that a hanging receiver, which takes 10
-	 * seconds each time, does not hold up the others. They stay queued as they are.
+	 * Tries each delivery at most once. Subscriptions marked slow go last, so that one
+	 * whose receiver hangs cannot use up the run while others wait; see {@see next()}.
 	 */
 	public static function run(): void {
 		$started = self::now();
 		Deliveries::reclaim_stale( $started );
-		$due    = Deliveries::due( self::now(), self::BATCH );
-		$tried  = array();
-		$silent = array();
-		while ( array() !== $due ) {
-			if ( self::now() - $started >= self::BUDGET || count( $tried ) >= self::BATCH ) {
+		$tried = array();
+		$turns = array();
+		while ( self::now() - $started < self::BUDGET ) {
+			$id = count( $tried ) < self::BATCH ? self::next( $tried, Subscriptions::slow(), $turns ) : 0;
+			if ( 0 === $id ) {
 				return;
 			}
-			$id = array_shift( $due );
-			if ( isset( $tried[ $id ] ) ) {
-				continue;
-			}
-			$tried[ $id ] = true;
+			$tried[] = $id;
 			try {
-				$no_answer_from = self::process( $id );
-				if ( '' !== $no_answer_from ) {
-					$silent[] = $no_answer_from;
-					// Its backlog may have filled the whole list.
-					$due = Deliveries::due( self::now(), self::BATCH, $silent );
-				}
+				$subscription_id = self::process( $id );
+				// Its second turn starts a new round.
+				$turns = in_array( $subscription_id, $turns, true ) ? array( $subscription_id ) : array_merge( $turns, array( $subscription_id ) );
 			} catch ( \Throwable $e ) {
 				// The result could not be stored. The delivery returns to the queue once its claim is stale.
 				Events::log( 'delivery', $e );
 			}
 		}
+	}
+
+	/**
+	 * The delivery to try next: the earliest one due of a subscription that is not slow.
+	 *
+	 * When there is none, the slow subscriptions take turns.
+	 *
+	 * @param array $tried Delivery post IDs already tried in this run.
+	 * @param array $slow  IDs of the slow subscriptions.
+	 * @param array $turns IDs of the subscriptions that had their turn in this round.
+	 * @phpstan-param list<int>    $tried
+	 * @phpstan-param list<string> $slow
+	 * @phpstan-param list<string> $turns
+	 * @return int Delivery post ID, or 0 when nothing is left.
+	 */
+	private static function next( array $tried, array $slow, array $turns ): int {
+		foreach ( array() === $slow ? array( $slow ) : array( $slow, $turns, array() ) as $skip ) {
+			// Fewer than BATCH were tried, so they cannot fill this list.
+			$left = array_diff( Deliveries::due( self::now(), self::BATCH, $skip ), $tried );
+			if ( array() !== $left ) {
+				return (int) reset( $left );
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -260,29 +279,27 @@ final class Dispatcher {
 	 * Claim one due delivery, send it and store the result.
 	 *
 	 * @param int $id Delivery post ID.
-	 * @return string ID of its subscription when the receiver did not answer, otherwise ''.
+	 * @return string ID of its subscription, or '' when unknown.
 	 */
 	private static function process( int $id ): string {
 		$listed = Deliveries::get( $id );
 		if ( null === $listed || Deliveries::QUEUED !== $listed['status'] ) {
-			return ''; // Deleted, or dealt with since it was listed.
+			return $listed['subscription_id'] ?? ''; // Deleted, or dealt with since it was listed.
 		}
 		$subscription_id = $listed['subscription_id'];
 		// Without an ID there is no subscription to ask. The delivery is claimed and failed below.
 		if ( '' !== $subscription_id && true !== self::may_send( $subscription_id ) ) {
-			return '';
+			return $subscription_id;
 		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
-			return '';
+			return $subscription_id;
 		}
 		$delivery = Deliveries::get( $id );
 		if ( null === $delivery ) {
-			return ''; // Its ticket was deleted just now.
+			return $subscription_id; // Its ticket was deleted just now.
 		}
-		$result = self::attempt( $delivery );
-		self::settle( $id, $delivery, $result );
-		$no_answer = in_array( $result['error'], array( 'dns_failure', 'transport_error' ), true ) || str_starts_with( $result['error'], 'curl_error_' );
-		return $no_answer ? $subscription_id : '';
+		self::settle( $id, $delivery, self::attempt( $delivery ) );
+		return $subscription_id;
 	}
 
 	/**
@@ -351,11 +368,30 @@ final class Dispatcher {
 				return self::failure( Deliveries::PAUSED );
 			}
 			$headers = Signer::headers( $delivery['event'], $delivery['delivery_id'], $subscription['id'], $delivery['body'], $subscription['secret'], self::now() );
-			return Transport::send( $subscription['target_url'], $delivery['body'], $headers );
+			$started = self::now();
+			try {
+				return Transport::send( $subscription['target_url'], $delivery['body'], $headers );
+			} finally {
+				self::note_speed( $subscription['id'], self::now() - $started );
+			}
 		} catch ( \Throwable $e ) {
 			// Usually another plugin's HTTP hook.
 			Events::log( $delivery['event'], $e );
 			return self::retry( 'exception' );
+		}
+	}
+
+	/**
+	 * Mark a subscription as slow, or clear the mark, after an attempt. Never throws.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param int    $seconds         How long the attempt took, DNS lookup included.
+	 */
+	private static function note_speed( string $subscription_id, int $seconds ): void {
+		try {
+			Subscriptions::mark_slow( $subscription_id, $seconds >= self::SLOW );
+		} catch ( \Throwable $e ) {
+			Events::log( 'delivery', $e ); // Only the order of sending depends on it.
 		}
 	}
 

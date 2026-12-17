@@ -221,7 +221,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
 		$this->assertSame(
-			array( 'last_delivery_at' => 50, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ),
+			array( 'last_delivery_at' => 50, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true, 'slow' => false ),
 			Subscriptions::state( $id )
 		);
 		$this->assertTrue( Subscriptions::find( $id )['enabled'] ?? false );
@@ -308,7 +308,7 @@ final class SubscriptionsTest extends TestCase {
 
 	public function test_a_malformed_state_option_reads_as_defaults(): void {
 		$id = $this->make()['subscription']['id'];
-		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false );
+		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false, 'slow' => false );
 
 		foreach ( array( 'junk', 3, null, array( 'failures' => 'many', 'auto_paused' => 'yes' ) ) as $corrupt ) {
 			$this->store->seed( 'swh_webhook_state_' . $id, $corrupt );
@@ -571,7 +571,7 @@ final class SubscriptionsTest extends TestCase {
 
 		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
-		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ), Subscriptions::state( $id ) );
+		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true, 'slow' => false ), Subscriptions::state( $id ) );
 		$this->assertTrue( Subscriptions::is_active( $id ) );
 	}
 
@@ -640,6 +640,70 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertTrue( Subscriptions::is_active( $id ) );
 		$this->assertFalse( Subscriptions::update( $id, array( 'label' => "Emoji \u{1F389}" ) ) );
 		$this->assertSame( 'CRM', Subscriptions::find( $id )['label'] ?? null );
+	}
+
+	public function test_slow_mark_changes_nothing_else(): void {
+		$id    = $this->make()['subscription']['id'];
+		$state = array( 'last_delivery_at' => 9, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => true );
+		$this->seed_state( $id, $state );
+
+		Subscriptions::mark_slow( $id, true );
+		$this->assertSame( $state + array( 'slow' => true ), Subscriptions::state( $id ) );
+		$this->assertSame( array( $id ), Subscriptions::slow() );
+		Subscriptions::record_failure( $id );
+		$this->assertTrue( Subscriptions::state( $id )['slow'], 'Other writes keep it.' );
+		Subscriptions::mark_slow( $id, false );
+		$this->assertSame( array( 21, true, false ), array( Subscriptions::state( $id )['failures'], Subscriptions::state( $id )['auto_paused'], Subscriptions::state( $id )['slow'] ) );
+		$this->assertSame( array(), Subscriptions::slow() );
+	}
+
+	public function test_slow_mark_is_written_only_when_it_changes(): void {
+		$id                 = $this->make()['subscription']['id'];
+		$this->store->calls = array();
+
+		Subscriptions::mark_slow( $id, false );
+		$this->assertCount( 0, $this->store->calls_to( 'update_option' ) );
+		Subscriptions::mark_slow( $id, true );
+		Subscriptions::mark_slow( $id, true );
+		$this->assertCount( 1, $this->store->calls_to( 'update_option' ) );
+	}
+
+	/** @return array<string, array{0: mixed}> */
+	public function not_slow(): array {
+		return array( 'missing' => array( null ), 'string' => array( '1' ), 'number' => array( 1 ), 'array' => array( array( true ) ) );
+	}
+
+	/**
+	 * @dataProvider not_slow
+	 * @param mixed $value Stored mark.
+	 */
+	public function test_damaged_slow_mark_means_not_slow( $value ): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'failures' => 3, 'slow' => $value ) );
+
+		$this->assertFalse( Subscriptions::state( $id )['slow'] );
+		$this->assertSame( array(), Subscriptions::slow() );
+	}
+
+	public function test_slow_mark_is_not_written_over_a_state_that_cannot_be_read(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'failures' => 20, 'auto_paused' => true ) );
+		$this->store->read_fails_prefix = 'swh_webhook_state_';
+
+		Subscriptions::mark_slow( $id, true );
+
+		$this->store->read_fails_prefix = null;
+		$this->assertFalse( Subscriptions::is_active( $id ), 'The auto-pause must survive.' );
+	}
+
+	public function test_slow_mark_leaves_nothing_for_a_deleted_subscription(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::mark_slow( $id, true );
+		Subscriptions::delete( $id );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+
+		Subscriptions::mark_slow( $id, true );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
 	}
 
 	public function test_update_stays_disabled_when_its_save_failed(): void {

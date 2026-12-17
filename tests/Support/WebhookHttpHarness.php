@@ -69,6 +69,9 @@ namespace SWH\Tests\Support {
 		/** @var array<string, array{0: list<string>|false, 1: mixed}> Host => gethostbynamel() and dns_get_record() results. */
 		public array $dns = array();
 
+		/** @var (callable(): void)|null Runs during each lookup, for example to let time pass. */
+		public $on_dns = null;
+
 		/** @var list<string> Hosts looked up. */
 		public array $lookups = array();
 
@@ -207,6 +210,9 @@ namespace SWH\Tests\Support {
 		}
 
 		public function lookup( string $host, int $index ) {
+			if ( null !== $this->on_dns ) {
+				( $this->on_dns )();
+			}
 			if ( ! isset( $this->dns[ $host ] ) ) {
 				throw new \LogicException( "Unexpected DNS lookup for {$host}" );
 			}
