@@ -3,50 +3,46 @@ declare(strict_types=1);
 
 namespace SWH\Webhooks;
 
-use function add_option;
 use function delete_option;
 use function get_option;
 use function sanitize_text_field;
 use function update_option;
 use function wp_cache_delete;
+use function wp_cache_get;
+use function wp_cache_set;
 
 /**
  * Outbound webhook subscriptions and their running state.
  *
- * Subscriptions live in one option, `swh_webhook_subscriptions`. Running state
- * (last delivery, consecutive failures, auto-pause) lives in one option per
- * subscription, `swh_webhook_state_{id}`, so a background delivery never rewrites
- * an admin's edit. Neither option is autoloaded.
+ * Subscriptions live in `swh_webhook_subscriptions`; running state (last delivery,
+ * failures, auto-pause) in one `swh_webhook_state_{id}` option each. Neither is
+ * autoloaded.
  *
- * **Secrets.** The signing secret is stored recoverably, because signing needs it
- * (the inbound secret works the same way). {@see all()} and {@see find()} return
- * it and are for server-side code only. {@see create()} and
- * {@see regenerate_secret()} are the only calls that hand it to a caller as a
- * separate value to show once; {@see redact()} strips it from a subscription
- * before anything is serialised to a REST response. No exception message or log
- * line here contains a secret.
+ * **Secrets.** Stored recoverably, because signing needs them. {@see all()} and
+ * {@see find()} return them for server-side code only; {@see create()} and
+ * {@see regenerate_secret()} hand one out to show once; {@see redact()} strips it
+ * before anything goes into a REST response. No exception message contains one.
  *
- * **URL checking.** This class only checks that the target is a well-formed
- * http or https URL. The caller must run the network check (`UrlGuard`: HTTPS,
- * public addresses, no credentials) before it saves a URL, and the sender checks
- * again before every attempt, because DNS can change after a save.
+ * **URLs.** Only checked for being well-formed http or https. The caller must run
+ * the network check (`UrlGuard`) before saving, and the sender checks again on
+ * every attempt, because DNS can change.
  *
- * **Pausing never touches the subscription.** A delivery that runs for minutes
- * must not write the subscriptions option back, because that would undo an
- * admin's edit made meanwhile (a regenerated secret, for one). {@see record_success()}
- * and {@see record_failure()} write only the state option, and an auto-pause is
- * the `auto_paused` flag in that state: the stored `enabled` stays true. The
- * queue must therefore ask {@see is_active()}, not read `enabled`, to decide
- * whether to queue or send. Those two methods also read the options fresh
- * (bypassing WordPress's per-process cache), because a delivery run can outlive
- * an admin's save. A small window remains between their check and their write;
- * the worst it can do is leave one state update for a subscription that was
- * just changed, never an overwrite of its settings.
+ * **Pausing never touches the subscription.** {@see record_success()} and
+ * {@see record_failure()} write only the state option, so a delivery that runs for
+ * minutes cannot undo an admin's edit. An auto-pause is the `auto_paused` flag
+ * there; the stored `enabled` stays true, so the queue must ask {@see is_active()},
+ * not read `enabled`. Both methods read past the options cache. A small window
+ * remains between their check and their write; the worst it can leave is one
+ * stray state update, never an overwrite of settings.
  *
- * **Damaged data.** The options may be missing, corrupt or the wrong type.
- * Reads return only well-formed subscriptions and never throw. Writes change
- * only the entry they target; an entry that fails validation is kept as it is,
- * not dropped, so one bad row cannot erase another subscription's data.
+ * **Saves.** `update_option()` returns false both on failure and for an unchanged
+ * value, so every write is confirmed by reading the option back. A failed save is
+ * reported as failure (create throws `save_failed`; update, delete and
+ * regenerate_secret return false or ''), never as success.
+ *
+ * **Damaged data.** Options may be missing, corrupt or the wrong type. Reads
+ * return only well-formed entries and never throw. Writes touch only the entry
+ * they target and keep a malformed entry as it is.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
  * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool}
@@ -77,8 +73,8 @@ final class Subscriptions {
 
 	private const LABEL_MAX = 60;
 	private const URL_MAX   = 2048;
-	private const SECRET_RE = '/^swhs_[A-Za-z0-9]{40}$/';
-	private const UUID_RE   = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/';
+	private const SECRET_RE = '/\Aswhs_[A-Za-z0-9]{40}\z/';
+	private const UUID_RE   = '/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/';
 	private const ALPHABET  = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
 	/**
@@ -166,6 +162,7 @@ final class Subscriptions {
 	 * @param bool         $enabled Whether it receives events.
 	 * @return array{subscription: array<string, mixed>, secret: string} The subscription without its secret, and the secret to show once.
 	 * @throws \InvalidArgumentException With the message `invalid_label`, `invalid_url` or `invalid_events`.
+	 * @throws \RuntimeException With the message `save_failed` when the subscription could not be stored.
 	 */
 	public static function create( string $label, string $url, array $events, bool $enabled ): array {
 		$clean_label  = self::clean_label( $label );
@@ -194,7 +191,9 @@ final class Subscriptions {
 
 		$raw   = self::raw( true );
 		$raw[] = $sub;
-		self::save( $raw );
+		if ( ! self::store( self::OPTION, $raw ) ) {
+			throw new \RuntimeException( 'save_failed' );
+		}
 
 		return array(
 			'subscription' => self::redact( $sub ),
@@ -218,43 +217,44 @@ final class Subscriptions {
 			return false;
 		}
 
-		$next = $sub;
+		// Only the fields the caller changes; they are applied to a fresh copy of the entry.
+		$fields = array();
 		if ( array_key_exists( 'label', $changes ) ) {
 			$value = is_string( $changes['label'] ) ? self::clean_label( $changes['label'] ) : null;
 			if ( null === $value ) {
 				return false;
 			}
-			$next['label'] = $value;
+			$fields['label'] = $value;
 		}
 		if ( array_key_exists( 'target_url', $changes ) ) {
 			$value = is_string( $changes['target_url'] ) ? self::clean_url( $changes['target_url'] ) : null;
 			if ( null === $value ) {
 				return false;
 			}
-			$next['target_url'] = $value;
+			$fields['target_url'] = $value;
 		}
 		if ( array_key_exists( 'events', $changes ) ) {
 			$value = is_array( $changes['events'] ) ? self::clean_events( $changes['events'] ) : null;
 			if ( null === $value ) {
 				return false;
 			}
-			$next['events'] = $value;
+			$fields['events'] = $value;
 		}
 		if ( array_key_exists( 'enabled', $changes ) ) {
 			if ( ! is_bool( $changes['enabled'] ) ) {
 				return false;
 			}
-			$next['enabled'] = $changes['enabled'];
+			$fields['enabled'] = $changes['enabled'];
 		}
 
-		if ( ! self::replace( $id, $next ) ) {
+		if ( null === self::apply( $id, $fields ) ) {
 			return false;
 		}
 		// Switching a subscription on clears its failures. An auto-pause leaves
 		// `enabled` true, so this cannot hinge on `enabled` changing; it hinges on the
 		// caller asking for it. Saving without `enabled` never resets.
 		if ( true === ( $changes['enabled'] ?? null ) && ( ! $sub['enabled'] || self::read_state( $id, true )['auto_paused'] ) ) {
-			self::reset_failures( $id );
+			return self::reset_failures( $id );
 		}
 		return true;
 	}
@@ -269,8 +269,8 @@ final class Subscriptions {
 		if ( null === $sub ) {
 			return '';
 		}
-		$sub['secret'] = self::new_secret();
-		return self::replace( $id, $sub ) ? $sub['secret'] : '';
+		$secret = self::new_secret();
+		return null !== self::apply( $id, array( 'secret' => $secret ) ) ? $secret : '';
 	}
 
 	/**
@@ -290,18 +290,26 @@ final class Subscriptions {
 		if ( ! $found ) {
 			return false;
 		}
-		self::save( array_values( $raw ) );
+		// Keep the state when the list could not be saved: the subscription still exists.
+		if ( ! self::store( self::OPTION, array_values( $raw ) ) ) {
+			return false;
+		}
 		delete_option( self::STATE_PREFIX . $id );
 		return true;
 	}
 
 	/**
 	 * Delete every webhook option. Used by uninstall and the factory reset.
+	 *
+	 * State options are found by prefix, so ones left by an entry that no longer
+	 * parses go too. Each is removed with delete_option(), which also drops its cached copy.
 	 */
 	public static function purge_all(): void {
-		foreach ( self::raw( true ) as $entry ) {
-			if ( is_array( $entry ) && isset( $entry['id'] ) && is_string( $entry['id'] ) && self::is_uuid( $entry['id'] ) ) {
-				delete_option( self::STATE_PREFIX . $entry['id'] );
+		global $wpdb;
+		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::STATE_PREFIX ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( is_array( $names ) ? $names : array() as $name ) {
+			if ( is_string( $name ) ) {
+				delete_option( $name );
 			}
 		}
 		delete_option( self::OPTION );
@@ -391,8 +399,8 @@ final class Subscriptions {
 		if ( $pause ) {
 			$state['auto_paused'] = true;
 		}
-		self::write_state( $id, $state );
-		return $pause;
+		// Report a pause only when it was really stored.
+		return self::write_state( $id, $state ) && $pause;
 	}
 
 	/**
@@ -400,7 +408,7 @@ final class Subscriptions {
 	 */
 	public static function pause_threshold(): int {
 		$stored = get_option( self::THRESHOLD_OPTION, self::DEFAULT_THRESHOLD );
-		if ( is_string( $stored ) && 1 === preg_match( '/^-?\d+$/', trim( $stored ) ) ) {
+		if ( is_string( $stored ) && 1 === preg_match( '/\A-?\d+\z/', trim( $stored ) ) ) {
 			$stored = (int) trim( $stored );
 		}
 		if ( ! is_int( $stored ) ) {
@@ -452,34 +460,43 @@ final class Subscriptions {
 	}
 
 	/**
-	 * Store the list without autoload.
+	 * Write an option with autoload off and confirm it was stored.
 	 *
-	 * @param array<mixed> $entries Entries to store.
+	 * Core applies the autoload argument when it creates the option and when it
+	 * changes the value, so every write passes it. update_option() returns false
+	 * for a failed write and for an unchanged value alike; on false the option is
+	 * read back, and the write counts only if the stored value is what was meant.
+	 *
+	 * @param string $option Option name.
+	 * @param mixed  $value  Value to store.
 	 */
-	private static function save( array $entries ): void {
-		// The third argument only counts when the option is first created, so every
-		// write passes it. WordPress 6.0 and later both treat false as "no autoload".
-		update_option( self::OPTION, $entries, false );
+	private static function store( string $option, $value ): bool {
+		if ( update_option( $option, $value, false ) ) {
+			return true;
+		}
+		self::flush( $option );
+		return get_option( $option, null ) === $value;
 	}
 
 	/**
-	 * Swap one subscription in the stored list, leaving every other entry untouched.
+	 * Apply fields to the freshly read entry with this ID and save the list.
 	 *
-	 * @param string               $id          Subscription ID.
-	 * @param array<string, mixed> $replacement New value for the entry with this ID.
-	 * @phpstan-param Subscription $replacement
+	 * Only the given fields change, so a concurrent edit to any other field survives.
+	 *
+	 * @param string               $id     Subscription ID.
+	 * @param array<string, mixed> $fields Fields to set.
+	 * @return array<string, mixed>|null The saved entry, or null when it is gone or not saved.
 	 */
-	private static function replace( string $id, array $replacement ): bool {
+	private static function apply( string $id, array $fields ): ?array {
 		$raw = self::raw( true );
 		foreach ( $raw as $key => $entry ) {
 			$sub = self::normalise( $entry );
 			if ( null !== $sub && $sub['id'] === $id ) {
-				$raw[ $key ] = $replacement;
-				self::save( $raw );
-				return true;
+				$raw[ $key ] = array_merge( $sub, $fields );
+				return self::store( self::OPTION, $raw ) ? $raw[ $key ] : null;
 			}
 		}
-		return false;
+		return null;
 	}
 
 	/**
@@ -488,36 +505,41 @@ final class Subscriptions {
 	 * @param string               $id    Subscription ID.
 	 * @param array<string, mixed> $state New state.
 	 * @phpstan-param State $state
+	 * @return bool Whether the state was stored.
 	 */
-	private static function write_state( string $id, array $state ): void {
-		update_option( self::STATE_PREFIX . $id, $state, false );
+	private static function write_state( string $id, array $state ): bool {
+		$stored = self::store( self::STATE_PREFIX . $id, $state );
 		// A delete can land between the existence check and this write. Never
 		// leave state behind for a subscription that is gone.
 		if ( null === self::locate( $id, true ) ) {
 			delete_option( self::STATE_PREFIX . $id );
 		}
+		return $stored;
 	}
 
 	/**
 	 * Drop the cached copy of one option, so the next get_option() reads the database.
 	 *
-	 * An option that was missing is remembered in the `notoptions` cache, so that
-	 * entry goes too; otherwise a subscription created by another process would
-	 * still look absent.
+	 * Like core, also removes this option (only) from the `notoptions` cache, or a
+	 * value another process created would still look absent.
 	 */
 	private static function flush( string $option ): void {
 		wp_cache_delete( $option, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+		$missing = wp_cache_get( 'notoptions', 'options' );
+		if ( is_array( $missing ) && isset( $missing[ $option ] ) ) {
+			unset( $missing[ $option ] );
+			wp_cache_set( 'notoptions', $missing, 'options' );
+		}
 	}
 
-	private static function reset_failures( string $id ): void {
+	private static function reset_failures( string $id ): bool {
 		$state = self::read_state( $id, true );
 		if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
-			return;
+			return true;
 		}
 		$state['failures']    = 0;
 		$state['auto_paused'] = false;
-		self::write_state( $id, $state );
+		return self::write_state( $id, $state );
 	}
 
 	/**

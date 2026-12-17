@@ -217,7 +217,9 @@ Each subscription has a signing secret, `swhs_` plus 40 letters and digits, draw
 - **Delivery results cannot undo it.** `record_success()` and `record_failure()` write only the state option. An auto-pause is a flag in the state, not a rewrite of the subscription, so a delivery that runs for minutes cannot restore a secret the admin has since regenerated. These two methods read past WordPress's per-process options cache, and the admin writers read fresh just before writing. A small window remains between a check and a write; the worst outcome is one stray state update, not an overwrite of settings.
 - **Internal notes are never sent.** `Payload::ticket_data()` throws for a reply whose `_is_internal_note` meta is anything other than empty or zero, so an unexpected value fails closed.
 - **URL checks are not here.** `Subscriptions` checks only that a URL is well formed http or https. The caller must run the network check before saving, and the sender checks again before every attempt.
-- **Cleanup.** Uninstall and the factory reset delete the subscriptions, their state and the threshold.
+- **Cleanup.** Uninstall and the factory reset both call `Subscriptions::purge_all()`, which deletes the subscriptions, every state option found by prefix (including orphans) and the threshold.
+- **Failed saves.** Every write is confirmed by reading the option back; a save that did not store is reported as a failure (`create()` throws `save_failed`, `update()` and `delete()` return false, `regenerate_secret()` returns `''`), so the caller never shows a secret that is not in use.
+
 ### Related privacy lever
 
 `GET /swh/v1/users/technicians` (also v4.1.0 Phase 5) is gated by `read` scope but the email field can be a privacy concern for some operators. The `swh_hide_staff_email` filter, when it returns `true`, OMITS the `email` key from every object in the response. Default is `false` (email exposed to authenticated `read`-scope callers).

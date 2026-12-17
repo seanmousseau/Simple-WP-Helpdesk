@@ -64,8 +64,8 @@ final class Payload {
 	/**
 	 * The `data` object for a ticket event: the REST ticket, plus `reply` when a reply is given.
 	 *
-	 * An internal note can never come out of here. An unreadable or unflagged
-	 * value of the internal-note meta is treated as internal.
+	 * An internal note can never come out of here. A reply with no flag, or a flag of
+	 * '', '0', 0 or false, is public; any other value of `_is_internal_note` is treated as internal.
 	 *
 	 * @param int $ticket_id  Ticket post ID.
 	 * @param int $comment_id Reply comment ID, or 0 for none.

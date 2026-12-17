@@ -4,11 +4,13 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Webhooks;
 
 use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\FakeWpdb;
 use SWH\Tests\Support\OptionStore;
 use SWH\Webhooks\Subscriptions;
 use WP_Mock;
 
 require_once dirname( __DIR__, 2 ) . '/Support/OptionStore.php';
+require_once dirname( __DIR__, 2 ) . '/Support/FakeWpdb.php';
 
 /**
  * Subscription storage, secrets, running state and auto-pause (#371).
@@ -24,14 +26,20 @@ final class SubscriptionsTest extends TestCase {
 
 	private OptionStore $store;
 
+	/** @var mixed */
+	private $previous_wpdb;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		$this->store = new OptionStore();
 		$this->store->install();
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']     = new FakeWpdb( $this->store );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $v ) => trim( strip_tags( (string) $v ) ) ) );
 	}
 
 	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->previous_wpdb;
 		WP_Mock::tearDown();
 	}
 
@@ -571,6 +579,177 @@ final class SubscriptionsTest extends TestCase {
 		$this->store->external_write( 'swh_webhook_subscriptions', array_merge( $this->store->options['swh_webhook_subscriptions'], array( $more ) ) );
 		$this->assertTrue( Subscriptions::delete( $a ) );
 		$this->assertSame( array( 'Other', 'Extra', 'C', 'More' ), array_column( $this->store->options['swh_webhook_subscriptions'], 'label' ) );
+	}
+
+	// ---- Failed saves are never reported as success --------------------------
+
+	public function test_create_throws_save_failed_when_the_write_fails(): void {
+		$this->store->writes_fail = true;
+
+		try {
+			Subscriptions::create( 'CRM', self::URL, array( 'ticket.created' ), true );
+			$this->fail( 'create() returned a secret for a subscription that was never saved.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'save_failed', $e->getMessage() );
+			$this->assertNotInstanceOf( \InvalidArgumentException::class, $e );
+		}
+		$this->assertSame( array(), Subscriptions::all() );
+	}
+
+	public function test_regenerate_secret_returns_empty_when_the_write_fails(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		$this->store->writes_fail = true;
+
+		$this->assertSame( '', Subscriptions::regenerate_secret( $id ) );
+		$this->assertSame( $made['secret'], Subscriptions::find( $id )['secret'] ?? null, 'The old secret is still the one in use.' );
+	}
+
+	public function test_update_returns_false_when_the_write_fails(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->writes_fail = true;
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => false ) ) );
+		$this->assertTrue( Subscriptions::is_active( $id ) );
+		$this->assertFalse( Subscriptions::update( $id, array( 'label' => "Emoji \u{1F389}" ) ) );
+		$this->assertSame( 'CRM', Subscriptions::find( $id )['label'] ?? null );
+	}
+
+	public function test_update_does_not_reset_failures_when_its_save_failed(): void {
+		$id = $this->make( 'CRM', array( 'ticket.created' ), false )['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 9, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->store->writes_fail = true;
+		$this->store->calls       = array();
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+
+		$this->assertSame( 9, Subscriptions::state( $id )['failures'] );
+		$this->assertSame( array(), array_filter( $this->store->calls_to( 'update_option' ), fn( $c ) => 0 === strpos( (string) $c[1], 'swh_webhook_state_' ) ), 'No reset is attempted after a failed save.' );
+	}
+
+	public function test_update_returns_false_when_the_reset_cannot_be_stored(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => false ) );
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+		$this->assertFalse( Subscriptions::is_active( $id ), 'Still paused, and the caller was told.' );
+	}
+
+	public function test_delete_returns_false_and_keeps_state_when_the_write_fails(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::record_failure( $id );
+		$this->store->writes_fail = true;
+
+		$this->assertFalse( Subscriptions::delete( $id ) );
+
+		$this->assertNotNull( Subscriptions::find( $id ) );
+		$this->assertArrayHasKey( 'swh_webhook_state_' . $id, $this->store->options, 'State stays while the subscription exists.' );
+	}
+
+	public function test_record_failure_reports_a_pause_only_when_it_was_stored(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$this->store->writes_fail = true;
+
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		$this->assertTrue( Subscriptions::is_active( $id ) );
+
+		$this->store->writes_fail = false;
+		$this->assertTrue( Subscriptions::record_failure( $id ), 'Once the write works the pause is reported, exactly once.' );
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+	}
+
+	public function test_unchanged_values_still_count_as_saved(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+
+		// update_option() returns false for an unchanged value; that is not a failure.
+		$this->assertTrue( Subscriptions::update( $id, array( 'label' => 'CRM', 'enabled' => true ) ) );
+		$this->assertTrue( Subscriptions::update( $id, array() ) );
+		$this->assertNotSame( '', Subscriptions::regenerate_secret( $id ) );
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+	}
+
+	// ---- Concurrent edits are not undone ------------------------------------
+
+	public function test_update_does_not_put_back_a_regenerated_secret(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		$new  = 'swhs_' . str_repeat( 'R', 40 );
+		$reads = 0;
+		// The second read of the list (the one right before the write) sees another process's regeneration.
+		$this->store->before_get = function ( string $key ) use ( &$reads, $new ): void {
+			if ( 'swh_webhook_subscriptions' === $key && 2 === ++$reads ) {
+				$list              = $this->store->options['swh_webhook_subscriptions'];
+				$list[0]['secret'] = $new;
+				$this->store->external_write( 'swh_webhook_subscriptions', $list );
+			}
+		};
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'label' => 'Renamed' ) ) );
+
+		$stored = $this->store->options['swh_webhook_subscriptions'][0];
+		$this->assertSame( 'Renamed', $stored['label'] );
+		$this->assertSame( $new, $stored['secret'], 'Only the changed field is written; the concurrent regeneration survives.' );
+	}
+
+	public function test_regenerate_secret_does_not_undo_a_concurrent_edit(): void {
+		$id    = $this->make()['subscription']['id'];
+		$reads = 0;
+		$this->store->before_get = function ( string $key ) use ( &$reads ): void {
+			if ( 'swh_webhook_subscriptions' === $key && 2 === ++$reads ) {
+				$list              = $this->store->options['swh_webhook_subscriptions'];
+				$list[0]['label']  = 'Edited elsewhere';
+				$list[0]['enabled'] = false;
+				$this->store->external_write( 'swh_webhook_subscriptions', $list );
+			}
+		};
+
+		$secret = Subscriptions::regenerate_secret( $id );
+
+		$stored = $this->store->options['swh_webhook_subscriptions'][0];
+		$this->assertSame( $secret, $stored['secret'] );
+		$this->assertSame( 'Edited elsewhere', $stored['label'] );
+		$this->assertFalse( $stored['enabled'] );
+	}
+
+	// ---- Pattern anchors, notoptions, purge -------------------------------
+
+	public function test_ids_and_secrets_with_a_trailing_newline_are_not_valid(): void {
+		$uuid = '6f1c2b9e-3a4d-4e5f-8a7b-9c0d1e2f3a4b';
+		$this->assertTrue( Subscriptions::is_uuid( $uuid ) );
+		$this->assertFalse( Subscriptions::is_uuid( $uuid . "\n" ) );
+
+		$id = $this->make()['subscription']['id'];
+		$list = $this->store->options['swh_webhook_subscriptions'];
+		$list[0]['secret'] .= "\n";
+		$this->store->seed( 'swh_webhook_subscriptions', $list );
+		$this->assertSame( array(), Subscriptions::all(), 'A secret with a trailing newline is malformed.' );
+		$this->assertNull( Subscriptions::find( $id ) );
+	}
+
+	public function test_a_fresh_read_removes_only_its_own_notoptions_entry(): void {
+		$this->store->missing = array( 'swh_webhook_subscriptions' => true, 'some_other_option' => true );
+		$this->store->seed( 'swh_webhook_subscriptions', array() );
+		$this->store->missing = array( 'swh_webhook_subscriptions' => true, 'some_other_option' => true );
+
+		Subscriptions::is_active( '11111111-2222-4333-8444-555555555555' );
+
+		$this->assertArrayHasKey( 'some_other_option', $this->store->missing, 'The shared notoptions cache is not wiped.' );
+	}
+
+	public function test_purge_all_removes_orphaned_state_and_its_cached_copy(): void {
+		$orphan = '99999999-9999-4999-8999-999999999999';
+		$this->store->seed( 'swh_webhook_state_' . $orphan, array( 'last_delivery_at' => 0, 'failures' => 3, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->assertSame( 3, Subscriptions::state( $orphan )['failures'], 'Setup: the orphan is cached.' );
+
+		Subscriptions::purge_all();
+
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $orphan, $this->store->options );
+		$this->assertSame( 0, Subscriptions::state( $orphan )['failures'], 'No cached copy survives.' );
 	}
 
 	// ---- Uninstall / reset -------------------------------------------------

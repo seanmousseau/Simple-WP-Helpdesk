@@ -88,6 +88,8 @@ final class SignerTest extends TestCase {
 			'newline in event'       => array( "ping\r\nX-Evil: 1", self::DELIVERY, self::SUB ),
 			'delivery not a uuid'    => array( 'ping', "abc\r\nX-Evil: 1", self::SUB ),
 			'subscription not uuid'  => array( 'ping', self::DELIVERY, 'sub-1' ),
+			'delivery id plus newline' => array( 'ping', self::DELIVERY . "\n", self::SUB ),
+			'subscription id plus newline' => array( 'ping', self::DELIVERY, self::SUB . "\n" ),
 		);
 	}
 
@@ -96,5 +98,19 @@ final class SignerTest extends TestCase {
 		$this->expectException( \InvalidArgumentException::class );
 
 		Signer::headers( $event, $delivery, $sub, '{}', 'swhs_' . str_repeat( 'a', 40 ), 5 );
+	}
+
+	public function test_secret_parameters_are_marked_sensitive(): void {
+		foreach ( array( 'signature', 'headers' ) as $method ) {
+			$param = ( new \ReflectionMethod( Signer::class, $method ) )->getParameters();
+			$found = array_values( array_filter( $param, fn( $p ) => 'secret' === $p->getName() ) );
+			$this->assertCount( 1, $found );
+			$names = array_map( fn( $a ) => $a->getName(), $found[0]->getAttributes() );
+			if ( PHP_VERSION_ID >= 80200 ) {
+				$this->assertContains( 'SensitiveParameter', $names, "$method() secret must not appear in stack traces." );
+			}
+			$source = (string) file_get_contents( SWH_PLUGIN_DIR . 'src/Webhooks/Signer.php' );
+			$this->assertSame( 2, substr_count( $source, '#[\SensitiveParameter] string $secret' ) );
+		}
 	}
 }

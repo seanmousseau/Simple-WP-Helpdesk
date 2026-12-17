@@ -23,7 +23,7 @@ final class Signer {
 	 * @param int    $timestamp Unix seconds at signing time.
 	 * @throws \InvalidArgumentException With `invalid_secret` when the secret is empty.
 	 */
-	public static function signature( string $body, string $secret, int $timestamp ): string {
+	public static function signature( string $body, #[\SensitiveParameter] string $secret, int $timestamp ): string {
 		if ( '' === $secret ) {
 			throw new \InvalidArgumentException( 'invalid_secret' );
 		}
@@ -42,7 +42,7 @@ final class Signer {
 	 * @return array<string, string>
 	 * @throws \InvalidArgumentException With `invalid_event`, `invalid_delivery_id`, `invalid_subscription_id` or `invalid_secret`.
 	 */
-	public static function headers( string $event, string $delivery_id, string $subscription_id, string $body, string $secret, int $timestamp ): array {
+	public static function headers( string $event, string $delivery_id, string $subscription_id, string $body, #[\SensitiveParameter] string $secret, int $timestamp ): array {
 		// Checked here as well as at build time: these values go into header lines.
 		if ( Payload::PING !== $event && ! in_array( $event, Subscriptions::EVENTS, true ) ) {
 			throw new \InvalidArgumentException( 'invalid_event' );
