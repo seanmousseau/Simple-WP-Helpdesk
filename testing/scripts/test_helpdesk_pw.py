@@ -5696,12 +5696,27 @@ def _wh_ready(tag: str) -> bool:
         skip(tag, "needs the Docker test stack (mock webhook receiver); WP_MODE is not docker")
         return False
     import webhook_helpers as wh
-    if not wh.receiver_reachable():
+    # CI starts the receiver with the rest of the stack and has no readiness wait, so give it time.
+    if not wh.wait_until(wh.receiver_reachable, timeout=20, interval=1):
         check(f"{tag}: mock receiver reachable at {wh.RECEIVER_URL}", False,
               "start it with `docker compose -f docker-compose.test.yml up -d webhook-receiver` "
               "(or set WEBHOOK_RECEIVER_URL)")
         return False
+    # The test-only mu-plugin turns page-load WP-Cron off, so a background run cannot send between
+    # two exact-count assertions. Without it these sections could pass or fail by timing.
+    cron_off = wpcli("eval 'echo (defined(\"DISABLE_WP_CRON\") && DISABLE_WP_CRON) ? \"yes\" : \"no\";'").strip().splitlines()
+    if cron_off[-1:] != ["yes"]:
+        check(f"{tag}: DISABLE_WP_CRON is set by the test mu-plugin", False,
+              "docker/webhook-allowed-hosts.php must be mounted into wordpress and wpcli and define it")
+        return False
     return True
+
+
+def _wh_note_saved(ticket_id: str, marker: str) -> bool:
+    """True when a reply with this text exists on the ticket and is flagged as an internal note."""
+    out = wpcli(f'eval \'$c = get_comments(array("post_id"=>{int(ticket_id)},"search"=>"{marker}")); '
+                'echo (count($c) === 1 && (string) get_comment_meta($c[0]->comment_ID, "_is_internal_note", true) === "1") ? "yes" : "no";\'')
+    return out.strip().splitlines()[-1:] == ["yes"]
 
 
 def _wh_open_integrations(page: Page) -> None:
@@ -6072,6 +6087,9 @@ def test_84_webhooks_signing(page: Page):
         check("84 signing admin: the staff reply names a staff author and is public",
               len(admin_replies) >= 1 and admin_replies[0].get("author", {}).get("type") == "staff"
               and admin_replies[0].get("is_internal_note") is False)
+        check("84 signing: both internal notes were really saved as internal notes (so their absence is meaningful)",
+              _wh_note_saved(rest_id, int_rest) and _wh_note_saved(admin_id, int_admin),
+              f"REST {_wh_note_saved(rest_id, int_rest)}, admin {_wh_note_saved(admin_id, int_admin)}")
         bad = [r for r in everything if not wh.signature_ok(r, secret)]
         check("84 signing: every request that arrived verifies against the secret", not bad, f"{len(bad)} bad")
         leaked = [m for m in (int_rest, int_admin) if any(m.encode() in r["body"] for r in everything)]
@@ -6212,6 +6230,8 @@ def test_85_webhooks_retry(page: Page):
                 return
             route.continue_()
 
+        # The region still holds the first resend's text. Clear it, so the waits below see only this result.
+        page.evaluate("document.getElementById('swh-webhooks-live').textContent = ''")
         page.route("**/admin-ajax.php", _handler)
         try:
             page.locator(f".swh-webhook-resend[data-swh-delivery='{failed_post}']").click()

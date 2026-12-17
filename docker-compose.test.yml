@@ -20,6 +20,7 @@ services:
       - "8025:8025"
 
   webhook-receiver:
+    # Same pinned tag as docker/phptest/Dockerfile: bump both together.
     image: php:8.2.36-cli-alpine3.23
     command: ["php", "-S", "0.0.0.0:8090", "-t", "/app", "/app/router.php"]
     ports:

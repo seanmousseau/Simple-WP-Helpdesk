@@ -275,8 +275,8 @@ Helpers are in `testing/scripts/webhook_helpers.py`:
 
 Rules for these sections:
 
-- **Skip and fail.** In SSH mode the sections skip with a reason. In Docker mode an unreachable receiver is a **failure**, so CI cannot silently lose the coverage.
-- **Cron.** Background WP-Cron cannot reach the site from inside the containers, so the helpers are the only thing that sends. If it ever could, the result would not change: a delivery is claimed with one conditional update, so an overlapping run cannot send an attempt twice, and tests assert on what the receiver recorded.
+- **Skip and fail.** In SSH mode the sections skip with a reason. In Docker mode an unreachable receiver is a **failure** (after waiting up to 20 s for it to start), so CI cannot silently lose the coverage.
+- **Cron.** The test-only mu-plugin defines `DISABLE_WP_CRON`, so a page load never runs the delivery job in the background and exact-count assertions cannot race with it. Each section checks that the constant is set and fails if not. The helpers send through WP-CLI (`wp cron event run` and `Dispatcher::run()` ignore the constant). No other section relies on page-load cron. A delivery is claimed with one conditional update, and tests assert on what the receiver recorded.
 - **Clean up.** Each section deletes its webhooks (labels start with `e2e-8x`), tickets and API keys in a `finally` block and resets the receiver. No section depends on another.
 - **Secrets.** Print lengths or match results, never the secret.
 
