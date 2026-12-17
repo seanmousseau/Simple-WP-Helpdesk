@@ -58,6 +58,16 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 *   its composite "reply + status change" branching can emit the email
 	 *   itself; the REST v1 controller, the internal REST drawer, and the
 	 *   portal all leave it on.
+	 * - `is_system` (bool, optional, default false) — System-generated note
+	 *   (e.g. a status-change line). Skips the ticket version bump, the
+	 *   unread flag, the `_swh_last_activity_at` update and the first-response
+	 *   stamp, and allows an empty author name (no "Client"/"Staff" fallback).
+	 * - `is_status_marker` (bool, optional, default false) — Stores comment
+	 *   meta `_swh_status_marker='1'` before `swh_ticket_replied` fires, so
+	 *   webhook listeners can skip status-change lines.
+	 * - `mark_unread` (bool, optional) — Overrides whether `_swh_unread` is
+	 *   set. Default: set for client replies (no `author_user_id`) that are
+	 *   neither internal notes nor system notes.
 	 *
 	 * Side effects:
 	 *
@@ -65,7 +75,10 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 * - Validates attachment IDs (REST) or persists pre-uploaded URLs (admin).
 	 * - Updates `_swh_last_activity_at = time()` so inbox ordering refreshes.
 	 * - For client-authored replies (no `author_user_id`), sets
-	 *   `_swh_unread=1` so the inbox surfaces the new message.
+	 *   `_swh_unread=1` so the inbox surfaces the new message, and deletes the
+	 *   `swh_unread_count` transient (invariant #17). Client replies also
+	 *   store comment meta `_is_user_reply='1'`.
+	 * - All comment meta is written before `swh_ticket_replied` fires.
 	 * - For staff-authored replies, updates `_ticket_first_response_at` if
 	 *   the staff email differs from the requester email and no first
 	 *   response has been recorded.
@@ -128,7 +141,8 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 				}
 			}
 		}
-		if ( '' === $author_name ) {
+		$is_system = ! empty( $data['is_system'] );
+		if ( '' === $author_name && ! $is_system ) {
 			$author_name = $author_user_id > 0 ? __( 'Staff', 'simple-wp-helpdesk' ) : __( 'Client', 'simple-wp-helpdesk' );
 		}
 
@@ -231,6 +245,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		}
 
 		$is_internal_note = ! empty( $data['is_internal_note'] );
+		$is_client_reply  = 0 === $author_user_id && ! $is_internal_note && ! $is_system;
 		$comment_content  = '' !== trim( $body ) ? $body : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 
 		$comment_args = array(
@@ -260,6 +275,11 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			// marks staff/system replies that are NOT internal notes;
 			// portal client replies use a different writer path).
 			update_comment_meta( $comment_id, '_is_user_reply', '0' );
+		} elseif ( $is_client_reply ) {
+			update_comment_meta( $comment_id, '_is_user_reply', '1' );
+		}
+		if ( ! empty( $data['is_status_marker'] ) ) {
+			update_comment_meta( $comment_id, '_swh_status_marker', '1' );
 		}
 		if ( ! empty( $attachment_urls ) ) {
 			update_comment_meta( $comment_id, '_attachments', $attachment_urls );
@@ -269,17 +289,21 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		}
 
 		// --- ticket-level bookkeeping -----------------------------------------
-		update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
+		if ( ! $is_system ) {
+			update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
+		}
 
 		// `_swh_unread` semantics: client replies set the unread flag (admin
-		// inbox surfaces them). Staff replies do not. Internal notes never set
-		// the unread flag.
-		if ( ! $is_internal_note && 0 === $author_user_id ) {
+		// inbox surfaces them). Staff replies do not. Internal notes and system
+		// notes never set it. `mark_unread` lets a caller override the default.
+		$mark_unread = array_key_exists( 'mark_unread', $data ) ? ! empty( $data['mark_unread'] ) : $is_client_reply;
+		if ( $mark_unread ) {
 			update_post_meta( $ticket_id, '_swh_unread', '1' );
+			delete_transient( 'swh_unread_count' ); // Invariant #17.
 		}
 
 		// First-response timestamp — staff reply that isn't the requester.
-		if ( ! $is_internal_note && $author_user_id > 0 ) {
+		if ( ! $is_internal_note && ! $is_system && $author_user_id > 0 ) {
 			$client_email = swh_get_string_meta( $ticket_id, '_ticket_email' );
 			if ( $author_email !== $client_email && ! swh_get_int_meta( $ticket_id, '_ticket_first_response_at' ) ) {
 				update_post_meta( $ticket_id, '_ticket_first_response_at', time() );
@@ -291,7 +315,8 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 
 		// Concurrency: bump the optimistic-locking version so any open editor
 		// surfaces a conflict on the next save.
-		if ( class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
+		// System notes are not user-visible changes (invariant #18).
+		if ( ! $is_system && class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
 			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
 		}
 

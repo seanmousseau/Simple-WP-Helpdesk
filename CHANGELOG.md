@@ -12,6 +12,7 @@ starting from the next release after 1.8.
 
 ### Changed
 
+- **Shared reply helper (internal)** — `swh_insert_helpdesk_reply()` now accepts `is_system`, `is_status_marker` and `mark_unread`, stores `_is_user_reply='1'` on client replies, and clears the `swh_unread_count` transient whenever it sets `_swh_unread` (#564). Existing callers are unchanged apart from the transient clear and the new client-reply meta.
 - **Reproducible CI (internal)** — `composer.lock` is now committed and `composer.json` pins `config.platform.php` to `8.1.0`, so CI on PHP 8.1/8.2/8.3 installs the same tool versions. `php-tests.yml` now also runs on pull requests into `release/**`. The `phptest` Docker gate image is pinned to `php:8.2.36-cli-alpine3.23` (plus composer, pcov and Semgrep versions); the floating tag moved to Python 3.14 and broke the Semgrep install.
 - **Semgrep gate fixed (internal)** — `make semgrep` piped Semgrep through `tail -5`, so findings and crashes still passed, and in a git worktree it scanned 0 files and reported success. It now keeps Semgrep's exit code, prints the full output only on failure, scans with `--no-git-ignore` (same 113 files as a normal checkout; `vendor/` and built assets stay excluded) and fails on 0 files scanned. The Semgrep workflow now also runs on push and pull requests for `release/**`.
 - **PHPStan upkeep (internal)** — removed six unused `include.fileNotFound` ignores and typed `ApiKeys::all()` rows to match its documented return shape. No runtime change.
