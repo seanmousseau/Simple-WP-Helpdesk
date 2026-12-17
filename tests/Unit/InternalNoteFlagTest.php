@@ -42,6 +42,24 @@ final class InternalNoteFlagTest extends TestCase {
 		$this->assertSame( array(), $this->meta_events_for_ticket( 80 ), 'No ticket write of any kind.' );
 	}
 
+	/** The note can be neither marked nor deleted: one log line with the ID and no note text. */
+	public function test_note_that_cannot_be_deleted_is_logged_without_its_text(): void {
+		$this->boot();
+		$this->comment_meta_fails   = fn( string $key ): bool => '_is_internal_note' === $key;
+		$this->delete_comment_fails = true;
+		$log                        = tempnam( sys_get_temp_dir(), 'swhlog' );
+		$previous                   = ini_set( 'error_log', (string) $log );
+
+		$id = swh_insert_helpdesk_reply( 80, array( 'body' => 'Secret staff text', 'author_user_id' => 7, 'is_internal_note' => true ) );
+
+		ini_set( 'error_log', (string) $previous );
+		$written = (string) file_get_contents( (string) $log );
+		unlink( (string) $log );
+		$this->assertFalse( $id );
+		$this->assertSame( 1, substr_count( $written, 'could not be marked or deleted' ) );
+		$this->assertStringNotContainsString( 'Secret staff text', $written );
+	}
+
 	/** A public reply, and an internal note whose flag is stored, still go through. */
 	public function test_helper_still_inserts_when_flag_is_stored(): void {
 		$this->boot();

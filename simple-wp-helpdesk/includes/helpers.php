@@ -348,7 +348,10 @@ function swh_store_internal_note_flag( int $comment_id ): bool {
 	if ( false !== update_comment_meta( $comment_id, '_is_internal_note', '1' ) ) {
 		return true;
 	}
-	wp_delete_comment( $comment_id, true );
+	if ( ! wp_delete_comment( $comment_id, true ) ) {
+		// Neither marked nor deleted: the note may be shown as public. Log the ID only, never the text.
+		error_log( sprintf( 'Simple WP Helpdesk: internal note %d could not be marked or deleted and may be visible to the requester.', $comment_id ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- A rare data-integrity failure that must reach the site owner.
+	}
 	return false;
 }
 

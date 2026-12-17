@@ -92,6 +92,9 @@ trait ReplyPathHarness {
 	/** @var array<int, string> Post status per ticket, 'publish' when absent. */
 	private array $post_status = array();
 
+	/** When true, wp_delete_comment() fails. */
+	private bool $delete_comment_fails = false;
+
 	/** When true, wp_mail() returns false. */
 	private bool $mail_fails = false;
 
@@ -127,6 +130,7 @@ trait ReplyPathHarness {
 		$this->insert_fails = false;
 		$this->comment_meta_fails = null;
 		$this->terms        = array();
+		$this->delete_comment_fails = false;
 		$this->post_status  = array();
 		$this->next_post_id = 77;
 		$this->next_token   = 1;
@@ -168,8 +172,11 @@ trait ReplyPathHarness {
 				return $id;
 			},
 			'wp_delete_comment'     => function ( $id, $force = false ) {
-				unset( $this->comment_meta[ $id ] );
 				$this->events[] = array( 'delete_comment', $id, $force );
+				if ( $this->delete_comment_fails ) {
+					return false;
+				}
+				unset( $this->comment_meta[ $id ] );
 				return true;
 			},
 			'delete_transient'      => function ( $key ) {

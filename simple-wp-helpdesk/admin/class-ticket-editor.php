@@ -66,6 +66,42 @@ function swh_reassigned_notice() {
 }
 
 /**
+ * Adds the flag that makes the editor show the "note not saved" notice after the save redirect.
+ *
+ * @since 4.2.0
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_note_failed_arg( $location ) {
+	return add_query_arg( array( 'swh_note_failed' => '1' ), is_string( $location ) ? $location : '' );
+}
+
+/**
+ * Hooks into admin_notices to tell staff that an internal note was not saved.
+ *
+ * @since 4.2.0
+ * @see swh_note_not_saved_notice()
+ */
+add_action( 'admin_notices', 'swh_note_not_saved_notice' );
+/**
+ * Displays an error notice after the post-save redirect when the internal note could not be saved.
+ *
+ * Reads the `swh_note_failed` GET parameter set by `swh_save_ticket_data()`.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_note_not_saved_notice() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	if ( ! isset( $_GET['swh_note_failed'] ) ) {
+		return;
+	}
+	echo '<div class="notice notice-error is-dismissible"><p>';
+	echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	echo '</p></div>';
+}
+
+/**
  * Hooks into add_meta_boxes to register the Ticket Details and Conversation & Reply meta boxes.
  *
  * @since 2.0.0
@@ -621,7 +657,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// public REST v1 surface all share one insertion choke point
 		// (invariant #20, design-document.md). dispatch_email=false because
 		// internal notes never email the requester.
-		swh_insert_helpdesk_reply(
+		$note_saved = swh_insert_helpdesk_reply(
 			$post_id,
 			array(
 				'body'             => $note_text,
@@ -636,6 +672,10 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 				'actor_id' => get_current_user_id(),
 			)
 		);
+		if ( ! $note_saved ) {
+			// Tell the staff member after the redirect; the note text is gone with the request.
+			add_filter( 'redirect_post_location', 'swh_add_note_failed_arg', 20 );
+		}
 	}
 
 	$just_replied = false;

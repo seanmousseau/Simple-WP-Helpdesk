@@ -35,7 +35,6 @@ final class TicketEditorVersionTest extends TestCase {
 		);
 		WP_Mock::userFunction( 'is_email', array( 'return' => fn( $v ) => false !== strpos( (string) $v, '@' ) ) );
 		WP_Mock::userFunction( 'set_transient', array( 'return' => true ) );
-		WP_Mock::userFunction( 'add_filter', array( 'return' => true ) );
 		$_FILES = array();
 	}
 
@@ -106,6 +105,26 @@ final class TicketEditorVersionTest extends TestCase {
 			$this->inserted[80] = array( 'post_title' => 'Both' );
 		} );
 		$this->assertSame( 1, $this->version_bumps( 80 ) );
+	}
+
+	/** An internal note whose flag cannot be stored is gone, so staff are told after the redirect. */
+	public function test_unsaved_internal_note_adds_an_error_to_the_redirect(): void {
+		$this->boot();
+		$this->comment_meta_fails = fn( string $key ): bool => '_is_internal_note' === $key;
+		WP_Mock::expectFilterAdded( 'redirect_post_location', 'swh_add_note_failed_arg', 20 );
+
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium', 'swh_tech_note_text' => 'Staff only' ) );
+
+		$this->assertSame( 'https://x/edit?swh_note_failed=1', swh_add_note_failed_arg( 'https://x/edit' ) );
+	}
+
+	public function test_saved_internal_note_adds_nothing_to_the_redirect(): void {
+		$this->boot();
+		WP_Mock::expectFilterNotAdded( 'redirect_post_location', 'swh_add_note_failed_arg', 20, 1 );
+
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium', 'swh_tech_note_text' => 'Staff only' ) );
+
+		$this->addToAssertionCount( 1 );
 	}
 
 	public function test_first_save_of_an_auto_draft_is_not_an_edit(): void {
