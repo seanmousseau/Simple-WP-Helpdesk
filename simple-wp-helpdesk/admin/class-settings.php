@@ -167,6 +167,9 @@ function swh_handle_settings_save() {
 	$options_list = swh_get_all_option_keys();
 	$integer_opts = array( 'swh_autoclose_days', 'swh_max_upload_size', 'swh_max_upload_count', 'swh_retention_attachments_days', 'swh_retention_tickets_days', 'swh_ticket_page_id', 'swh_token_expiration_days', 'swh_sla_warn_hours', 'swh_sla_breach_hours' );
 
+	// Set when an attachment list could not be read, so that files may remain.
+	$files_left = array();
+
 	// GDPR specific client delete.
 	if ( isset( $_POST['swh_gdpr_delete'], $_POST['swh_danger_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_danger_nonce'] ) ? $_POST['swh_danger_nonce'] : '' ) ), 'swh_danger_action' ) ) {
 		$gdpr_email = isset( $_POST['swh_gdpr_email'] ) && is_string( $_POST['swh_gdpr_email'] ) ? sanitize_email( wp_unslash( $_POST['swh_gdpr_email'] ) ) : '';
@@ -175,7 +178,9 @@ function swh_handle_settings_save() {
 				$ticket_ids = swh_find_client_ticket_ids( $gdpr_email );
 				$count      = count( $ticket_ids );
 				foreach ( $ticket_ids as $ticket_id ) {
-					swh_delete_ticket_and_files( $ticket_id );
+					if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+						$files_left = array( 'swh_files_left' => '1' );
+					}
 				}
 			} catch ( RuntimeException $e ) {
 				swh_redirect_deletion_failed( $e );
@@ -187,7 +192,7 @@ function swh_handle_settings_save() {
 						'swh_count'  => $count,
 						'swh_email'  => rawurlencode( $gdpr_email ),
 						'swh_tab'    => 'tab-tools',
-					),
+					) + $files_left,
 					admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 				)
 			);
@@ -210,7 +215,9 @@ function swh_handle_settings_save() {
 	if ( isset( $_POST['swh_purge_tickets'], $_POST['swh_danger_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_danger_nonce'] ) ? $_POST['swh_danger_nonce'] : '' ) ), 'swh_danger_action' ) ) {
 		try {
 			foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
-				swh_delete_ticket_and_files( $ticket_id );
+				if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+					$files_left = array( 'swh_files_left' => '1' );
+				}
 			}
 		} catch ( RuntimeException $e ) {
 			swh_redirect_deletion_failed( $e );
@@ -220,7 +227,7 @@ function swh_handle_settings_save() {
 				array(
 					'swh_notice' => 'purged',
 					'swh_tab'    => 'tab-tools',
-				),
+				) + $files_left,
 				admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 			)
 		);
@@ -230,7 +237,9 @@ function swh_handle_settings_save() {
 	if ( isset( $_POST['swh_factory_reset'], $_POST['swh_danger_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_danger_nonce'] ) ? $_POST['swh_danger_nonce'] : '' ) ), 'swh_danger_action' ) ) {
 		try {
 			foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
-				swh_delete_ticket_and_files( $ticket_id );
+				if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+					$files_left = array( 'swh_files_left' => '1' );
+				}
 			}
 		} catch ( RuntimeException $e ) {
 			swh_redirect_deletion_failed( $e );
@@ -241,7 +250,7 @@ function swh_handle_settings_save() {
 				array(
 					'swh_notice' => 'reset',
 					'swh_tab'    => 'tab-tools',
-				),
+				) + $files_left,
 				admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 			)
 		);
@@ -397,6 +406,9 @@ function swh_render_settings_page() {
 	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only GET params set by server redirect; used only for display.
 	if ( isset( $_GET['swh_notice'] ) ) {
 		$notice = sanitize_key( is_string( $_GET['swh_notice'] ) ? $_GET['swh_notice'] : '' );
+		if ( isset( $_GET['swh_files_left'] ) ) {
+			echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. The attachment list of at least one deleted ticket was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+		}
 		// 'saved' notice is handled by swhToast() in swh-admin.js (#334); no server-side notice needed.
 		if ( 'reset' === $notice ) {
 			echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html__( 'Plugin Factory Reset Complete. All tickets/files purged and settings reverted to default.', 'simple-wp-helpdesk' ) . '</strong></p></div>';

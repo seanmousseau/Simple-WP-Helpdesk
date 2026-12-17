@@ -38,6 +38,11 @@ final class DataDeletionTest extends TestCase {
 
 	private string $uploads;
 
+	/** Current address of the uploads folder. */
+	private string $base_url = 'https://example.com/up';
+
+	private string $log;
+
 	/** A ticket that the database refuses to delete. */
 	private int $undeletable = 0;
 
@@ -52,6 +57,8 @@ final class DataDeletionTest extends TestCase {
 		$GLOBALS['wpdb'] = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-deletion-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
+		$this->log = $this->uploads . '.log';
+		ini_set( 'error_log', $this->log );
 
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
@@ -60,7 +67,7 @@ final class DataDeletionTest extends TestCase {
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
 			'update_comment_meta'     => fn( $id, $key, $value ) => $this->set_meta( 'comment', $id, $key, $value ),
 			'delete_comment_meta'     => fn( $id, $key ) => $this->delete_meta( 'comment', $id, $key ),
-			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && str_starts_with( $v, 'a:' ) ? unserialize( $v ) : $v,
+			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			// No clean-up may rewrite a reply.
 			'wp_update_comment'       => fn( $args ) => $this->fail( 'Changed a comment: ' . json_encode( $args ) ),
 			'wp_insert_comment'       => function ( $args ) {
@@ -95,7 +102,7 @@ final class DataDeletionTest extends TestCase {
 				$comment->comment_date_gmt = (string) $this->db->get_col( "SELECT comment_date_gmt FROM wp_comments WHERE comment_ID = $id" )[0];
 				return $comment;
 			},
-			'wp_get_upload_dir'       => fn() => array( 'basedir' => $this->uploads, 'baseurl' => rtrim( self::URL, '/' ) ),
+			'wp_get_upload_dir'       => fn() => array( 'basedir' => $this->uploads, 'baseurl' => $this->base_url ),
 			'get_option'              => function ( $key, $fallback = false ) {
 				$rows = $this->db->get_col( $this->db->prepare( 'SELECT option_value FROM wp_options WHERE option_name = %s', $key ) );
 				return array() === $rows ? $fallback : unserialize( $rows[0] );
@@ -145,6 +152,8 @@ final class DataDeletionTest extends TestCase {
 	protected function tearDown(): void {
 		$_POST = array();
 		unset( $GLOBALS['wpdb'] );
+		ini_restore( 'error_log' );
+		is_file( $this->log ) && unlink( $this->log );
 		$found = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->uploads, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
 		foreach ( $found as $file ) {
 			$file->isDir() ? rmdir( (string) $file ) : unlink( (string) $file );
@@ -497,6 +506,111 @@ final class DataDeletionTest extends TestCase {
 	/** @return array<string, array{string}> */
 	public static function ways_to_delete_files(): array {
 		return array( 'ticket delete' => array( 'delete' ), 'attachment retention' => array( 'retention' ) );
+	}
+
+	/** A library file is recognised by its folder and its exact name, not by a similar name. */
+	public function test_library_items_are_matched_exactly(): void {
+		$items = array(
+			array( '_wp_attached_file' => '2026/01/2026-passport-scan.pdf' ),
+			array( '_wp_attached_file' => '2018/05/scan.pdf', '_wp_attachment_metadata' => array( 'file' => '2018/05/scan.pdf' ) ),
+			array( '_wp_attached_file' => '2019/05/my-scan.pdf', '_wp_attachment_metadata' => array( 'sizes' => array( 'full' => array( 'file' => 'my-scan.pdf' ) ) ) ),
+			array( '_wp_attached_file' => '2019/05/deeper/other.pdf', '_wp_attachment_metadata' => array( 'original_image' => 'scan.pdf' ) ),
+			array( '_wp_attached_file' => 'x2019/05/other.pdf', '_wp_attachment_metadata' => array( 'original_image' => 'scan.pdf' ) ),
+			array( '_wp_attached_file' => '2019/05/big-scaled.jpg', '_wp_attachment_metadata' => array( 'original_image' => 'big.jpg', 'sizes' => array( 'thumbnail' => array( 'file' => 'big-150x150.jpg' ) ) ) ),
+			array( '_wp_attached_file' => '2019/05/torn.jpg', '_wp_attachment_metadata' => 'a:1:{s:14:"original_image";s:99:"torn-original.jpg";}' ),
+			array( '_wp_attached_file' => $this->uploads . '/2017/01/full-path.jpg' ),
+			array( '_wp_attached_file' => 'root-scaled.jpg', '_wp_attachment_metadata' => array( 'original_image' => 'root.jpg' ) ),
+		);
+		foreach ( $items as $i => $meta ) {
+			$this->add_post( 900 + $i, self::OLD, $meta, '', 'attachment', 'inherit' );
+		}
+		$library = array( '2017/01/full-path.jpg', '2019/05/big-150x150.jpg', '2019/05/big.jpg', '2019/05/torn-original.jpg', 'root.jpg' );
+		$client  = array( '2019/05/scan.pdf', '2019/06/big.jpg', '2019/05/root.jpg' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array_map( fn( $n ) => $this->file( $n ), array_merge( $library, $client ) ) ) );
+		$this->assertTrue( swh_delete_ticket_and_files( 1 ) );
+		$this->assertSame( $library, $this->files_left() );
+	}
+
+	/**
+	 * @dataProvider moved_sites
+	 * @param string[] $names Files stored under the old address.
+	 */
+	public function test_files_are_found_after_the_site_address_changes( string $old, string $new, array $names ): void {
+		$this->base_url = $new;
+		foreach ( array( 'delete', 'retention' ) as $way ) {
+			$outside = $this->uploads . '-outside.txt';
+			touch( $outside );
+			array_map( fn( $n ) => $this->file( $n ), $names );
+			$urls = array_map( fn( $n ) => $old . $n, array_merge( $names, array( 'swh-helpdesk/../../' . basename( $outside ), '../' . basename( $outside ) ) ) );
+			$this->add_post( 1, self::OLD, array( '_ticket_attachments' => $urls ) );
+			'delete' === $way ? swh_delete_ticket_and_files( 1 ) : $this->run_retention( 'attachments' );
+			$this->assertTrue( file_exists( $outside ) && unlink( $outside ), 'Outside the uploads folder.' );
+			$this->assertSame( array(), $this->files_left(), $way );
+		}
+	}
+
+	/** @return array<string, array{string, string, string[]}> */
+	public static function moved_sites(): array {
+		$both = array( '2019/05/y.txt', 'swh-helpdesk/x.txt' );
+		$std  = 'https://new.example.org/wp-content/uploads';
+		return array(
+			'https'                         => array( 'http://new.example.org/wp-content/uploads/', $std, $both ),
+			'other domain and port'         => array( 'http://old.example.com:8080/wp-content/uploads/', $std, $both ),
+			'out of a subfolder'            => array( 'https://old.example.com/blog/wp-content/uploads/', $std, $both ),
+			'into a subfolder'              => array( 'https://old.example.com/wp-content/uploads/', 'https://new.example.org/shop/wp-content/uploads', $both ),
+			'site folder called uploads'    => array( 'https://old.example.com/uploads/wp-content/uploads/', $std, $both ),
+			'other content folder'          => array( 'https://old.example.com/wp-content/uploads/', 'https://new.example.org/app/uploads', $both ),
+			'uploads folder has a new name' => array( 'https://old.example.com/wp-content/uploads/', 'https://new.example.org/files', array( 'swh-helpdesk/x.txt' ) ),
+		);
+	}
+
+	public function test_a_damaged_list_of_another_ticket_keeps_the_file(): void {
+		// A plain search and replace of the address leaves the string lengths wrong.
+		$torn = fn( $name ) => 'a:1:{i:0;s:9:"https://example.com/up/swh-helpdesk/' . $name . '";}';
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/a.txt' ), $this->file( 'swh-helpdesk/b.txt' ), $this->file( 'swh-helpdesk/c.txt' ) ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachments' => $torn( 'a.txt' ) ) );
+		$reply = $this->add_reply( 2 );
+		// Cut off.
+		$this->set_meta( 'comment', $reply, '_attachments', substr( $torn( 'b.txt' ), 0, -2 ) );
+		swh_delete_ticket_and_files( 1 );
+		$this->assertSame( array( 'swh-helpdesk/a.txt', 'swh-helpdesk/b.txt' ), $this->files_left() );
+	}
+
+	/** @dataProvider damaged_places */
+	public function test_a_damaged_list_is_reported( string $place ): void {
+		$torn = 'a:1:{i:0;s:9:"https://example.com/up/swh-helpdesk/private-name.txt";}';
+		$seed = function () use ( $place, $torn ) {
+			$this->file( 'swh-helpdesk/private-name.txt' );
+			$this->add_post( 7, self::OLD, array( '_ticket_email' => 'client@example.com' ) );
+			$reply = $this->add_reply( 7 );
+			'post' === $place ? $this->set_meta( 'post', 7, '_ticket_attachments', $torn ) : $this->set_meta( 'comment', $reply, '_attachments', $torn );
+		};
+		foreach ( array( 'swh_gdpr_delete', 'swh_purge_tickets', 'swh_factory_reset' ) as $button ) {
+			$seed();
+			$url = $this->press( $button, array( 'swh_gdpr_email' => 'client@example.com' ) );
+			$this->assertStringContainsString( 'swh_files_left=1', $url, $button );
+			$this->assertSame( array(), $this->remaining() );
+		}
+		$seed();
+		$this->run_retention( 'attachments' );
+		$notes = array_slice( $this->texts( 7 ), 1 );
+		$this->assertCount( 1, $notes, 'One note, and the job does not get stuck.' );
+		$this->assertStringContainsString( 'files may remain', $notes[0] );
+
+		$log = (string) file_get_contents( $this->log );
+		$this->assertSame( 4, substr_count( $log, 'ticket 7' ) );
+		$this->assertStringNotContainsString( 'private-name', $log );
+		$this->assertStringNotContainsString( 'client@', $log );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function damaged_places(): array {
+		return array( 'ticket' => array( 'post' ), 'reply' => array( 'comment' ) );
+	}
+
+	public function test_readable_lists_give_no_warning(): void {
+		$this->add( 1, 'publish' );
+		$this->assertStringNotContainsString( 'swh_files_left', $this->press( 'swh_purge_tickets' ) );
 	}
 
 	/** Before 1.0 a file was stored as a Media Library item or as one URL. */

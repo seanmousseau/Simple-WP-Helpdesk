@@ -187,8 +187,9 @@ function swh_process_retention_attachments() {
  */
 function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
 	global $wpdb;
-	$except = array( 'ticket' => $ticket_id );
-	$urls   = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ) );
+	$except  = array( 'ticket' => $ticket_id );
+	$damaged = false;
+	$urls    = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
 	foreach ( $urls as $url ) {
 		swh_delete_ticket_file( $url, $except );
 	}
@@ -198,10 +199,25 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
 		delete_post_meta( $ticket_id, '_ticket_attachment_id' );
 	}
 	delete_post_meta( $ticket_id, '_ticket_attachment_url' );
-	if ( delete_post_meta( $ticket_id, '_ticket_attachments' ) && $urls ) {
+	if ( ! delete_post_meta( $ticket_id, '_ticket_attachments' ) ) {
+		return;
+	}
+	if ( $damaged ) {
+		swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
+	} elseif ( $urls ) {
 		/* translators: %d: number of days for retention */
 		swh_add_retention_note( $ticket_id, sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ) );
 	}
+}
+
+/**
+ * Returns the note for an attachment list that could not be read.
+ *
+ * @since 4.2.0
+ * @return string
+ */
+function swh_damaged_list_note(): string {
+	return __( 'An attachment list of this ticket was damaged and has been removed. Its files may remain in the uploads folder. An administrator should check it.', 'simple-wp-helpdesk' );
 }
 
 /**
@@ -223,14 +239,21 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 	);
 	foreach ( $comment_ids as $id ) {
 		$comment_id = (int) $id;
-		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key = '_attachments'", $comment_id ) );
+		$comment    = get_comment( $comment_id );
+		$ticket_id  = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
+		$damaged    = false;
+		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key = '_attachments'", $comment_id ), $ticket_id, $damaged );
 		foreach ( $urls as $url ) {
 			swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) );
 		}
-		$comment = get_comment( $comment_id );
-		if ( delete_comment_meta( $comment_id, '_attachments' ) && $urls && $comment instanceof WP_Comment ) {
+		if ( ! delete_comment_meta( $comment_id, '_attachments' ) || ! $comment instanceof WP_Comment ) {
+			continue;
+		}
+		if ( $damaged ) {
+			swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
+		} elseif ( $urls ) {
 			/* translators: 1: date and time of the reply, 2: number of days for retention */
-			swh_add_retention_note( (int) $comment->comment_post_ID, sprintf( __( 'Attachments of the reply from %1$s automatically purged (older than %2$d days).', 'simple-wp-helpdesk' ), swh_format_comment_date( $comment ), $days ) );
+			swh_add_retention_note( $ticket_id, sprintf( __( 'Attachments of the reply from %1$s automatically purged (older than %2$d days).', 'simple-wp-helpdesk' ), swh_format_comment_date( $comment ), $days ) );
 		}
 	}
 }

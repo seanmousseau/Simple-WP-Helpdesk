@@ -334,21 +334,59 @@ function swh_upload_rejection_message( array $rejected ): string {
 }
 
 /**
- * Resolves the URL of an uploaded file to the file on disk.
+ * Returns the part of a stored file URL after the uploads folder.
+ *
+ * Ignores the scheme, the host and any folder before the uploads folder, because the
+ * site may have moved since the URL was stored.
  *
  * @since 4.2.0
- * @param string $url File URL.
- * @return array{path: string, name: string}|null The real path, and the name relative to the
- *                                                uploads folder, such as `swh-helpdesk/a.txt`.
+ * @param string $url      Stored file URL.
+ * @param string $base_url Current URL of the uploads folder.
+ * @return string Relative path such as `swh-helpdesk/a.txt`, or '' when the URL has no uploads folder.
+ *                Not checked for `..`.
+ */
+function swh_upload_url_to_relative_path( string $url, string $base_url ): string {
+	// The plugin's own folder is enough, also when the uploads folder got another name.
+	if ( preg_match( '#/(swh-helpdesk/[^/]+)$#', $url, $match ) ) {
+		return $match[1];
+	}
+	$host = '#^(?:[a-z][a-z0-9+.-]*:)?//[^/]*#i';
+	$path = (string) preg_replace( $host, '', $url );
+	$base = trim( (string) preg_replace( $host, '', $base_url ), '/' );
+	if ( '' === $base ) {
+		return ltrim( $path, '/' );
+	}
+	// Longest first: the site may have moved into or out of a subfolder.
+	$folders = explode( '/', $base );
+	while ( $folders ) {
+		$marker = '/' . implode( '/', $folders ) . '/';
+		$found  = strpos( $path, $marker );
+		if ( false !== $found ) {
+			return substr( $path, $found + strlen( $marker ) );
+		}
+		if ( 'uploads' === array_shift( $folders ) ) {
+			break; // On multisite the rest is `sites/2`, which does not name the uploads folder.
+		}
+	}
+	return '';
+}
+
+/**
+ * Resolves the stored URL of an uploaded file to the file on disk.
+ *
+ * Only for deciding what to delete. Downloads use their own check in swh_serve_file().
+ *
+ * @since 4.2.0
+ * @param string $url File URL, under the current or an earlier address of the site.
+ * @return array{path: string, name: string, stored: string}|null The real path, the name relative to the
+ *                                                uploads folder, such as `swh-helpdesk/a.txt`, and that
+ *                                                name as the URL has it, which differs when a folder is a link.
  *                                                Null when there is no such file in that folder.
  */
 function swh_resolve_upload_url( string $url ): ?array {
 	$upload_dir = wp_get_upload_dir();
-	$base_url   = rtrim( $upload_dir['baseurl'], '/' ) . '/';
-	if ( ! str_starts_with( $url, $base_url ) ) {
-		return null;
-	}
-	$path = realpath( $upload_dir['basedir'] . '/' . substr( $url, strlen( $base_url ) ) );
+	$relative   = swh_upload_url_to_relative_path( $url, $upload_dir['baseurl'] );
+	$path       = '' === $relative ? false : realpath( $upload_dir['basedir'] . '/' . $relative );
 	if ( false === $path || ! is_file( $path ) ) {
 		return null;
 	}
@@ -357,8 +395,9 @@ function swh_resolve_upload_url( string $url ): ?array {
 		$real = realpath( $upload_dir['basedir'] . '/' . $folder );
 		if ( false !== $real && str_starts_with( $path, $real . DIRECTORY_SEPARATOR ) ) {
 			return array(
-				'path' => $path,
-				'name' => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
+				'path'   => $path,
+				'name'   => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
+				'stored' => $relative,
 			);
 		}
 	}
@@ -403,22 +442,46 @@ function swh_deletion_query( string $sql ): array {
 }
 
 /**
- * Runs a query that selects attachment meta values, and returns the URLs in them.
+ * Reads the file URLs from one stored attachment value.
  *
  * @since 4.2.0
- * @param string $sql Prepared query that selects `meta_value`.
+ * @param string $value Raw `meta_value`: a serialized list of URLs, or one URL in older formats.
+ * @return string[]|null File URLs, or null when the value is damaged and may name files.
+ */
+function swh_read_file_urls( string $value ): ?array {
+	$stored = maybe_unserialize( $value );
+	// A list that was cut off comes back as the raw text, and one with wrong lengths as false.
+	if ( is_string( $stored ) && ! preg_match( '/^\s*[a-zA-Z]:\d+:/', $stored ) ) {
+		$stored = array( $stored );
+	}
+	if ( ! is_array( $stored ) ) {
+		return str_contains( $value, '/' ) ? null : array();
+	}
+	return array_values( array_filter( $stored, static fn( $url ): bool => is_string( $url ) && '' !== $url ) );
+}
+
+/**
+ * Runs a query that selects the attachment values of one ticket or reply, and returns
+ * the URLs in them. Logs a damaged value without its content.
+ *
+ * @since 4.2.0
+ * @param string $sql       Prepared query that selects `meta_value`.
+ * @param int    $ticket_id Ticket post ID, for the log.
+ * @param bool   $damaged   Set to true when a value could not be read, so that files may remain.
  * @return string[] File URLs.
  * @throws RuntimeException When the query fails.
  */
-function swh_query_file_urls( string $sql ): array {
+function swh_query_file_urls( string $sql, int $ticket_id, bool &$damaged ): array {
 	$urls = array();
 	foreach ( swh_deletion_query( $sql ) as $value ) {
-		// Current format: a list of URLs. Older formats: one URL.
-		foreach ( (array) maybe_unserialize( $value ) as $url ) {
-			if ( is_string( $url ) && '' !== $url ) {
-				$urls[] = $url;
-			}
+		$found = swh_read_file_urls( $value );
+		if ( null === $found ) {
+			$damaged = true;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the admin notice points to this log.
+			error_log( sprintf( 'Simple WP Helpdesk: an attachment list of ticket %d is damaged and could not be read. Its files may remain in the uploads folder.', $ticket_id ) );
+			continue;
 		}
+		array_push( $urls, ...$found );
 	}
 	return $urls;
 }
@@ -437,16 +500,16 @@ function swh_query_file_urls( string $sql ): array {
  */
 function swh_is_ticket_file_in_use( string $name, array $except ): bool {
 	global $wpdb;
-	$like = '%' . $wpdb->esc_like( '/' . $name ) . '%';
-	$urls = array_merge(
-		swh_query_file_urls(
+	$like   = '%' . $wpdb->esc_like( '/' . $name ) . '%';
+	$values = array_merge(
+		swh_deletion_query(
 			(string) $wpdb->prepare(
 				"SELECT m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND p.ID <> %d AND m.meta_key IN ('_ticket_attachments', '_ticket_attachment_url') AND m.meta_value LIKE %s",
 				$except['ticket'] ?? 0,
 				$like
 			)
 		),
-		swh_query_file_urls(
+		swh_deletion_query(
 			(string) $wpdb->prepare(
 				"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID <> %d AND c.comment_ID <> %d AND m.meta_key IN ('_attachments', '_attachment_url') AND m.meta_value LIKE %s",
 				$except['replies_of'] ?? 0,
@@ -455,10 +518,64 @@ function swh_is_ticket_file_in_use( string $name, array $except ): bool {
 			)
 		)
 	);
-	foreach ( $urls as $url ) {
-		// Compare without the address: the site may have moved to another domain or to https.
-		if ( str_ends_with( $url, '/' . $name ) ) {
+	foreach ( $values as $value ) {
+		$urls = swh_read_file_urls( $value );
+		if ( null === $urls ) {
+			return true; // Damaged, but the query found the name in it.
+		}
+		foreach ( $urls as $url ) {
+			// Compare without the address: the site may have moved to another domain or to https.
+			if ( str_ends_with( $url, '/' . $name ) ) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * Tells whether a file belongs to the Media Library: as an item, or as a size or the
+ * original of an item in the same folder.
+ *
+ * @since 4.2.0
+ * @param string $name File name relative to the uploads folder, such as `2026/01/a.jpg`.
+ * @return bool
+ * @throws RuntimeException When a query fails.
+ */
+function swh_is_media_library_file( string $name ): bool {
+	global $wpdb;
+	$file   = basename( $name );
+	$folder = substr( $name, 0, -strlen( $file ) );
+	// WordPress stores the path relative to the uploads folder, but also accepts a full path.
+	foreach ( array( '', wp_get_upload_dir()['basedir'] . '/' ) as $prefix ) {
+		$items = swh_deletion_query( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_wp_attached_file' AND meta_value = %s", $prefix . $name ) );
+		if ( in_array( $prefix . $name, $items, true ) ) {
 			return true;
+		}
+		// Sizes and originals are stored by name only, next to the item's own file.
+		$values = swh_deletion_query(
+			(string) $wpdb->prepare(
+				"SELECT m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->postmeta} a ON a.post_id = m.post_id WHERE a.meta_key = '_wp_attached_file' AND a.meta_value LIKE %s AND a.meta_value NOT LIKE %s AND m.meta_key IN ('_wp_attachment_metadata', '_wp_attachment_backup_sizes') AND m.meta_value LIKE %s",
+				$wpdb->esc_like( $prefix . $folder ) . '%',
+				$wpdb->esc_like( $prefix . $folder ) . '%/%',
+				'%' . $wpdb->esc_like( $file ) . '%'
+			)
+		);
+		foreach ( $values as $value ) {
+			$names = maybe_unserialize( $value );
+			if ( ! is_array( $names ) ) {
+				return true; // Damaged, but the query found the name in it.
+			}
+			$found = false;
+			array_walk_recursive(
+				$names,
+				static function ( $item ) use ( $file, &$found ): void {
+					$found = $found || $item === $file;
+				}
+			);
+			if ( $found ) {
+				return true;
+			}
 		}
 	}
 	return false;
@@ -472,8 +589,8 @@ function swh_is_ticket_file_in_use( string $name, array $except ): bool {
  * can attach an existing item). The caller always drops its own reference.
  *
  * Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding a Media
- * Library item, so a file outside `swh-helpdesk/` is deleted only when no Media
- * Library item mentions its name.
+ * Library item, so a file outside `swh-helpdesk/` is deleted only when it is not in
+ * the Media Library; see swh_is_media_library_file().
  *
  * @since 4.2.0
  * @param string                                             $url    File URL.
@@ -482,24 +599,19 @@ function swh_is_ticket_file_in_use( string $name, array $except ): bool {
  * @throws RuntimeException When a query fails. The file is then still there.
  */
 function swh_delete_ticket_file( string $url, array $except ): void {
-	global $wpdb;
 	$file = swh_resolve_upload_url( $url );
 	if ( ! $file ) {
 		return;
 	}
-	if ( ! str_starts_with( $file['name'], 'swh-helpdesk/' ) ) {
-		// The last two keys also list the original of an image that was edited or scaled.
-		$sql = $wpdb->prepare(
-			"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ('_wp_attached_file', '_wp_attachment_metadata', '_wp_attachment_backup_sizes') AND meta_value LIKE %s LIMIT 1",
-			'%' . $wpdb->esc_like( basename( $file['name'] ) ) . '%'
-		);
-		if ( swh_deletion_query( (string) $sql ) ) {
+	foreach ( array_unique( array( $file['name'], $file['stored'] ) ) as $name ) {
+		if ( ! str_starts_with( $file['name'], 'swh-helpdesk/' ) && swh_is_media_library_file( $name ) ) {
+			return;
+		}
+		if ( swh_is_ticket_file_in_use( $name, $except ) ) {
 			return;
 		}
 	}
-	if ( ! swh_is_ticket_file_in_use( $file['name'], $except ) ) {
-		wp_delete_file( $file['path'] );
-	}
+	wp_delete_file( $file['path'] );
 }
 
 /**
@@ -637,7 +749,7 @@ function swh_find_client_ticket_ids( string $email ): array {
  * swh_delete_ticket_file().
  *
  * @param int $ticket_id The ticket post ID.
- * @return void
+ * @return bool False when an attachment list was damaged, so that files may remain.
  * @throws RuntimeException When the database fails. The ticket then still exists, and
  *                          the caller must not go on deleting.
  */
@@ -648,11 +760,12 @@ function swh_delete_ticket_and_files( $ticket_id ) {
 		'replies_of' => $ticket_id,
 	);
 	// Read everything before the first deletion, so that an error here changes nothing.
-	$urls  = array_merge(
-		swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ) ),
-		swh_query_file_urls( (string) $wpdb->prepare( "SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url')", $ticket_id ) )
+	$damaged = false;
+	$urls    = array_merge(
+		swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged ),
+		swh_query_file_urls( (string) $wpdb->prepare( "SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url')", $ticket_id ), $ticket_id, $damaged )
 	);
-	$items = swh_deletion_query( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_ticket_attachment_id'", $ticket_id ) );
+	$items   = swh_deletion_query( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_ticket_attachment_id'", $ticket_id ) );
 	foreach ( $urls as $url ) {
 		swh_delete_ticket_file( $url, $except );
 	}
@@ -662,6 +775,7 @@ function swh_delete_ticket_and_files( $ticket_id ) {
 	if ( false === wp_delete_post( $ticket_id, true ) ) {
 		throw new RuntimeException( sprintf( 'Ticket %d could not be deleted.', (int) $ticket_id ) );
 	}
+	return ! $damaged;
 }
 
 /**

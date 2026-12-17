@@ -118,11 +118,15 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | In `swh-helpdesk/`, used by nothing else | Deleted |
 | Also listed by another ticket or reply, in any status | Kept until the last of them goes. Tickets merged before 4.2.0 share their files |
 | In the Media Library (a REST reply can attach an existing item) | Kept |
-| Outside `swh-helpdesk/`, and no Media Library item mentions its name | Deleted. Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding an item |
+| Outside `swh-helpdesk/`, and not in the Media Library (as an item, or as a size or original of an item in the same folder) | Deleted. Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding an item |
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file |
 | Outside the uploads folder | Never touched |
 
 If the check for other users fails with a database error, nothing is deleted and the tool stops.
+
+Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
+
+An attachment list that cannot be read (for example after a plain search and replace in the database) is logged with the ticket number only. The settings page then warns that files may remain, and attachment retention says so in its internal note. Such a list on another ticket still protects the files it names.
 
 ---
 
