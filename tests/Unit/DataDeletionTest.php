@@ -30,6 +30,9 @@ final class DataDeletionTest extends TestCase {
 	/** @var int[] Media Library items deleted through core. */
 	private array $deleted_items = array();
 
+	/** @var array<string, true> Objects whose meta cache is stale: `post:ID` or `comment:ID`. */
+	private array $stale_meta = array();
+
 	/** @var array<string, true> Transients that are set. */
 	private array $locks = array();
 
@@ -64,7 +67,12 @@ final class DataDeletionTest extends TestCase {
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
 			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),
-			'metadata_exists'         => fn( $type, $id, $key ) => 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
+			// A stale object cache hides a key until the cache of that object is dropped.
+			'wp_cache_delete'         => function ( $id, $group ) {
+				unset( $this->stale_meta[ str_replace( '_meta', '', (string) $group ) . ':' . $id ] );
+				return true;
+			},
+			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . ':' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
 			'delete_post_meta'        => fn( $id, $key ) => $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
 			'update_comment_meta'     => fn( $id, $key, $value ) => $this->set_meta( 'comment', $id, $key, $value ),
@@ -785,6 +793,24 @@ final class DataDeletionTest extends TestCase {
 		$before = $this->db->get_col( 'SELECT COUNT(*) FROM wp_comments' )[0];
 		$this->run_retention( 'attachments' );
 		$this->assertSame( $before, $this->db->get_col( 'SELECT COUNT(*) FROM wp_comments' )[0], 'A cleaned candidate is not picked again.' );
+	}
+
+	/** A stale meta cache that hides the key neither blocks the queue nor adds a second note (#51). */
+	public function test_attachment_retention_does_not_trust_a_stale_meta_cache(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $this->file( 'swh-helpdesk/stale.txt' ) ) );
+		$this->add_post( 2, self::OLD );
+		$reply = $this->add_reply( 2 );
+		$this->set_meta( 'comment', $reply, '_attachment_url', $this->file( 'swh-helpdesk/stale-reply.txt' ) );
+		$this->stale_meta = array( 'post:1' => true, 'comment:' . $reply => true );
+
+		$this->run_retention( 'attachments' );
+
+		$this->stale_meta = array();
+		$this->assertFalse( metadata_exists( 'post', 1, '_ticket_attachment_url' ), 'The key is cleared although the cache hid it.' );
+		$this->assertFalse( metadata_exists( 'comment', $reply, '_attachment_url' ) );
+		$this->assertCount( 1, $this->texts( 1 ), 'One note.' );
+		$this->run_retention( 'attachments' );
+		$this->assertCount( 1, $this->texts( 1 ), 'No second note.' );
 	}
 
 	public function test_attachment_retention_keeps_references_on_a_database_error(): void {

@@ -189,7 +189,9 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
 	global $wpdb;
 	$except  = array( 'ticket' => $ticket_id );
 	$damaged = false;
-	$urls    = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
+	// A cached copy of the meta may hide a key that the database has. Decide from the database.
+	wp_cache_delete( $ticket_id, 'post_meta' );
+	$urls = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
 	foreach ( $urls as $url ) {
 		swh_delete_ticket_file( $url, $except );
 	}
@@ -257,6 +259,8 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 			swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) );
 		}
 		// Clear exactly the keys that were read; a reply with only the oldest key is not picked again.
+		// A cached copy of the meta may hide a key that the database has, so drop it first.
+		wp_cache_delete( $comment_id, 'comment_meta' );
 		$cleared = true;
 		foreach ( array( '_attachments', '_attachment_url' ) as $key ) {
 			if ( metadata_exists( 'comment', $comment_id, $key ) && ! delete_comment_meta( $comment_id, $key ) ) {
