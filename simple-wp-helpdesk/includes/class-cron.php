@@ -160,7 +160,7 @@ function swh_process_retention_attachments() {
 		$ticket_ids = swh_find_ticket_ids_in_any_status(
 			array(
 				'modified_before' => $threshold_date,
-				'meta_key'        => '_ticket_attachments', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				'meta_keys'       => array( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 				'limit'           => 1,
 			)
 		);
@@ -196,15 +196,25 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
 	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
 	if ( $legacy_id ) {
 		swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except );
-		delete_post_meta( $ticket_id, '_ticket_attachment_id' );
 	}
-	delete_post_meta( $ticket_id, '_ticket_attachment_url' );
-	if ( ! delete_post_meta( $ticket_id, '_ticket_attachments' ) ) {
+	// Clear exactly the keys this run processed. A ticket that only has the oldest
+	// keys is cleaned up too, and none of them is selected again.
+	$had_keys = false;
+	foreach ( array( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ) as $key ) {
+		if ( ! metadata_exists( 'post', $ticket_id, $key ) ) {
+			continue;
+		}
+		$had_keys = true;
+		if ( ! delete_post_meta( $ticket_id, $key ) ) {
+			return; // The reference stays, so the next run tries again.
+		}
+	}
+	if ( ! $had_keys ) {
 		return;
 	}
 	if ( $damaged ) {
 		swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
-	} elseif ( $urls ) {
+	} elseif ( $urls || $legacy_id ) {
 		/* translators: %d: number of days for retention */
 		swh_add_retention_note( $ticket_id, sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ) );
 	}
@@ -234,7 +244,7 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 	global $wpdb;
 	// Direct SQL, like the ticket query: every status, and the date in UTC.
 	$comment_ids = swh_deletion_query(
-		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key = '_attachments' AND "
+		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ( '_attachments', '_attachment_url' ) AND "
 		. swh_older_than_sql( 'c.comment_date', $threshold_date ) . ' ORDER BY c.comment_ID ASC LIMIT 1'
 	);
 	foreach ( $comment_ids as $id ) {
@@ -242,11 +252,18 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		$comment    = get_comment( $comment_id );
 		$ticket_id  = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
 		$damaged    = false;
-		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key = '_attachments'", $comment_id ), $ticket_id, $damaged );
+		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
 		foreach ( $urls as $url ) {
 			swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) );
 		}
-		if ( ! delete_comment_meta( $comment_id, '_attachments' ) || ! $comment instanceof WP_Comment ) {
+		// Clear exactly the keys that were read; a reply with only the oldest key is not picked again.
+		$cleared = true;
+		foreach ( array( '_attachments', '_attachment_url' ) as $key ) {
+			if ( metadata_exists( 'comment', $comment_id, $key ) && ! delete_comment_meta( $comment_id, $key ) ) {
+				$cleared = false;
+			}
+		}
+		if ( ! $cleared || ! $comment instanceof WP_Comment ) {
 			continue;
 		}
 		if ( $damaged ) {

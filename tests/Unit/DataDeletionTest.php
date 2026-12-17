@@ -64,6 +64,7 @@ final class DataDeletionTest extends TestCase {
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
 			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),
+			'metadata_exists'         => fn( $type, $id, $key ) => 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
 			'delete_post_meta'        => fn( $id, $key ) => $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
 			'update_comment_meta'     => fn( $id, $key, $value ) => $this->set_meta( 'comment', $id, $key, $value ),
@@ -757,6 +758,33 @@ final class DataDeletionTest extends TestCase {
 		$this->assertStringContainsString( 'delete_failed', $this->press( 'swh_factory_reset' ) );
 		$this->assertSame( array( 1, 2 ), $this->remaining() );
 		$this->assertSame( 'SECRET', swh_get_option( 'integrations', 'inbound_secret' ) );
+	}
+
+	/** Tickets and replies that keep only the oldest keys are cleaned up too, once, and never picked again (#51). */
+	public function test_attachment_retention_cleans_legacy_only_tickets_and_replies(): void {
+		$this->add_post( 910, self::OLD, array( '_wp_attached_file' => '2023/01/a.txt', 'parent' => 2 ), '', 'attachment', 'inherit' );
+		$this->file( '2023/01/a.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $this->file( 'swh-helpdesk/url-only.txt' ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachment_id' => '910' ) );
+		$this->add_post( 3, self::OLD );
+		$reply = $this->add_reply( 3 );
+		$this->set_meta( 'comment', $reply, '_attachment_url', $this->file( 'swh-helpdesk/reply-url-only.txt' ) );
+		$kept = $this->add_reply( 3, self::days_ago( 1 ) );
+		$this->set_meta( 'comment', $kept, '_attachment_url', $this->file( 'swh-helpdesk/recent.txt' ) );
+
+		$this->run_retention( 'attachments' );
+
+		$this->assertSame( array( 'swh-helpdesk/recent.txt' ), array_values( array_diff( $this->files_left(), array( '2023/01/a.txt' ) ) ) );
+		$this->assertSame( array( 910 ), $this->deleted_items );
+		foreach ( array( 1 => '_ticket_attachment_url', 2 => '_ticket_attachment_id' ) as $id => $key ) {
+			$this->assertFalse( metadata_exists( 'post', $id, $key ), "Ticket $id keeps $key." );
+			$this->assertCount( 1, $this->texts( $id ), "Ticket $id gets one note." );
+		}
+		$this->assertFalse( metadata_exists( 'comment', $reply, '_attachment_url' ) );
+		$this->assertTrue( metadata_exists( 'comment', $kept, '_attachment_url' ), 'A recent reply keeps its file.' );
+		$before = $this->db->get_col( 'SELECT COUNT(*) FROM wp_comments' )[0];
+		$this->run_retention( 'attachments' );
+		$this->assertSame( $before, $this->db->get_col( 'SELECT COUNT(*) FROM wp_comments' )[0], 'A cleaned candidate is not picked again.' );
 	}
 
 	public function test_attachment_retention_keeps_references_on_a_database_error(): void {
