@@ -46,6 +46,8 @@ from playwright.sync_api import sync_playwright, Page, TimeoutError as Playwrigh
 from _selectors import (
     bulk_bar,
     drawer,
+    drawer_reply_box,
+    drawer_send_button,
     drawer_status_select,
     inbox_active_view,
     inbox_root,
@@ -367,6 +369,21 @@ def _php_str(val: str) -> str:
     double-quote context.
     """
     return val.replace('\\', '\\\\').replace("'", "\\'")
+
+
+def _post_meta(post_id, key: str) -> str:
+    """Read one post meta value via WP-CLI (empty string when absent)."""
+    return wpcli(f'eval "echo get_post_meta({post_id}, \'{key}\', true);"').strip()
+
+
+def _wait_post_meta(post_id, key: str, expected: str, timeout: int = 15) -> str:
+    """Poll a post meta value until it equals expected; return the last value seen."""
+    deadline = time.time() + timeout
+    value = _post_meta(post_id, key)
+    while value != expected and time.time() < deadline:
+        time.sleep(0.5)
+        value = _post_meta(post_id, key)
+    return value
 
 
 def _navigate_admin_list(page: Page):
@@ -773,6 +790,9 @@ def test_10_portal_close_reopen(page: Page):
         page.keyboard.press("Escape")
     expect_email(CLIENT1_EMAIL, "ticket closed confirmation to client", clear_after=False)
     expect_email(TECH1_EMAIL, "ticket closed notification to assigned technician (tech1)")
+    closed_status = _wait_post_meta(pid, "_ticket_status", "Closed")
+    check("portal: close stores Closed status", closed_status == "Closed", f"got {closed_status!r}")
+    check("portal: close does not mark the ticket unread", _post_meta(pid, "_swh_unread") == "")
 
     # Re-open via the ⋮ menu.
     fresh_url = wpcli(f'eval "echo swh_get_secure_ticket_link({pid});"')
@@ -800,6 +820,12 @@ def test_10_portal_close_reopen(page: Page):
           portal_root(page).count() > 0)
     screenshot(page, "15_ticket_reopened_portal")
     expect_email(TECH1_EMAIL, "ticket re-opened notification to assigned technician (tech1)")
+    # Rate limits are not cleared between the two actions: reopening right after
+    # closing must work because each action has its own key.
+    reopened_status = _wait_post_meta(pid, "_ticket_status", "Open")
+    check("portal: immediate reopen stores Open status",
+          reopened_status == "Open", f"got {reopened_status!r}")
+    check("portal: reopen marks the ticket unread", _post_meta(pid, "_swh_unread") == "1")
 
 
 def test_11_access_control(page: Page):
@@ -4171,8 +4197,48 @@ def test_66_drawer_opens_and_edits_status(page: Page):
         page.wait_for_timeout(500)
         check("drawer #350: Escape closes the drawer", drawer(page).count() == 0)
 
+        _drawer_resolve_then_autoclose(page, ticket_id)
+
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
+
+
+def _drawer_resolve_then_autoclose(page: Page, ticket_id):
+    """v4.2.0 — 'Mark resolved on send' lets the auto-close cron close the ticket."""
+    wpcli(f"post meta update {ticket_id} _ticket_status Open")
+    wpcli(f"post meta delete {ticket_id} _resolved_timestamp")
+    page.reload()
+    page.wait_for_load_state("load")
+    row = ticket_row(page, ticket_id)
+    row.wait_for(timeout=10000)
+    row.click()
+    drawer(page).get_by_role("heading", level=2).filter(
+        has_text=f"#{ticket_id}").wait_for(timeout=10000)
+
+    mailhog_clear()
+    drawer_reply_box(page).fill("Fixed in the drawer.")
+    drawer(page).get_by_label("Mark resolved on send").check()
+    drawer_send_button(page).click()
+    reply_shown = False
+    with suppress(PlaywrightTimeoutError):
+        drawer(page).get_by_role("paragraph").filter(
+            has_text="Fixed in the drawer.").wait_for(timeout=10000)
+        reply_shown = True
+    check("drawer resolve: reply appears in the thread", reply_shown)
+
+    status = _wait_post_meta(ticket_id, "_ticket_status", "Resolved")
+    check("drawer resolve: configured status label stored", status == "Resolved", f"got {status!r}")
+    resolved_at = _post_meta(ticket_id, "_resolved_timestamp")
+    check("drawer resolve: resolved timestamp stored", resolved_at.isdigit(), f"got {resolved_at!r}")
+    expect_email("test66@example.com", "drawer resolved notification to client")
+
+    if resolved_at.isdigit():
+        # Age the timestamp past the default three-day threshold, then run the cron.
+        # The auto-close email is not checked: the WP-CLI container has no MailHog route.
+        wpcli(f"post meta update {ticket_id} _resolved_timestamp {int(resolved_at) - 30 * 86400}")
+        wpcli("cron event run swh_autoclose_event")
+        closed = _wait_post_meta(ticket_id, "_ticket_status", "Closed")
+        check("drawer resolve: auto-close cron closes the ticket", closed == "Closed", f"got {closed!r}")
 
 
 def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
@@ -4642,6 +4708,42 @@ def test_72_portal_v2_renders_conversation(page):
           menu_hidden is True)
 
     screenshot(page, "72_portal_v2")
+
+    # v4.2.0 — a reply with a file reaches the admin thread with its attachment,
+    # labelled as a client reply and with the client's text unchanged.
+    _clear_rate_limits()
+    reply_text = "Log attached & ready > please check"
+    tmp_dir = tempfile.mkdtemp()
+    try:
+        log_path = os.path.join(tmp_dir, "portal-reply-log.txt")
+        with open(log_path, "w") as fh:
+            fh.write("portal reply attachment\n")
+        portal_root(page).locator('input[name="attachments[]"]').set_input_files(log_path)
+        portal_reply_box(page).fill(reply_text)
+        with page.expect_response(lambda r: "admin-post.php" in r.url, timeout=20000) as resp:
+            portal_send_button(page).click()
+        check("portal v2 test_72: reply with attachment accepted",
+              resp.value.status == 200, f"HTTP {resp.value.status}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    stored = wpcli(
+        f"comment list --post_id={pid} --type=helpdesk_reply --orderby=comment_ID "
+        "--order=DESC --number=1 --field=comment_content"
+    )
+    check("portal v2 test_72: client text stored unchanged", stored == reply_text, f"got {stored!r}")
+
+    wp_login(page, ADMIN_USER, ADMIN_PASS)
+    _navigate_ticket_editor(page, pid)
+    bubble = page.locator(".swh-bubble-user", has_text="Log attached")
+    check("portal v2 test_72: admin thread labels it as a client reply", bubble.count() == 1)
+    link = bubble.get_by_role("link", name=re.compile(r"portal-reply-log"))
+    check("portal v2 test_72: admin thread shows the attachment", link.count() == 1)
+    if link.count() == 1:
+        file_resp = page.request.get(link.get_attribute("href"))
+        check("portal v2 test_72: attachment opens from the admin thread",
+              file_resp.status == 200, f"HTTP {file_resp.status}")
+    wp_logout(page)
 
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
