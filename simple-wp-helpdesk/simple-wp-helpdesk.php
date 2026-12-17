@@ -86,6 +86,10 @@ require_once SWH_PLUGIN_DIR . 'src/Rest/TechniciansController.php';
 require_once SWH_PLUGIN_DIR . 'src/Views/ViewsRepository.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/ViewsController.php';
 
+// v4.2.0 outbound webhooks — network safety layer.
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/UrlGuard.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Transport.php';
+
 // Admin includes (only in admin context).
 if ( is_admin() ) {
 	require_once SWH_PLUGIN_DIR . 'admin/class-settings.php';

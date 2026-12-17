@@ -30,6 +30,12 @@ final class MergeTicketsTest extends TestCase {
 	/** @var array<string, mixed> Captured update_post_meta calls keyed "post_id:meta_key". */
 	private array $meta_writes = array();
 
+	/** @var string[] Captured delete_post_meta calls, "post_id:meta_key". */
+	private array $meta_deletes = array();
+
+	/** Post meta key whose update fails. */
+	private string $failing_key = '';
+
 	/** @var array<int, array<string, mixed>> Captured wp_insert_comment payloads. */
 	private array $inserted_comments = array();
 
@@ -65,7 +71,19 @@ final class MergeTicketsTest extends TestCase {
 			'update_post_meta',
 			array(
 				'return' => function ( $post_id, $key, $value ) {
+					if ( $key === $this->failing_key ) {
+						return false;
+					}
 					$this->meta_writes[ $post_id . ':' . $key ] = $value;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction(
+			'delete_post_meta',
+			array(
+				'return' => function ( $post_id, $key ) {
+					$this->meta_deletes[] = $post_id . ':' . $key;
 					return true;
 				},
 			)
@@ -293,6 +311,9 @@ final class MergeTicketsTest extends TestCase {
 		$this->assertSame( 'a.pdf', $merged_names['https://example.com/a.pdf'] ?? null );
 		$this->assertSame( 'b.pdf', $merged_names['https://example.com/b.pdf'] ?? null );
 
+		// The source lets go of the files, so deleting it cannot delete them.
+		$this->assertSame( array( '1:_ticket_attachments', '1:_swh_attachment_orignames' ), $this->meta_deletes );
+
 		// Two internal-note comments inserted — one on each ticket — with cross-reference UIDs.
 		$this->assertCount( 2, $this->inserted_comments );
 		$target_note = $this->inserted_comments[0];
@@ -320,6 +341,25 @@ final class MergeTicketsTest extends TestCase {
 		// (template parsing, wp_mail call) is covered by EmailTest. Here we
 		// validate that merge_tickets reached the email-send step without bailing
 		// — implicit in the absence of exceptions thrown by the email primitives.
+	}
+
+	public function test_a_ticket_cannot_be_merged_into_itself(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta( 1, 1, array(), array( '_ticket_attachments' => array( 'https://example.com/a.pdf' ) ) );
+		$this->assertFalse( swh_merge_tickets( 1, 1 ) );
+		$this->assertSame( array(), $this->meta_deletes );
+		$this->assertSame( array(), $this->meta_writes );
+		$this->assertSame( array(), $this->inserted_comments );
+	}
+
+	public function test_source_keeps_its_attachments_when_the_target_cannot_be_updated(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta( 1, 22, array( '_ticket_attachments' => array( 'https://example.com/a.pdf' ), '_swh_attachment_orignames' => array( 'https://example.com/a.pdf' => 'a.pdf' ) ), array() );
+		$this->failing_key = '_ticket_attachments';
+		swh_merge_tickets( 1, 22 );
+		$this->assertSame( array(), $this->meta_deletes );
 	}
 
 	public function test_empty_source_attachments_do_not_overwrite_target(): void {

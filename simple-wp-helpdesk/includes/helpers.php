@@ -628,7 +628,7 @@ function swh_ip_in_list( string $ip, array $cidrs ): bool {
  *
  * Returns true if spam is detected (i.e., the submission should be blocked).
  *
- * @param bool $check_captcha Whether to check CAPTCHA (skip on lookup forms that have no CAPTCHA).
+ * @param bool $check_captcha Whether to check CAPTCHA (skip on the lookup and portal forms, which show none).
  * @return bool True if the submission is spam, false if it is legitimate.
  */
 function swh_check_antispam( $check_captcha = true ) {
@@ -876,9 +876,12 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
  * @since 3.0.0
  * @param int $source_id Ticket to merge from (will be closed).
  * @param int $target_id Ticket to merge into (receives all conversation).
- * @return bool True on success, false if either post is invalid.
+ * @return bool True on success, false if either post is invalid or both are the same.
  */
 function swh_merge_tickets( int $source_id, int $target_id ): bool {
+	if ( $source_id === $target_id ) {
+		return false;
+	}
 	$source = get_post( $source_id );
 	$target = get_post( $target_id );
 	if ( ! $source || ! $target || 'helpdesk_ticket' !== $source->post_type || 'helpdesk_ticket' !== $target->post_type ) {
@@ -911,9 +914,14 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	// Merge root-level attachment URLs (files attached to the ticket, not to a reply comment).
 	$source_attach = get_post_meta( $source_id, '_ticket_attachments', true );
 	$target_attach = get_post_meta( $target_id, '_ticket_attachments', true );
+	$moved         = true;
 	if ( is_array( $source_attach ) && ! empty( $source_attach ) ) {
 		$merged_attach = is_array( $target_attach ) ? array_merge( $target_attach, $source_attach ) : $source_attach;
-		update_post_meta( $target_id, '_ticket_attachments', $merged_attach );
+		// Only one ticket may list a file: deleting either would otherwise delete it for both.
+		$moved = false !== update_post_meta( $target_id, '_ticket_attachments', $merged_attach );
+		if ( $moved ) {
+			delete_post_meta( $source_id, '_ticket_attachments' );
+		}
 	}
 
 	// Merge attachment orignames (URL → original filename maps).
@@ -921,7 +929,9 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$target_names = get_post_meta( $target_id, '_swh_attachment_orignames', true );
 	if ( is_array( $source_names ) && ! empty( $source_names ) ) {
 		$merged = is_array( $target_names ) ? array_merge( $target_names, $source_names ) : $source_names;
-		update_post_meta( $target_id, '_swh_attachment_orignames', $merged );
+		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', $merged ) && $moved ) {
+			delete_post_meta( $source_id, '_swh_attachment_orignames' );
+		}
 	}
 
 	// Add system notes.
@@ -1060,8 +1070,42 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	if ( false !== $val && is_scalar( $val ) && intval( $val ) > time() ) {
 		return true;
 	}
-	update_option( $key, time() + $ttl, false );
+	$expires = time() + $ttl;
+	update_option( $key, $expires, false );
+	// Remember what this request locked, so swh_release_rate_limit() can only
+	// release its own lock.
+	$held                             = isset( $GLOBALS['_swh_held_rate_limits'] ) && is_array( $GLOBALS['_swh_held_rate_limits'] ) ? $GLOBALS['_swh_held_rate_limits'] : array();
+	$held[ $key ]                     = $expires;
+	$GLOBALS['_swh_held_rate_limits'] = $held;
 	return false;
+}
+
+/**
+ * Releases a rate-limit lock that this request took with swh_is_rate_limited().
+ *
+ * Call it when the action did not happen, so the client can try again at once.
+ * Keep the lock while the request is processed and release it last: a client
+ * then never has more than one attempt per action in progress.
+ *
+ * Does nothing when this request does not hold the lock, or when the lock has
+ * expired and may belong to a later request.
+ *
+ * @since 4.2.0
+ * @param string $action The action identifier passed to swh_is_rate_limited().
+ * @return void
+ */
+function swh_release_rate_limit( string $action ): void {
+	$key  = 'swh_rl_' . md5( $action . '_' . swh_get_client_ip() );
+	$held = isset( $GLOBALS['_swh_held_rate_limits'] ) && is_array( $GLOBALS['_swh_held_rate_limits'] ) ? $GLOBALS['_swh_held_rate_limits'] : array();
+	if ( ! isset( $held[ $key ] ) ) {
+		return;
+	}
+	$expires = $held[ $key ];
+	unset( $held[ $key ] );
+	$GLOBALS['_swh_held_rate_limits'] = $held;
+	if ( is_int( $expires ) && $expires > time() ) {
+		delete_option( $key );
+	}
 }
 
 if ( ! function_exists( 'swh_render_empty_state' ) ) {

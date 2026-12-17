@@ -11,7 +11,14 @@ namespace SWH\Tests\Support;
 
 final class FakeWpdb {
 
-	public string $options = 'wp_options';
+	/** As core's wpdb: empty unless the last query failed. */
+	public string $last_error = '';
+
+	public string $options     = 'wp_options';
+	public string $posts       = 'wp_posts';
+	public string $postmeta    = 'wp_postmeta';
+	public string $comments    = 'wp_comments';
+	public string $commentmeta = 'wp_commentmeta';
 
 	/** @var array<int, string> Every query seen, with %s already filled in. */
 	public array $queries = array();
@@ -31,8 +38,14 @@ final class FakeWpdb {
 		return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
 	}
 
-	/** @return array<int, string> */
-	public function get_col( string $query ): array {
+	/**
+	 * @param string|null $query Null reads the result of the last query(), which finds no tickets.
+	 * @return array<int, string>
+	 */
+	public function get_col( ?string $query = null ): array {
+		if ( null === $query ) {
+			return array();
+		}
 		$this->queries[] = $query;
 		if ( 1 !== preg_match( "/LIKE '(.*)%'\$/", $query, $m ) ) {
 			return array();

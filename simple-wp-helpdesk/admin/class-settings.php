@@ -117,6 +117,28 @@ function swh_register_settings_page() {
 }
 
 /**
+ * Logs why a deletion stopped, and returns to the Tools tab with an error notice.
+ *
+ * @since 4.2.0
+ * @param RuntimeException $e What went wrong.
+ * @return never
+ */
+function swh_redirect_deletion_failed( RuntimeException $e ): void {
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the notice points to this log.
+	error_log( 'Simple WP Helpdesk: deletion stopped. ' . $e->getMessage() );
+	wp_safe_redirect(
+		add_query_arg(
+			array(
+				'swh_notice' => 'delete_failed',
+				'swh_tab'    => 'tab-tools',
+			),
+			admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
+		)
+	);
+	exit;
+}
+
+/**
  * Hooks into admin_init to process the settings form POST and save options.
  *
  * @since 2.0.0
@@ -145,27 +167,23 @@ function swh_handle_settings_save() {
 	$options_list = swh_get_all_option_keys();
 	$integer_opts = array( 'swh_autoclose_days', 'swh_max_upload_size', 'swh_max_upload_count', 'swh_retention_attachments_days', 'swh_retention_tickets_days', 'swh_ticket_page_id', 'swh_token_expiration_days', 'swh_sla_warn_hours', 'swh_sla_breach_hours' );
 
+	// Set when an attachment list could not be read, so that files may remain.
+	$files_left = array();
+
 	// GDPR specific client delete.
 	if ( isset( $_POST['swh_gdpr_delete'], $_POST['swh_danger_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_danger_nonce'] ) ? $_POST['swh_danger_nonce'] : '' ) ), 'swh_danger_action' ) ) {
 		$gdpr_email = isset( $_POST['swh_gdpr_email'] ) && is_string( $_POST['swh_gdpr_email'] ) ? sanitize_email( wp_unslash( $_POST['swh_gdpr_email'] ) ) : '';
 		if ( $gdpr_email ) {
-            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-			$tickets = get_posts(
-				array(
-					'post_type'      => 'helpdesk_ticket',
-					'posts_per_page' => -1,
-					'post_status'    => 'any',
-					'meta_query'     => array(
-						array(
-							'key'   => '_ticket_email',
-							'value' => $gdpr_email,
-						),
-					),
-				)
-			);
-			$count   = count( $tickets );
-			foreach ( $tickets as $t ) {
-				swh_delete_ticket_and_files( $t->ID );
+			try {
+				$ticket_ids = swh_find_client_ticket_ids( $gdpr_email );
+				$count      = count( $ticket_ids );
+				foreach ( $ticket_ids as $ticket_id ) {
+					if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+						$files_left = array( 'swh_files_left' => '1' );
+					}
+				}
+			} catch ( RuntimeException $e ) {
+				swh_redirect_deletion_failed( $e );
 			}
 			wp_safe_redirect(
 				add_query_arg(
@@ -174,7 +192,7 @@ function swh_handle_settings_save() {
 						'swh_count'  => $count,
 						'swh_email'  => rawurlencode( $gdpr_email ),
 						'swh_tab'    => 'tab-tools',
-					),
+					) + $files_left,
 					admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 				)
 			);
@@ -195,22 +213,21 @@ function swh_handle_settings_save() {
 
 	// Mass executions.
 	if ( isset( $_POST['swh_purge_tickets'], $_POST['swh_danger_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_danger_nonce'] ) ? $_POST['swh_danger_nonce'] : '' ) ), 'swh_danger_action' ) ) {
-		$tickets = get_posts(
-			array(
-				'post_type'      => 'helpdesk_ticket',
-				'posts_per_page' => -1,
-				'post_status'    => 'any',
-			)
-		);
-		foreach ( $tickets as $t ) {
-			swh_delete_ticket_and_files( $t->ID );
+		try {
+			foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
+				if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+					$files_left = array( 'swh_files_left' => '1' );
+				}
+			}
+		} catch ( RuntimeException $e ) {
+			swh_redirect_deletion_failed( $e );
 		}
 		wp_safe_redirect(
 			add_query_arg(
 				array(
 					'swh_notice' => 'purged',
 					'swh_tab'    => 'tab-tools',
-				),
+				) + $files_left,
 				admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 			)
 		);
@@ -218,28 +235,24 @@ function swh_handle_settings_save() {
 	}
 
 	if ( isset( $_POST['swh_factory_reset'], $_POST['swh_danger_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_danger_nonce'] ) ? $_POST['swh_danger_nonce'] : '' ) ), 'swh_danger_action' ) ) {
-		$tickets = get_posts(
-			array(
-				'post_type'      => 'helpdesk_ticket',
-				'posts_per_page' => -1,
-				'post_status'    => 'any',
-			)
-		);
-		foreach ( $tickets as $t ) {
-			swh_delete_ticket_and_files( $t->ID );
-		}
-		foreach ( $options_list as $opt ) {
-			delete_option( $opt );
+		try {
+			foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
+				if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+					$files_left = array( 'swh_files_left' => '1' );
+				}
+			}
+		} catch ( RuntimeException $e ) {
+			swh_redirect_deletion_failed( $e );
 		}
 		// Webhook subscriptions hold signing secrets and are not in the defaults list.
 		\SWH\Webhooks\Subscriptions::purge_all();
-		delete_option( 'swh_db_version' );
+		swh_reset_settings();
 		wp_safe_redirect(
 			add_query_arg(
 				array(
 					'swh_notice' => 'reset',
 					'swh_tab'    => 'tab-tools',
-				),
+				) + $files_left,
 				admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 			)
 		);
@@ -395,6 +408,9 @@ function swh_render_settings_page() {
 	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only GET params set by server redirect; used only for display.
 	if ( isset( $_GET['swh_notice'] ) ) {
 		$notice = sanitize_key( is_string( $_GET['swh_notice'] ) ? $_GET['swh_notice'] : '' );
+		if ( isset( $_GET['swh_files_left'] ) ) {
+			echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. The attachment list of at least one deleted ticket was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+		}
 		// 'saved' notice is handled by swhToast() in swh-admin.js (#334); no server-side notice needed.
 		if ( 'reset' === $notice ) {
 			echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html__( 'Plugin Factory Reset Complete. All tickets/files purged and settings reverted to default.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
@@ -406,6 +422,8 @@ function swh_render_settings_page() {
 			$gdpr_email = isset( $_GET['swh_email'] ) && is_string( $_GET['swh_email'] ) ? sanitize_email( rawurldecode( wp_unslash( $_GET['swh_email'] ) ) ) : '';
 			/* translators: 1: number of tickets deleted, 2: email address */
 			echo '<div class="updated error notice is-dismissible"><p><strong>' . sprintf( esc_html__( 'Successfully deleted %1$s ticket(s) and all associated files for %2$s.', 'simple-wp-helpdesk' ), esc_html( (string) $count ), esc_html( $gdpr_email ) ) . '</strong></p></div>';
+		} elseif ( 'delete_failed' === $notice ) {
+			echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'A database error stopped the deletion. Some tickets or files may be left, and your settings were not changed. Please try again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
 		} elseif ( 'gdpr_fail' === $notice ) {
 			echo '<div class="notice notice-error is-dismissible"><p><strong>' . esc_html__( 'Please enter a valid email address.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
 		}
@@ -1182,18 +1200,18 @@ function swh_render_settings_page() {
 				<form method="POST" action="">
 					<?php wp_nonce_field( 'swh_danger_action', 'swh_danger_nonce' ); ?>
 					<p>
-						<strong><?php esc_html_e( 'GDPR / Client Data Purge:', 'simple-wp-helpdesk' ); ?></strong> <?php esc_html_e( 'Deletes all tickets, comments, and files associated with a specific email address.', 'simple-wp-helpdesk' ); ?><br>
+						<strong><?php esc_html_e( 'GDPR / Client Data Purge:', 'simple-wp-helpdesk' ); ?></strong> <?php esc_html_e( 'Deletes all tickets, comments, and files associated with a specific email address, including tickets in the Trash.', 'simple-wp-helpdesk' ); ?><br>
 						<input type="email" name="swh_gdpr_email" placeholder="client@example.com" class="regular-text" style="margin-top:5px; margin-bottom:5px;"><br>
 						<button type="submit" name="swh_gdpr_delete" class="button" onclick="return confirm('<?php echo esc_js( __( 'Are you sure you want to delete all data for this email?', 'simple-wp-helpdesk' ) ); ?>');"><?php esc_html_e( 'Delete Client Data', 'simple-wp-helpdesk' ); ?></button>
 					</p>
 					<hr style="border-color:#f5c6cb;">
 					<p>
-						<strong><?php esc_html_e( 'Purge ALL Tickets:', 'simple-wp-helpdesk' ); ?></strong> <?php esc_html_e( 'Deletes all helpdesk tickets, conversation history, and associated file uploads for EVERYONE.', 'simple-wp-helpdesk' ); ?><br>
+						<strong><?php esc_html_e( 'Purge ALL Tickets:', 'simple-wp-helpdesk' ); ?></strong> <?php esc_html_e( 'Deletes all helpdesk tickets, conversation history, and associated file uploads for EVERYONE, including tickets in the Trash.', 'simple-wp-helpdesk' ); ?><br>
 						<button type="submit" name="swh_purge_tickets" class="button" style="margin-top:5px;" onclick="return confirm('<?php echo esc_js( __( 'Are you sure you want to PURGE ALL TICKETS? This cannot be undone.', 'simple-wp-helpdesk' ) ); ?>');"><?php esc_html_e( 'Purge All Tickets', 'simple-wp-helpdesk' ); ?></button>
 					</p>
 					<hr style="border-color:#f5c6cb;">
 					<p>
-						<strong><?php esc_html_e( 'Factory Reset:', 'simple-wp-helpdesk' ); ?></strong> <?php esc_html_e( 'Purges all tickets AND resets all plugin settings back to original defaults.', 'simple-wp-helpdesk' ); ?><br>
+						<strong><?php esc_html_e( 'Factory Reset:', 'simple-wp-helpdesk' ); ?></strong> <?php esc_html_e( 'Purges all tickets AND resets all plugin settings back to original defaults. API keys, the inbound webhook secret and shared views are deleted.', 'simple-wp-helpdesk' ); ?><br>
 						<button type="submit" name="swh_factory_reset" class="button button-primary" style="background:#d63638; border-color:#d63638; margin-top:5px;" onclick="return confirm('<?php echo esc_js( __( 'Are you sure you want to FACTORY RESET the plugin? This cannot be undone.', 'simple-wp-helpdesk' ) ); ?>');"><?php esc_html_e( 'Factory Reset Plugin', 'simple-wp-helpdesk' ); ?></button>
 					</p>
 				</form>

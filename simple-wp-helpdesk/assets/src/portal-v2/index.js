@@ -2,7 +2,7 @@
  * Portal v2 progressive enhancement — vanilla JS, no React.
  *
  * - Scrolls thread to bottom on page load.
- * - Form submit → fetch POST → optimistic bubble append.
+ * - Form submit → fetch POST → bubble appended once the server confirms the save.
  * - ⋮ menu open/close + outside-click + Esc dismiss.
  * - Cmd/Ctrl+Enter submits from textarea.
  * - ISO timestamps → relative "X ago" labels.
@@ -112,8 +112,9 @@ const init = () => {
 
 	const showError = ( msg ) => {
 		if ( ! errorBox ) return;
-		errorBox.textContent = msg || '';
+		// Show the box before filling it, so screen readers announce the change.
 		errorBox.hidden = ! msg;
+		errorBox.textContent = msg || '';
 	};
 
 	const renderAttachmentList = () => {
@@ -199,27 +200,37 @@ const init = () => {
 		el.textContent = formatRelative( iso );
 	} );
 
-	// Optimistic submit via fetch.
+	// Submit via fetch. The bubble appears only after the server confirms the save,
+	// so a reply that was not saved never looks sent. Until then the text and the
+	// chosen files stay in the composer.
 	if ( form && thread && ta ) {
+		let sending = false;
+		const setSending = ( value ) => {
+			sending = value;
+			form.setAttribute( 'aria-busy', value ? 'true' : 'false' );
+			// Read-only, not disabled: disabling would drop the keyboard focus.
+			ta.readOnly = value;
+			if ( fileInput ) {
+				fileInput.disabled = value;
+			}
+		};
+
 		form.addEventListener( 'submit', async ( e ) => {
 			e.preventDefault();
 			const text = ta.value.trim();
-			if ( ! text && selectedFiles.length === 0 ) {
-				return; // empty reply with no attachments — silent no-op
+			if ( sending || ( ! text && selectedFiles.length === 0 ) ) {
+				return; // Already sending, or nothing to send.
 			}
 
 			showError( '' );
-			const bubbleText = text || `📎 ${ selectedFiles.length } file${ selectedFiles.length === 1 ? '' : 's' }`;
-			const optimistic = createBubble( bubbleText, 'customer', 'just now' );
-			thread.appendChild( optimistic );
-			thread.scrollTop = thread.scrollHeight;
-			ta.value = '';
+			const data = new FormData( form );
+			data.set( 'reply_body', text );
+			setSending( true );
 
+			let result = null;
+			let saved = false;
 			try {
-				const data = new FormData( form );
-				data.set( 'reply_body', text );
-				const actionUrl = form.getAttribute( 'action' );
-				const response = await fetch( actionUrl, {
+				const response = await fetch( form.getAttribute( 'action' ), {
 					method: 'POST',
 					body: data,
 					credentials: 'same-origin',
@@ -228,18 +239,42 @@ const init = () => {
 						'X-Requested-With': 'XMLHttpRequest',
 					},
 				} );
-				if ( ! response.ok ) {
-					throw new Error( `Server returned ${ response.status }` );
-				}
-				optimistic.classList.add( 'swh-msg-sent' );
-				selectedFiles = [];
-				syncInputFromSelected();
-				renderAttachmentList();
-			} catch ( err ) {
-				optimistic.classList.add( 'swh-msg-failed' );
-				ta.value = text;
-				showError( `Send failed: ${ err.message || 'network error' }. Your text was restored.` );
+				result = await response.json();
+				// Only this exact answer means that the reply was saved. A followed
+				// redirect or an HTML page (which fails to parse) does not.
+				saved =
+					response.ok &&
+					! response.redirected &&
+					result?.success === true;
+			} catch {
+				saved = false;
 			}
+			setSending( false );
+
+			if ( ! saved ) {
+				const message = result?.data?.message;
+				showError(
+					typeof message === 'string' && message
+						? message
+						: form.dataset.errorFailed
+				);
+				return;
+			}
+
+			const bubble = createBubble(
+				result.data?.body || text,
+				'customer',
+				'just now'
+			);
+			bubble.classList.add( 'swh-msg-sent' );
+			thread.appendChild( bubble );
+			thread.scrollTop = thread.scrollHeight;
+			ta.value = '';
+			selectedFiles = [];
+			syncInputFromSelected();
+			renderAttachmentList();
+			// Set when some of the files were refused.
+			showError( result.data?.notice );
 		} );
 
 		// Cmd/Ctrl+Enter submits.

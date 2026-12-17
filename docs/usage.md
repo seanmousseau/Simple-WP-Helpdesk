@@ -23,7 +23,7 @@ You will receive an email confirmation containing a secure tracking link unique 
 
 1. Open the confirmation email and click the secure tracking link.
 2. Your private ticket portal shows the current status, priority, and the full conversation history. Reply timestamps display as relative times ("3 hours ago", "Yesterday", etc.) with the exact date shown on hover.
-3. To reply, type your message in the reply box, optionally attach files, and click **Send Reply**.
+3. To reply, type your message in the reply box, optionally attach files, and click **Send Reply**. You can also send files without a message. If the reply could not be sent, an error tells you why. Try again: your text and files are still there in the conversation layout.
 
 ### My Tickets Dashboard
 
@@ -114,7 +114,7 @@ If a client submits a duplicate ticket, you can merge it into the original:
 1. Open the ticket you want to **remove** (the source/duplicate).
 2. Scroll to the **Merge Ticket** section in the ticket editor.
 3. Enter the **Target Ticket ID** (the ticket to keep all replies on).
-4. Click **Merge**. All replies from the source ticket are moved to the target; the source ticket is then closed.
+4. Click **Merge**. All replies and attachments from the source ticket are moved to the target; the source ticket is then closed.
 
 ### Reporting Dashboard
 

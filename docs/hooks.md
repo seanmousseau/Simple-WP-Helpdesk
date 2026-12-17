@@ -12,7 +12,7 @@ Simple WP Helpdesk exposes the following WordPress filters and actions for custo
 
 ## Filters
 
-> ⚠️ **All filters on this page are deprecated as of v4.0** and continue to fire only for back-compatibility (they emit `_doing_it_wrong` notices under `WP_DEBUG`). Earliest scheduled removal: **v4.2**, per the two-minor-release deprecation window. New integrations should subscribe to **action hooks** (next section) and watch the [Deprecation Policy](developer/deprecations) for replacements as v4.1 / v4.2 land. If you're already hooked into one of these filters, please open a feature request describing your use case so we can shape the right replacement before removal.
+> ⚠️ **All filters on this page except `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are deprecated as of v4.0** and continue to fire only for back-compatibility (they emit `_doing_it_wrong` notices under `WP_DEBUG`). Earliest scheduled removal: **v4.2**, per the two-minor-release deprecation window. New integrations should subscribe to **action hooks** (next section) and watch the [Deprecation Policy](developer/deprecations) for replacements as v4.1 / v4.2 land. If you're already hooked into one of these filters, please open a feature request describing your use case so we can shape the right replacement before removal.
 
 ### `swh_ticket_statuses`
 
@@ -148,6 +148,25 @@ add_filter( 'swh_sla_open_statuses', function( array $statuses ): array {
 ```
 
 **Parameters:** `$open_statuses` (array) — the current list of open status strings.
+
+---
+
+### `swh_webhook_allowed_hosts`
+
+*Since 4.2.0.* Let outbound webhooks reach specific hosts over plain HTTP or at a private address. By default, webhooks only go to HTTPS URLs on public addresses.
+
+```php
+add_filter( 'swh_webhook_allowed_hosts', function( array $hosts ): array {
+    $hosts[] = 'automation.internal'; // A receiver on the private network.
+    return $hosts;
+} );
+```
+
+**Parameters:** `$hosts` (array) — hostnames or IP addresses. Default empty.
+
+Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are not supported, so `automation.internal` does not allow `api.automation.internal`. An IPv6 address may be written in any form, with or without brackets. Every port on the host is allowed.
+
+> ⚠️ Anyone who can manage webhooks can make your server send requests to these hosts. Add only hosts you control.
 
 ---
 
