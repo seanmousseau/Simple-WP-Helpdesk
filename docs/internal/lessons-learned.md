@@ -82,6 +82,10 @@ Last updated: 2026-05-27
 
 Net effect on `package-lock.json`: `qs 6.15.1 → 6.15.2`, 3 lines diff. Net effect on `.github/dependabot.yml`: one new `uuid` ignore entry. `npm audit --omit=dev` still **0 vulnerabilities**; `@wordpress/scripts` bumped 32.1.0 → 32.2.0 in v4.0.3-ish but no further upstream patch available. Same conclusion as 2026-05-13: stuck behind upstream.
 
+**Resolved — 2026-12-17 (v4.2.0):** `@wordpress/scripts` 37.3.0 and no `overrides` bring `npm audit` from 102 findings (4 critical, 34 high) to 16 (none critical or high). Two things had hidden this: the `ignore` rules kept the alerts looking settled, and our own `webpack-dev-server ^5.2.4` override forced the vulnerable version. Both are gone.
+
+**Lesson:** when a build tool gets a new major version, remove every override first, then audit, and add back only what is still needed.
+
 ---
 
 ## WordPress / PHP code
