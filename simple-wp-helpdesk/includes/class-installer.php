@@ -209,6 +209,44 @@ function swh_ensure_technician_caps() {
 }
 
 /**
+ * Deletes every plugin setting: flat options, all `swh_settings_*` groups, shared
+ * views and the version marker.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_delete_all_settings(): void {
+	global $wpdb;
+	// Found by prefix, so a group added later is never left behind.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$grouped = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_settings_' ) . '%' ) );
+	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version' ) ) as $opt ) {
+		if ( is_string( $opt ) ) {
+			delete_option( $opt );
+		}
+	}
+}
+
+/**
+ * Resets every plugin setting to its default, in both the flat options and the
+ * `swh_settings_*` groups.
+ *
+ * Writes the defaults at once. If that were left to the next request, the settings
+ * migration would find no flat options and leave most groups empty.
+ *
+ * @since 4.2.0
+ * @return void
+ */
+function swh_reset_settings(): void {
+	swh_delete_all_settings();
+	foreach ( swh_get_defaults() as $key => $val ) {
+		add_option( $key, $val );
+	}
+	( new \SWH\Settings\Migration() )->run();
+	swh_run_upgrade_routine();
+}
+
+/**
  * Runs on plugin uninstall: deletes all tickets, files, options, cron events,
  * and the Technician role if the delete-on-uninstall setting is enabled.
  *
@@ -219,20 +257,14 @@ function swh_uninstall() {
 		return;
 	}
 	// Delete all tickets and their files.
-	$tickets = get_posts(
-		array(
-			'post_type'      => 'helpdesk_ticket',
-			'posts_per_page' => -1,
-			'post_status'    => 'any',
-		)
-	);
-	foreach ( $tickets as $t ) {
-		swh_delete_ticket_and_files( $t->ID );
+	foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
+		swh_delete_ticket_and_files( $ticket_id );
 	}
 	// Clear cron hooks (defensive; deactivation may have been skipped).
 	wp_clear_scheduled_hook( 'swh_autoclose_event' );
 	wp_clear_scheduled_hook( 'swh_retention_tickets_event' );
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
+	wp_clear_scheduled_hook( 'swh_sla_check_event' );
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
 	// Remove upload protection files and directory.
@@ -257,7 +289,7 @@ function swh_uninstall() {
 	}
 	// Delete rate-limit options and transients.
 	global $wpdb;
-	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'swh\_rl\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'swh\_rl\_%' OR option_name LIKE '\_swh\_rl\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_swh\_%' OR option_name LIKE '_transient_timeout_swh\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	// Delete migration flags.
 	delete_option( 'swh_tech_caps_v2' );
@@ -269,12 +301,7 @@ function swh_uninstall() {
 		$tech->set_role( get_option( 'default_role', 'subscriber' ) );
 	}
 	remove_role( 'technician' );
-	// Delete all plugin options.
-	foreach ( swh_get_all_option_keys() as $opt ) {
-		delete_option( $opt );
-	}
-	delete_option( 'swh_delete_on_uninstall' );
-	delete_option( 'swh_db_version' );
+	swh_delete_all_settings();
 }
 
 /**

@@ -62,6 +62,7 @@ final class CronTest extends TestCase {
 		WP_Mock::userFunction( 'add_action', array( 'return' => true ) );
 		WP_Mock::userFunction( 'add_filter', array( 'return' => true ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return_arg' => 1 ) );
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
 
 		WP_Mock::userFunction(
@@ -113,6 +114,11 @@ final class CronTest extends TestCase {
 		$wpdb->prepare   = fn( ...$args ) => '';
 		$wpdb_obj         = new class() {
 			public string $options = 'wp_options';
+			public string $posts = 'wp_posts';
+			public string $postmeta = 'wp_postmeta';
+			public function get_col( $sql ) {
+				return array();
+			}
 			public function query( $sql ) {
 				return 0;
 			}

@@ -300,9 +300,84 @@ function swh_delete_file_by_url( $url ) {
 }
 
 /**
+ * Finds ticket IDs in every post status, for tools that delete data.
+ *
+ * Reads the database directly. `WP_Query` is not safe here: `post_status => 'any'`
+ * leaves out Trash, auto-drafts and every status excluded from search, and other
+ * plugins can narrow the query through `pre_get_posts`.
+ *
+ * @since 4.2.0
+ * @param array{modified_before?: string, meta_key?: string, meta_value?: string, limit?: int} $args {
+ *     Optional conditions. All of them must match. Without any, every ticket is returned.
+ *
+ *     @type string $modified_before Only tickets last modified before this `Y-m-d H:i:s` time.
+ *     @type string $meta_key        Only tickets that have this post meta.
+ *     @type string $meta_value      Only tickets whose `meta_key` has this value.
+ *     @type int    $limit           Maximum number of tickets, lowest ID first.
+ * }
+ * @return int[] Ticket post IDs.
+ */
+function swh_find_ticket_ids_in_any_status( array $args = array() ): array {
+	global $wpdb;
+	$join   = '';
+	$where  = 'p.post_type = %s';
+	$params = array( 'helpdesk_ticket' );
+	if ( isset( $args['modified_before'] ) ) {
+		$where   .= ' AND p.post_modified < %s';
+		$params[] = $args['modified_before'];
+	}
+	if ( isset( $args['meta_key'] ) ) {
+		$join     = " INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID";
+		$where   .= ' AND m.meta_key = %s';
+		$params[] = $args['meta_key'];
+		if ( isset( $args['meta_value'] ) ) {
+			$where   .= ' AND m.meta_value = %s';
+			$params[] = $args['meta_value'];
+		}
+	}
+	$sql = "SELECT DISTINCT p.ID FROM {$wpdb->posts} p{$join} WHERE {$where} ORDER BY p.ID ASC";
+	if ( isset( $args['limit'] ) ) {
+		$sql     .= ' LIMIT %d';
+		$params[] = $args['limit'];
+	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Every value is a placeholder; the rest is literal SQL and table names.
+	return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $sql, $params ) ) );
+}
+
+/**
+ * Finds every ticket of one client, in every post status.
+ *
+ * @since 4.2.0
+ * @param string $email Client email address. An empty address matches nothing.
+ * @return int[] Ticket post IDs.
+ */
+function swh_find_client_ticket_ids( string $email ): array {
+	if ( '' === $email ) {
+		return array();
+	}
+	$ids = swh_find_ticket_ids_in_any_status(
+		array(
+			'meta_key'   => '_ticket_email', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+			'meta_value' => $email, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		)
+	);
+	// Database collations can treat different characters as equal (é and e). The
+	// result is used for permanent deletion, so compare again.
+	return array_values(
+		array_filter(
+			$ids,
+			static function ( int $id ) use ( $email ): bool {
+				return 0 === strcasecmp( swh_get_string_meta( $id, '_ticket_email' ), $email );
+			}
+		)
+	);
+}
+
+/**
  * Permanently deletes a ticket post and all associated files (main and reply attachments).
  *
- * Handles both the current multi-URL meta format and legacy single-URL meta keys.
+ * Works in every post status. Handles both the current multi-URL meta format and
+ * legacy single-URL meta keys.
  *
  * @param int $ticket_id The ticket post ID.
  * @return void
@@ -324,7 +399,13 @@ function swh_delete_ticket_and_files( $ticket_id ) {
 	if ( $legacy_url ) {
 		swh_delete_file_by_url( $legacy_url );
 	}
-	$comments = get_comments( array( 'post_id' => $ticket_id ) );
+	// 'any': the replies of a trashed ticket have the comment status 'post-trashed'.
+	$comments = get_comments(
+		array(
+			'post_id' => $ticket_id,
+			'status'  => 'any',
+		)
+	);
 	$comments = is_array( $comments ) ? $comments : array();
 	foreach ( $comments as $c ) {
 		if ( ! $c instanceof WP_Comment ) {

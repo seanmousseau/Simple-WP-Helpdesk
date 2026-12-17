@@ -156,30 +156,16 @@ function swh_process_retention_attachments() {
 	set_transient( $lock_key, 1, 5 * MINUTE_IN_SECONDS );
 	$threshold_date = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
 
-    // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-	$tickets = get_posts(
+	// Every status: files of a trashed ticket are personal data too.
+	$ticket_ids = swh_find_ticket_ids_in_any_status(
 		array(
-			'post_type'      => 'helpdesk_ticket',
-			'posts_per_page' => 1,
-			'date_query'     => array(
-				array(
-					'column' => 'post_modified',
-					'before' => $threshold_date,
-				),
-			),
-			'meta_query'     => array(
-				array(
-					'key'     => '_ticket_attachments',
-					'compare' => 'EXISTS',
-				),
-			),
+			'modified_before' => $threshold_date,
+			'meta_key'        => '_ticket_attachments', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+			'limit'           => 1,
 		)
 	);
-	if ( ! empty( $tickets ) ) {
-		update_meta_cache( 'post', wp_list_pluck( $tickets, 'ID' ) );
-	}
-	foreach ( $tickets as $ticket ) {
-		$atts = get_post_meta( $ticket->ID, '_ticket_attachments', true );
+	foreach ( $ticket_ids as $ticket_id ) {
+		$atts = get_post_meta( $ticket_id, '_ticket_attachments', true );
 		if ( ! empty( $atts ) ) {
 			if ( ! is_array( $atts ) ) {
 				$atts = array( $atts );
@@ -189,10 +175,10 @@ function swh_process_retention_attachments() {
 					swh_delete_file_by_url( $url );
 				}
 			}
-			delete_post_meta( $ticket->ID, '_ticket_attachments' );
+			delete_post_meta( $ticket_id, '_ticket_attachments' );
 			$comment_id = wp_insert_comment(
 				array(
-					'comment_post_ID'  => $ticket->ID,
+					'comment_post_ID'  => $ticket_id,
 					'comment_author'   => __( 'System Maintenance', 'simple-wp-helpdesk' ),
 					/* translators: %d: number of days for retention */
 					'comment_content'  => sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ),
@@ -203,18 +189,18 @@ function swh_process_retention_attachments() {
 			if ( $comment_id ) {
 				update_comment_meta( $comment_id, '_is_internal_note', '1' );
 			}
-			swh_fire_ticket_replied( (int) $ticket->ID, $comment_id, 0 );
+			swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 		}
 		// Handle legacy single-URL attachment format.
-		$legacy_url = swh_get_string_meta( $ticket->ID, '_ticket_attachment_url' );
+		$legacy_url = swh_get_string_meta( $ticket_id, '_ticket_attachment_url' );
 		if ( $legacy_url ) {
 			swh_delete_file_by_url( $legacy_url );
-			delete_post_meta( $ticket->ID, '_ticket_attachment_url' );
+			delete_post_meta( $ticket_id, '_ticket_attachment_url' );
 		}
-		$legacy_id = swh_get_int_meta( $ticket->ID, '_ticket_attachment_id' );
+		$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
 		if ( $legacy_id ) {
 			wp_delete_attachment( $legacy_id, true );
-			delete_post_meta( $ticket->ID, '_ticket_attachment_id' );
+			delete_post_meta( $ticket_id, '_ticket_attachment_id' );
 		}
 	}
 
@@ -222,6 +208,10 @@ function swh_process_retention_attachments() {
 	$comments = get_comments(
 		array(
 			'post_type'  => 'helpdesk_ticket',
+			// Without this type, swh_exclude_helpdesk_comments() hides every ticket reply.
+			'type'       => 'helpdesk_reply',
+			// 'any': the replies of a trashed ticket have the comment status 'post-trashed'.
+			'status'     => 'any',
 			'number'     => 1,
 			'date_query' => array(
 				array(
@@ -290,20 +280,15 @@ function swh_process_retention_tickets() {
 	}
 	set_transient( $lock_key, 1, 5 * MINUTE_IN_SECONDS );
 	$threshold_date = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
-	$tickets        = get_posts(
+	// Every status, so that a ticket in the Trash does not outlive the retention period.
+	$ticket_ids = swh_find_ticket_ids_in_any_status(
 		array(
-			'post_type'      => 'helpdesk_ticket',
-			'posts_per_page' => 1,
-			'date_query'     => array(
-				array(
-					'column' => 'post_modified',
-					'before' => $threshold_date,
-				),
-			),
+			'modified_before' => $threshold_date,
+			'limit'           => 1,
 		)
 	);
-	foreach ( $tickets as $ticket ) {
-		swh_delete_ticket_and_files( $ticket->ID );
+	foreach ( $ticket_ids as $ticket_id ) {
+		swh_delete_ticket_and_files( $ticket_id );
 	}
 	delete_transient( $lock_key );
 }
