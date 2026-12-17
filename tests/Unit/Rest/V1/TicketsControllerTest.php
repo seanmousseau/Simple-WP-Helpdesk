@@ -7,9 +7,12 @@ use PHPUnit\Framework\TestCase;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
 use SWH\Rest\V1\TicketsController;
+use SWH\Tests\Support\ReplyPathHarness;
 use WP_Mock;
 use WP_REST_Request;
 use WP_REST_Server;
+
+require_once dirname( __DIR__, 3 ) . '/Support/ReplyPathHarness.php';
 
 /**
  * Unit tests for {@see \SWH\Rest\V1\TicketsController} — the v4.1.0 Phase 3
@@ -29,6 +32,7 @@ use WP_REST_Server;
  *  - get_items honours per_page clamp + emits X-WP-Total / X-WP-TotalPages.
  */
 final class TicketsControllerTest extends TestCase {
+	use ReplyPathHarness;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -60,7 +64,8 @@ final class TicketsControllerTest extends TestCase {
 				'swh_ticket_priorities' => 'Low, Medium, High, Urgent',
 				'swh_resolved_status'   => 'Resolved',
 			);
-			return $map[ $key ] ?? $default;
+			// Tests that boot the in-memory fake set options on $this->options.
+			return $this->options[ $key ] ?? $map[ $key ] ?? $default;
 		} ) );
 		WP_Mock::userFunction( 'apply_filters', array( 'return' => function ( $tag, $value ) { return $value; } ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => function ( $tag, $args ) { return $args[0]; } ) );
@@ -252,6 +257,89 @@ final class TicketsControllerTest extends TestCase {
 
 		$response = ( new TicketsController() )->create_item( $req );
 		$this->assertSame( 201, $response->get_status() );
+	}
+
+
+	// -----------------------------------------------------------------------
+	// swh_ticket_created (#565)
+	// -----------------------------------------------------------------------
+
+	/** @return array<int, array<int, mixed>> Every swh_ticket_created call: [ 'action', name, args ]. */
+	private function created_events(): array {
+		return array_values( array_filter( $this->events_of( 'action' ), fn( $e ) => 'swh_ticket_created' === $e[1] ) );
+	}
+
+	private function boot_rest_create(): void {
+		$this->fake_wordpress( array() );
+		WP_Mock::userFunction( 'get_post_type', array( 'return' => 'helpdesk_ticket' ) );
+	}
+
+	private function create_request( array $params = array() ): WP_REST_Request {
+		$req = new WP_REST_Request( 'POST', '/swh/v1/tickets' );
+		$params = $params + array(
+			'subject'         => 'Need help',
+			'body'            => 'Some body',
+			'requester_email' => 'client@example.com',
+			'requester_name'  => 'Jane Client',
+		);
+		foreach ( $params as $k => $v ) {
+			$req->set_param( $k, $v );
+		}
+		return $req;
+	}
+
+	/** REST create stores identity first, seeds defaults, then fires once with the portal link. */
+	public function test_rest_create_fires_created_once_with_uid_and_ticket_url(): void {
+		$this->boot_rest_create();
+		$this->options['swh_ticket_page_id'] = 9;
+
+		$response = ( new TicketsController() )->create_item( $this->create_request() );
+
+		$this->assertSame( 201, $response->get_status() );
+		$fired = $this->created_events();
+		$this->assertCount( 1, $fired, 'swh_ticket_created must fire exactly once.' );
+		$this->assertSame( 77, $fired[0][2][0] );
+		$data = $fired[0][2][1];
+		$this->assertSame( 'TKT-0077', $data['ticket_id'] );
+		$this->assertSame( 'https://example.com/portal-9/?swh_ticket=77&token=tok-1', $data['ticket_url'] );
+		$this->assertSame( 'Open', $data['status'], 'Defaults are seeded before the event.' );
+		$this->assertSame( 'Medium', $data['priority'] );
+		$this->assertSame( 'client@example.com', $data['email'] );
+		$this->assertSame( 'Jane Client', $data['name'] );
+		$this->assertSame( 'Need help', $data['title'] );
+
+		// Order: identity, then the seeded defaults, then the event.
+		$event_at = $this->position( 'action' );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_uid' ) );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_token' ) );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_status' ) );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_priority' ) );
+		$this->assertSame( array(), $this->mails(), 'REST create never emails the client.' );
+		$this->assertSame( array(), array_filter( $this->events_of( 'action' ), fn( $e ) => 'swh_ticket_status_changed' === $e[1] ) );
+	}
+
+	/** Identity is written before the field patch, so a patch-triggered link has its token. */
+	public function test_rest_create_writes_identity_before_field_patch(): void {
+		$this->boot_rest_create();
+
+		( new TicketsController() )->create_item( $this->create_request( array( 'priority' => 'High' ) ) );
+
+		$this->assertLessThan( $this->position( 'post_meta', '_ticket_priority' ), $this->position( 'post_meta', '_ticket_token' ) );
+		$this->assertCount( 1, $this->created_events() );
+	}
+
+	/** A create that fails field validation is rolled back with no event, no mail and no identity left. */
+	public function test_rest_create_rolled_back_fires_nothing(): void {
+		$this->boot_rest_create();
+
+		$result = ( new TicketsController() )->create_item( $this->create_request( array( 'priority' => 'Bogus' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( array(), $this->created_events(), 'A rolled-back create fires nothing.' );
+		$this->assertSame( array(), $this->events_of( 'action' ), 'No lifecycle action of any kind.' );
+		$this->assertSame( array(), $this->mails() );
+		$this->assertCount( 1, $this->events_of( 'delete_post' ), 'The post is deleted.' );
+		$this->assertArrayNotHasKey( 77, $this->post_meta, 'No identity meta survives the rollback.' );
 	}
 
 	// -----------------------------------------------------------------------

@@ -1211,3 +1211,78 @@ if ( ! function_exists( 'swh_rest_require' ) ) {
 		return \SWH\Rest\Auth::require_scope( $scope );
 	}
 }
+
+/**
+ * Gives a new ticket its identity: UID, portal token and, when a portal page
+ * is configured, the portal URL.
+ *
+ * Writes `_ticket_uid`, `_ticket_token`, `_ticket_token_created` and (only
+ * when `swh_ticket_page_id` is set) `_ticket_url`. Does nothing and returns
+ * false when the ticket already has a UID, so callers can use the return value
+ * to tell a new ticket from one that is already set up.
+ *
+ * The token is stored here, before any caller builds a link with
+ * {@see swh_get_secure_ticket_link()}.
+ *
+ * @since 4.2.0
+ * @param int $ticket_id Ticket post ID.
+ * @return bool True if identity was written, false if a UID already existed.
+ */
+function swh_bootstrap_ticket_identity( int $ticket_id ): bool {
+	if ( '' !== swh_get_string_meta( $ticket_id, '_ticket_uid' ) ) {
+		return false;
+	}
+	update_post_meta( $ticket_id, '_ticket_uid', 'TKT-' . str_pad( (string) $ticket_id, 4, '0', STR_PAD_LEFT ) );
+	update_post_meta( $ticket_id, '_ticket_token', wp_generate_password( 20, false ) );
+	update_post_meta( $ticket_id, '_ticket_token_created', time() );
+	$portal_page_id = swh_get_int_option( 'swh_ticket_page_id', 0 );
+	if ( $portal_page_id ) {
+		update_post_meta( $ticket_id, '_ticket_url', get_permalink( $portal_page_id ) );
+	}
+	return true;
+}
+
+/**
+ * Fires `swh_ticket_created` with the same data shape the public form sends.
+ *
+ * Values are read from the ticket (`name`, `email`, `title`, `message`,
+ * `status`, `priority`, `ticket_id`, `ticket_url`, `admin_url`). Anything in
+ * `$data` wins over what is read, and extra keys pass through. `ticket_url`
+ * is an empty string when no portal link can be built.
+ *
+ * Call this once per new ticket, after its identity and defaults are saved.
+ *
+ * @since 4.2.0
+ * @param int                  $ticket_id Ticket post ID.
+ * @param array<string, mixed> $data      Values that override the ones read from the ticket.
+ * @return void
+ */
+function swh_fire_ticket_created( int $ticket_id, array $data = array() ): void {
+	$post       = get_post( $ticket_id );
+	$secure_url = swh_get_secure_ticket_link( $ticket_id );
+	$read       = array(
+		'name'       => swh_get_string_meta( $ticket_id, '_ticket_name' ),
+		'email'      => swh_get_string_meta( $ticket_id, '_ticket_email' ),
+		'title'      => $post instanceof WP_Post ? $post->post_title : '',
+		'message'    => $post instanceof WP_Post ? $post->post_content : '',
+		'status'     => swh_get_string_meta( $ticket_id, '_ticket_status' ),
+		'priority'   => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
+		'ticket_id'  => swh_get_string_meta( $ticket_id, '_ticket_uid' ),
+		'ticket_url' => false !== $secure_url ? $secure_url : '',
+		'admin_url'  => swh_admin_ticket_url( $ticket_id ),
+	);
+	// `$data + $read` keeps the caller's key order and lets its values win.
+	$payload = $data + $read;
+
+	/**
+	 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
+	 *
+	 * Fires once per ticket from the public form, the admin editor and the REST API.
+	 *
+	 * @since 2.1.0
+	 * @since 4.2.0 Also fires for tickets created in wp-admin and through REST v1.
+	 * @param int                  $ticket_id The new ticket post ID.
+	 * @param array<string, mixed> $data      Ticket data: name, email, title, message, status, priority, ticket_id, ticket_url, admin_url.
+	 */
+	do_action( 'swh_ticket_created', $ticket_id, $payload );
+}

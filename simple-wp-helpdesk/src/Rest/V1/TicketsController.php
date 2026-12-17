@@ -20,6 +20,8 @@ use function get_current_user_id;
 use function register_rest_route;
 use function sanitize_email;
 use function sanitize_text_field;
+use function swh_bootstrap_ticket_identity;
+use function swh_fire_ticket_created;
 use function swh_get_defaults;
 use function swh_get_string_meta;
 use function swh_get_string_option;
@@ -349,6 +351,11 @@ final class TicketsController extends WP_REST_Controller {
 		}
 		$ticket_id = (int) $insert_result;
 
+		// Identity before the field patch: the patch can send an assignment
+		// email whose portal link needs the token. A rollback below deletes
+		// the post and with it this meta.
+		swh_bootstrap_ticket_identity( $ticket_id );
+
 		// Apply optional fields through the canonical helper. If the field
 		// patch fails validation, hard-rollback the inserted post so we
 		// never leave an orphan ticket whose status/priority/assignee never
@@ -394,6 +401,8 @@ final class TicketsController extends WP_REST_Controller {
 			// it's already gone.
 			return Errors::respond( Errors::NOT_FOUND, 404, __( 'Ticket not found after create.', 'simple-wp-helpdesk' ) );
 		}
+		// Defaults are seeded and the post exists, so the event sees a complete ticket.
+		swh_fire_ticket_created( $ticket_id );
 		$response = ResponseDecorator::with_rate_limit_headers(
 			new WP_REST_Response( TicketSchema::from_post( $post ), 201 ),
 			$request

@@ -416,8 +416,17 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		return;
 	}
 
+	// An auto-draft or revision is not a ticket yet; give it no identity and fire nothing.
+	if ( 'auto-draft' === $post->post_status || wp_is_post_revision( $post_id ) ) {
+		return;
+	}
+
+	// Read before this save writes a status: a ticket with no status and no UID
+	// is new. A ticket created through REST in v4.1 has a status but no UID, so
+	// it gets its identity below without being announced as created.
 	$defs            = swh_get_defaults();
 	$old_status      = swh_get_string_meta( $post_id, '_ticket_status' );
+	$is_new_ticket   = '' === $old_status && '' === swh_get_string_meta( $post_id, '_ticket_uid' );
 	$old_assigned_to = swh_get_int_meta( $post_id, '_ticket_assigned_to' );
 
 	// v4.1.0 Phase 3: status/priority/assignee mutations route through the
@@ -496,16 +505,8 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	// For admin-created tickets that have no UID yet, bootstrap the ticket identity.
 	// Must run before the assignment notification so _ticket_token exists when
 	// swh_get_secure_ticket_link() is called to build the portal URL.
-	if ( ! get_post_meta( $post_id, '_ticket_uid', true ) ) {
-		$uid   = 'TKT-' . str_pad( (string) $post_id, 4, '0', STR_PAD_LEFT );
-		$token = wp_generate_password( 20, false );
-		update_post_meta( $post_id, '_ticket_uid', $uid );
-		update_post_meta( $post_id, '_ticket_token', $token );
-		update_post_meta( $post_id, '_ticket_token_created', time() );
-		$portal_page_id = swh_get_int_option( 'swh_ticket_page_id', 0 );
-		if ( $portal_page_id ) {
-			update_post_meta( $post_id, '_ticket_url', get_permalink( $portal_page_id ) );
-		}
+	if ( swh_bootstrap_ticket_identity( $post_id ) ) {
+		$uid = swh_get_string_meta( $post_id, '_ticket_uid' );
 		// Send confirmation email to client if email is set and checkbox is checked.
 		if ( isset( $_POST['swh_send_client_email'] ) && $client_email ) {
 			$ticket_link = swh_get_secure_ticket_link( $post_id );
@@ -524,6 +525,9 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 				);
 				swh_send_email( $client_email, 'swh_em_user_new_sub', 'swh_em_user_new_body', $new_data );
 			}
+		}
+		if ( $is_new_ticket ) {
+			swh_fire_ticket_created( $post_id );
 		}
 	}
 
