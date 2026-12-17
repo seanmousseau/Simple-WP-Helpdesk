@@ -78,7 +78,7 @@ Every entry point below except inbound email routes through `swh_insert_helpdesk
 | Inbound email webhook (when matched to an existing ticket) | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token. Inserts directly; stores its metadata before firing the event |
 | Merge breadcrumb | `includes/helpers.php` (`swh_merge_tickets`) | n/a (server-side, fired by admin merge UI) |
 
-Close and empty-reopen comments carry `_swh_status_marker = 1`. Merge notes are system notes: internal, with no version bump, unread flag or activity update.
+Close and empty-reopen comments carry `_swh_status_marker = 1`. Merge notes are system notes: internal, with no version bump, unread flag or activity update. The merge moves `_ticket_attachments` and `_swh_attachment_orignames`: the source no longer lists the files, so deleting it leaves them alone.
 
 **Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email.
 

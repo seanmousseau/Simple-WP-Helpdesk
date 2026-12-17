@@ -114,7 +114,7 @@ If a client submits a duplicate ticket, you can merge it into the original:
 1. Open the ticket you want to **remove** (the source/duplicate).
 2. Scroll to the **Merge Ticket** section in the ticket editor.
 3. Enter the **Target Ticket ID** (the ticket to keep all replies on).
-4. Click **Merge**. All replies from the source ticket are moved to the target; the source ticket is then closed.
+4. Click **Merge**. All replies and attachments from the source ticket are moved to the target; the source ticket is then closed.
 
 ### Reporting Dashboard
 

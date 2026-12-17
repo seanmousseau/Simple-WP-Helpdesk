@@ -248,10 +248,12 @@ When templates are configured, the submission form displays a **Request Type** d
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Attachment Retention Days** | Delete physical files older than N days (0 = disabled) | `0` |
-| **Ticket Retention Days** | Delete entire tickets inactive for N days (0 = disabled) | `0` |
+| **Attachment Retention Days** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
+| **Ticket Retention Days** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
 
-Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while.
+Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
+
+No tool deletes files in your Media Library, or files that another ticket still uses. That also applies to the Danger Zone and to uninstalling.
 
 ### Uninstallation
 
@@ -264,6 +266,8 @@ Check **Delete all plugin data on uninstall** to permanently remove all tickets 
 | **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
 | **GDPR Email Purge** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
 | **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
+
+If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
 
 ---
 

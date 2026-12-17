@@ -55,8 +55,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Query **any** `helpdesk_ticket` where `post_modified <` (now − N days). **No status filter is applied.** Every post status counts, Trash and auto-drafts included (`swh_find_ticket_ids_in_any_status()`), and open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
-3. For each match: delete ticket + all `helpdesk_reply` comments + all attached files.
+2. Find one `helpdesk_ticket` that was last modified **and** got its last reply or note more than N days ago. Notes from attachment retention (`_swh_retention_note`) do not count as activity. **No status filter is applied.** Every post status counts, Trash and auto-drafts included (`swh_find_ticket_ids_in_any_status()`), and open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
+3. Delete the ticket, all its comments, and its files (`swh_delete_ticket_and_files()`). Files that something else uses stay; see `contract-file-uploads.md`.
 4. Bypass trash (force delete).
 
 **Batching:** **1 ticket per tick.** Intentionally conservative — each deletion involves several filesystem ops and a deep WP cleanup.
@@ -64,8 +64,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Hooks fired:** standard WP `deleted_post`, `delete_attachment`. No SWH-specific delete hook today (potential roadmap item).
 
 **Safety:**
-- Attachment paths validated via `realpath()` against the protected upload dir before delete.
-- Never deletes anything outside `wp-content/uploads/swh-helpdesk/`.
+- Files are deleted only through `swh_delete_ticket_file()`; see "Which files are deleted" in `contract-file-uploads.md`.
+- On a database error the job stops, logs it, and releases its lock. The ticket stays, and the next run tries again.
 
 ---
 
@@ -78,13 +78,13 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included. The reply query needs `type => 'helpdesk_reply'`: without it, `swh_exclude_helpdesk_comments()` hides every ticket reply.
-3. Delete each old file via URL (`swh_delete_file_by_url`), clear the matching meta keys, and force-delete any standalone attachment posts that hung off the ticket.
-4. Append a single "System Maintenance" internal-note comment to the ticket summarising what was purged, so the conversation history remains readable.
+2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included.
+3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes.
+4. Add a "System Maintenance" internal note for the ticket or the reply (`swh_add_retention_note()`). **The text of a reply is never changed:** under cron, `wp_update_comment()` strips HTML and backslashes from it.
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
 
-**Safety:** every delete path goes through `realpath()` check.
+**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again.
 
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
@@ -126,10 +126,12 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 2. **Offsets are staggered.** 0 / +30 / +60 / +90 min. Don't change without recomputing.
 3. **Each job is idempotent.** Re-firing the same hook for the same ticket in the same tick must produce the same end state.
 4. **Each job is bounded.** Batch caps exist on every job that touches multiple records.
-5. **All filesystem deletions are `realpath`-validated.**
+5. **Retention deletes files only through `swh_delete_ticket_file()`.** It validates the path with `realpath()` and keeps files that are still in use.
 6. **Status mutations always use `swh_set_ticket_status()`.** Direct `update_post_meta` would skip lifecycle hooks.
 7. **Retention jobs never use `WP_Query` to find tickets.** `post_status => 'any'` leaves out Trash and auto-drafts.
-8. **All four jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
+8. **Age is measured in UTC** (`swh_older_than_sql()`). Site time can be up to 12 hours behind, which deletes data early. Drafts have no UTC date, so their site-time date is used with 12 hours added.
+9. **A failed query is not an empty result.** Tools that delete data read through `swh_deletion_query()`, which throws on a database error.
+10. **All four jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
 
 ---
 
@@ -162,6 +164,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 | Setting at 0 | Job ticks but no-ops. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
 | Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
+| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |
 
 ---

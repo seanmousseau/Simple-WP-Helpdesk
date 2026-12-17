@@ -110,7 +110,7 @@ Yes. Open the source ticket → scroll to the **Merge Ticket** section → enter
 
 **Settings → Tools → GDPR Email Purge** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash.
 
-For broader retention: **Settings → Tools** also exposes **Ticket Retention Days** and **Attachment Retention Days** for automated cleanup.
+For broader retention: **Settings → Tools** also exposes **Ticket Retention Days** and **Attachment Retention Days** for automated cleanup. A ticket with a recent reply is kept.
 
 ---
 
