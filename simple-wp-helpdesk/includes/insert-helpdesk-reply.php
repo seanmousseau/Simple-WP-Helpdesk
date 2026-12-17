@@ -67,7 +67,8 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 *   webhook listeners can skip status-change lines.
 	 * - `mark_unread` (bool, optional) — Overrides whether `_swh_unread` is
 	 *   set. Default: set for client replies (no `author_user_id`) that are
-	 *   neither internal notes nor system notes.
+	 *   neither internal notes nor system notes. `true` also applies to
+	 *   internal and system notes; `false` suppresses the flag everywhere.
 	 *
 	 * Side effects:
 	 *
@@ -76,8 +77,12 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 	 * - Updates `_swh_last_activity_at = time()` so inbox ordering refreshes.
 	 * - For client-authored replies (no `author_user_id`), sets
 	 *   `_swh_unread=1` so the inbox surfaces the new message, and deletes the
-	 *   `swh_unread_count` transient (invariant #17). Client replies also
-	 *   store comment meta `_is_user_reply='1'`.
+	 *   `swh_unread_count` transient (invariant #17). Client replies that
+	 *   carry a non-empty author email also store comment meta
+	 *   `_is_user_reply='1'`; API-key replies (no user, no email) do not, so
+	 *   the admin thread keeps labelling them as technician replies.
+	 * - Bumps the ticket version (not for system notes) BEFORE firing the hook,
+	 *   so webhook payloads built inside the hook carry the new version.
 	 * - All comment meta is written before `swh_ticket_replied` fires.
 	 * - For staff-authored replies, updates `_ticket_first_response_at` if
 	 *   the staff email differs from the requester email and no first
@@ -275,7 +280,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			// marks staff/system replies that are NOT internal notes;
 			// portal client replies use a different writer path).
 			update_comment_meta( $comment_id, '_is_user_reply', '0' );
-		} elseif ( $is_client_reply ) {
+		} elseif ( $is_client_reply && '' !== $author_email ) {
 			update_comment_meta( $comment_id, '_is_user_reply', '1' );
 		}
 		if ( ! empty( $data['is_status_marker'] ) ) {
@@ -310,15 +315,16 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			}
 		}
 
-		// --- lifecycle hook ----------------------------------------------------
-		swh_fire_ticket_replied( $ticket_id, $comment_id, $author_user_id );
-
 		// Concurrency: bump the optimistic-locking version so any open editor
-		// surfaces a conflict on the next save.
+		// surfaces a conflict on the next save. Done BEFORE the hook so webhook
+		// payloads built inside `swh_ticket_replied` carry the new version.
 		// System notes are not user-visible changes (invariant #18).
 		if ( ! $is_system && class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
 			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
 		}
+
+		// --- lifecycle hook ----------------------------------------------------
+		swh_fire_ticket_replied( $ticket_id, $comment_id, $author_user_id );
 
 		// --- email dispatch ----------------------------------------------------
 		$dispatch_email = ! array_key_exists( 'dispatch_email', $data ) || ! empty( $data['dispatch_email'] );
