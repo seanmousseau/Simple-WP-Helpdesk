@@ -216,7 +216,7 @@ final class Ticket {
 
 		// CSAT.
 		$csat_score_raw = get_post_meta( $id, '_ticket_csat', true );
-		$csat_score       = is_numeric( $csat_score_raw ) ? (int) $csat_score_raw : null;
+		$csat_score     = is_numeric( $csat_score_raw ) ? (int) $csat_score_raw : null;
 
 		// Timestamps.
 		$created_at = '' !== $post->post_date_gmt ? strtotime( $post->post_date_gmt . ' UTC' ) : 0;
