@@ -133,7 +133,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. Return deliveries stuck in `swh_sending` for five minutes to the queue, or fail them when their attempts are used up.
-2. List up to 50 due deliveries, earliest first.
+2. Pick the earliest due delivery, up to 50 in total. Slow subscriptions come last, see below.
 3. For each one, read the subscription from the database again. If it is paused or disabled, fail its queue with `subscription_paused`. If it is gone, delete its deliveries. If the read fails, leave the delivery for the next run. Read it once more after claiming, so that a pause at that moment counts too.
 4. Claim the delivery, sign the stored body with the current secret and time, and send it.
 5. Store the result:
@@ -148,7 +148,7 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 
 **Batching:** **50 deliveries per tick**, and none is *started* once 30 seconds have passed since the run began. One that is already being sent may finish. So a run can last about 60 seconds with a slow DNS server and a slow receiver, and longer with several DNS servers, because the 30 seconds cover reclaiming and starting deliveries but not the last one.
 
-**Receivers that do not answer.** After a DNS failure, timeout or connection error, the run starts no more deliveries for that subscription. They stay queued, no attempt is counted, and the run lists due deliveries again without them, so a backlog cannot fill the batch. An HTTP error is an answer and skips nothing. **Limit:** each silent receiver still takes up to 10 seconds of every run, so three or more at the same time use up the 30 seconds and delay the other webhooks, until auto-pause or an admin pauses them.
+**Slow receivers go last.** An attempt that takes 5 seconds or more, DNS lookup included and whatever its result, marks the subscription as `slow` in its state option. A faster attempt, or a test ping, clears the mark. A run first sends everything due for the other subscriptions. Slow ones share the rest of the 30 seconds and the 50 deliveries: each gets one delivery per round, the one waiting longest first. The mark never pauses anything. A receiver that refuses at once is not slow.
 
 **No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
 
