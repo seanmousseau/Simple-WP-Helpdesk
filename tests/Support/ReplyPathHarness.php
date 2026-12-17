@@ -25,17 +25,21 @@ final class RequestEnded extends \RuntimeException {
 	public int $status;
 	/** @var mixed */
 	public $payload;
+	/** Link offered on a wp_die() page, or ''. */
+	public string $link;
 
 	/**
 	 * @param string $how     'redirect', 'die', 'json_success' or 'json_error'.
 	 * @param mixed  $payload URL, message or JSON data.
 	 * @param int    $status  HTTP status.
+	 * @param string $link    Link offered on a wp_die() page.
 	 */
-	public function __construct( string $how, $payload, int $status ) {
+	public function __construct( string $how, $payload, int $status, string $link = '' ) {
 		parent::__construct( $how );
 		$this->how     = $how;
 		$this->payload = $payload;
 		$this->status  = $status;
+		$this->link    = $link;
 	}
 }
 
@@ -76,8 +80,11 @@ trait ReplyPathHarness {
 	/** @var array<int, array<int, mixed>> Ordered side effects: [ type, ...details ]. */
 	private array $events = array();
 
-	/** When true, wp_insert_comment() returns false. */
-	private bool $insert_fails = false;
+	/** @var bool|callable(): bool When true, wp_insert_comment() returns false. */
+	private $insert_fails = false;
+
+	/** When true, wp_mail() returns false. */
+	private bool $mail_fails = false;
 
 	private int $next_comment_id = 1001;
 
@@ -112,6 +119,8 @@ trait ReplyPathHarness {
 		$this->next_post_id = 77;
 		$this->next_token   = 1;
 		$this->inserted     = array();
+		$this->mail_fails   = false;
+		$this->new_request();
 		$this->options      = array( 'swh_settings_email' => array( 'email_format' => 'text' ), 'admin_email' => 'admin@example.com' );
 
 		$stubs = array(
@@ -136,7 +145,7 @@ trait ReplyPathHarness {
 				return true;
 			},
 			'wp_insert_comment'     => function ( $args ) {
-				if ( $this->insert_fails ) {
+				if ( is_callable( $this->insert_fails ) ? ( $this->insert_fails )() : $this->insert_fails ) {
 					return false;
 				}
 				$id             = $this->next_comment_id++;
@@ -162,9 +171,13 @@ trait ReplyPathHarness {
 				$this->options[ $key ] = $value;
 				return true;
 			},
+			'delete_option'         => function ( $key ) {
+				unset( $this->options[ $key ] );
+				return true;
+			},
 			'wp_mail'               => function ( $to, $subject, $body ) {
 				$this->events[] = array( 'mail', $to, $subject, $body );
-				return true;
+				return ! $this->mail_fails;
 			},
 			// Like core: entity-normalises `&` and a lone `>`, strips <script>.
 			'wp_kses_post'          => fn( $v ) => (string) preg_replace(
@@ -196,11 +209,28 @@ trait ReplyPathHarness {
 			'wp_get_upload_dir'     => fn() => $this->upload_dirs(),
 			// The URL comes from the plugin's real upload_dir filter callback.
 			'wp_handle_upload'      => function ( $file ) {
-				$dirs           = swh_custom_upload_dir( $this->upload_dirs() );
-				$url            = $dirs['url'] . '/' . str_replace( ' ', '-', $file['name'] );
+				if ( 0 !== $file['error'] || ! str_ends_with( $file['name'], '.txt' ) ) {
+					return array( 'error' => 'refused' );
+				}
+				$dirs = swh_custom_upload_dir( $this->upload_dirs() );
+				$name = str_replace( ' ', '-', $file['name'] );
+				$url  = $dirs['url'] . '/' . $name;
+				touch( $dirs['path'] . '/' . $name );
 				$this->events[] = array( 'upload', $url );
-				return array( 'url' => $url, 'file' => '/dev/null', 'type' => $file['type'] );
+				return array( 'url' => $url, 'file' => $dirs['path'] . '/' . $name, 'type' => $file['type'] );
 			},
+			'wp_delete_file'        => function ( $path ) {
+				$this->events[] = array( 'delete_file', basename( $path ) );
+				unlink( $path );
+			},
+			'wp_max_upload_size'    => fn() => 64 * 1048576,
+			// A CAPTCHA provider that accepts only the answer "good".
+			'wp_remote_post'        => function ( $url, $args = array() ) {
+				$this->events[] = array( 'http', $url );
+				return array( 'body' => (string) json_encode( array( 'success' => 'good' === ( $args['body']['response'] ?? '' ) ) ) );
+			},
+			'wp_remote_retrieve_body' => fn( $response ) => $response['body'],
+			'wp_json_encode'        => fn( $v ) => json_encode( $v ),
 			'wp_verify_nonce'       => fn() => true,
 			// Ticket creation: the form page is the post being rendered (no argument).
 			'get_permalink'         => fn( $id = 0 ) => 0 === $id ? 'https://example.com/form/' : 'https://example.com/portal-' . $id . '/',
@@ -224,8 +254,10 @@ trait ReplyPathHarness {
 			'wp_safe_redirect'      => function ( $url ) {
 				throw new RequestEnded( 'redirect', $url, 302 );
 			},
-			'wp_die'                => function ( $message = '', $status = 500 ) {
-				throw new RequestEnded( 'die', $message, (int) $status );
+			'wp_die'                => function ( $message = '', $title = '', $args = array() ) {
+				// Like core, an integer in place of the title is the status.
+				$args = is_int( $title ) ? array( 'response' => $title ) : $args;
+				throw new RequestEnded( 'die', $message, (int) ( $args['response'] ?? 500 ), $args['link_url'] ?? '' );
 			},
 			'wp_send_json_success'  => function ( $data = null, $status = 200 ) {
 				throw new RequestEnded( 'json_success', $data, (int) $status );
@@ -244,6 +276,11 @@ trait ReplyPathHarness {
 		if ( ! function_exists( 'absint' ) ) {
 			require_once dirname( __DIR__ ) . '/Unit/_csat_absint_stub.php';
 		}
+	}
+
+	/** Forget per-request state, as a new PHP process would. */
+	private function new_request(): void {
+		unset( $GLOBALS['_swh_held_rate_limits'] );
 	}
 
 	/** @return array<string, string> */

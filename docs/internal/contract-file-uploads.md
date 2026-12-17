@@ -55,7 +55,11 @@ Enforced client-side in JS (XHR progress; pre-upload size check) **and** server-
 
 ### Portal reply
 
-Same flow, scoped to the authenticated ticket. Reply attachment IDs are stored on the comment as `comment_meta._reply_attachments` (serialized array).
+Same flow, scoped to the authenticated ticket. Reply attachment URLs are stored on the comment as `_attachments` comment meta (array).
+
+`swh_handle_multiple_uploads()` counts refused files by reason (`size`, `count`, `other`) in its fourth parameter. `swh_upload_rejection_message()` turns the counts into the text shown to the client. A file above PHP's own upload limit counts as `size`.
+
+If the reply cannot be saved, the uploaded files are deleted. The classic form keeps them when the email to staff was sent, because that email links to them.
 
 ### Admin ticket editor
 
@@ -95,15 +99,34 @@ A REST-style `/wp-json/swh/v1/file/…` endpoint is on the roadmap (see `roadmap
 | Attachment retention | `swh_retention_attachments_days` | 0 (disabled) |
 | Ticket retention | `swh_retention_tickets_days` | 0 (disabled) |
 
-Both run hourly via `swh_cron_event` in micro-batches to avoid timeouts.
+Both run hourly in micro-batches to avoid timeouts, and include tickets in every post status, Trash and auto-drafts too. See `contract-cron.md`.
 
 ### Attachment retention
 
-Deletes physical files older than N days, but **keeps** the attachment post and the ticket — only the binary is removed. The attachment post's title/desc remain so the conversation history stays readable.
+Deletes physical files older than N days, but **keeps** the ticket and its replies, word for word. An internal note records the clean-up.
 
 ### Ticket retention
 
-Deletes entire tickets (and their attachments, comments, and files) that have been inactive for N days. Inactivity = no reply, no status change.
+Deletes entire tickets (and their attachments, comments, and files) that have been inactive for N days. Inactive means that the ticket was not modified and got no reply or note. Notes from attachment retention do not count.
+
+### Which files are deleted
+
+Retention, the per-email delete, the purge, factory reset and uninstall all use `swh_delete_ticket_file()`. The ticket or reply always loses its reference. The file itself:
+
+| File | Result |
+|---|---|
+| In `swh-helpdesk/`, used by nothing else | Deleted |
+| Also listed by another ticket or reply, in any status | Kept until the last of them goes. Tickets merged before 4.2.0 share their files |
+| In the Media Library (a REST reply can attach an existing item) | Kept |
+| Outside `swh-helpdesk/`, and not in the Media Library (as an item, or as a size or original of an item in the same folder) | Deleted. Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding an item |
+| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file |
+| Outside the uploads folder | Never touched |
+
+If the check for other users fails with a database error, nothing is deleted and the tool stops.
+
+Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
+
+An attachment list that cannot be read (for example after a plain search and replace in the database) is logged with the ticket number only. The settings page then warns that files may remain, and attachment retention says so in its internal note. Such a list on another ticket still protects the files it names.
 
 ---
 
@@ -111,7 +134,7 @@ Deletes entire tickets (and their attachments, comments, and files) that have be
 
 The single most-attacked surface in any file-serving plugin. Hard rules:
 
-1. **Every delete path is validated with `realpath()` against the protected directory.**
+1. **Every delete path is validated with `realpath()`.** It must be in the protected directory, or be an old upload as described in "Which files are deleted".
 2. **Every read path is validated with `realpath()` against the protected directory.**
 3. **No user-supplied path is ever passed to PHP filesystem functions.** Inputs are attachment IDs; paths are derived from `get_attached_file()`.
 4. **Filenames in `Content-Disposition` are sanitized** to strip path separators.
@@ -125,7 +148,7 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 2. **All serving goes through `swh_serve_file()`**; no direct `wp-content/uploads/swh-helpdesk/` URLs are valid.
 3. **Anonymous access requires a valid portal token** (constant-time compared).
 4. **Staff access requires `edit_posts` on the parent ticket** — not just `read_post`.
-5. **Delete paths are `realpath`-validated.**
+5. **Files of tickets and replies are deleted only through `swh_delete_ticket_file()`.** `swh_delete_file_by_url()` is only for a file that the same request uploaded.
 6. **Retention runs in micro-batches** (no whole-table scans inside a single cron tick).
 
 ## REST reply attachments (Phase 4, #363)
@@ -140,8 +163,9 @@ The admin save-post path still owns the `$_FILES` pipeline; the helper accepts `
 
 | Scenario | Behavior |
 |---|---|
-| Disallowed extension | Upload rejected; rest of submission proceeds |
-| File over size limit | Upload rejected; rest of submission proceeds |
+| Disallowed extension | Upload rejected; rest of submission proceeds. In the portal the client is told the allowed types |
+| File over size limit, or too many files | Upload rejected; rest of submission proceeds. In the portal the client is told which limit applied |
+| Every file refused and no text (portal reply) | Nothing saved; the client gets an error |
 | MIME mismatch (extension says PNG, content is something else) | `wp_handle_upload` rejects; upload fails |
 | Anonymous request without token | 403 |
 | Token mismatch | 403 |

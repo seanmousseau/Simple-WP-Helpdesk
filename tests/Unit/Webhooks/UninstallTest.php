@@ -33,6 +33,7 @@ final class UninstallTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
 
 		$this->store = new OptionStore();
@@ -77,7 +78,7 @@ final class UninstallTest extends TestCase {
 		$this->assertArrayNotHasKey( 'swh_webhook_subscriptions', $this->store->options, 'The secrets must not survive uninstall.' );
 		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
 		$this->assertArrayNotHasKey( 'swh_webhook_pause_threshold', $this->store->options );
-		$this->assertSame( array( 'swh_settings_tools' ), array_keys( $this->store->options ), 'Nothing but the setting that was seeded is left.' );
+		$this->assertSame( array(), array_keys( $this->store->options ) );
 	}
 
 	public function test_uninstall_removes_state_left_by_an_entry_that_no_longer_parses(): void {
@@ -87,7 +88,7 @@ final class UninstallTest extends TestCase {
 
 		swh_uninstall();
 
-		$this->assertSame( array( 'swh_settings_tools' ), array_keys( $this->store->options ) );
+		$this->assertSame( array(), array_keys( $this->store->options ) );
 	}
 
 	public function test_uninstall_keeps_webhook_options_when_not_opted_in(): void {

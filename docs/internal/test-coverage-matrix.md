@@ -50,19 +50,19 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | File proxy auth (token OR cap, expiration check, path traversal guard) | ✓ `FileProxyInvariantTest` | R (6) | P `TicketTest` (upload path only) | P test_23 (download happy path) | N/A |
 | File upload validation (mime, size, count, double-extension, SVG) | R | N/A | P `TicketTest` (size+count only — R for mime exhaustion, SVG, double-extension) | P test_23 | N/A |
 | Anti-spam — honeypot | R | N/A | ✓ `AntispamTest` (3 cases: legit + bot-fills + lookup-forms) | P test_16 | N/A |
-| Anti-spam — reCAPTCHA v2 + Enterprise | R | N/A | ✓ `AntispamTest` (8 cases: v2 happy/fail/non-JSON/skipped, Enterprise missing-creds/below-threshold/above-threshold/invalid-token) | R | N/A |
-| Anti-spam — Turnstile | R | N/A | ✓ `AntispamTest` (3 cases: success/fail/non-JSON fail-closed) | R | N/A |
+| Anti-spam — reCAPTCHA v2 + Enterprise | R | N/A | ✓ `AntispamTest` (8 cases: v2 happy/fail/non-JSON/skipped, Enterprise missing-creds/below-threshold/above-threshold/invalid-token), `SubmissionFormCaptchaTest` (new ticket form), `PortalReplyPathsTest` (portal replies need none) | R | N/A |
+| Anti-spam — Turnstile | R | N/A | ✓ `AntispamTest` (3 cases: success/fail/non-JSON fail-closed), `SubmissionFormCaptchaTest` (new ticket form), `PortalReplyPathsTest` (portal replies need none) | R | N/A |
 | Capabilities — administrator | N/A — WP built-in | ✓ implicit via REST tests | N/A | P test_11 | N/A |
 | Capabilities — technician (default) | R (8) | P REST tests assume tech | ✓ `CapabilityMatrixTest` (REST permissions_check: missing edit_posts → false, admin pass, list endpoints skip per-ticket check) | P test_07 | N/A |
 | Capabilities — technician (restricted to assigned) | R (8) | ✓ `CapabilityMatrixTest` (per-ticket edit_post rejection — load-bearing) | ✓ `CapabilityMatrixTest` (5 cases: setting off, non-tech, tech-assigned, tech-not-assigned 403, wrong post type) | P test_21 | N/A |
 | Capabilities — subscriber blocked | N/A | ✓ permission_callback | N/A | ✓ test_26 | N/A |
 | Outbound webhook SSRF guard (`UrlGuard`: URL forms, address ranges, exemptions) | N/A | N/A — no endpoint yet | ✓ `UrlGuardTest` (both edges of every blocked range, as DNS result and as literal) | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
 | Outbound webhook transport (`Transport`: pin, limits, outcomes) | N/A | N/A — no endpoint yet | ✓ `TransportTest` (through `WebhookHttpHarness`, no network) | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
-| Rate limiting — per-action keys (`portal_close_`, `portal_reopen_`, `portal_reply_` + id) | ✓ `RateLimitKeyInvariantTest` | R (boundary test 0/N/N+1) | ✓ `RateLimitTest` (1st-call/2nd-call/different-action/different-ticket/expired-lock) | P test_27 | N/A |
+| Rate limiting — per-action keys (`portal_close_`, `portal_reopen_`, `portal_reply_` + id) | ✓ `RateLimitKeyInvariantTest` | R (boundary test 0/N/N+1) | ✓ `RateLimitTest` (1st-call/2nd-call/different-action/different-ticket/expired-lock/release), `PortalReplyPathsTest` (lock after success, refusal and failed save) | P test_27, test_72 (second reply within 30 s) | N/A |
 | Comment isolation — `comment_type='helpdesk_reply'` & `_is_internal_note` filtered from frontend | ✓ `CommentIsolationInvariantTest` | N/A | R | R (11) | R (drawer L5 should snapshot with note hidden) |
 | Migration v3→v4 settings schema | N/A | N/A | ✓ `SettingsMigrationTest`, `SwhGetOptionTest` | R (12) | N/A |
 | Migration: comment_type_v2, tech_caps_v2 | N/A | N/A | P `LifecycleActionsTest` (activation only) | R | N/A |
-| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (6 cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, empty source preserves target, missing target) | P test_43 | R |
+| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (7 cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
 | Optimistic locking (`TicketVersion::check`, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest` | R | N/A |
 
 ### Tier 2 — user-facing breakage
@@ -73,8 +73,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Ticket create — frontend shortcode | N/A | N/A | ✓ `LifecycleActionsTest` (event once with the form's data, form page URL kept) | ✓ test_03 | R |
 | Ticket create — email-to-ticket | N/A | ✓ `InboundEmailTest` (REST) | ✓ `InboundEmailTest` | R (14) | N/A |
 | Ticket create — REST | N/A | ✓ `TicketsControllerTest` (201, defaults, event once with UID and portal link, rollback fires nothing and leaves no meta) | N/A | N/A | N/A |
-| Reply — admin via drawer | ✓ `ReplyInsertInvariantTest` | ✓ `TicketControllerTest` (200, `empty_reply` 400, `comment_insert_failed` and `resolve_failed` 500), `TicketControllerContractTest` (404/409) | ✓ `TicketControllerTest` (event, files, resolve, internal note, emails) | ✓ test_66 (reply + resolve → auto-close) | R |
-| Reply — portal | ✓ `ReplyInsertInvariantTest` | N/A (portal posts to admin-post.php) | ✓ `PortalReplyPathsTest` (classic + v2, insert failure) | P test_08, test_72 (attachment in admin thread) | R |
+| Reply — admin via drawer | ✓ `ReplyInsertInvariantTest` | ✓ `TicketControllerTest` (200, `empty_reply` 400, `comment_insert_failed` and `resolve_failed` 500), `TicketControllerContractTest` (404/409) | ✓ `TicketControllerTest` (event, files, resolve, internal note, emails) | ✓ test_66 (reply + resolve → auto-close, error cleared after a resend) | R |
+| Reply — portal | ✓ `ReplyInsertInvariantTest` | N/A (portal posts to admin-post.php) | ✓ `PortalReplyPathsTest` (classic + v2: refusals, failed save, resend, email limit) | P test_08, test_72 (attachment in admin thread, unsaved reply shows an error) | R |
 | Reply — inbound email | R (15) | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R | N/A |
 | Internal note | R (10) | P `TicketControllerTest` | ✓ `TicketControllerTest` (no email, marked before the event) | P test_06 | R (drawer must hide for portal screenshot) |
 | Assign / reassign / unassign | R (16) | P `TicketControllerTest` | R | P test_06, test_21 | R |
@@ -83,13 +83,13 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Delete / trash / restore | N/A | N/A (WP default REST) | R | R | N/A |
 | Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | P test_66 (drawer-resolved ticket closes) | N/A — cron |
 | SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds) | R | N/A |
-| Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness) | R | N/A |
-| Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held) | R | N/A |
+| Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness), `DataDeletionTest` (every status, recent replies, UTC age, database errors) | R | N/A |
+| Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held), `DataDeletionTest` (every status, reply files and their age, shared and Media Library files, reply text unchanged) | R | N/A |
 | Portal — token link entry (valid/expired/revoked/mismatched) | ✓ (via L1 token invariant) | N/A | P | P test_05, test_24 | R |
 | Portal — logged-in entry (`my-tickets`) | N/A | N/A | R | P test_34 | R |
 | Portal — close | ✓ `ReplyInsertInvariantTest` | N/A | ✓ `PortalReplyPathsTest` | P test_10 | R |
 | Portal — reopen | ✓ `ReplyInsertInvariantTest` | N/A | ✓ `PortalReplyPathsTest` | P test_10 | R |
-| Portal — attachment upload | R | N/A | P `TicketTest`, `PortalReplyPathsTest` | P test_23, test_72 | R |
+| Portal — attachment upload | R | N/A | P `TicketTest`, `PortalReplyPathsTest` (refused files, clean-up) | P test_23, test_72 (file without text) | R |
 | Portal — CSAT submission | R | ✓ AJAX `swh_submit_csat` covered? confirm | ✓ `CsatAjaxTest` (7 cases: nonce, rating bounds, ticket existence, post type, non-closed guard, valid path + hook fires) | P test_33 | R |
 | Portal — guest lookup | N/A | N/A | R | ✓ test_35 | R |
 | Email — `swh_send_email` template parser, `{if}` blocks, HTML wrapper | ✓ `MailDispatcherInvariantTest` (dispatcher pinning) | N/A | ✓ `EmailTest`, `EmailWrapperTest`, `MailerTest` | R | N/A |
@@ -140,13 +140,14 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 |---|---|---|---|---|---|
 | Multisite activation | N/A | N/A | R | R | N/A |
 | Auto-updater (plugin-update-checker) | N/A | N/A | R | R | N/A |
-| Uninstall — option cleanup honors `swh_delete_on_uninstall` | N/A | N/A | R | R | N/A |
 | Outbound webhooks — subscriptions, secrets, auto-pause, state | N/A | N/A | ✓ `SubscriptionsTest` (secret shown once, validation, corrupt options, autoload off, no recreate after delete, auto-pause at the threshold, delivery results never write the subscriptions option, stale-cache races), `UninstallTest`, `FactoryResetTest` (webhook options removed) | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
 | Outbound webhooks — event body, ticket data, signing | N/A | N/A | ✓ `PayloadTest` (round trip, determinism, internal notes never returned, ping), `SignerTest` (openssl fixture, seven headers) | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
 | Outbound webhooks — delivery storage, claims, limits, cleanup | N/A | N/A | ✓ `DeliveriesTest` (real SQL on SQLite: byte-identical body, one claim per delivery, stale reclaim, late results, trim, queue limit, deletion), `UninstallTest`, `FactoryResetTest` | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
 | Outbound webhooks — event capture at the end of the request | ✓ `PublicHookContractInvariantTest` (`swh_webhook_failed`) | N/A | ✓ `EventsTest` (all eight events, internal notes, status lines, order, rollback, pausing, exceptions, ticket deletion) | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
 | Outbound webhooks — sending, retries, auto-pause, ping, redelivery, cron event | N/A | N/A | ✓ `DispatcherTest` (retry times with a replaced clock, same body and ID on retries, time budget, overlapping runs, changes during a run, slow receivers last, redelivery into a full queue, nothing sent from before a pause, database errors, ping sent once, byte-identical redelivery, schedule) | N/A — no browser section yet; sections 84–86 (#378) must replace this | N/A |
 | Webhook secrets never in public settings | ✓ `PublicSettingsAllowlistTest::test_webhook_options_are_not_in_public_settings` | N/A | N/A | N/A | N/A |
+| Uninstall — option cleanup honors `swh_delete_on_uninstall` | N/A | N/A | ✓ `DataDeletionTest` | R | N/A |
+| Danger zone — client delete, purge, factory reset | N/A | N/A — no REST route | ✓ `DataDeletionTest` (every status, exact address, other post types kept, defaults restored, database errors) | P test_28 (client delete of a trashed ticket) | N/A — no visual change |
 | Public hooks (`swh_ticket_*`, `swh_csat_submitted`, `swh_sla_breached`) fire with documented payloads | ✓ `PublicHookContractInvariantTest` (presence + typo guards) | N/A | P `LifecycleActionsTest` (lifecycle subset only) | R | N/A |
 | Public filters (`swh_ticket_priorities`, `swh_ticket_statuses`, `swh_sla_open_statuses`) honor return values | R (25) | N/A | R | R | N/A |
 | i18n — string extraction, RTL render | N/A | N/A | R | R | R (RTL snapshot of inbox + drawer + portal) |

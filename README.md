@@ -19,7 +19,7 @@ A lightweight, full-featured ticketing system built natively for WordPress. No t
 - **HTML and plain-text email notifications** — 14 fully customizable templates with dynamic placeholders and conditional blocks (`{if key}...{endif key}`)
 - **Email branding** — header band with logo, site name, and footer; `swh_email_logo_url` option
 - **Background automation** — auto-close resolved tickets and scheduled data retention
-- **Anti-spam** on all forms — honeypot, Google reCAPTCHA v2, reCAPTCHA Enterprise (score-based), and Cloudflare Turnstile
+- **Anti-spam** — honeypot, or a CAPTCHA on the new ticket form: Google reCAPTCHA v2, reCAPTCHA Enterprise (score-based), or Cloudflare Turnstile
 - **CDN/proxy-aware rate limiting** — persistent, per-action keys, survives cache flushes
 - **Protected file uploads** served through a proxy endpoint (no direct URL access)
 - **Token expiration** with configurable TTL and auto-rotation for portal links

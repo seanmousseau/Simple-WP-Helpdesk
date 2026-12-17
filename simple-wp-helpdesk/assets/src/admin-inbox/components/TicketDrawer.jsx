@@ -98,7 +98,11 @@ export const TicketDrawer = () => {
 						{ __( 'Loading ticket…', 'simple-wp-helpdesk' ) }
 					</div>
 				) }
-				{ error && <div className="swh-drawer-error">{ error }</div> }
+				{ error && (
+					<div className="swh-drawer-error" role="alert">
+						{ error }
+					</div>
+				) }
 				{ ticket && (
 					<>
 						<DrawerHeader ticket={ ticket } />

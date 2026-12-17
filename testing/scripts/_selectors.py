@@ -134,8 +134,8 @@ def drawer_assignee_select(page: Page) -> Locator:
 
 
 def drawer_reply_box(page: Page) -> Locator:
-    """Drawer reply textarea. It has no label, so match its placeholder."""
-    return drawer(page).get_by_placeholder("Type your reply")
+    """Drawer reply textarea."""
+    return drawer(page).get_by_role("textbox", name="Reply", exact=True)
 
 
 def drawer_send_button(page: Page) -> Locator:

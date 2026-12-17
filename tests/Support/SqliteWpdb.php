@@ -20,6 +20,7 @@ final class SqliteWpdb {
 	public string $postmeta = 'wp_postmeta';
 	public string $options  = 'wp_options';
 
+	public string $comments    = 'wp_comments';
 	public string $commentmeta = 'wp_commentmeta';
 
 	/** Error of the last statement, '' when it worked. Like core, every statement resets it. */
@@ -40,6 +41,9 @@ final class SqliteWpdb {
 	public \PDO $pdo;
 
 	private FakeWpdb $option_queries;
+
+	/** @var array<int, string> First column of the last SELECT sent through query(). */
+	private array $last_result = array();
 
 	public function __construct( OptionStore $store ) {
 		$this->option_queries = new FakeWpdb( $store );
@@ -67,17 +71,31 @@ final class SqliteWpdb {
 		);
 	}
 
-	/** @return int|false Rows affected. */
+	/** @return int|false Rows affected, or found by a SELECT. */
 	public function query( string $sql ) {
+		$this->last_result = array();
 		if ( str_contains( $sql, $this->options ) ) {
 			return $this->option_queries->query( $sql );
 		}
+		if ( str_starts_with( $sql, "UPDATE {$this->comments} " ) ) {
+			return 0; // The upgrade routine's multi-table UPDATE is MySQL only.
+		}
 		$result = $this->run( $sql );
+		if ( null !== $result && str_starts_with( $sql, 'SELECT' ) ) {
+			$this->last_result = $result->fetchAll( \PDO::FETCH_COLUMN );
+			return count( $this->last_result );
+		}
 		return null === $result ? false : $result->rowCount();
 	}
 
-	/** @return array<int, string> */
-	public function get_col( string $sql ): array {
+	/**
+	 * @param string|null $sql Null reads the result of the last query(), like core.
+	 * @return array<int, string>
+	 */
+	public function get_col( ?string $sql = null ): array {
+		if ( null === $sql ) {
+			return $this->last_result;
+		}
 		if ( str_contains( $sql, $this->options ) ) {
 			return $this->option_queries->get_col( $sql );
 		}

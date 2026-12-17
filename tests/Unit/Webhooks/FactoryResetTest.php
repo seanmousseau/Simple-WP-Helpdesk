@@ -31,6 +31,8 @@ final class FactoryResetTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
 		require_once SWH_PLUGIN_DIR . 'admin/class-settings.php';
 
 		$this->store = new OptionStore();
@@ -80,7 +82,9 @@ final class FactoryResetTest extends TestCase {
 			$this->assertStringContainsString( 'swh_notice=reset', $e->getMessage() );
 		}
 
-		$this->assertSame( array( 'swh_keep_me_not_a_default' ), array_keys( $this->store->options ), 'Subscriptions, state (including orphans) and threshold are gone.' );
+		$webhooks = array_filter( array_keys( $this->store->options ), fn( $name ) => str_starts_with( $name, 'swh_webhook_' ) );
+		$this->assertSame( array(), $webhooks, 'Subscriptions, state (including orphans) and threshold are gone.' );
+		$this->assertArrayHasKey( 'swh_keep_me_not_a_default', $this->store->options );
 		$this->assertSame( array( 'page' ), $GLOBALS['wpdb']->pdo->query( 'SELECT post_type FROM wp_posts' )->fetchAll( \PDO::FETCH_COLUMN ), 'Deliveries hold ticket data and must go too.' );
 		$this->assertSame( 0, (int) $GLOBALS['wpdb']->pdo->query( 'SELECT COUNT(*) FROM wp_postmeta' )->fetchColumn() );
 	}

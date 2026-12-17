@@ -36,13 +36,15 @@ Three methods are available (configured in **Settings → Anti-Spam**):
 | **Google reCAPTCHA Enterprise** | Score-based detection with a configurable threshold (0.0–1.0) |
 | **Cloudflare Turnstile** | Privacy-friendly challenge verified server-side before processing |
 
-Protection applies to the submission form, ticket lookup form, and portal reply/close/reopen forms.
+reCAPTCHA and Turnstile protect the **new ticket form** only. Clients reach the portal through the private link to their ticket, so replying, closing, and re-opening need no CAPTCHA. Anyone who has a ticket link can post replies on that ticket, at most one every 30 seconds per IP address.
+
+The honeypot check runs for new tickets, the ticket lookup form, and portal replies.
 
 ---
 
 ## Frontend Rate Limiting
 
-All frontend form actions (ticket submission, reply, close, re-open) enforce a **30-second cooldown** per action per client IP. Limits are stored in `wp_options` (not transients) so they survive object-cache flushes and work correctly across load-balanced environments.
+All frontend form actions (ticket submission, reply, close, re-open) enforce a **30-second cooldown** per action per client IP. A portal reply that was not saved does not count, so the client can send it again at once. Limits are stored in `wp_options` (not transients) so they survive object-cache flushes and work correctly across load-balanced environments.
 
 Each portal action type has its own rate limit key (`portal_close_`, `portal_reopen_`, `portal_reply_`), so closing a ticket does not block an immediate reopen attempt.
 
@@ -93,7 +95,7 @@ All user input is sanitized on the way in and escaped on the way out:
 - Upload size is enforced both client-side (JavaScript) and server-side (PHP).
 - Files are stored in a dedicated `/swh-helpdesk/` subdirectory inside the WordPress uploads folder, protected by an `.htaccess` file that denies all direct access.
 - Files are never served by direct URL — all downloads go through `swh_serve_file()`, which verifies the portal token before streaming the file.
-- Before deleting any file, the path is validated with `realpath()` to confirm it falls within the protected upload directory, preventing path traversal attacks.
+- Before deleting any file, the path is validated with `realpath()` to confirm it falls within the uploads folder, preventing path traversal attacks. Files in your Media Library, and files that another ticket still uses, are never deleted.
 
 ---
 

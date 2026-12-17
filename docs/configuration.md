@@ -189,7 +189,9 @@ Customize the frontend text shown to clients after form actions:
 | **Google reCAPTCHA Enterprise** | Score-based; requires Site Key, Project ID, API Key, and a score threshold (0.0 = likely bot, 1.0 = likely human) |
 | **Cloudflare Turnstile** | Privacy-friendly CAPTCHA alternative; requires Site Key + Secret Key |
 
-Protection applies to: the ticket submission form, the ticket lookup form, and the portal reply/close/reopen forms.
+reCAPTCHA and Turnstile protect the **new ticket form** only. Clients reach the portal through the private link to their ticket, so replying, closing, and re-opening need no CAPTCHA. Anyone who has a ticket link can post replies on that ticket, at most one every 30 seconds per IP address.
+
+The honeypot check runs for new tickets, the ticket lookup form, and portal replies.
 
 ---
 
@@ -246,22 +248,26 @@ When templates are configured, the submission form displays a **Request Type** d
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Attachment Retention Days** | Delete physical files older than N days (0 = disabled) | `0` |
-| **Ticket Retention Days** | Delete entire tickets inactive for N days (0 = disabled) | `0` |
+| **Attachment Retention Days** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
+| **Ticket Retention Days** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
 
-Retention jobs run hourly in micro-batches to avoid server timeouts.
+Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
+
+No tool deletes files in your Media Library, or files that another ticket still uses. That also applies to the Danger Zone and to uninstalling.
 
 ### Uninstallation
 
-Check **Delete all plugin data on uninstall** to permanently remove all tickets, attachments, and settings when the plugin is deleted from WordPress.
+Check **Delete all plugin data on uninstall** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
 
 ### Danger Zone
 
 | Action | Effect |
 |--------|--------|
-| **Purge All Tickets** | Permanently deletes every ticket and its attachments |
-| **GDPR Email Purge** | Deletes all tickets, replies, and files associated with a specific email address |
-| **Factory Reset** | Resets all settings to defaults; does not delete tickets |
+| **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
+| **GDPR Email Purge** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
+| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
+
+If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
 
 ---
 
