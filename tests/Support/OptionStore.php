@@ -36,6 +36,9 @@ final class OptionStore {
 	/** @var string|null Limit `$writes_fail` to option names starting with this. */
 	public ?string $fail_prefix = null;
 
+	/** @var string|null Database reads of options starting with this fail: core then returns the default and leaves an error on $wpdb. */
+	public ?string $read_fails_prefix = null;
+
 	/** @var array<string, mixed> Per-process cache of options that exist. */
 	public array $cache = array();
 
@@ -67,7 +70,11 @@ final class OptionStore {
 					if ( isset( $this->missing[ $key ] ) ) {
 						return $fallback;
 					}
-					if ( array_key_exists( $key, $this->options ) ) {
+					$fails = null !== $this->read_fails_prefix && 0 === strpos( (string) $key, $this->read_fails_prefix );
+					if ( isset( $GLOBALS['wpdb']->last_error ) ) {
+						$GLOBALS['wpdb']->last_error = $fails ? 'simulated database error' : '';
+					}
+					if ( ! $fails && array_key_exists( $key, $this->options ) ) {
 						$this->cache[ $key ] = $this->options[ $key ];
 						return $this->options[ $key ];
 					}

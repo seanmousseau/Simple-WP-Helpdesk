@@ -62,6 +62,24 @@ final class Payload {
 	}
 
 	/**
+	 * The same body with another delivery ID, and every other byte unchanged.
+	 *
+	 * Replaces the text instead of decoding it, because decoding and encoding again
+	 * turns `{}` into `[]` and `1.0` into `1`. {@see build()} always writes the ID third,
+	 * so the same ID inside ticket text is never touched.
+	 *
+	 * @param string $body        Body made by {@see build()}.
+	 * @param string $delivery_id New delivery UUID.
+	 * @return string '' when the body does not start the way build() writes it.
+	 */
+	public static function with_delivery_id( string $body, string $delivery_id ): string {
+		if ( 1 !== preg_match( '/\A\{"version":"[^"]*","event":"[^"]*","delivery_id":"(?=[0-9a-f-]{36}")/', $body, $start ) ) {
+			return '';
+		}
+		return substr_replace( $body, $delivery_id, strlen( $start[0] ), 36 );
+	}
+
+	/**
 	 * The `data` object for a ticket event: the REST ticket, plus `reply` when a reply is given.
 	 *
 	 * An internal note can never come out of here. A reply with no flag, or a flag of

@@ -89,9 +89,12 @@ require_once SWH_PLUGIN_DIR . 'src/Rest/TechniciansController.php';
 require_once SWH_PLUGIN_DIR . 'src/Views/ViewsRepository.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/ViewsController.php';
 
-// v4.2.0 outbound webhooks — network safety layer.
+// v4.2.0 outbound webhooks — network safety layer, and the sender. Booted on every request:
+// WordPress can only reschedule the cron event while its one-minute schedule is registered.
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/UrlGuard.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Transport.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Dispatcher.php';
+\SWH\Webhooks\Dispatcher::boot();
 
 // Admin includes (only in admin context).
 if ( is_admin() ) {

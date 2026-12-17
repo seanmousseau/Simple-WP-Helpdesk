@@ -145,15 +145,109 @@ final class Deliveries {
 	 * @throws \Throwable Whatever another plugin's save hook threw. Nothing is kept then.
 	 */
 	public static function enqueue( array $subscription, string $event, int $ticket_id, int $occurred_at, array $data, array $changes = array() ): int {
-		global $wpdb;
-		$subscription_id = $subscription['id'] ?? null;
-		if ( ! is_string( $subscription_id ) || ! Subscriptions::is_uuid( $subscription_id ) ) {
+		$subscription_id = self::subscription_id( $subscription );
+		$delivery_id     = Subscriptions::new_uuid();
+		$body            = Payload::build( $event, $delivery_id, $occurred_at, $data, $changes );
+		return self::add_to_queue( $subscription_id, $event, $ticket_id, $delivery_id, $body );
+	}
+
+	/**
+	 * Queue a copy of a delivery: the same body, byte for byte, with a new delivery ID.
+	 *
+	 * Stores like {@see enqueue()}, including the queue limit. The original stays as it is.
+	 *
+	 * @param int $id Delivery post ID.
+	 * @return int Post ID of the copy, or 0 when the delivery or its ticket is gone, or its body cannot be read.
+	 * @throws \RuntimeException With `save_failed` when the copy could not be stored; anything another plugin's save hook threw.
+	 */
+	public static function copy( int $id ): int {
+		$delivery    = self::get( $id );
+		$delivery_id = Subscriptions::new_uuid();
+		$body        = null === $delivery ? '' : Payload::with_delivery_id( $delivery['body'], $delivery_id );
+		if ( null === $delivery || '' === $body ) {
+			return 0;
+		}
+		return self::add_to_queue( $delivery['subscription_id'], $delivery['event'], $delivery['ticket_id'], $delivery_id, $body );
+	}
+
+	/**
+	 * Store a test ping that the caller sends itself, right now.
+	 *
+	 * It is stored as being sent, with its one attempt counted, and is never queued. So
+	 * a cron run cannot pick it up, and the queue limit does not apply. If the caller dies,
+	 * {@see reclaim_stale()} fails it.
+	 *
+	 * @param array<string, mixed> $subscription Subscription as stored; only its ID is used.
+	 * @param int                  $now          Unix time.
+	 * @param array<string, mixed> $data         The body's `data`.
+	 * @return int Post ID, to pass to {@see get()} and {@see finish()}.
+	 * @throws \InvalidArgumentException With `invalid_subscription`; \JsonException when the data cannot be encoded.
+	 * @throws \RuntimeException With `save_failed` when it could not be stored; anything another plugin's save hook threw.
+	 */
+	public static function open_ping( array $subscription, int $now, array $data ): int {
+		$subscription_id = self::subscription_id( $subscription );
+		$delivery_id     = Subscriptions::new_uuid();
+		return self::insert( $subscription_id, Payload::PING, 0, $delivery_id, Payload::build( Payload::PING, $delivery_id, $now, $data ), 1 );
+	}
+
+	/**
+	 * The subscription's ID.
+	 *
+	 * @param array<string, mixed> $subscription Subscription as stored.
+	 * @throws \InvalidArgumentException With `invalid_subscription`.
+	 */
+	private static function subscription_id( array $subscription ): string {
+		$id = $subscription['id'] ?? null;
+		if ( ! is_string( $id ) || ! Subscriptions::is_uuid( $id ) ) {
 			throw new \InvalidArgumentException( 'invalid_subscription' );
 		}
-		$delivery_id = Subscriptions::new_uuid();
-		$body        = Payload::build( $event, $delivery_id, $occurred_at, $data, $changes );
-		$full        = self::count_queued() >= self::MAX_QUEUED;
+		return $id;
+	}
 
+	/**
+	 * Insert a delivery and queue it, or fail it when the queue is full.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param string $event           Event name.
+	 * @param int    $ticket_id       Ticket post ID, or 0 for none.
+	 * @param string $delivery_id     Delivery UUID.
+	 * @param string $body            JSON body.
+	 * @return int Post ID, or 0 when the ticket is gone.
+	 * @throws \RuntimeException With `save_failed`.
+	 */
+	private static function add_to_queue( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body ): int {
+		$full = self::count_queued() >= self::MAX_QUEUED;
+		$id   = self::insert( $subscription_id, $event, $ticket_id, $delivery_id, $body, 0 );
+		if ( 0 === $id ) {
+			return 0;
+		}
+		if ( $full ) {
+			self::finish( $id, self::FAILED, array( 'error' => 'queue_full' ) );
+			if ( Payload::PING !== $event ) {
+				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
+			}
+		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED ) ) {
+			self::remove( array( $id ) );
+			throw new \RuntimeException( 'save_failed' );
+		}
+		return $id;
+	}
+
+	/**
+	 * Insert a delivery as `swh_sending` and check that it was stored as meant.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param string $event           Event name.
+	 * @param int    $ticket_id       Ticket post ID, or 0 for none.
+	 * @param string $delivery_id     Delivery UUID.
+	 * @param string $body            JSON body.
+	 * @param int    $attempts        Attempts already started.
+	 * @return int Post ID, or 0 when the ticket is gone and nothing is kept.
+	 * @throws \RuntimeException With `save_failed`.
+	 * @throws \Throwable Whatever another plugin's save hook threw. Nothing is kept then.
+	 */
+	private static function insert( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body, int $attempts ): int {
+		global $wpdb;
 		try {
 			$id = wp_insert_post(
 				array(
@@ -169,7 +263,7 @@ final class Deliveries {
 						self::META_SUBSCRIPTION => $subscription_id,
 						self::META_EVENT        => $event,
 						self::META_DELIVERY_ID  => $delivery_id,
-						self::META_ATTEMPTS     => 0,
+						self::META_ATTEMPTS     => $attempts,
 						self::META_NEXT         => time(),
 						self::META_CODE         => 0,
 						self::META_DURATION     => 0,
@@ -203,15 +297,6 @@ final class Deliveries {
 			return 0;
 		}
 
-		if ( $full ) {
-			self::finish( $id, self::FAILED, array( 'error' => 'queue_full' ) );
-			if ( Payload::PING !== $event ) {
-				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
-			}
-		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED ) ) {
-			self::remove( array( $id ) );
-			throw new \RuntimeException( 'save_failed' );
-		}
 		return $id;
 	}
 
@@ -377,20 +462,24 @@ final class Deliveries {
 	 * Store the final result of a claimed delivery, then trim the subscription's log.
 	 *
 	 * Does nothing when the claim no longer stands: the delivery was reclaimed,
-	 * failed or deleted meanwhile. Fires no hook and counts no failure; the sender does.
+	 * failed or deleted meanwhile. Fires no hook and counts no failure; the sender does,
+	 * and only when this returns true.
 	 *
 	 * @param int                  $id     Delivery post ID.
 	 * @param string               $status {@see DELIVERED} or {@see FAILED}.
 	 * @param array<string, mixed> $result `code`, `duration_ms` and `error`, as {@see Transport::send()} returns them.
+	 * @return bool Whether the result was stored.
 	 * @throws \InvalidArgumentException With `invalid_status`.
 	 */
-	public static function finish( int $id, string $status, array $result ): void {
+	public static function finish( int $id, string $status, array $result ): bool {
 		if ( self::DELIVERED !== $status && self::FAILED !== $status ) {
 			throw new \InvalidArgumentException( 'invalid_status' );
 		}
-		if ( self::settle( $id, $status, self::result_meta( $result ) ) ) {
-			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		if ( ! self::settle( $id, $status, self::result_meta( $result ) ) ) {
+			return false;
 		}
+		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		return true;
 	}
 
 	/**

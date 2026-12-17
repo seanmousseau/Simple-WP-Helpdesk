@@ -107,10 +107,12 @@ final class Subscriptions {
 	/**
 	 * One subscription by ID, secret included. Server-side only.
 	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Read from the database, for code that runs long enough for the cached copy to be outdated.
 	 * @return Subscription|null
 	 */
-	public static function find( string $id ): ?array {
-		return self::locate( $id, false );
+	public static function find( string $id, bool $fresh = false ): ?array {
+		return self::locate( $id, $fresh );
 	}
 
 	/**

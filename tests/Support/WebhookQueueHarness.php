@@ -49,6 +49,9 @@ trait WebhookQueueHarness {
 	/** @var (callable(int, string): bool)|null Post meta writes for which this returns true fail and store nothing. */
 	private $meta_write_fails = null;
 
+	/** When true, post meta cannot be read: core then returns '' and leaves an error on $wpdb. */
+	private bool $meta_reads_fail = false;
+
 	/** File that receives error_log() output during the test. */
 	private string $log_file = '';
 
@@ -83,7 +86,13 @@ trait WebhookQueueHarness {
 				$row = $this->db->pdo->query( 'SELECT * FROM wp_posts WHERE ID = ' . (int) $id )->fetch( \PDO::FETCH_ASSOC );
 				return false === $row ? null : new \WP_Post( array_merge( $row, array( 'ID' => (int) $row['ID'] ) ) );
 			},
-			'get_post_meta'      => fn( $id, $key = '', $single = false ) => $this->cached_meta( (int) $id )[ $key ][0] ?? '',
+			'get_post_meta'      => function ( $id, $key = '', $single = false ) {
+				if ( $this->meta_reads_fail ) {
+					$this->db->last_error = 'simulated database error';
+					return '';
+				}
+				return $this->cached_meta( (int) $id )[ $key ][0] ?? '';
+			},
 			'update_post_meta'   => function ( $id, $key, $value ) {
 				if ( null !== $this->meta_write_fails && ( $this->meta_write_fails )( (int) $id, $key ) ) {
 					return false;
