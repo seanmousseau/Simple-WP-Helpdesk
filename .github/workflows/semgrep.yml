@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - dev
+      - 'release/**'
   pull_request:
     branches:
       - main
       - dev
+      - 'release/**'
   schedule:
     - cron: "0 6 * * 1" # Weekly, Monday 06:00 UTC
 

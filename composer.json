@@ -25,6 +25,9 @@
         "wp-phpunit/wp-phpunit": "^6.0"
     },
     "config": {
+        "platform": {
+            "php": "8.1.0"
+        },
         "allow-plugins": {
             "dealerdirect/phpcodesniffer-composer-installer": true
         }

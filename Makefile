@@ -85,9 +85,21 @@ visual-update: ## Regenerate visual-regression baselines (run after intentional 
 	@echo ""
 	@echo "Review testing/visual/baselines/, then: git add testing/visual/baselines/ && git commit"
 
+# --no-git-ignore: scan the same files in a normal checkout and in a git worktree
+# (where .git points outside the container mount and git-aware scans see 0 files).
+# Semgrep's default ignores still skip vendor/ and built assets. Output is captured
+# in a variable so Semgrep's own exit code is kept (no pipe) and the full output is
+# shown only on failure. Plain POSIX sh: no pipefail. A scan of 0 files is a failure.
+SEMGREP_CONFIG ?= auto
+SEMGREP_TARGET ?= simple-wp-helpdesk/
 semgrep: ## SAST security scan
 	@echo "→ Semgrep..."
-	@semgrep scan --config=auto --error simple-wp-helpdesk/ 2>&1 | tail -5
+	@out=$$(semgrep scan --config=$(SEMGREP_CONFIG) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
+	if [ $$rc -ne 0 ]; then echo "$$out"; echo "✗ Semgrep failed (exit $$rc)"; exit $$rc; fi; \
+	summary=$$(echo "$$out" | grep 'Ran .* rules on .* files' | tail -1); \
+	n=$$(echo "$$summary" | sed -n 's/.*rules on \([0-9][0-9]*\) files.*/\1/p'); \
+	if [ -z "$$n" ] || [ "$$n" -eq 0 ]; then echo "✗ Semgrep scanned 0 files (summary: $$summary)"; exit 1; fi; \
+	echo "$$summary"
 	@echo "✓ Semgrep passed"
 
 test: lint phpcs phpstan phpunit test-invariants matrix-lint semgrep ## Full local gate — run before opening a PR

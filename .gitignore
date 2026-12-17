@@ -16,7 +16,6 @@ vendor/
 !simple-wp-helpdesk/vendor/
 !simple-wp-helpdesk/assets/vendor/
 !simple-wp-helpdesk/assets/vendor/**
-composer.lock
 
 # WordPress debug log
 *.log

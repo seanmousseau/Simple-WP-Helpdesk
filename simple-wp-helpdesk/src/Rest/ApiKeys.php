@@ -251,6 +251,11 @@ final class ApiKeys {
 		$out = array();
 		foreach ( $entries as $entry ) {
 			if ( is_array( $entry ) ) {
+				/**
+				 * Stored key row.
+				 *
+				 * @var array<string,mixed> $entry
+				 */
 				$out[] = $entry;
 			}
 		}

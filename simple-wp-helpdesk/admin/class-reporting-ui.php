@@ -81,7 +81,6 @@ function swh_enqueue_reporting_assets( $hook ) {
 	$rv2_deps       = array();
 	$rv2_version    = SWH_VERSION;
 	if ( file_exists( $rv2_asset_file ) ) {
-		// @phpstan-ignore-next-line include.fileNotFound
 		$rv2_asset = include $rv2_asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 		if ( is_array( $rv2_asset ) ) {
 			if ( isset( $rv2_asset['dependencies'] ) && is_array( $rv2_asset['dependencies'] ) ) {
