@@ -285,15 +285,15 @@ if ( ! function_exists( 'swh_ticket_fields_snapshot' ) ) {
 		sort( $cats );
 
 		return array(
-			'status'    => swh_get_string_meta( $ticket_id, '_ticket_status' ),
-			'priority'  => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
-			'assignee'  => swh_get_int_meta( $ticket_id, '_ticket_assigned_to' ),
-			'email'     => swh_get_string_meta( $ticket_id, '_ticket_email' ),
-			'name'      => swh_get_string_meta( $ticket_id, '_ticket_name' ),
-			'cc'        => swh_get_string_meta( $ticket_id, '_ticket_cc_emails' ),
-			'title'     => $post instanceof WP_Post ? $post->post_title : '',
-			'content'   => $post instanceof WP_Post ? $post->post_content : '',
-			'category'  => $cats,
+			'status'   => swh_get_string_meta( $ticket_id, '_ticket_status' ),
+			'priority' => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
+			'assignee' => swh_get_int_meta( $ticket_id, '_ticket_assigned_to' ),
+			'email'    => swh_get_string_meta( $ticket_id, '_ticket_email' ),
+			'name'     => swh_get_string_meta( $ticket_id, '_ticket_name' ),
+			'cc'       => swh_get_string_meta( $ticket_id, '_ticket_cc_emails' ),
+			'title'    => $post instanceof WP_Post ? $post->post_title : '',
+			'content'  => $post instanceof WP_Post ? $post->post_content : '',
+			'category' => $cats,
 		);
 	}
 }

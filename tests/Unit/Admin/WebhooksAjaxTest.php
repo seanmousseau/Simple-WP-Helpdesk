@@ -248,7 +248,8 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertFalse( $stop->payload['subscription']['active'] );
 		$this->assertSame( 'paused', $stop->payload['subscription']['status'] );
 		$this->assertCount( 1, $this->http->sent );
-		$this->assertSame( array(), $this->cron );
+		// The test message is scheduled while it is open, and cleared again once it is settled.
+		$this->assertFalse( $this->scheduled, 'Nothing is left scheduled.' );
 	}
 
 	/** Disable the fixture webhook so the cron event is only about the new one. */
@@ -435,7 +436,7 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertFalse( Subscriptions::find( $this->sub['id'], true )['enabled'] );
 		$this->assertSame( 'Renamed', Subscriptions::find( $this->sub['id'], true )['label'] );
 		$this->assertSame( $before, $this->status_of( $id ), 'Its queue is not touched.' );
-		$this->assertSame( array(), $this->cron, 'No schedule change.' );
+		$this->assertFalse( $this->scheduled, 'No schedule change: nothing is left scheduled.' );
 	}
 
 	public function test_an_edit_without_enabled_leaves_an_active_webhook_active(): void {

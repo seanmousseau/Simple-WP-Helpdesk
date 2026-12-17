@@ -30,9 +30,9 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		// Allow-list — every legitimate constant-time comparison in the plugin:
 		//   class-portal.php:143 — portal page render
 		//   class-portal.php:646 — portal reply
-		//   class-portal.php:786 — portal close
-		//   class-portal.php:872 — portal reopen
-		//   class-portal.php:953 — portal v2 CSAT redirect
+		//   class-portal.php:788 — portal close
+		//   class-portal.php:874 — portal reopen
+		//   class-portal.php:955 — portal v2 CSAT redirect
 		//   class-ticket.php:169 — merged-file grant fingerprint (a file hash, not a token)
 		//   class-ticket.php:276 — file proxy token check
 		//   class-email.php:247  — inbound-email bearer auth
@@ -46,9 +46,9 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		$allow = array(
 			'frontend/class-portal.php:143',
 			'frontend/class-portal.php:646',
-			'frontend/class-portal.php:786',
-			'frontend/class-portal.php:872',
-			'frontend/class-portal.php:953',
+			'frontend/class-portal.php:788',
+			'frontend/class-portal.php:874',
+			'frontend/class-portal.php:955',
 			'includes/class-ticket.php:169',
 			'includes/class-ticket.php:276',
 			'includes/class-email.php:247',

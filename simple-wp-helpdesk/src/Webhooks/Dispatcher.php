@@ -135,7 +135,8 @@ final class Dispatcher {
 		while ( self::now() - $started < self::BUDGET ) {
 			$id = count( $tried ) < self::BATCH ? self::next( $tried, Subscriptions::slow(), $turns ) : 0;
 			// Selecting can take long: a new attempt must not start after the budget has run out.
-			if ( 0 === $id || self::now() - $started >= self::BUDGET ) {
+			// The clock moves while next() runs, which static analysis cannot see.
+			if ( 0 === $id || self::now() - $started >= self::BUDGET ) { // @phpstan-ignore greaterOrEqual.alwaysFalse
 				return;
 			}
 			$tried[] = $id;
