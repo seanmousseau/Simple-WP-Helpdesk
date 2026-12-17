@@ -66,7 +66,16 @@ final class WebhooksAjaxTest extends TestCase {
 	/** @var int|false Next run of the cron event. */
 	private $scheduled = false;
 
-	private const HANDLERS = array( 'handle_save', 'handle_delete', 'handle_regenerate', 'handle_ping', 'handle_threshold' );
+	private const HANDLERS = array( 'handle_save', 'handle_delete', 'handle_regenerate', 'handle_ping', 'handle_threshold', 'handle_log', 'handle_redeliver' );
+
+	/** @var array<string, mixed> Transients, for the rate limiter. */
+	private array $transients = array();
+
+	/** @var array<int, mixed> Format of every wp_date() call. */
+	private array $date_formats = array();
+
+	/** Id of the current user, as the rate limiter sees it. */
+	private int $user_id = 7;
 
 	protected function setUp(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
@@ -87,9 +96,22 @@ final class WebhooksAjaxTest extends TestCase {
 		} ) );
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => fn() => $this->can ) );
 		WP_Mock::userFunction( 'wp_unslash', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => fn() => $this->user_id ) );
+		WP_Mock::userFunction( 'get_transient', array( 'return' => fn( $key ) => $this->transients[ $key ] ?? false ) );
+		WP_Mock::userFunction( 'set_transient', array( 'return' => function ( $key, $value ) {
+			$this->transients[ $key ] = $value;
+			return true;
+		} ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => function ( $key ) {
+			unset( $this->transients[ $key ] );
+			return true;
+		} ) );
 		WP_Mock::userFunction( 'esc_html__', array( 'return_arg' => 0 ) );
 		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
-		WP_Mock::userFunction( 'wp_date', array( 'return' => fn( $format, $time ) => gmdate( 'Y-m-d H:i', (int) $time ) ) );
+		WP_Mock::userFunction( 'wp_date', array( 'return' => function ( $format, $time ) {
+			$this->date_formats[] = $format;
+			return gmdate( 'Y-m-d H:i', (int) $time );
+		} ) );
 		WP_Mock::userFunction( 'site_url', array( 'return' => 'https://example.com' ) );
 		WP_Mock::userFunction( 'did_action', array( 'return' => 1 ) );
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => fn( $hook ) => 'swh_webhook_dispatch' === $hook ? $this->scheduled : false ) );
@@ -485,6 +507,9 @@ final class WebhooksAjaxTest extends TestCase {
 			'regenerate id'  => array( 'handle_regenerate', 'id' ),
 			'ping id'        => array( 'handle_ping', 'id' ),
 			'threshold'      => array( 'handle_threshold', 'value' ),
+			'log id'         => array( 'handle_log', 'id' ),
+			'redeliver id'   => array( 'handle_redeliver', 'id' ),
+			'redeliver delivery' => array( 'handle_redeliver', 'delivery' ),
 		);
 	}
 
@@ -948,16 +973,383 @@ final class WebhooksAjaxTest extends TestCase {
 		WP_Mock::userFunction( 'wp_json_encode', array( 'return' => fn( $v ) => json_encode( $v ) ) );
 	}
 
-	public function test_boot_registers_the_five_actions_for_logged_in_users_only(): void {
+	public function test_boot_registers_the_seven_actions_for_logged_in_users_only(): void {
 		WebhooksAjax::boot();
 
 		$hooks = $this->bus->listeners;
 		ksort( $hooks );
 		$this->assertSame(
-			array( 'wp_ajax_swh_webhook_delete', 'wp_ajax_swh_webhook_ping', 'wp_ajax_swh_webhook_regenerate', 'wp_ajax_swh_webhook_save', 'wp_ajax_swh_webhook_threshold' ),
+			array( 'wp_ajax_swh_webhook_delete', 'wp_ajax_swh_webhook_log', 'wp_ajax_swh_webhook_ping', 'wp_ajax_swh_webhook_redeliver', 'wp_ajax_swh_webhook_regenerate', 'wp_ajax_swh_webhook_save', 'wp_ajax_swh_webhook_threshold' ),
 			array_keys( $hooks ),
 			'No nopriv variant: anonymous callers never reach these.'
 		);
 		$this->assertSame( array( WebhooksAjax::class, 'handle_save' ), $hooks['wp_ajax_swh_webhook_save'][0]['callback'] );
+	}
+
+	// ---- Delivery log and resend (#375) ---------------------------------------
+
+	/**
+	 * A delivery that ran and finished: claimed, then stored as delivered or failed.
+	 *
+	 * @param array<string, mixed>|null $sub Webhook, the fixture by default.
+	 */
+	private function finished( string $status = Deliveries::FAILED, string $error = 'http_503', int $code = 503, ?array $sub = null ): int {
+		$id = $this->enqueue_for( $sub ?? $this->sub );
+		$this->assertTrue( Deliveries::claim( $id ) );
+		$this->assertTrue( Deliveries::finish( $id, $status, array( 'code' => $code, 'duration_ms' => 87, 'error' => $error ) ) );
+		return $id;
+	}
+
+	/** @return array<int, array<string, mixed>> Rows of the log of the fixture webhook. */
+	private function log_rows( ?string $id = null ): array {
+		$stop = $this->call( 'handle_log', array( 'id' => $id ?? $this->sub['id'] ) );
+		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
+		return $stop->payload['deliveries'];
+	}
+
+	private function redeliver( int $delivery, ?string $id = null ): WebhooksAjaxStop {
+		return $this->call( 'handle_redeliver', array( 'id' => $id ?? $this->sub['id'], 'delivery' => (string) $delivery ) );
+	}
+
+	public function test_log_response_omits_payload_body(): void {
+		$this->finished();
+		$this->finished( Deliveries::DELIVERED, '', 200 );
+		$secret = (string) Subscriptions::find( $this->sub['id'], true )['secret'];
+
+		$stop = $this->call( 'handle_log', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertTrue( $stop->is_success );
+		$json = (string) json_encode( $stop->payload );
+		$this->assertNotSame( '', $secret );
+		$this->assertStringNotContainsString( $secret, $json );
+		$this->assertStringNotContainsString( 'ticket.created"', str_replace( '"event":"ticket.created"', '', $json ), 'The event name appears only as the event field.' );
+		foreach ( $this->bodies() as $body ) {
+			$this->assertStringNotContainsString( (string) json_encode( $body['data'] ), $json, 'No payload.' );
+		}
+		foreach ( array( 'payload', 'body', 'headers', 'secret', 'signature', 'target_url', 'ticket_id', 'subscription_id' ) as $name ) {
+			$this->assertStringNotContainsString( '"' . $name . '"', $json, $name );
+		}
+		$this->assertSame( array( 'id' => $this->sub['id'], 'active' => true, 'limit' => 100 ), array_diff_key( $stop->payload, array( 'deliveries' => 1 ) ) );
+	}
+
+	public function test_each_log_row_has_exactly_the_listed_fields(): void {
+		$this->finished();
+		$queued = $this->enqueue_for( $this->sub );
+		$this->write_meta( $queued, '_swh_webhook_something_added_later', 'leak' );
+		$this->write_meta( $queued, '_swh_webhook_secret', 'leak' );
+
+		$rows = $this->log_rows();
+
+		$this->assertCount( 2, $rows );
+		$fields = array( 'id', 'delivery_id', 'event', 'status', 'status_label', 'code', 'attempts', 'duration_ms', 'error', 'error_text', 'time', 'time_text', 'next_retry', 'next_retry_text', 'can_resend', 'resend_blocked' );
+		foreach ( $rows as $row ) {
+			$this->assertSame( $fields, array_keys( $row ) );
+		}
+		$this->assertStringNotContainsString( 'leak', (string) json_encode( $rows ) );
+	}
+
+	public function test_log_returns_at_most_100_rows_newest_first(): void {
+		$ids = array();
+		for ( $i = 0; $i < 105; $i++ ) {
+			$ids[] = $this->enqueue_for( $this->sub );
+		}
+		$other = $this->subscribe();
+		$this->enqueue_for( $other );
+
+		$rows = array_column( $this->log_rows(), 'id' );
+
+		$this->assertCount( 100, $rows );
+		$this->assertSame( array_reverse( array_slice( $ids, 5 ) ), $rows, 'The newest 100 of this webhook, newest first.' );
+	}
+
+	public function test_log_of_a_webhook_without_deliveries_is_empty_and_of_an_unknown_one_not_found(): void {
+		$this->assertSame( array(), $this->log_rows() );
+
+		$stop = $this->call( 'handle_log', array( 'id' => Subscriptions::new_uuid() ) );
+		$this->assertSame( array( false, 404, 'swh_webhook_not_found' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+		$stop = $this->call( 'handle_log', array( 'id' => 'not-an-id' ) );
+		$this->assertSame( array( false, 400, 'swh_webhook_id_invalid' ), array( $stop->is_success, $stop->status, $stop->payload['code'] ) );
+	}
+
+	public function test_log_says_whether_the_webhook_is_active(): void {
+		$this->edit_state_disable_first();
+
+		$stop = $this->call( 'handle_log', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertFalse( $stop->payload['active'] );
+	}
+
+	public function test_log_row_shows_times_in_the_site_time_zone_and_a_retry_only_when_queued(): void {
+		$failed = $this->finished();
+		$queued = $this->enqueue_for( $this->sub );
+		$this->set_column( $failed, 'post_date_gmt', '2026-12-16 22:14:09' );
+		$this->set_column( $queued, 'post_date_gmt', '2026-12-16 22:09:00' );
+		$this->write_meta( $queued, '_swh_webhook_next_attempt_at', (string) gmmktime( 22, 15, 0, 12, 16, 2026 ) );
+		$this->write_meta( $failed, '_swh_webhook_next_attempt_at', (string) gmmktime( 23, 0, 0, 12, 16, 2026 ) );
+		$rows = array_column( $this->log_rows(), null, 'id' );
+
+		$this->assertSame( '2026-12-16 22:14', $rows[ $failed ]['time_text'] );
+		$this->assertSame( gmmktime( 22, 14, 9, 12, 16, 2026 ), $rows[ $failed ]['time'] );
+		$this->assertSame( '', $rows[ $failed ]['next_retry_text'], 'A finished delivery has no next retry.' );
+		$this->assertSame( 0, $rows[ $failed ]['next_retry'] );
+		$this->assertSame( '2026-12-16 22:15', $rows[ $queued ]['next_retry_text'] );
+		$this->assertSame( array( 'Y-m-d H:i' ), array_values( array_unique( $this->date_formats ) ), 'The format of the site, read once.' );
+	}
+
+	public function test_log_rows_say_what_can_be_resent(): void {
+		$failed    = $this->finished();
+		$delivered = $this->finished( Deliveries::DELIVERED, '', 200 );
+		$queued    = $this->enqueue_for( $this->sub );
+		$sending   = $this->enqueue_for( $this->sub );
+		$this->assertTrue( Deliveries::claim( $sending ) );
+		$ping = Dispatcher::ping( $this->sub['id'] );
+		$this->assertSame( 'delivered', $ping['outcome'] );
+
+		$rows  = array_column( $this->log_rows(), null, 'id' );
+		$ping  = array_values( array_filter( $rows, fn( $row ) => 'ping' === $row['event'] ) );
+
+		$this->assertCount( 1, $ping );
+		$this->assertSame( array( false, 'ping' ), array( $ping[0]['can_resend'], $ping[0]['resend_blocked'] ) );
+		$this->assertSame( array( true, '' ), array( $rows[ $failed ]['can_resend'], $rows[ $failed ]['resend_blocked'] ) );
+		$this->assertSame( array( true, '' ), array( $rows[ $delivered ]['can_resend'], $rows[ $delivered ]['resend_blocked'] ) );
+		$this->assertSame( array( false, 'pending' ), array( $rows[ $queued ]['can_resend'], $rows[ $queued ]['resend_blocked'] ) );
+		$this->assertSame( array( false, 'pending' ), array( $rows[ $sending ]['can_resend'], $rows[ $sending ]['resend_blocked'] ) );
+		$this->assertSame( array( 'queued', 'sending', 'delivered', 'failed' ), array( $rows[ $queued ]['status'], $rows[ $sending ]['status'], $rows[ $delivered ]['status'], $rows[ $failed ]['status'] ) );
+	}
+
+	public function test_log_rows_of_a_paused_webhook_cannot_be_resent(): void {
+		$failed = $this->finished();
+		$this->edit_state_disable_first();
+
+		$rows = array_column( $this->log_rows(), null, 'id' );
+
+		$this->assertSame( array( false, 'paused' ), array( $rows[ $failed ]['can_resend'], $rows[ $failed ]['resend_blocked'] ) );
+	}
+
+	/**
+	 * @dataProvider delivery_errors
+	 */
+	public function test_log_shows_each_error_as_plain_text( string $error, string $needle ): void {
+		$id = $this->finished( Deliveries::FAILED, $error, 0 );
+
+		$row = array_column( $this->log_rows(), null, 'id' )[ $id ];
+
+		$this->assertSame( $error, $row['error'] );
+		$this->assertStringContainsString( $needle, $row['error_text'] );
+		$this->assertStringNotContainsString( $error, $row['error_text'], 'A known code is never shown raw.' );
+	}
+
+	/** @return array<string, array{0: string, 1: string}> */
+	public function delivery_errors(): array {
+		return array(
+			'redirect_refused'    => array( 'redirect_refused', 'redirect' ),
+			'queue_full'          => array( 'queue_full', 'full' ),
+			'interrupted'         => array( 'interrupted', 'stopped' ),
+			'subscription_paused' => array( 'subscription_paused', 'paused' ),
+			'subscription_deleted' => array( 'subscription_deleted', 'no longer exists' ),
+			'exception'           => array( 'exception', 'plugin' ),
+			'invalid_body'        => array( 'invalid_body', 'read' ),
+			'invalid_delivery'    => array( 'invalid_delivery', 'read' ),
+			'delivery_unreadable' => array( 'delivery_unreadable', 'database' ),
+			'subscription_unreadable' => array( 'subscription_unreadable', 'database' ),
+			'https_required'      => array( 'https_required', 'https://' ),
+			'blocked_address'     => array( 'blocked_address', 'not allowed' ),
+			'dns_failure'         => array( 'dns_failure', 'host name' ),
+			'invalid_url'         => array( 'invalid_url', 'not valid' ),
+			'pin_unavailable'     => array( 'pin_unavailable', 'safely' ),
+			'transport_error'     => array( 'transport_error', 'failed before' ),
+			'curl 28'             => array( 'curl_error_28', 'in time' ),
+			'curl 99'             => array( 'curl_error_99', '99' ),
+			'http 503'            => array( 'http_503', '503' ),
+			'http 301'            => array( 'http_301', 'redirects' ),
+		);
+	}
+
+	public function test_log_shows_an_unknown_error_code_as_it_is(): void {
+		$id = $this->finished( Deliveries::FAILED, 'something_new_9', 0 );
+
+		$row = array_column( $this->log_rows(), null, 'id' )[ $id ];
+
+		$this->assertSame( 'something_new_9', $row['error_text'] );
+	}
+
+	public function test_a_delivered_row_has_no_error_text(): void {
+		$id = $this->finished( Deliveries::DELIVERED, '', 200 );
+
+		$row = array_column( $this->log_rows(), null, 'id' )[ $id ];
+
+		$this->assertSame( array( '', '', 200, 87, 1 ), array( $row['error'], $row['error_text'], $row['code'], $row['duration_ms'], $row['attempts'] ) );
+	}
+
+	public function test_resend_queues_a_copy_with_the_same_body_and_a_new_delivery_id(): void {
+		$original = $this->finished();
+
+		$stop = $this->redeliver( $original );
+
+		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
+		$this->assertSame( 'queued', $stop->payload['outcome'] );
+		$this->assertStringNotContainsString( 'sent', strtolower( (string) $stop->payload['message'] ), 'Queued is not sent.' );
+		$this->assertStringContainsString( 'minute', $stop->payload['message'] );
+		$rows = $this->rows();
+		$this->assertCount( 2, $rows );
+		$this->assertSame( array( 'swh_failed', 'swh_queued' ), array( $rows[0]['post_status'], $rows[1]['post_status'] ) );
+		$bodies = $this->bodies();
+		$this->assertNotSame( $bodies[0]['id'] ?? $bodies[0]['delivery_id'], $bodies[1]['id'] ?? $bodies[1]['delivery_id'] );
+		$this->assertSame( array(), $this->http->posts, 'Nothing is sent now: the next cron run does it.' );
+		$this->assertArrayNotHasKey( 'body', $stop->payload['delivery'] );
+		$this->assertSame( (int) $rows[1]['ID'], $stop->payload['delivery']['id'] );
+		$this->assertSame( 'queued', $stop->payload['delivery']['status'] );
+	}
+
+	public function test_resend_when_the_queue_is_full_says_so_and_does_not_claim_it_was_queued(): void {
+		$original = $this->finished();
+		for ( $i = 0; $i < 1000; $i++ ) {
+			$this->db->seed( 'wp_posts', array( 'post_type' => Deliveries::POST_TYPE, 'post_status' => 'swh_queued', 'post_parent' => 42, 'post_content' => base64_encode( '{}' ), 'post_modified_gmt' => '2026-12-01 00:00:00' ) );
+			$this->write_meta( (int) $this->db->pdo->lastInsertId(), '_swh_webhook_subscription_id', $this->sub['id'] );
+		}
+
+		$stop = $this->redeliver( $original );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 503, 'swh_webhook_redeliver_queue_full' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertStringContainsString( 'full', $stop->payload['message'] );
+		$this->assertStringNotContainsString( 'Queued for', $stop->payload['message'] );
+		$copies = array_values( array_filter( $this->rows(), fn( $row ) => (int) $row['ID'] > $original && 'swh_failed' === $row['post_status'] ) );
+		$this->assertCount( 1, $copies, 'The refused copy is kept, failed, in the log.' );
+		$this->assertSame( 'queue_full', Deliveries::get( (int) $copies[0]['ID'] )['error'] );
+	}
+
+	/**
+	 * @dataProvider unusable_resend_inputs
+	 */
+	public function test_resend_refuses_what_cannot_work_and_stores_nothing( string $case, string $code, int $status ): void {
+		$ping      = Dispatcher::ping( $this->sub['id'] );
+		$ping_id   = (int) array_column( $this->rows(), 'ID' )[0];
+		$queued    = $this->enqueue_for( $this->sub );
+		$sending   = $this->enqueue_for( $this->sub );
+		$this->assertTrue( Deliveries::claim( $sending ) );
+		$finished  = $this->finished();
+		$other     = $this->subscribe();
+		$foreign   = $this->finished( Deliveries::FAILED, 'http_500', 500, $other );
+		$paused    = $this->subscribe();
+		$paused_id = $this->finished( Deliveries::FAILED, 'http_500', 500, $paused );
+		$this->assertTrue( Dispatcher::set_enabled( $paused['id'], false ) );
+		$this->assertSame( 'delivered', $ping['outcome'] );
+		$cases = array(
+			'ping'     => array( $this->sub['id'], (string) $ping_id ),
+			'queued'   => array( $this->sub['id'], (string) $queued ),
+			'sending'  => array( $this->sub['id'], (string) $sending ),
+			'paused'   => array( $paused['id'], (string) $paused_id ),
+			'foreign'  => array( $this->sub['id'], (string) $foreign ),
+			'missing'  => array( $this->sub['id'], '999999' ),
+			'text'     => array( $this->sub['id'], '12abc' ),
+			'empty'    => array( $this->sub['id'], '' ),
+			'zero'     => array( $this->sub['id'], '0' ),
+			'unknown webhook' => array( Subscriptions::new_uuid(), (string) $finished ),
+			'bad webhook id'  => array( 'nope', (string) $finished ),
+		);
+		$before = $this->rows();
+		$posts  = count( $this->http->posts );
+
+		$stop = $this->call( 'handle_redeliver', array( 'id' => $cases[ $case ][0], 'delivery' => $cases[ $case ][1] ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( $status, $code ), array( $stop->status, $stop->payload['code'] ), $case );
+		$this->assertNotSame( '', $stop->payload['message'] );
+		$this->assertSame( $before, $this->rows(), 'Nothing stored.' );
+		$this->assertCount( $posts, $this->http->posts, 'Nothing sent.' );
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: int}> */
+	public function unusable_resend_inputs(): array {
+		return array(
+			'a test ping'      => array( 'ping', 'swh_webhook_redeliver_ping', 409 ),
+			'a queued one'     => array( 'queued', 'swh_webhook_redeliver_pending', 409 ),
+			'one being sent'   => array( 'sending', 'swh_webhook_redeliver_pending', 409 ),
+			'a paused webhook' => array( 'paused', 'swh_webhook_redeliver_paused', 409 ),
+			'another webhooks delivery' => array( 'foreign', 'swh_webhook_delivery_not_found', 404 ),
+			'a missing delivery' => array( 'missing', 'swh_webhook_delivery_not_found', 404 ),
+			'text'             => array( 'text', 'swh_webhook_delivery_invalid', 400 ),
+			'empty'            => array( 'empty', 'swh_webhook_delivery_invalid', 400 ),
+			'zero'             => array( 'zero', 'swh_webhook_delivery_invalid', 400 ),
+			'unknown webhook'  => array( 'unknown webhook', 'swh_webhook_not_found', 404 ),
+			'bad webhook id'   => array( 'bad webhook id', 'swh_webhook_id_invalid', 400 ),
+		);
+	}
+
+	public function test_resend_of_a_paused_webhook_explains_how_to_fix_it(): void {
+		$id = $this->finished();
+		$this->edit_state_disable_first();
+
+		$stop = $this->redeliver( $id );
+
+		$this->assertStringContainsString( 'paused', $stop->payload['message'] );
+		$this->assertStringContainsString( 'Resume', $stop->payload['message'] );
+	}
+
+	public function test_eleventh_redeliver_in_a_minute_is_rejected(): void {
+		$id = $this->finished();
+		for ( $i = 1; $i <= 10; $i++ ) {
+			$stop = $this->redeliver( $id );
+			$this->assertTrue( $stop->is_success, "Resend $i of 10" );
+		}
+		$this->assertCount( 11, $this->rows() );
+
+		$stop = $this->redeliver( $id );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 429, 'swh_webhook_rate_limited' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertGreaterThanOrEqual( 1, $stop->payload['retry_after'] );
+		$this->assertLessThanOrEqual( 60, $stop->payload['retry_after'] );
+		$this->assertStringContainsString( (string) $stop->payload['retry_after'], $stop->payload['message'] );
+		$this->assertCount( 11, $this->rows(), 'The eleventh stored nothing.' );
+		$this->assertArrayHasKey( 'swh_rl_wh_redeliver_7', $this->transients );
+	}
+
+	public function test_the_redeliver_limit_is_per_admin(): void {
+		$id = $this->finished();
+		for ( $i = 0; $i < 10; $i++ ) {
+			$this->redeliver( $id );
+		}
+		$this->assertSame( 429, $this->redeliver( $id )->status );
+
+		$this->user_id = 8;
+		$stop          = $this->redeliver( $id );
+
+		$this->assertTrue( $stop->is_success, 'Another admin has their own allowance.' );
+		$this->assertArrayHasKey( 'swh_rl_wh_redeliver_8', $this->transients );
+	}
+
+	public function test_refused_resends_do_not_use_up_the_allowance(): void {
+		$id   = $this->finished();
+		$ping = (int) array_column( $this->rows(), 'ID' )[0];
+		Dispatcher::ping( $this->sub['id'] );
+		$ping = (int) array_column( $this->rows(), 'ID' )[1];
+		for ( $i = 0; $i < 12; $i++ ) {
+			$this->assertSame( 409, $this->redeliver( $ping )->status );
+		}
+
+		$this->assertArrayNotHasKey( 'swh_rl_wh_redeliver_7', $this->transients );
+		$this->assertTrue( $this->redeliver( $id )->is_success );
+	}
+
+	public function test_a_rate_limited_resend_stores_nothing_even_for_a_valid_delivery(): void {
+		$id = $this->finished();
+		$this->transients['swh_rl_wh_redeliver_7'] = array( 'count' => 10, 'window_start' => time() );
+		$before = $this->rows();
+
+		$stop = $this->redeliver( $id );
+
+		$this->assertSame( 429, $stop->status );
+		$this->assertSame( $before, $this->rows() );
+	}
+
+	public function test_log_and_resend_responses_hold_no_secret_or_target_url(): void {
+		$id     = $this->finished();
+		$secret = (string) Subscriptions::find( $this->sub['id'], true )['secret'];
+		$json   = (string) json_encode( array( $this->redeliver( $id )->payload, $this->call( 'handle_log', array( 'id' => $this->sub['id'] ) )->payload ) );
+
+		$this->assertStringNotContainsString( $secret, $json );
+		$this->assertStringNotContainsString( 'hooks.example.com', $json );
 	}
 }

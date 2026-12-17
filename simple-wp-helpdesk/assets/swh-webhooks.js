@@ -5,6 +5,10 @@
  * form, the test button, pause and resume, delete, the new-secret flow and the
  * auto-pause threshold against the `swh_webhook_*` admin-AJAX endpoints.
  *
+ * v4.2.0 (#375) adds the delivery log: each webhook row has a Deliveries button that
+ * opens a table of its newest deliveries, loaded when it opens, with a Resend button
+ * where a resend can work. The log holds no payload, headers or secret.
+ *
  * Security invariants:
  *  - The signing secret exists only in a closure variable and the readonly input of
  *    the secret modal while it is open. It is wiped on close and never stored in the
@@ -37,6 +41,13 @@
 
 	/** Result of the last test per webhook ID, until the page reloads. */
 	var pings = {};
+
+	/**
+	 * The delivery log of each webhook, by ID, until the page reloads.
+	 * `open` is whether its panel is shown; `state` is `loading`, `ready` or `error`;
+	 * `rows` are the deliveries as the server reported them, with no body.
+	 */
+	var logs = {};
 
 	/** True while a request runs. */
 	var busy = false;
@@ -325,6 +336,7 @@
 		tr.appendChild( el( 'td', { className: 'swh-webhook-cell-last', 'data-label': i18n.colLast }, row.last_delivery_text || i18n.never ) );
 
 		var actions = el( 'td', { className: 'swh-webhook-cell-actions' } );
+		actions.appendChild( deliveriesButton( row ) );
 		actions.appendChild( actionButton( 'swh-webhook-test', i18n.test, i18n.testAria, row ) );
 		actions.appendChild( actionButton( 'swh-webhook-edit', i18n.edit, i18n.editAria, row ) );
 		actions.appendChild( row.active
@@ -335,12 +347,322 @@
 		tr.appendChild( actions );
 		body.appendChild( tr );
 
-		// Left empty and hidden: the delivery log opens it.
+		// Hidden until the Deliveries button opens it; the log fills it.
 		var detail = el( 'tr', { className: 'swh-webhook-detail', id: 'swh-webhook-detail-' + row.id, hidden: '' } );
-		detail.hidden = true;
-		detail.appendChild( el( 'td', { colspan: '6' } ) );
+		var cell   = el( 'td', { colspan: '6' } );
+		detail.appendChild( cell );
 		body.appendChild( detail );
+		showLog( row, expanderIn( actions ), detail, cell );
 		return body;
+	}
+
+	// ---------------------------------------------------------------------
+	// Delivery log (#375)
+	// ---------------------------------------------------------------------
+
+	function logOf( id ) {
+		return logs[ id ] || null;
+	}
+
+	/** The button that shows or hides the log. A real button: expanded state and the panel it controls. */
+	function deliveriesButton( row ) {
+		var open = !! ( logOf( row.id ) && logOf( row.id ).open );
+		var btn  = actionButton( 'swh-webhook-deliveries', i18n.deliveries, i18n.deliveriesAria, row, {
+			'aria-expanded': open ? 'true' : 'false',
+			'aria-controls': 'swh-webhook-detail-' + row.id,
+		} );
+		btn.insertBefore( el( 'span', { className: 'swh-webhook-chevron', 'aria-hidden': 'true' } ), btn.firstChild );
+		return btn;
+	}
+
+	function expanderIn( actions ) {
+		return actions.querySelector( '.swh-webhook-deliveries' );
+	}
+
+	/** A dash for an empty cell, with a word for screen readers. */
+	function dash() {
+		var span = el( 'span', { className: 'swh-webhook-log-none' } );
+		span.appendChild( el( 'span', { 'aria-hidden': 'true' }, '\u2014' ) );
+		span.appendChild( el( 'span', { className: 'screen-reader-text' }, i18n.none ) );
+		return span;
+	}
+
+	function eventName( event ) {
+		var labels = swhWebhooks.eventLabels || {};
+		return event === 'ping' ? i18n.testPing : ( labels[ event ] || event );
+	}
+
+	/**
+	 * Why a delivery cannot be resent now: the server's reason, kept in step with the
+	 * webhook being paused or resumed since the log was loaded. '' when it can.
+	 */
+	function blockedReason( delivery, row ) {
+		if ( delivery.resend_blocked === 'ping' || delivery.resend_blocked === 'pending' ) {
+			return delivery.resend_blocked;
+		}
+		return row.active ? '' : 'paused';
+	}
+
+	function logCell( tag, label, className ) {
+		return el( tag, { className: 'swh-webhook-log-cell ' + className, 'data-label': label } );
+	}
+
+	function logRow( delivery, row ) {
+		var tr = el( 'tr', { className: 'swh-webhook-log-row swh-webhook-log-row--' + delivery.status, 'data-swh-delivery-id': String( delivery.id ) } );
+
+		tr.appendChild( logCell( 'td', i18n.colWhen, 'swh-webhook-log-time' ) ).textContent = delivery.time_text;
+
+		var event = tr.appendChild( logCell( 'td', i18n.colEvent, 'swh-webhook-log-event' ) );
+		event.appendChild( el( 'span', null, eventName( delivery.event ) ) );
+		if ( delivery.event !== 'ping' ) {
+			event.appendChild( el( 'code', null, delivery.event ) );
+		}
+
+		tr.appendChild( logCell( 'td', i18n.colDeliveryId, 'swh-webhook-log-uuid' ) ).textContent = delivery.delivery_id;
+
+		var status = tr.appendChild( logCell( 'td', i18n.colDeliveryStatus, 'swh-webhook-log-status' ) );
+		var badge  = el( 'span', { className: 'swh-webhook-log-badge swh-webhook-log-badge--' + delivery.status } );
+		badge.appendChild( el( 'span', { className: 'swh-webhook-status-mark', 'aria-hidden': 'true' } ) );
+		badge.appendChild( el( 'span', null, delivery.status_label ) );
+		status.appendChild( badge );
+		if ( delivery.error_text ) {
+			status.appendChild( el( 'span', { className: 'swh-webhook-log-error' }, delivery.error_text ) );
+		}
+
+		var code = tr.appendChild( logCell( 'td', i18n.colResponse, 'swh-webhook-log-code' ) );
+		if ( delivery.code > 0 ) {
+			code.textContent = String( delivery.code );
+		} else {
+			code.appendChild( dash() );
+		}
+
+		tr.appendChild( logCell( 'td', i18n.colAttempts, 'swh-webhook-log-attempts' ) ).textContent = String( delivery.attempts );
+
+		var took = tr.appendChild( logCell( 'td', i18n.colDuration, 'swh-webhook-log-duration' ) );
+		if ( delivery.attempts > 0 ) {
+			took.textContent = format( i18n.ms, delivery.duration_ms );
+		} else {
+			took.appendChild( dash() );
+		}
+
+		var next = tr.appendChild( logCell( 'td', i18n.colNext, 'swh-webhook-log-next' ) );
+		if ( delivery.next_retry_text ) {
+			next.textContent = delivery.next_retry_text;
+		} else {
+			next.appendChild( dash() );
+		}
+
+		var action  = tr.appendChild( logCell( 'td', i18n.colResend, 'swh-webhook-log-action' ) );
+		var blocked = blockedReason( delivery, row );
+		if ( blocked === '' ) {
+			action.appendChild( actionButton( 'swh-webhook-resend', i18n.resend, i18n.resendAria, { id: row.id, label: delivery.time_text }, { 'data-swh-delivery': String( delivery.id ) } ) );
+		} else {
+			var reasons = { ping: i18n.blockedPing, pending: i18n.blockedPending, paused: i18n.blockedPaused };
+			action.appendChild( el( 'span', { className: 'swh-webhook-log-blocked' }, reasons[ blocked ] ) );
+		}
+		return tr;
+	}
+
+	function logTable( state, row ) {
+		var wrap  = el( 'div', { className: 'swh-webhook-log-scroll' } );
+		var table = el( 'table', { className: 'swh-webhook-log-table' } );
+		table.appendChild( el( 'caption', { className: 'screen-reader-text' }, format( i18n.logCaption, row.label ) ) );
+		var head = el( 'tr' );
+		[ i18n.colWhen, i18n.colEvent, i18n.colDeliveryId, i18n.colDeliveryStatus, i18n.colResponse, i18n.colAttempts, i18n.colDuration, i18n.colNext, i18n.colResend ].forEach( function ( label ) {
+			head.appendChild( el( 'th', { scope: 'col' }, label ) );
+		} );
+		table.appendChild( el( 'thead' ) ).appendChild( head );
+		var body = el( 'tbody' );
+		state.rows.forEach( function ( delivery ) {
+			body.appendChild( logRow( delivery, row ) );
+		} );
+		table.appendChild( body );
+		wrap.appendChild( table );
+		return wrap;
+	}
+
+	/** The content of a log panel: header, then loading, error, empty or the table. */
+	function logPanel( row, state ) {
+		var panel  = el( 'div', { className: 'swh-webhook-log', role: 'region', 'aria-label': format( i18n.deliveriesAria, row.label ) } );
+		var header = el( 'div', { className: 'swh-webhook-log-header' } );
+		header.appendChild( el( 'h4', { className: 'swh-webhook-log-heading' }, i18n.logHeading ) );
+		header.appendChild( actionButton( 'swh-webhook-log-refresh', i18n.refresh, i18n.refreshAria, row ) );
+		panel.appendChild( header );
+
+		if ( state.state === 'loading' ) {
+			panel.appendChild( el( 'p', { className: 'swh-webhook-log-state' }, i18n.logLoading ) );
+			return panel;
+		}
+		if ( state.state === 'error' ) {
+			var failed = el( 'div', { className: 'swh-webhook-log-state swh-webhook-log-state--error' } );
+			failed.appendChild( el( 'p', null, state.message ) );
+			failed.appendChild( actionButton( 'swh-webhook-log-retry', i18n.retry, i18n.retryAria, row ) );
+			panel.appendChild( failed );
+			return panel;
+		}
+		if ( ! row.active ) {
+			panel.appendChild( el( 'p', { className: 'swh-webhook-log-note' }, i18n.pausedNote ) );
+		}
+		if ( state.rows.length === 0 ) {
+			panel.appendChild( el( 'p', { className: 'swh-webhook-log-state' }, i18n.logEmpty ) );
+			return panel;
+		}
+		panel.appendChild( el( 'p', { className: 'swh-webhook-log-note' }, format( i18n.logNote, state.limit ) ) );
+		panel.appendChild( logTable( state, row ) );
+		return panel;
+	}
+
+	/** Show or hide a webhook's log panel from its state, and keep its button in step. */
+	function showLog( row, button, detail, cell ) {
+		var state = logOf( row.id );
+		var open  = !! ( state && state.open );
+		button.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
+		detail.hidden = ! open;
+		while ( cell.firstChild ) {
+			cell.removeChild( cell.firstChild );
+		}
+		if ( open ) {
+			cell.appendChild( logPanel( row, state ) );
+		}
+	}
+
+	function redrawLog( id ) {
+		var row  = findRow( id );
+		var item = itemFor( id );
+		if ( ! row || ! item ) {
+			return;
+		}
+		showLog( row, item.querySelector( '.swh-webhook-deliveries' ), item.querySelector( '.swh-webhook-detail' ), item.querySelector( '.swh-webhook-detail > td' ) );
+	}
+
+	/** Put focus on a control of an open log, once the request that redrew it ends. */
+	function focusLogControl( id, cls ) {
+		var item = itemFor( id );
+		var node = item && item.querySelector( '.swh-webhook-detail .' + cls );
+		var fallback = item && ( item.querySelector( '.swh-webhook-detail .swh-webhook-log-refresh' ) || item.querySelector( '.swh-webhook-deliveries' ) );
+		moveFocus( node || fallback || refs.addBtn );
+	}
+
+	/**
+	 * Load the log of a webhook into its open panel. Call inside run(). Says nothing itself.
+	 *
+	 * @param {string}  id
+	 * @param {boolean} [quiet] Keep showing the old rows while it loads, as after a resend.
+	 * @returns {Promise<boolean>} Whether it loaded.
+	 */
+	function loadLog( id, quiet ) {
+		var state = logOf( id );
+		if ( ! state || ! findRow( id ) ) {
+			return Promise.resolve( false );
+		}
+		if ( ! quiet ) {
+			state.state = 'loading';
+			state.rows  = [];
+			redrawLog( id );
+		}
+		return ajax( 'swh_webhook_log', { id: id } ).then( function ( res ) {
+			var current = logOf( id );
+			if ( ! current ) {
+				return false;
+			}
+			if ( ! succeeded( res ) ) {
+				current.state   = 'error';
+				current.message = errorData( res ).message || i18n.logFailed;
+				redrawLog( id );
+				return false;
+			}
+			current.state = 'ready';
+			current.rows  = res.body.data.deliveries || [];
+			current.limit = res.body.data.limit || current.rows.length;
+			redrawLog( id );
+			return true;
+		}, function ( err ) {
+			var current = logOf( id );
+			if ( current ) {
+				current.state   = 'error';
+				current.message = i18n.logFailed;
+				redrawLog( id );
+			}
+			throw err;
+		} );
+	}
+
+	/** Say what a load found. One message per load; the panel itself is not a live region. */
+	function announceLog( id, loaded ) {
+		var state = logOf( id );
+		if ( ! state ) {
+			return;
+		}
+		if ( ! loaded ) {
+			notifyError( state.message );
+		} else if ( state.rows.length === 0 ) {
+			announce( i18n.logEmpty );
+		} else {
+			announce( format( state.rows.length === 1 ? i18n.logCountOne : i18n.logCountMany, state.rows.length ) );
+		}
+	}
+
+	/** Open the log and load it, or close it. */
+	function onDeliveries( id ) {
+		var state = logOf( id );
+		if ( state && state.open ) {
+			state.open = false;
+			redrawLog( id );
+			return Promise.resolve();
+		}
+		logs[ id ] = { open: true, state: 'loading', rows: [], limit: 0, message: '' };
+		return run( function () {
+			return loadLog( id ).then( function ( loaded ) {
+				announceLog( id, loaded );
+				if ( ! loaded ) {
+					focusLogControl( id, 'swh-webhook-log-retry' );
+				}
+			} );
+		} );
+	}
+
+	/** Load it again: Refresh, and Try again after a failure. */
+	function onLogReload( id ) {
+		return run( function () {
+			return loadLog( id ).then( function ( loaded ) {
+				announceLog( id, loaded );
+				focusLogControl( id, loaded ? 'swh-webhook-log-refresh' : 'swh-webhook-log-retry' );
+			} );
+		} );
+	}
+
+	function onResend( id, deliveryId ) {
+		var selector = '.swh-webhook-resend[data-swh-delivery="' + String( deliveryId ).replace( /[^0-9]/g, '' ) + '"]';
+		var item     = itemFor( id );
+		var btn      = item && item.querySelector( selector );
+		return run( function () {
+			if ( btn ) {
+				btn.textContent = i18n.resending;
+			}
+			return ajax( 'swh_webhook_redeliver', { id: id, delivery: deliveryId } ).then( function ( res ) {
+				var data = errorData( res );
+				var ok   = succeeded( res );
+				var text = ok ? res.body.data.message : ( data.message || i18n.genericError );
+				if ( data.code === 'swh_webhook_rate_limited' || ! logOf( id ) ) {
+					// Nothing changed, so there is nothing to refresh.
+					if ( btn ) {
+						btn.textContent = i18n.resend;
+					}
+					notifyError( text );
+					focusLogControl( id, selector.slice( 1 ) );
+					return;
+				}
+				// The copy, or what stopped it, is in the log now. The one result is announced once, after it.
+				return loadLog( id, true ).then( function () {
+					if ( ok ) {
+						notifyOk( text );
+					} else {
+						notifyError( text );
+					}
+					focusLogControl( id, selector.slice( 1 ) );
+				} );
+			} );
+		} );
 	}
 
 	function syncEmptyState() {
@@ -405,6 +727,7 @@
 			return row.id !== id;
 		} );
 		delete pings[ id ];
+		delete logs[ id ];
 		var node = itemFor( id );
 		if ( node ) {
 			node.parentNode.removeChild( node );
@@ -606,7 +929,11 @@
 				} else {
 					notifyError( text );
 				}
-				focusRowControl( id, 'swh-webhook-test' );
+				// A test adds a delivery. Show it if the log is open.
+				var open = logOf( id ) && logOf( id ).open;
+				return ( open ? loadLog( id, true ) : Promise.resolve() ).then( function () {
+					focusRowControl( id, 'swh-webhook-test' );
+				} );
 			} );
 		} );
 	}
@@ -928,7 +1255,13 @@
 			if ( ! row ) {
 				return;
 			}
-			if ( btn.classList.contains( 'swh-webhook-test' ) ) {
+			if ( btn.classList.contains( 'swh-webhook-deliveries' ) ) {
+				onDeliveries( id );
+			} else if ( btn.classList.contains( 'swh-webhook-log-refresh' ) || btn.classList.contains( 'swh-webhook-log-retry' ) ) {
+				onLogReload( id );
+			} else if ( btn.classList.contains( 'swh-webhook-resend' ) ) {
+				onResend( id, btn.getAttribute( 'data-swh-delivery' ) );
+			} else if ( btn.classList.contains( 'swh-webhook-test' ) ) {
 				onTest( id );
 			} else if ( btn.classList.contains( 'swh-webhook-edit' ) ) {
 				openForm( row, btn );
