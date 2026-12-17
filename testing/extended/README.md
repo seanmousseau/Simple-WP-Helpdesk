@@ -37,6 +37,8 @@ set -a; source ~/.claude/dev-secrets.env; set +a
 
 # Three extra vars not in dev-secrets.env yet — for the wp-cli bridge:
 export SSH_TARGET=<user>@<host>
+# Optional: a key whose <key>-cert.pub certificate the host accepts
+# export SSH_KEY_FILE=<path-to-private-key>
 export WP_CONTAINER=<docker-container-name>
 export WP_PATH=<absolute-path-to-WP-inside-container>
 ```

@@ -50,7 +50,7 @@ Any failure during the runbook blocks the RC. File an issue with the section num
 | Test mailbox (SMTP) | `$MAIL_SMTP_ADDRESS:$MAIL_SMTP_PORT` | same |
 | Webmail (visual confirmation) | `$MAIL_WEB` | same |
 | Webhook inbound addresses | comma-separated list in `$WP_WEBHOOK_TIED_TO` | (no auth — wired to the plugin's inbound endpoint) |
-| WP-CLI bridge (read/write) | `ssh $SSH_TARGET → docker exec $WP_CONTAINER → wp --path=$WP_PATH` | SSH key from operator's machine |
+| WP-CLI bridge (read/write) | `ssh $SSH_TARGET → docker exec $WP_CONTAINER → wp --path=$WP_PATH` | SSH key from the operator's machine. For a host that accepts only short-lived certificates, set `SSH_KEY_FILE` to the key; its `-cert.pub` file is used with it. |
 
 **Env file gotcha:** values containing `$` must be **single-quoted** in `dev-secrets.env`. Double quotes trigger shell variable expansion when the file is sourced — `$1xyz` becomes empty (or whatever `$1` is set to), silently mangling passwords. The verifier in section 0 cross-checks runtime length against the literal value-length in the file and will flag any mismatch.
 

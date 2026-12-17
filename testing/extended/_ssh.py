@@ -15,14 +15,21 @@ Why paramiko rather than `subprocess.run(["ssh", ...])`:
       with `shlex.join()` at this layer and there's no host-side shell
       involvement.
 
-Auth chain — tries each in order, falls back to next if one is unavailable:
-    1. SSH agent (preferred — what the operator uses interactively).
-    2. Default key files (~/.ssh/id_ed25519, ~/.ssh/id_rsa).
+Auth chain:
+    - If SSH_KEY_FILE is set, only that key is used, with its certificate when
+      a sibling `<key>-cert.pub` exists (for hosts that accept only
+      short-lived certificates, such as ones signed by OpenBao).
+    - Otherwise each is tried in order:
+        1. SSH agent (preferred — what the operator uses interactively).
+        2. Default key files (~/.ssh/id_ed25519, ~/.ssh/id_rsa).
 
 Does NOT support password auth — the runbook is operator-only and key-based.
 
 Required env vars (validated by the caller):
     SSH_TARGET   e.g. "user@host" or "host"
+
+Optional:
+    SSH_KEY_FILE path to a private key; `<path>-cert.pub` is loaded with it
 """
 
 from __future__ import annotations
@@ -85,14 +92,26 @@ def ssh_run(
     # ones. AutoAddPolicy is the right choice for a personal dev runbook.
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.load_system_host_keys()
+    key_file = os.environ.get("SSH_KEY_FILE", "")
     try:
-        client.connect(
-            hostname=host,
-            username=user,
-            timeout=timeout,
-            allow_agent=True,
-            look_for_keys=True,
-        )
+        if key_file:
+            # from_path() also loads `<key_file>-cert.pub` when it exists.
+            client.connect(
+                hostname=host,
+                username=user,
+                timeout=timeout,
+                pkey=paramiko.PKey.from_path(key_file),
+                allow_agent=False,
+                look_for_keys=False,
+            )
+        else:
+            client.connect(
+                hostname=host,
+                username=user,
+                timeout=timeout,
+                allow_agent=True,
+                look_for_keys=True,
+            )
         stdin, stdout, stderr = client.exec_command(command, timeout=timeout)  # noqa: S601
         stdin.close()
         out_text = stdout.read().decode("utf-8", errors="replace")
