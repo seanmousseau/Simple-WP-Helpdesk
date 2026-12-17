@@ -63,7 +63,7 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 6. **No custom DB tables.** All storage is CPT + meta + comments + options + transients. See `docs/internal/data-dictionary.md`.
 7. **Comment isolation:** `comment_type='helpdesk_reply'` segregates ticket activity; internal notes carry `_is_internal_note=1` and must be filtered from frontend.
 8. **`swh_update_ticket_fields()` is the only correct way to mutate ticket fields** (v4.1+, invariant #19). Both `swh_save_ticket_data()` (admin) and the REST PATCH path delegate to this helper for status/priority/assignee/client name+email/CC list/resolved-timestamp. Direct `update_post_meta()` bypasses the same lifecycle hooks that #1 protects.
-9. **`swh_insert_helpdesk_reply()` is the only correct way to insert a reply** (v4.1+, invariant #20). Admin reply and REST replies endpoint both go through this helper — keeps comment-type, internal-note flagging, and downstream hooks consistent.
+9. **`swh_insert_helpdesk_reply()` is the only correct way to insert a reply** (v4.1+, invariant #20). Admin reply, REST replies endpoint, inbox drawer, portal and ticket merge all go through this helper (only inbound email and cron notes insert directly) — keeps comment-type, internal-note flagging, and downstream hooks consistent.
 
 ## Dev commands
 

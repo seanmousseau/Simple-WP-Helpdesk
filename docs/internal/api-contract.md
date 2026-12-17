@@ -358,11 +358,11 @@ All `swh/v1` endpoints follow a uniform envelope shape. JS clients (admin-inbox,
 | `200` / `201` | resource-keyed: `{ view }`, `{ views }`, `{ tickets }`, full ticket payload | success | The HTTP status code carries the success bit; the body carries the resource. No `success: true` redundancy. |
 | `200` (delete) | `{ deleted: bool }` | DELETE `/views/{id}` | Distinguishes "operation rejected" (would be 403) from "already gone" (`deleted: false` + 404). |
 | `200` (bulk) | `{ succeeded: int[], conflicts: [{ id, version_now, error? }] }` | POST `/bulk-action` | Per-ticket conflicts carry `version_now`; `error` field is present only for non-version conflicts (`not_found`, `forbidden`). Absence of `error` ⇒ stale-version conflict, safe to retry. |
-| `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. |
+| `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. The drawer reply returns `{ error: 'empty_reply', message }` when there is no text, no stored file and no `mark_resolved`. |
 | `403` | `{ error: 'forbidden' }` | capability failures | Returned by `ViewsController` when a non-admin attempts a global-scope mutation. |
 | `404` | `{ error: 'not_found' }` | missing ticket / view | Same shape used by `TicketController` and `ViewsController` update paths. |
 | `409` | `{ error: 'version_conflict', current: <full ticket payload> }` | stale optimistic-lock | The `current` payload lets the React inbox reconcile without an extra round-trip. `current.version` reflects server state; client retries with that value. |
-| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `save_failed`. |
+| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `resolve_failed`, `save_failed`. The drawer reply adds a translated `message` the drawer displays. `resolve_failed` means the configured Resolved label is not a valid status; a reply sent with it is already saved. |
 
 Error envelopes have exactly the keys named above — no extras unless documented per-endpoint (`extras` column in the bulk row). The contract test base asserts both presence of required keys AND absence of undocumented ones.
 

@@ -60,7 +60,7 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Comment isolation — `comment_type='helpdesk_reply'` & `_is_internal_note` filtered from frontend | ✓ `CommentIsolationInvariantTest` | N/A | R | R (11) | R (drawer L5 should snapshot with note hidden) |
 | Migration v3→v4 settings schema | N/A | N/A | ✓ `SettingsMigrationTest`, `SwhGetOptionTest` | R (12) | N/A |
 | Migration: comment_type_v2, tech_caps_v2 | N/A | N/A | P `LifecycleActionsTest` (activation only) | R | N/A |
-| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (5 cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, empty source preserves target, missing target) | P test_43 | R |
+| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (6 cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, empty source preserves target, missing target) | P test_43 | R |
 | Optimistic locking (`TicketVersion::check`, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest` | R | N/A |
 
 ### Tier 2 — user-facing breakage
@@ -71,23 +71,23 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Ticket create — frontend shortcode | N/A | N/A | R (`swh_ticket_frontend` direct test) | ✓ test_03 | R |
 | Ticket create — email-to-ticket | N/A | ✓ `InboundEmailTest` (REST) | ✓ `InboundEmailTest` | R (14) | N/A |
 | Ticket create — REST | N/A | R (no POST endpoint — confirm intentional) | N/A | N/A | N/A |
-| Reply — admin via drawer | R (15) | P `TicketControllerTest` | P | P test_06, test_09 (selector) | R |
-| Reply — portal | R (15) | N/A (portal posts to admin-post.php) | P | P test_08 | R |
+| Reply — admin via drawer | ✓ `ReplyInsertInvariantTest` | ✓ `TicketControllerTest` (200, `empty_reply` 400, `comment_insert_failed` and `resolve_failed` 500), `TicketControllerContractTest` (404/409) | ✓ `TicketControllerTest` (event, files, resolve, internal note, emails) | ✓ test_66 (reply + resolve → auto-close) | R |
+| Reply — portal | ✓ `ReplyInsertInvariantTest` | N/A (portal posts to admin-post.php) | ✓ `PortalReplyPathsTest` (classic + v2, insert failure) | P test_08, test_72 (attachment in admin thread) | R |
 | Reply — inbound email | R (15) | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R | N/A |
-| Internal note | R (10) | P `TicketControllerTest` | R | P test_06 | R (drawer must hide for portal screenshot) |
+| Internal note | R (10) | P `TicketControllerTest` | ✓ `TicketControllerTest` (no email, marked before the event) | P test_06 | R (drawer must hide for portal screenshot) |
 | Assign / reassign / unassign | R (16) | P `TicketControllerTest` | R | P test_06, test_21 | R |
 | Bulk actions — status change | N/A | ✓ `BulkControllerContractTest` (400/200 envelopes, conflict shape) | ✓ `BulkControllerTest` | ✓ test_20 | R |
 | Bulk actions — assign, delete | N/A | P `BulkControllerTest` | P | R | R |
 | Delete / trash / restore | N/A | N/A (WP default REST) | R | R | N/A |
-| Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | R (17) | N/A — cron |
+| Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | P test_66 (drawer-resolved ticket closes) | N/A — cron |
 | SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds) | R | N/A |
 | Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness) | R | N/A |
 | Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held) | R | N/A |
 | Portal — token link entry (valid/expired/revoked/mismatched) | ✓ (via L1 token invariant) | N/A | P | P test_05, test_24 | R |
 | Portal — logged-in entry (`my-tickets`) | N/A | N/A | R | P test_34 | R |
-| Portal — close | R (15) | N/A | R | P test_10 | R |
-| Portal — reopen | R (15) | N/A | R | P test_10 | R |
-| Portal — attachment upload | R | N/A | P `TicketTest` | P test_23 | R |
+| Portal — close | ✓ `ReplyInsertInvariantTest` | N/A | ✓ `PortalReplyPathsTest` | P test_10 | R |
+| Portal — reopen | ✓ `ReplyInsertInvariantTest` | N/A | ✓ `PortalReplyPathsTest` | P test_10 | R |
+| Portal — attachment upload | R | N/A | P `TicketTest`, `PortalReplyPathsTest` | P test_23, test_72 | R |
 | Portal — CSAT submission | R | ✓ AJAX `swh_submit_csat` covered? confirm | ✓ `CsatAjaxTest` (7 cases: nonce, rating bounds, ticket existence, post type, non-closed guard, valid path + hook fires) | P test_33 | R |
 | Portal — guest lookup | N/A | N/A | R | ✓ test_35 | R |
 | Email — `swh_send_email` template parser, `{if}` blocks, HTML wrapper | ✓ `MailDispatcherInvariantTest` (dispatcher pinning) | N/A | ✓ `EmailTest`, `EmailWrapperTest`, `MailerTest` | R | N/A |

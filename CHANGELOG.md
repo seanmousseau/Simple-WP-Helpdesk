@@ -10,9 +10,17 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Drawer "Mark resolved on send" now auto-closes** — The drawer stored the literal status `resolved` and no resolved time, so the auto-close job never closed those tickets. It now stores the configured Resolved label and the timestamp. If that label is not a valid status, the request fails and the client is not told the ticket is resolved. (#564)
+- **Every reply fires `swh_ticket_replied` with its data in place** — Drawer replies fired no event, and portal replies and merge notes fired it at points where the client marker or files could still be missing. The drawer, portal and ticket merge now use the shared reply helper, which stores files, markers and the new version first. (#564)
+- **Portal replies that cannot be saved no longer report success** — The client now sees an error. Staff still get the notification email, which contains the text. (#564)
+
 ### Changed
 
-- **Shared reply helper (internal)** — `swh_insert_helpdesk_reply()` now accepts `is_system`, `is_status_marker` and `mark_unread`, stores `_is_user_reply='1'` on client replies that have an author email (API-key replies are unchanged), bumps the ticket version before `swh_ticket_replied` fires, and clears the `swh_unread_count` transient whenever it sets `_swh_unread` (#564). Existing callers are unchanged apart from the transient clear and the new client-reply meta.
+- **Drawer replies (#564)** — An empty reply is refused with `empty_reply` unless "Mark resolved on send" is on, in which case the ticket is resolved without adding an empty comment. Drawer replies now record the first response time, so they count in the First Response report. A reply with files and no text is stored as "Attached file(s)".
+- **Portal close and reopen (#564)** — The "TICKET CLOSED BY CLIENT" and "TICKET RE-OPENED BY CLIENT" comments now carry `_swh_status_marker`. Re-opening with a message from the classic form raises the ticket version twice, once for the status and once for the message.
+- **Shared reply helper (internal)** — `swh_insert_helpdesk_reply()` now accepts `is_system`, `is_status_marker`, `mark_unread` and `body_is_plain_text`, stores `_is_user_reply='1'` on every client reply except REST v1 replies made with an API key (unchanged), bumps the ticket version before `swh_ticket_replied` fires (status markers do not bump it again), and clears the `swh_unread_count` transient whenever it sets `_swh_unread` (#564). Existing callers are unchanged apart from the transient clear and the new client-reply meta.
 - **Reproducible CI (internal)** — `composer.lock` is now committed and `composer.json` pins `config.platform.php` to `8.1.0`, so CI on PHP 8.1/8.2/8.3 installs the same tool versions. `php-tests.yml` now also runs on pull requests into `release/**`. The `phptest` Docker gate image is pinned to `php:8.2.36-cli-alpine3.23` (plus composer, pcov and Semgrep versions); the floating tag moved to Python 3.14 and broke the Semgrep install.
 - **Semgrep gate fixed (internal)** — `make semgrep` piped Semgrep through `tail -5`, so findings and crashes still passed, and in a git worktree it scanned 0 files and reported success. It now keeps Semgrep's exit code, prints the full output only on failure, scans with `--no-git-ignore` (same 113 files as a normal checkout; `vendor/` and built assets stay excluded) and fails on 0 files scanned. The Semgrep workflow now also runs on push and pull requests for `release/**`.
 - **PHPStan upkeep (internal)** — removed six unused `include.fileNotFound` ignores and typed `ApiKeys::all()` rows to match its documented return shape. No runtime change.

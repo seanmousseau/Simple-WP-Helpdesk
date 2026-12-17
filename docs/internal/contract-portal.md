@@ -72,9 +72,10 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 
 ### Reply
 
-- Body sanitized with `wp_kses_post`.
+- Body sanitized as plain text with `sanitize_textarea_field`, so `&` and `>` are stored as typed.
 - Optional file uploads via XHR; see `contract-file-uploads.md`.
-- Inserts a `helpdesk_reply` comment with `_is_user_reply = 1`.
+- Uploads files first, then inserts the reply through `swh_insert_helpdesk_reply()`, which stores all comment meta (including `_attachments`) before the event fires.
+- Stores `_is_user_reply = 1` on the comment, even when the ticket has no client email.
 - Sets `_swh_unread = '1'` on the ticket.
 - Fires `swh_ticket_replied( $ticket_id, $comment_id, false )` (always non-staff).
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
@@ -83,6 +84,7 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 
 - Status → `swh_closed_status` via `swh_set_ticket_status()`.
 - Triggers the `swh_ticket_closed` action.
+- Adds a "TICKET CLOSED BY CLIENT" comment marked `_swh_status_marker = 1`. It fires `swh_ticket_replied`, does not mark the ticket unread and does not bump the version again.
 - Optionally renders the CSAT prompt (if `swh_csat_enabled`).
 - Sends client confirmation + admin notification.
 
@@ -90,7 +92,8 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 
 - Status → `swh_reopened_status` (default `Open`) via `swh_set_ticket_status()`.
 - Triggers `swh_ticket_reopened`.
-- Optional `reason` text becomes the body of a new `helpdesk_reply` comment.
+- Optional text or files (classic form only) become a normal `helpdesk_reply` comment prefixed "TICKET RE-OPENED:". An empty reopen adds a comment marked `_swh_status_marker = 1` instead.
+- Sets `_swh_unread = '1'` on the ticket in both cases.
 - Sends admin notification.
 
 ---
@@ -142,6 +145,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
 | Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
 | Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
+| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply, so the script restores the text). The admin email is still sent, so staff receive the text. Uploaded files stay on disk |
 | File upload of disallowed type | Upload rejected with a UI message; reply text still submitted |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |
 
