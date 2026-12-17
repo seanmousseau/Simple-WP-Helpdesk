@@ -1,0 +1,472 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Tests\Unit\Webhooks;
+
+use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\OptionStore;
+use SWH\Webhooks\Subscriptions;
+use WP_Mock;
+
+require_once dirname( __DIR__, 2 ) . '/Support/OptionStore.php';
+
+/**
+ * Subscription storage, secrets, running state and auto-pause (#371).
+ *
+ * Options go through an in-memory fake that records every call, including the
+ * autoload argument, so no assertion here can be satisfied by a leftover stub.
+ *
+ * @covers \SWH\Webhooks\Subscriptions
+ */
+final class SubscriptionsTest extends TestCase {
+
+	private const URL = 'https://hooks.example.com/swh';
+
+	private OptionStore $store;
+
+	protected function setUp(): void {
+		WP_Mock::setUp();
+		$this->store = new OptionStore();
+		$this->store->install();
+		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $v ) => trim( strip_tags( (string) $v ) ) ) );
+	}
+
+	protected function tearDown(): void {
+		WP_Mock::tearDown();
+	}
+
+	/** @return array{subscription: array<string, mixed>, secret: string} */
+	private function make( string $label = 'CRM', array $events = array( 'ticket.created' ), bool $enabled = true ): array {
+		return Subscriptions::create( $label, self::URL, $events, $enabled );
+	}
+
+	/** @param array<string, mixed> $state */
+	private function seed_state( string $id, array $state ): void {
+		$this->store->seed( 'swh_webhook_state_' . $id, $state );
+	}
+
+	// ---- Secrets -----------------------------------------------------------
+
+	public function test_secret_is_returned_only_by_create_and_regenerate(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+
+		$this->assertMatchesRegularExpression( '/^swhs_[A-Za-z0-9]{40}$/', $made['secret'] );
+		$this->assertArrayNotHasKey( 'secret', $made['subscription'], 'create() must not echo the secret inside the subscription it returns.' );
+
+		$stored = Subscriptions::find( $id );
+		$this->assertSame( $made['secret'], $stored['secret'] ?? null, 'Signing needs the secret server-side.' );
+		$this->assertArrayNotHasKey( 'secret', Subscriptions::redact( $stored ?? array() ) );
+
+		$regenerated = Subscriptions::regenerate_secret( $id );
+		$this->assertMatchesRegularExpression( '/^swhs_[A-Za-z0-9]{40}$/', $regenerated );
+		$this->assertNotSame( $made['secret'], $regenerated );
+		$this->assertSame( $regenerated, Subscriptions::find( $id )['secret'] ?? null, 'A regenerated secret applies immediately.' );
+	}
+
+	public function test_regenerate_secret_returns_empty_string_for_unknown_id(): void {
+		$this->make();
+		$before = $this->store->options;
+
+		$this->assertSame( '', Subscriptions::regenerate_secret( '11111111-2222-4333-8444-555555555555' ) );
+		$this->assertSame( $before, $this->store->options );
+	}
+
+	public function test_secrets_and_ids_use_a_secure_random_source(): void {
+		$source = (string) file_get_contents( SWH_PLUGIN_DIR . 'src/Webhooks/Subscriptions.php' );
+
+		foreach ( array( 'mt_rand', 'rand(', 'wp_rand', 'wp_generate_password', 'wp_generate_uuid4', 'uniqid', 'shuffle', 'str_shuffle', 'mt_srand' ) as $weak ) {
+			$this->assertStringNotContainsString( $weak, $source, "Weak random source $weak" );
+		}
+		$this->assertStringContainsString( 'random_int', $source );
+		$this->assertStringContainsString( 'random_bytes', $source );
+
+		$ids     = array();
+		$secrets = array();
+		for ( $i = 0; $i < 20; $i++ ) {
+			$made      = $this->make();
+			$ids[]     = $made['subscription']['id'];
+			$secrets[] = $made['secret'];
+		}
+		$this->assertCount( 20, array_unique( $ids ) );
+		$this->assertCount( 20, array_unique( $secrets ) );
+		foreach ( $ids as $id ) {
+			$this->assertMatchesRegularExpression( '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $id );
+		}
+	}
+
+	// ---- Validation --------------------------------------------------------
+
+	public function test_event_list_is_the_eight_events_in_order(): void {
+		$this->assertSame(
+			array( 'ticket.created', 'ticket.replied', 'ticket.status_changed', 'ticket.assigned', 'ticket.closed', 'ticket.reopened', 'sla.breached', 'csat.submitted' ),
+			Subscriptions::EVENTS
+		);
+	}
+
+	public function test_unknown_event_is_rejected(): void {
+		foreach ( array( array( 'ticket.created', 'ticket.deleted' ), array( 'ping' ), array(), array( 5 ), array( 'ticket.created', null ) ) as $events ) {
+			try {
+				Subscriptions::create( 'CRM', self::URL, $events, true );
+				$this->fail( 'Expected invalid_events for ' . json_for_message( $events ) );
+			} catch ( \InvalidArgumentException $e ) {
+				$this->assertSame( 'invalid_events', $e->getMessage() );
+			}
+		}
+		$this->assertSame( array(), $this->store->calls_to( 'update_option' ), 'Nothing is saved on a rejected create.' );
+	}
+
+	public function test_create_validates_label_and_url_with_short_codes(): void {
+		$cases = array(
+			'empty label'      => array( '', self::URL, 'invalid_label' ),
+			'blank label'      => array( "  \t ", self::URL, 'invalid_label' ),
+			'label over 60'    => array( str_repeat( 'a', 61 ), self::URL, 'invalid_label' ),
+			'ftp scheme'       => array( 'CRM', 'ftp://example.com/x', 'invalid_url' ),
+			'javascript'       => array( 'CRM', 'javascript:alert(1)', 'invalid_url' ),
+			'no host'          => array( 'CRM', 'https:///path', 'invalid_url' ),
+			'not a url'        => array( 'CRM', 'not a url', 'invalid_url' ),
+			'empty url'        => array( 'CRM', '', 'invalid_url' ),
+		);
+		foreach ( $cases as $name => $case ) {
+			try {
+				Subscriptions::create( $case[0], $case[1], array( 'ticket.created' ), true );
+				$this->fail( "Expected {$case[2]} for $name" );
+			} catch ( \InvalidArgumentException $e ) {
+				$this->assertSame( $case[2], $e->getMessage(), $name );
+			}
+		}
+		$this->assertSame( array(), $this->store->calls_to( 'update_option' ) );
+
+		$ok = Subscriptions::create( str_repeat( 'é', 60 ), 'http://localhost:8080/hook', array( 'ticket.created' ), true );
+		$this->assertSame( 60, mb_strlen( $ok['subscription']['label'] ), '60 multibyte characters fit.' );
+	}
+
+	public function test_create_stores_events_in_canonical_order_without_duplicates(): void {
+		$made = $this->make( 'CRM', array( 'csat.submitted', 'ticket.created', 'csat.submitted' ) );
+
+		$this->assertSame( array( 'ticket.created', 'csat.submitted' ), $made['subscription']['events'] );
+	}
+
+	// ---- Update ------------------------------------------------------------
+
+	public function test_update_ignores_secret_and_unknown_keys(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		$orig = Subscriptions::find( $id );
+
+		$ok = Subscriptions::update(
+			$id,
+			array(
+				'label'      => 'Renamed',
+				'secret'     => 'swhs_' . str_repeat( 'x', 40 ),
+				'id'         => '99999999-9999-4999-8999-999999999999',
+				'created_at' => 1,
+				'bogus'      => 'x',
+			)
+		);
+
+		$this->assertTrue( $ok );
+		$after = Subscriptions::find( $id );
+		$this->assertSame( 'Renamed', $after['label'] ?? null );
+		$this->assertSame( $made['secret'], $after['secret'] ?? null );
+		$this->assertSame( $id, $after['id'] ?? null );
+		$this->assertSame( $orig['created_at'] ?? null, $after['created_at'] ?? null );
+		$this->assertArrayNotHasKey( 'bogus', $after ?? array() );
+		$this->assertCount( 1, Subscriptions::all() );
+	}
+
+	public function test_update_with_a_bad_value_changes_nothing(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		$snap = $this->store->options;
+
+		$bad = array(
+			array( 'label' => '' ),
+			array( 'label' => 5 ),
+			array( 'target_url' => 'ftp://x.example.com' ),
+			array( 'events' => array( 'nope' ) ),
+			array( 'events' => array() ),
+			array( 'enabled' => 'yes' ),
+			array( 'label' => 'Good', 'enabled' => 'yes' ), // one good key does not rescue a bad one.
+		);
+		foreach ( $bad as $changes ) {
+			$this->assertFalse( Subscriptions::update( $id, $changes ), json_for_message( $changes ) );
+			$this->assertSame( $snap, $this->store->options );
+		}
+	}
+
+	public function test_update_unknown_id_returns_false(): void {
+		$this->make();
+		$snap = $this->store->options;
+
+		$this->assertFalse( Subscriptions::update( '11111111-2222-4333-8444-555555555555', array( 'label' => 'X' ) ) );
+		$this->assertFalse( Subscriptions::update( '', array( 'label' => 'X' ) ) );
+		$this->assertSame( $snap, $this->store->options );
+	}
+
+	public function test_enabling_resets_failures_and_auto_pause(): void {
+		$made = $this->make( 'CRM', array( 'ticket.created' ), false );
+		$id   = $made['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 50, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => true ) );
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+
+		$this->assertSame(
+			array( 'last_delivery_at' => 50, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ),
+			Subscriptions::state( $id )
+		);
+		$this->assertTrue( Subscriptions::find( $id )['enabled'] ?? false );
+	}
+
+	public function test_editing_other_fields_does_not_reset_failures(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 7, 'auto_paused' => false, 'ever_delivered' => false ) );
+
+		Subscriptions::update( $id, array( 'label' => 'New', 'enabled' => true ) );
+
+		$this->assertSame( 7, Subscriptions::state( $id )['failures'] );
+	}
+
+	// ---- Storage robustness ------------------------------------------------
+
+	public function test_both_options_are_created_without_autoload(): void {
+		$made = $this->make();
+		$id   = $made['subscription']['id'];
+		Subscriptions::record_success( $id, false );
+
+		$this->assertSame( 'no', $this->store->autoload['swh_webhook_subscriptions'] ?? null );
+		$this->assertSame( 'no', $this->store->autoload[ 'swh_webhook_state_' . $id ] ?? null );
+
+		// Every write passes the argument, not just the first one.
+		foreach ( $this->store->calls_to( 'update_option' ) as $call ) {
+			$this->assertFalse( $call[3], "update_option({$call[1]}) must pass autoload=false" );
+		}
+	}
+
+	public function test_corrupt_options_never_fatal_and_yield_nothing(): void {
+		foreach ( array( 'garbage', 5, true, null, 1.5 ) as $corrupt ) {
+			$this->store->seed( 'swh_webhook_subscriptions', $corrupt );
+			$this->assertSame( array(), Subscriptions::all() );
+			$this->assertNull( Subscriptions::find( '11111111-2222-4333-8444-555555555555' ) );
+		}
+	}
+
+	public function test_all_returns_only_well_formed_subscriptions(): void {
+		$good = $this->make()['subscription'];
+		$raw  = $this->store->options['swh_webhook_subscriptions'];
+		$base = $raw[0];
+
+		$broken = array(
+			'not an array',
+			5,
+			null,
+			array(),
+			array_merge( $base, array( 'id' => 'not-a-uuid' ) ),
+			array_merge( $base, array( 'label' => '' ) ),
+			array_merge( $base, array( 'label' => array( 'x' ) ) ),
+			array_merge( $base, array( 'target_url' => 'javascript:alert(1)' ) ),
+			array_merge( $base, array( 'secret' => 'short' ) ),
+			array_merge( $base, array( 'events' => 'ticket.created' ) ),
+			array_merge( $base, array( 'events' => array() ) ),
+			array_merge( $base, array( 'events' => array( 'ticket.created', 'ticket.bogus' ) ) ),
+			array_merge( $base, array( 'enabled' => 1 ) ),
+			array_merge( $base, array( 'created_at' => '123' ) ),
+		);
+		$this->store->seed( 'swh_webhook_subscriptions', array_merge( array( $base ), $broken ) );
+
+		$all = Subscriptions::all();
+
+		$this->assertCount( 1, $all );
+		$this->assertSame( $good['id'], $all[0]['id'] );
+	}
+
+	public function test_saving_one_subscription_keeps_a_malformed_entry(): void {
+		$first   = $this->make( 'A' )['subscription'];
+		$list    = $this->store->options['swh_webhook_subscriptions'];
+		$damaged = array_merge( $list[0], array( 'label' => '', 'id' => '22222222-2222-4222-8222-222222222222' ) );
+		$this->store->seed( 'swh_webhook_subscriptions', array( $damaged, $list[0] ) );
+
+		Subscriptions::update( $first['id'], array( 'label' => 'B' ) );
+		$this->make( 'C' );
+		Subscriptions::delete( $first['id'] );
+
+		$raw = $this->store->options['swh_webhook_subscriptions'];
+		$this->assertContains( $damaged, $raw, 'A damaged entry is not silently destroyed when another one is saved.' );
+		$this->assertCount( 2, $raw );
+		$this->assertCount( 1, Subscriptions::all() );
+	}
+
+	public function test_a_malformed_state_option_reads_as_defaults(): void {
+		$id = $this->make()['subscription']['id'];
+		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false );
+
+		foreach ( array( 'junk', 3, null, array( 'failures' => 'many', 'auto_paused' => 'yes' ) ) as $corrupt ) {
+			$this->seed_state( $id, is_array( $corrupt ) ? $corrupt : array() );
+			$this->store->options[ 'swh_webhook_state_' . $id ] = $corrupt;
+			$this->assertSame( $defaults, Subscriptions::state( $id ) );
+		}
+		$this->assertSame( $defaults, Subscriptions::state( 'not-an-id' ) );
+	}
+
+	// ---- Delete and late deliveries ----------------------------------------
+
+	public function test_delete_removes_the_subscription_and_its_state(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::record_failure( $id );
+		$this->assertArrayHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+
+		$this->assertTrue( Subscriptions::delete( $id ) );
+
+		$this->assertNull( Subscriptions::find( $id ) );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+		$this->assertFalse( Subscriptions::delete( $id ), 'Deleting twice reports false.' );
+	}
+
+	public function test_record_failure_after_delete_creates_no_option(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::delete( $id );
+		$this->store->calls = array();
+
+		$paused = Subscriptions::record_failure( $id );
+		Subscriptions::record_success( $id, false );
+		Subscriptions::record_success( $id, true );
+
+		$this->assertFalse( $paused );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+		$this->assertSame( array(), $this->store->calls_to( 'update_option' ), 'No write at all for a deleted subscription.' );
+		$this->assertSame( array(), $this->store->calls_to( 'add_option' ) );
+	}
+
+	public function test_state_written_while_a_delete_races_is_cleaned_up(): void {
+		$id = $this->make()['subscription']['id'];
+		// The subscription disappears between the existence check and the write.
+		$raced                      = false;
+		$this->store->after_update = function ( string $key ) use ( &$raced ): void {
+			if ( ! $raced && 0 === strpos( $key, 'swh_webhook_state_' ) ) {
+				$raced                                             = true;
+				$this->store->options['swh_webhook_subscriptions'] = array();
+			}
+		};
+
+		Subscriptions::record_failure( $id );
+
+		$this->assertTrue( $raced );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options, 'A state option must not outlive its subscription.' );
+	}
+
+	// ---- Running state and auto-pause --------------------------------------
+
+	public function test_twentieth_consecutive_failure_auto_pauses(): void {
+		$id = $this->make()['subscription']['id'];
+
+		for ( $i = 1; $i <= 19; $i++ ) {
+			$this->assertFalse( Subscriptions::record_failure( $id ), "failure $i must not pause" );
+		}
+		$this->assertTrue( Subscriptions::find( $id )['enabled'] ?? false );
+		$this->assertFalse( Subscriptions::state( $id )['auto_paused'] );
+
+		$this->assertTrue( Subscriptions::record_failure( $id ), 'The 20th failure pauses.' );
+
+		$state = Subscriptions::state( $id );
+		$this->assertTrue( $state['auto_paused'] );
+		$this->assertSame( 20, $state['failures'] );
+		$this->assertFalse( Subscriptions::find( $id )['enabled'] ?? true, 'A paused subscription no longer counts as enabled.' );
+	}
+
+	public function test_failures_while_paused_do_not_report_a_second_pause(): void {
+		$id = $this->make()['subscription']['id'];
+		for ( $i = 0; $i < 20; $i++ ) {
+			Subscriptions::record_failure( $id );
+		}
+
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		$this->assertSame( 22, Subscriptions::state( $id )['failures'] );
+	}
+
+	public function test_pause_threshold_is_editable_and_clamped(): void {
+		foreach ( array( array( '3', 3 ), array( 3, 3 ), array( 1, 1 ), array( 1000, 1000 ), array( 0, 1 ), array( -5, 1 ), array( 1001, 1000 ), array( 99999, 1000 ), array( 'abc', 20 ), array( '', 20 ), array( null, 20 ), array( array(), 20 ), array( true, 20 ) ) as $case ) {
+			$this->store->seed( 'swh_webhook_pause_threshold', $case[0] );
+			$this->assertSame( $case[1], Subscriptions::pause_threshold(), json_for_message( $case[0] ) );
+		}
+		$this->store->options = array();
+		$this->assertSame( 20, Subscriptions::pause_threshold() );
+	}
+
+	public function test_a_lower_threshold_pauses_sooner(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', '2' );
+
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		$this->assertTrue( Subscriptions::record_failure( $id ) );
+	}
+
+	public function test_success_resets_failures(): void {
+		$id = $this->make()['subscription']['id'];
+		for ( $i = 0; $i < 5; $i++ ) {
+			Subscriptions::record_failure( $id );
+		}
+
+		Subscriptions::record_success( $id, false );
+
+		$state = Subscriptions::state( $id );
+		$this->assertSame( 0, $state['failures'] );
+		$this->assertTrue( $state['ever_delivered'] );
+		$this->assertGreaterThan( 0, $state['last_delivery_at'] );
+	}
+
+	public function test_ping_success_marks_delivered_but_keeps_failures(): void {
+		$id = $this->make()['subscription']['id'];
+		for ( $i = 0; $i < 5; $i++ ) {
+			Subscriptions::record_failure( $id );
+		}
+
+		Subscriptions::record_success( $id, true );
+
+		$state = Subscriptions::state( $id );
+		$this->assertSame( 5, $state['failures'], 'A test ping proves reachability, not that the failing deliveries recovered.' );
+		$this->assertTrue( $state['ever_delivered'] );
+	}
+
+	public function test_success_does_not_unpause(): void {
+		$id = $this->make()['subscription']['id'];
+		for ( $i = 0; $i < 20; $i++ ) {
+			Subscriptions::record_failure( $id );
+		}
+
+		Subscriptions::record_success( $id, false );
+
+		$this->assertTrue( Subscriptions::state( $id )['auto_paused'], 'Only enabling the subscription clears the pause.' );
+		$this->assertFalse( Subscriptions::find( $id )['enabled'] ?? true );
+	}
+
+	public function test_a_disabled_subscription_is_not_auto_paused(): void {
+		$id = $this->make( 'CRM', array( 'ticket.created' ), false )['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+		$this->assertFalse( Subscriptions::state( $id )['auto_paused'] );
+	}
+
+	// ---- Uninstall / reset -------------------------------------------------
+
+	public function test_purge_all_removes_every_webhook_option(): void {
+		$a = $this->make( 'A' )['subscription']['id'];
+		$b = $this->make( 'B' )['subscription']['id'];
+		Subscriptions::record_failure( $a );
+		Subscriptions::record_success( $b, false );
+		$this->store->seed( 'swh_webhook_pause_threshold', 5 );
+		$this->store->seed( 'swh_unrelated', 'keep' );
+
+		Subscriptions::purge_all();
+
+		$left = array_keys( $this->store->options );
+		$this->assertSame( array( 'swh_unrelated' ), $left );
+	}
+}
+
+/** JSON for assertion messages; never fatals. @param mixed $v */
+function json_for_message( $v ): string {
+	return (string) json_encode( $v, JSON_PARTIAL_OUTPUT_ON_ERROR );
+}
