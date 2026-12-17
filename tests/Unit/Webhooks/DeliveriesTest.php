@@ -1,0 +1,645 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Tests\Unit\Webhooks;
+
+use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\WebhookQueueHarness;
+use SWH\Webhooks\Deliveries;
+use SWH\Webhooks\Payload;
+use SWH\Webhooks\Subscriptions;
+use WP_Mock;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WebhookQueueHarness.php';
+
+/**
+ * Webhook delivery storage (#373).
+ *
+ * The plugin's SQL runs for real against SQLite; MySQL behaviour was proven
+ * separately.
+ *
+ * @covers \SWH\Webhooks\Deliveries
+ */
+final class DeliveriesTest extends TestCase {
+	use WebhookQueueHarness;
+
+	/** @var array<string, mixed> */
+	private array $sub;
+
+	protected function setUp(): void {
+		$this->boot_queue();
+		$this->add_ticket();
+		$this->sub = $this->subscribe();
+	}
+
+	protected function tearDown(): void {
+		$this->shut_down_queue();
+	}
+
+	private function enqueue( string $event = 'ticket.created', int $ticket_id = 42, ?array $sub = null ): int {
+		return Deliveries::enqueue( $sub ?? $this->sub, $event, $ticket_id, 1700000000, array( 'id' => $ticket_id ) );
+	}
+
+	/** A finished or queued delivery written directly, for tests that need many. */
+	private function seed_delivery( string $status, string $subscription_id, string $modified = '2026-12-01 00:00:00' ): int {
+		$id = $this->db->seed( 'wp_posts', array( 'post_type' => Deliveries::POST_TYPE, 'post_status' => $status, 'post_parent' => 42, 'post_content' => base64_encode( '{}' ), 'post_modified_gmt' => $modified ) );
+		foreach ( array( '_swh_webhook_subscription_id' => $subscription_id, '_swh_webhook_event' => 'ticket.created', '_swh_webhook_delivery_id' => Subscriptions::new_uuid(), '_swh_webhook_attempts' => '1', '_swh_webhook_next_attempt_at' => '1' ) as $key => $value ) {
+			$this->write_meta( $id, $key, $value );
+		}
+		return $id;
+	}
+
+	private function meta( int $id, string $name ): ?string {
+		return $this->read_meta( $id )[ '_swh_webhook_' . $name ][0] ?? null;
+	}
+
+	// ---- Registration -------------------------------------------------------
+
+	public function test_post_type_name_fits_wordpress_limit(): void {
+		$this->assertSame( 'swh_webhook_delivery', Deliveries::POST_TYPE );
+		$this->assertLessThanOrEqual( 20, strlen( Deliveries::POST_TYPE ) );
+		foreach ( array( Deliveries::QUEUED, Deliveries::SENDING, Deliveries::DELIVERED, Deliveries::FAILED ) as $status ) {
+			$this->assertLessThanOrEqual( 20, strlen( $status ) );
+		}
+	}
+
+	public function test_type_and_statuses_are_registered_private(): void {
+		$types    = array();
+		$statuses = array();
+		WP_Mock::tearDown();
+		WP_Mock::setUp();
+		WP_Mock::userFunction( 'register_post_type', array( 'return' => function ( $name, $args ) use ( &$types ) {
+			$types[ $name ] = $args;
+		} ) );
+		WP_Mock::userFunction( 'register_post_status', array( 'return' => function ( $name, $args ) use ( &$statuses ) {
+			$statuses[ $name ] = $args;
+		} ) );
+
+		Deliveries::register();
+
+		$this->assertSame( array( 'swh_webhook_delivery' ), array_keys( $types ) );
+		$args = $types['swh_webhook_delivery'];
+		foreach ( array( 'public', 'publicly_queryable', 'show_ui', 'show_in_menu', 'show_in_nav_menus', 'show_in_admin_bar', 'show_in_rest', 'can_export', 'supports', 'rewrite', 'query_var', 'has_archive', 'delete_with_user' ) as $off ) {
+			$this->assertFalse( $args[ $off ], $off );
+		}
+		$this->assertTrue( $args['exclude_from_search'] );
+		$this->assertSame( 'swh_webhook_delivery', $args['capability_type'], 'No role may edit a delivery through a generic post screen or API.' );
+		$this->assertSame( array( 'swh_queued', 'swh_sending', 'swh_delivered', 'swh_failed' ), array_keys( $statuses ) );
+		foreach ( $statuses as $status ) {
+			$this->assertFalse( $status['public'] );
+			$this->assertTrue( $status['internal'] );
+			$this->assertTrue( $status['exclude_from_search'] );
+			$this->assertFalse( $status['show_in_admin_all_list'] );
+			$this->assertFalse( $status['show_in_admin_status_list'] );
+		}
+	}
+
+	// ---- Storing ------------------------------------------------------------
+
+	public function test_stored_body_is_byte_identical_after_reload(): void {
+		$data = array(
+			'id'      => 42,
+			'subject' => '<b>"C:\\\\tmp"</b> \'q\' \\" 🎉 &amp; <script>x</script>',
+			'long'    => str_repeat( '\\"é🎉', 20000 ),
+		);
+
+		$id  = Deliveries::enqueue( $this->sub, 'ticket.status_changed', 42, 1700000000, $data, array( 'status' => array( 'from' => 'Open', 'to' => 'Closed' ) ) );
+		$got = Deliveries::get( $id );
+
+		$this->assertNotNull( $got );
+		$expected = Payload::build( 'ticket.status_changed', $got['delivery_id'], 1700000000, $data, array( 'status' => array( 'from' => 'Open', 'to' => 'Closed' ) ) );
+		$this->assertGreaterThan( 65536, strlen( $expected ) );
+		$this->assertTrue( $expected === $got['body'], 'The stored body must come back byte for byte.' );
+	}
+
+	public function test_enqueue_stores_a_complete_queued_delivery(): void {
+		$before = time();
+		$id     = $this->enqueue( 'ticket.assigned' );
+		$got    = Deliveries::get( $id );
+
+		$this->assertNotNull( $got );
+		$this->assertSame(
+			array( 'subscription_id', 'event', 'delivery_id', 'body', 'attempts', 'next_attempt_at', 'code', 'duration_ms', 'error', 'status', 'ticket_id', 'created_at' ),
+			array_keys( $got )
+		);
+		$this->assertSame( $this->sub['id'], $got['subscription_id'] );
+		$this->assertSame( 'ticket.assigned', $got['event'] );
+		$this->assertTrue( Subscriptions::is_uuid( $got['delivery_id'] ) );
+		$this->assertSame( $got['delivery_id'], json_decode( $got['body'], true )['delivery_id'] );
+		$this->assertSame( array( 0, 0, 0, '', 'swh_queued', 42 ), array( $got['attempts'], $got['code'], $got['duration_ms'], $got['error'], $got['status'], $got['ticket_id'] ) );
+		$this->assertGreaterThanOrEqual( $before, $got['next_attempt_at'] );
+		$this->assertLessThanOrEqual( time(), $got['next_attempt_at'] );
+		$this->assertGreaterThanOrEqual( $before, $got['created_at'] );
+	}
+
+	public function test_secret_is_never_stored_in_a_delivery(): void {
+		$this->enqueue();
+
+		$dump = json_encode( array( $this->rows(), $this->db->pdo->query( 'SELECT * FROM wp_postmeta' )->fetchAll() ) );
+		$this->assertStringNotContainsString( $this->sub['secret'], (string) $dump );
+		$this->assertStringNotContainsString( $this->sub['secret'], (string) base64_decode( $this->rows()[0]['post_content'], true ) );
+	}
+
+	public function test_delivery_cannot_be_claimed_before_it_is_complete(): void {
+		// Another process tries to take every queued delivery each time this one touches the database.
+		$stolen                  = array();
+		$this->db->before_query = function () use ( &$stolen ): void {
+			foreach ( $this->rows() as $row ) {
+				if ( 'swh_queued' === $row['post_status'] && null === $this->meta( (int) $row['ID'], 'delivery_id' ) ) {
+					$stolen[] = $row['ID'];
+				}
+			}
+		};
+		$this->insert_filter = function ( array $args ): array {
+			$this->assertSame( 'swh_sending', $args['post_status'], 'Post meta is written after the row, so the row must not be queued yet.' );
+			return $args;
+		};
+
+		$id = $this->enqueue();
+
+		$this->assertSame( array(), $stolen );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+	}
+
+	/** @return array<string, array{0: mixed}> */
+	public function refusals(): array {
+		return array( 'zero' => array( 0 ), 'error' => array( new \WP_Error( 'db_insert_error', 'no' ) ) );
+	}
+
+	/**
+	 * @dataProvider refusals
+	 * @param mixed $result
+	 */
+	public function test_refused_insert_throws_and_leaves_nothing( $result ): void {
+		$this->insert_filter = fn() => $result;
+
+		try {
+			$this->enqueue();
+			$this->fail( 'A refused insert must not look like success.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'save_failed', $e->getMessage() );
+		}
+		$this->assertSame( array(), $this->rows() );
+	}
+
+	public function test_row_altered_by_another_plugin_is_repaired(): void {
+		$this->insert_filter = fn( array $args ) => array_merge( $args, array( 'post_content' => $args['post_content'] . '<p>ad</p>', 'post_status' => 'publish', 'post_type' => 'post', 'post_parent' => 0 ) );
+
+		$id  = $this->enqueue();
+		$got = Deliveries::get( $id );
+
+		$this->assertNotNull( $got );
+		$this->assertSame( 'swh_queued', $got['status'] );
+		$this->assertSame( 42, $got['ticket_id'] );
+		$this->assertSame( Payload::build( 'ticket.created', $got['delivery_id'], 1700000000, array( 'id' => 42 ) ), $got['body'] );
+	}
+
+	public function test_row_that_lost_its_meta_is_removed_and_reported(): void {
+		$this->insert_filter = function ( array $args ): array {
+			unset( $args['meta_input'] );
+			return $args;
+		};
+
+		try {
+			$this->enqueue();
+			$this->fail( 'Expected save_failed.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'save_failed', $e->getMessage() );
+		}
+		$this->assertSame( array(), $this->rows() );
+	}
+
+	public function test_delivery_for_a_ticket_deleted_meanwhile_is_removed(): void {
+		$this->insert_filter = function ( array $args ): array {
+			$this->db->pdo->exec( 'DELETE FROM wp_posts WHERE ID = 42' );
+			return $args;
+		};
+
+		$this->assertSame( 0, $this->enqueue() );
+		$this->assertSame( array(), $this->rows() );
+		$this->assertSame( 0, (int) $this->db->pdo->query( "SELECT COUNT(*) FROM wp_postmeta WHERE meta_key LIKE '_swh_webhook_%'" )->fetchColumn() );
+	}
+
+	public function test_delivery_without_a_ticket_can_be_stored(): void {
+		$id = Deliveries::enqueue( $this->sub, 'ping', 0, 1700000000, array() );
+
+		$this->assertSame( 0, Deliveries::get( $id )['ticket_id'] ?? null );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+	}
+
+	// ---- Limit --------------------------------------------------------------
+
+	public function test_queue_full_records_failure_and_fires_hook(): void {
+		for ( $i = 0; $i < 999; $i++ ) {
+			$this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		}
+		$this->seed_delivery( 'swh_failed', $this->sub['id'] );
+		$last = $this->enqueue();
+		$this->assertSame( 'swh_queued', $this->status_of( $last ), 'The 1,000th still fits.' );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+
+		$id  = $this->enqueue( 'ticket.closed' );
+		$got = Deliveries::get( $id );
+
+		$this->assertSame( 'swh_failed', $got['status'] ?? null );
+		$this->assertSame( 'queue_full', $got['error'] ?? null );
+		$this->assertSame( array( array( $got['delivery_id'], $this->sub['id'], 'ticket.closed', 'queue_full' ) ), $this->bus->calls_to( 'swh_webhook_failed' ) );
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'], 'A full queue says nothing about the receiver.' );
+	}
+
+	// ---- Claiming -----------------------------------------------------------
+
+	public function test_second_claim_of_same_delivery_fails(): void {
+		$id = $this->enqueue();
+
+		$this->assertTrue( Deliveries::claim( $id ) );
+		$this->assertFalse( Deliveries::claim( $id ) );
+
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+		$this->assertSame( '1', $this->meta( $id, 'attempts' ) );
+	}
+
+	public function test_claim_sets_the_claim_time_in_the_same_update(): void {
+		$id = $this->enqueue();
+		$this->set_column( $id, 'post_modified_gmt', '2020-01-01 00:00:00' );
+		$this->db->queries = array();
+
+		Deliveries::claim( $id );
+
+		$updates = $this->db->queries_like( 'UPDATE wp_posts' );
+		$this->assertCount( 1, $updates );
+		$this->assertStringContainsString( 'post_modified_gmt', $updates[0] );
+		$this->assertStringContainsString( "post_status = 'swh_sending'", $updates[0] );
+		$modified = $this->db->pdo->query( "SELECT post_modified_gmt FROM wp_posts WHERE ID = $id" )->fetchColumn();
+		$this->assertEqualsWithDelta( time(), strtotime( $modified . ' UTC' ), 2 );
+	}
+
+	public function test_claim_counts_from_the_stored_attempts_not_a_cached_copy(): void {
+		$id = $this->enqueue();
+		Deliveries::get( $id );
+		$this->write_meta( $id, '_swh_webhook_attempts', 4 ); // Another process has retried meanwhile.
+
+		Deliveries::claim( $id );
+
+		$this->assertSame( '5', $this->meta( $id, 'attempts' ) );
+	}
+
+	public function test_claim_refuses_other_posts_and_finished_deliveries(): void {
+		$this->set_column( 42, 'post_status', 'swh_queued' );
+		$failed = $this->seed_delivery( 'swh_failed', $this->sub['id'] );
+
+		$this->assertFalse( Deliveries::claim( 42 ), 'A ticket is not a delivery.' );
+		$this->assertFalse( Deliveries::claim( $failed ) );
+		$this->assertFalse( Deliveries::claim( 99999 ) );
+		$this->assertNull( Deliveries::get( 42 ) );
+	}
+
+	// ---- Due ----------------------------------------------------------------
+
+	public function test_due_returns_earliest_first_and_only_due_queued_deliveries(): void {
+		$ids = array();
+		foreach ( array( 'late' => 900, 'early' => 100, 'future' => 2000, 'same' => 900 ) as $name => $at ) {
+			$ids[ $name ] = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+			$this->write_meta( $ids[ $name ], '_swh_webhook_next_attempt_at', $at );
+		}
+		$sending = $this->seed_delivery( 'swh_sending', $this->sub['id'] );
+
+		$this->assertSame( array( $ids['early'], $ids['late'], $ids['same'] ), Deliveries::due( 1000, 50 ) );
+		$this->assertSame( array( $ids['early'] ), Deliveries::due( 1000, 1 ) );
+		$this->assertNotContains( $sending, Deliveries::due( 1000, 50 ) );
+	}
+
+	public function test_damaged_next_attempt_does_not_hide_a_delivery(): void {
+		$now = 1_800_000_000;
+		$ids = array();
+		foreach ( array( 'abc', '', '-5', '1800000000000', '99999999999999999999999', (string) ( $now + 2 * DAY_IN_SECONDS ) ) as $value ) {
+			$id = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+			$this->write_meta( $id, '_swh_webhook_next_attempt_at', $value );
+			$ids[ $value ] = $id;
+		}
+		$missing = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE post_id = $missing AND meta_key = '_swh_webhook_next_attempt_at'" );
+		$retry = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->write_meta( $retry, '_swh_webhook_next_attempt_at', $now + 21600 );
+
+		$due = Deliveries::due( $now, 50 );
+
+		foreach ( $ids as $value => $id ) {
+			$this->assertContains( $id, $due, "next attempt '$value'" );
+		}
+		$this->assertContains( $missing, $due );
+		$this->assertNotContains( $retry, $due, 'The longest real retry delay is still respected.' );
+	}
+
+	// ---- Stale claims -------------------------------------------------------
+
+	public function test_stale_delivery_returns_to_the_queue(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$now = time();
+
+		$this->assertSame( 0, Deliveries::reclaim_stale( $now + 299 ) );
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+
+		$this->assertSame( 1, Deliveries::reclaim_stale( $now + 302 ) );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+		$this->assertSame( '1', $this->meta( $id, 'attempts' ) );
+		$this->assertContains( $id, Deliveries::due( $now + 302, 10 ) );
+	}
+
+	public function test_stale_delivery_on_last_attempt_fails_as_interrupted(): void {
+		$id = $this->enqueue();
+		$this->write_meta( $id, '_swh_webhook_attempts', 5 );
+		Deliveries::claim( $id );
+
+		$this->assertSame( 1, Deliveries::reclaim_stale( time() + 302 ) );
+
+		$got = Deliveries::get( $id );
+		$this->assertSame( 'swh_failed', $got['status'] ?? null );
+		$this->assertSame( 'interrupted', $got['error'] ?? null );
+		$this->assertSame( array( array( $got['delivery_id'], $this->sub['id'], 'ticket.created', 'interrupted' ) ), $this->bus->calls_to( 'swh_webhook_failed' ) );
+		$this->assertSame( 1, Subscriptions::state( $this->sub['id'] )['failures'], 'It ran out of attempts, so it counts.' );
+	}
+
+	public function test_interrupted_delivery_that_pauses_also_fails_the_queue(): void {
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$waiting = $this->enqueue();
+		$id      = $this->enqueue();
+		$this->write_meta( $id, '_swh_webhook_attempts', 5 );
+		Deliveries::claim( $id );
+
+		Deliveries::reclaim_stale( time() + 302 );
+
+		$this->assertSame( 'swh_failed', $this->status_of( $waiting ) );
+		$this->assertSame( 'subscription_paused', $this->meta( $waiting, 'error' ) );
+	}
+
+	public function test_interrupted_ping_fails_without_retry_hook_or_count(): void {
+		$id = Deliveries::enqueue( $this->sub, 'ping', 0, 1700000000, array() );
+		Deliveries::claim( $id );
+
+		Deliveries::reclaim_stale( time() + 302 );
+
+		$this->assertSame( 'swh_failed', $this->status_of( $id ) );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'] );
+	}
+
+	public function test_reclaim_leaves_a_delivery_another_process_just_claimed(): void {
+		$id = $this->seed_delivery( 'swh_sending', $this->sub['id'], '2020-01-01 00:00:00' );
+		// After this process has listed the stale delivery, another one reclaims and claims it.
+		$this->db->before_query = function ( string $sql ) use ( $id ): void {
+			if ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+				$this->set_column( $id, 'post_modified_gmt', gmdate( 'Y-m-d H:i:s' ) );
+			}
+		};
+
+		$this->assertSame( 0, Deliveries::reclaim_stale( time() ) );
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+	}
+
+	public function test_half_stored_delivery_is_removed_when_stale(): void {
+		$id = $this->seed_delivery( 'swh_sending', $this->sub['id'], '2020-01-01 00:00:00' );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE post_id = $id AND meta_key <> '_swh_webhook_event'" );
+
+		Deliveries::reclaim_stale( time() );
+
+		$this->assertNull( $this->status_of( $id ) );
+		$this->assertSame( array(), $this->read_meta( $id ) );
+	}
+
+	// ---- Results ------------------------------------------------------------
+
+	public function test_finish_stores_the_result(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+
+		Deliveries::finish( $id, Deliveries::DELIVERED, array( 'outcome' => 'delivered', 'code' => 204, 'duration_ms' => 87, 'error' => '' ) );
+
+		$got = Deliveries::get( $id );
+		$this->assertSame( array( 'swh_delivered', 204, 87, '', 1 ), array( $got['status'], $got['code'], $got['duration_ms'], $got['error'], $got['attempts'] ) );
+	}
+
+	public function test_reschedule_requeues_for_later(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$at     = time() + 300;
+		$seen   = array();
+		$this->db->before_query = function ( string $sql ) use ( $id, &$seen ): void {
+			if ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+				$seen[] = $this->meta( $id, 'next_attempt_at' );
+			}
+		};
+
+		Deliveries::reschedule( $id, $at, array( 'code' => 503, 'duration_ms' => 12, 'error' => 'http_error' ) );
+
+		$got = Deliveries::get( $id );
+		$this->assertSame( array( 'swh_queued', $at, 503, 'http_error' ), array( $got['status'], $got['next_attempt_at'], $got['code'], $got['error'] ) );
+		$this->assertSame( array( (string) $at ), $seen, 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
+		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
+	}
+
+	/** @return array<string, array{0: string|null}> */
+	public function states_after_a_lost_claim(): array {
+		return array( 'reclaimed' => array( 'swh_queued' ), 'failed' => array( 'swh_failed' ), 'deleted' => array( null ) );
+	}
+
+	/** @dataProvider states_after_a_lost_claim */
+	public function test_late_result_changes_nothing( ?string $status ): void {
+		foreach ( array( 'finish', 'reschedule' ) as $method ) {
+			$id = $this->enqueue();
+			Deliveries::claim( $id );
+			if ( null === $status ) {
+				Deliveries::delete_for_ticket( 42 );
+			} else {
+				$this->set_column( $id, 'post_status', $status );
+			}
+			$before = $this->read_meta( $id );
+
+			if ( 'finish' === $method ) {
+				Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) );
+			} else {
+				Deliveries::reschedule( $id, time() + 60, array( 'code' => 500 ) );
+			}
+
+			$this->assertSame( $status, $this->status_of( $id ), $method );
+			$this->assertSame( $before, $this->read_meta( $id ), $method );
+		}
+	}
+
+	public function test_late_result_does_not_touch_a_delivery_claimed_again_by_another_process(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		// Reclaimed as stale and claimed again: still "sending", but not ours.
+		$this->set_column( $id, 'post_modified_gmt', gmdate( 'Y-m-d H:i:s', time() + 400 ) );
+
+		Deliveries::finish( $id, Deliveries::FAILED, array( 'code' => 500 ) );
+
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+		$this->assertSame( '0', $this->meta( $id, 'code' ) );
+	}
+
+	public function test_result_racing_a_delete_leaves_no_meta_behind(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->before_query = function ( string $sql ) use ( $id ): void {
+			if ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+				$this->db->pdo->exec( "DELETE FROM wp_posts WHERE ID = $id" );
+			}
+		};
+
+		Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) );
+
+		$this->assertSame( array(), $this->read_meta( $id ) );
+	}
+
+	public function test_finish_rejects_a_status_that_is_not_final(): void {
+		$this->expectException( \InvalidArgumentException::class );
+		Deliveries::finish( $this->enqueue(), Deliveries::QUEUED, array() );
+	}
+
+	public function test_only_a_short_code_is_kept_as_error(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+
+		Deliveries::finish( $id, Deliveries::FAILED, array( 'code' => 500, 'error' => '<html>Secret & body ' . str_repeat( 'x', 500 ) ) );
+
+		$this->assertMatchesRegularExpression( '/\A[a-z0-9_]{1,64}\z/', (string) $this->meta( $id, 'error' ) );
+	}
+
+	// ---- Trimming -----------------------------------------------------------
+
+	public function test_trim_never_removes_queued_deliveries(): void {
+		$other = $this->subscribe();
+		$old   = array(
+			'queued'  => $this->seed_delivery( 'swh_queued', $this->sub['id'], '2020-01-01 00:00:00' ),
+			'sending' => $this->seed_delivery( 'swh_sending', $this->sub['id'], '2020-01-01 00:00:00' ),
+			'other'   => $this->seed_delivery( 'swh_failed', $other['id'], '2020-01-01 00:00:00' ),
+		);
+		// Created first but finished last, after hours of retries: the finish time decides.
+		$kept   = $this->seed_delivery( 'swh_failed', $this->sub['id'], '2026-11-01 00:00:00' );
+		$oldest = $this->seed_delivery( 'swh_delivered', $this->sub['id'], '2026-01-01 00:00:00' );
+		for ( $i = 0; $i < 98; $i++ ) {
+			$this->seed_delivery( 0 === $i % 2 ? 'swh_delivered' : 'swh_failed', $this->sub['id'], '2026-06-01 00:00:00' );
+		}
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+
+		Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) );
+
+		$finished = $this->db->pdo->query( "SELECT COUNT(*) FROM wp_posts p JOIN wp_postmeta m ON m.post_id = p.ID AND m.meta_key = '_swh_webhook_subscription_id' AND m.meta_value = '{$this->sub['id']}' WHERE p.post_status IN ('swh_delivered','swh_failed')" )->fetchColumn();
+		$this->assertSame( 100, (int) $finished );
+		$this->assertNull( $this->status_of( $oldest ) );
+		$this->assertSame( array(), $this->read_meta( $oldest ) );
+		$this->assertSame( 'swh_failed', $this->status_of( $kept ) );
+		$this->assertSame( 'swh_delivered', $this->status_of( $id ) );
+		$this->assertSame( array( 'swh_queued', 'swh_sending', 'swh_failed' ), array_map( fn( $i ) => $this->status_of( $i ), array_values( $old ) ) );
+	}
+
+	// ---- Log ----------------------------------------------------------------
+
+	public function test_for_subscription_lists_newest_first_without_bodies(): void {
+		$other  = $this->subscribe();
+		$first  = $this->seed_delivery( 'swh_delivered', $this->sub['id'] );
+		$this->seed_delivery( 'swh_delivered', $other['id'] );
+		$second = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+
+		$list = Deliveries::for_subscription( $this->sub['id'] );
+
+		$this->assertSame( array( $second, $first ), array_column( $list, 'id' ) );
+		$this->assertArrayNotHasKey( 'body', $list[0] );
+		$this->assertSame( 'swh_queued', $list[0]['status'] );
+		$this->assertCount( 1, Deliveries::for_subscription( $this->sub['id'], 1 ) );
+	}
+
+	// ---- Pausing and deleting -----------------------------------------------
+
+	public function test_fail_queued_fails_only_that_subscriptions_queue_silently(): void {
+		$other   = $this->subscribe();
+		$queued  = $this->enqueue();
+		$sending = $this->enqueue();
+		Deliveries::claim( $sending );
+		$theirs = $this->enqueue( 'ticket.created', 42, $other );
+
+		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
+
+		$this->assertSame( array( 'swh_failed', 'swh_sending', 'swh_queued' ), array( $this->status_of( $queued ), $this->status_of( $sending ), $this->status_of( $theirs ) ) );
+		$this->assertSame( 'subscription_paused', $this->meta( $queued, 'error' ) );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'] );
+	}
+
+	public function test_fail_queued_skips_a_delivery_claimed_meanwhile(): void {
+		$id                     = $this->enqueue();
+		$this->db->before_query = function ( string $sql ) use ( $id ): void {
+			if ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+				$this->set_column( $id, 'post_status', 'swh_sending' );
+			}
+		};
+
+		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
+
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+		$this->assertSame( '', $this->meta( $id, 'error' ) );
+	}
+
+	public function test_delete_for_subscription_removes_all_its_deliveries(): void {
+		$other = $this->subscribe();
+		$mine  = array( $this->enqueue(), $this->seed_delivery( 'swh_sending', $this->sub['id'] ), $this->seed_delivery( 'swh_failed', $this->sub['id'] ) );
+		$kept  = $this->enqueue( 'ticket.created', 42, $other );
+
+		Deliveries::delete_for_subscription( $this->sub['id'] );
+
+		foreach ( $mine as $id ) {
+			$this->assertNull( $this->status_of( $id ) );
+			$this->assertSame( array(), $this->read_meta( $id ) );
+		}
+		$this->assertSame( 'swh_queued', $this->status_of( $kept ) );
+	}
+
+	public function test_delete_for_ticket_keeps_other_tickets_and_pings(): void {
+		$this->add_ticket( 43 );
+		$mine  = $this->enqueue();
+		$other = $this->enqueue( 'ticket.created', 43 );
+		$ping  = Deliveries::enqueue( $this->sub, 'ping', 0, 1700000000, array() );
+
+		Deliveries::delete_for_ticket( 0 );
+		$this->assertSame( 'swh_queued', $this->status_of( $ping ) );
+
+		Deliveries::delete_for_ticket( 42 );
+
+		$this->assertNull( $this->status_of( $mine ) );
+		$this->assertSame( 'swh_queued', $this->status_of( $other ) );
+		$this->assertSame( 'publish', $this->status_of( 42 ), 'Only deliveries are deleted here, never the ticket.' );
+		$this->assertNotSame( array(), $this->read_meta( 42 ) );
+	}
+
+	public function test_delete_all_removes_every_delivery_and_stray_meta(): void {
+		for ( $i = 0; $i < 450; $i++ ) {
+			$this->seed_delivery( array( 'swh_queued', 'swh_sending', 'swh_delivered', 'swh_failed' )[ $i % 4 ], $this->sub['id'] );
+		}
+		$this->write_meta( 98765, '_swh_webhook_code', 500 );
+
+		Deliveries::delete_all();
+
+		$this->assertSame( array(), $this->rows() );
+		$this->assertSame( 0, (int) $this->db->pdo->query( "SELECT COUNT(*) FROM wp_postmeta WHERE meta_key LIKE '_swh_webhook_%'" )->fetchColumn() );
+		$this->assertSame( 'publish', $this->status_of( 42 ) );
+		$this->assertSame( '3', $this->read_meta( 42 )['_swh_version'][0] );
+	}
+
+	public function test_failure_listener_exception_does_not_escape(): void {
+		$this->bus->listeners['swh_webhook_failed'][] = array( 'priority' => 10, 'args' => 4, 'callback' => function () {
+			throw new \LogicException( 'private detail' );
+		} );
+		$id = $this->enqueue();
+		$this->write_meta( $id, '_swh_webhook_attempts', 5 );
+		Deliveries::claim( $id );
+
+		$this->assertSame( 1, Deliveries::reclaim_stale( time() + 302 ) );
+
+		$this->assertStringContainsString( 'ticket.created', $this->log() );
+		$this->assertStringContainsString( 'LogicException', $this->log() );
+		$this->assertStringNotContainsString( 'private detail', $this->log() );
+	}
+}

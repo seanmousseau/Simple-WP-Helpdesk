@@ -4,13 +4,14 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Webhooks;
 
 use PHPUnit\Framework\TestCase;
-use SWH\Tests\Support\FakeWpdb;
 use SWH\Tests\Support\OptionStore;
+use SWH\Tests\Support\SqliteWpdb;
 use SWH\Webhooks\Subscriptions;
 use WP_Mock;
 
 require_once dirname( __DIR__, 2 ) . '/Support/OptionStore.php';
 require_once dirname( __DIR__, 2 ) . '/Support/FakeWpdb.php';
+require_once dirname( __DIR__, 2 ) . '/Support/SqliteWpdb.php';
 
 /**
  * The Tools-tab factory reset removes the webhook options, which hold secrets (#371).
@@ -35,7 +36,7 @@ final class FactoryResetTest extends TestCase {
 		$this->store = new OptionStore();
 		$this->store->install();
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
-		$GLOBALS['wpdb']     = new FakeWpdb( $this->store );
+		$GLOBALS['wpdb']     = new SqliteWpdb( $this->store );
 		$this->previous_post = $_POST;
 
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $v ) => trim( strip_tags( (string) $v ) ) ) );
@@ -63,6 +64,13 @@ final class FactoryResetTest extends TestCase {
 		$this->store->seed( 'swh_webhook_state_99999999-9999-4999-8999-999999999999', array( 'failures' => 1 ) );
 		$this->store->seed( 'swh_keep_me_not_a_default', 'x' );
 
+		// Deliveries whose ticket is already gone, so only the reset itself can remove them.
+		foreach ( array( 'swh_queued', 'swh_failed' ) as $status ) {
+			$post = $GLOBALS['wpdb']->seed( 'wp_posts', array( 'post_type' => 'swh_webhook_delivery', 'post_status' => $status, 'post_parent' => 999 ) );
+			$GLOBALS['wpdb']->seed( 'wp_postmeta', array( 'post_id' => $post, 'meta_key' => '_swh_webhook_event', 'meta_value' => 'ticket.created' ) );
+		}
+		$GLOBALS['wpdb']->seed( 'wp_posts', array( 'post_type' => 'page' ) );
+
 		$_POST = array( 'swh_factory_reset' => '1', 'swh_danger_nonce' => 'n' );
 		try {
 			swh_handle_settings_save();
@@ -73,6 +81,8 @@ final class FactoryResetTest extends TestCase {
 		}
 
 		$this->assertSame( array( 'swh_keep_me_not_a_default' ), array_keys( $this->store->options ), 'Subscriptions, state (including orphans) and threshold are gone.' );
+		$this->assertSame( array( 'page' ), $GLOBALS['wpdb']->pdo->query( 'SELECT post_type FROM wp_posts' )->fetchAll( \PDO::FETCH_COLUMN ), 'Deliveries hold ticket data and must go too.' );
+		$this->assertSame( 0, (int) $GLOBALS['wpdb']->pdo->query( 'SELECT COUNT(*) FROM wp_postmeta' )->fetchColumn() );
 	}
 
 	public function test_a_settings_save_without_reset_leaves_webhook_options(): void {

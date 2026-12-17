@@ -1,0 +1,672 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Webhooks;
+
+use function __;
+use function do_action;
+use function get_date_from_gmt;
+use function get_post_meta;
+use function is_wp_error;
+use function register_post_status;
+use function register_post_type;
+use function update_meta_cache;
+use function update_post_meta;
+use function wp_cache_delete;
+use function wp_insert_post;
+
+/**
+ * Stored webhook deliveries: the queue, the log and the failed list in one.
+ *
+ * Each delivery is a private `swh_webhook_delivery` post whose parent is the
+ * ticket. The JSON body is base64 in `post_content`, because WordPress strips
+ * backslashes and may strip HTML on save. The rest is post meta. A subscription's
+ * secret is never stored here.
+ *
+ * **Status.** `swh_queued` → `swh_sending` → `swh_delivered` or `swh_failed`, or back
+ * to `swh_queued` for a retry. Every change is one UPDATE that names the status it
+ * expects, so of two processes only one succeeds.
+ *
+ * **Claims.** While a delivery is `swh_sending`, `post_modified_gmt` is the time it was
+ * claimed. A result is stored only while that claim still stands.
+ *
+ * **Plain SQL on purpose.** Queries must not depend on registered post types or
+ * statuses (uninstall runs without them) or on filters of other plugins.
+ *
+ * @phpstan-type Delivery array{subscription_id: string, event: string, delivery_id: string, body: string, attempts: int, next_attempt_at: int, code: int, duration_ms: int, error: string, status: string, ticket_id: int, created_at: int}
+ *
+ * @since 4.2.0
+ */
+final class Deliveries {
+
+	/** Exactly 20 characters, WordPress's limit. */
+	public const POST_TYPE = 'swh_webhook_delivery';
+
+	public const QUEUED    = 'swh_queued';
+	public const SENDING   = 'swh_sending';
+	public const DELIVERED = 'swh_delivered';
+	public const FAILED    = 'swh_failed';
+
+	/** Attempts in total: the first one plus five retries. */
+	public const MAX_ATTEMPTS = 6;
+
+	/** Queued deliveries allowed across the site. Approximate when several requests store at once. */
+	public const MAX_QUEUED = 1000;
+
+	/** Finished deliveries kept per subscription. */
+	public const KEEP_FINISHED = 100;
+
+	/** Seconds after which a delivery still marked as sending is considered abandoned. */
+	public const STALE_AFTER = 300;
+
+	/** A next attempt further away than this cannot be real (the longest retry delay is 6 hours). */
+	private const MAX_DELAY = 86400;
+
+	private const META_SUBSCRIPTION = '_swh_webhook_subscription_id';
+	private const META_EVENT        = '_swh_webhook_event';
+	private const META_DELIVERY_ID  = '_swh_webhook_delivery_id';
+	private const META_ATTEMPTS     = '_swh_webhook_attempts';
+	private const META_NEXT         = '_swh_webhook_next_attempt_at';
+	private const META_CODE         = '_swh_webhook_code';
+	private const META_DURATION     = '_swh_webhook_duration_ms';
+	private const META_ERROR        = '_swh_webhook_error';
+
+	/**
+	 * Claim time (GMT) of each delivery this process is sending.
+	 *
+	 * @var array<int, string>
+	 */
+	private static array $claims = array();
+
+	/**
+	 * Register the post type and its statuses. Runs on `init`.
+	 *
+	 * The capability type is the post type itself, which no role has, so a
+	 * delivery cannot be read or changed through a generic post screen or XML-RPC.
+	 */
+	public static function register(): void {
+		register_post_type(
+			self::POST_TYPE,
+			array(
+				'label'               => __( 'Webhook deliveries', 'simple-wp-helpdesk' ),
+				'public'              => false,
+				'publicly_queryable'  => false,
+				'exclude_from_search' => true,
+				'show_ui'             => false,
+				'show_in_menu'        => false,
+				'show_in_nav_menus'   => false,
+				'show_in_admin_bar'   => false,
+				'show_in_rest'        => false,
+				'can_export'          => false,
+				'supports'            => false,
+				'rewrite'             => false,
+				'query_var'           => false,
+				'has_archive'         => false,
+				'hierarchical'        => false,
+				'delete_with_user'    => false,
+				'capability_type'     => self::POST_TYPE,
+				'map_meta_cap'        => true,
+			)
+		);
+		foreach ( array( self::QUEUED, self::SENDING, self::DELIVERED, self::FAILED ) as $status ) {
+			register_post_status(
+				$status,
+				array(
+					'public'                    => false,
+					'internal'                  => true,
+					'exclude_from_search'       => true,
+					'show_in_admin_all_list'    => false,
+					'show_in_admin_status_list' => false,
+				)
+			);
+		}
+	}
+
+	/**
+	 * Store one delivery, ready for the next cron run.
+	 *
+	 * The row is inserted as `swh_sending` and queued only once its meta is
+	 * written, so a cron run in between cannot pick up half a delivery. When the
+	 * site-wide queue is full, the delivery is stored as failed with `queue_full`
+	 * and `swh_webhook_failed` fires.
+	 *
+	 * @param array<string, mixed> $subscription Subscription as stored; only its ID is used.
+	 * @param string               $event        One of {@see Subscriptions::EVENTS}, or `ping`.
+	 * @param int                  $ticket_id    Ticket post ID, or 0 for none.
+	 * @param int                  $occurred_at  Unix time the event happened.
+	 * @param array<string, mixed> $data         The body's `data`.
+	 * @param array<string, mixed> $changes      The body's `changes`.
+	 * @return int Post ID, or 0 when the ticket was deleted meanwhile and nothing is kept.
+	 * @throws \InvalidArgumentException With `invalid_subscription`, `invalid_event` or `invalid_delivery_id`; \JsonException when the data cannot be encoded.
+	 * @throws \RuntimeException With `save_failed` when the delivery could not be stored.
+	 */
+	public static function enqueue( array $subscription, string $event, int $ticket_id, int $occurred_at, array $data, array $changes = array() ): int {
+		$subscription_id = $subscription['id'] ?? null;
+		if ( ! is_string( $subscription_id ) || ! Subscriptions::is_uuid( $subscription_id ) ) {
+			throw new \InvalidArgumentException( 'invalid_subscription' );
+		}
+		$delivery_id = Subscriptions::new_uuid();
+		$body        = Payload::build( $event, $delivery_id, $occurred_at, $data, $changes );
+		$full        = self::count_queued() >= self::MAX_QUEUED;
+
+		$id = wp_insert_post(
+			array(
+				'post_type'      => self::POST_TYPE,
+				'post_status'    => self::SENDING,
+				'post_parent'    => $ticket_id,
+				'post_author'    => 0,
+				'post_name'      => $delivery_id,
+				'post_content'   => base64_encode( $body ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Keeps the bytes intact; see the class docblock.
+				'comment_status' => 'closed',
+				'ping_status'    => 'closed',
+				'meta_input'     => array(
+					self::META_SUBSCRIPTION => $subscription_id,
+					self::META_EVENT        => $event,
+					self::META_DELIVERY_ID  => $delivery_id,
+					self::META_ATTEMPTS     => 0,
+					self::META_NEXT         => time(),
+					self::META_CODE         => 0,
+					self::META_DURATION     => 0,
+					self::META_ERROR        => '',
+				),
+			),
+			true
+		);
+		if ( is_wp_error( $id ) || $id <= 0 ) {
+			throw new \RuntimeException( 'save_failed' );
+		}
+
+		$expected = array( $subscription_id, $event, $delivery_id, $body, self::SENDING, $ticket_id );
+		if ( ! self::stored_as( $id, $expected ) ) {
+			// Another plugin changed the post on save. Put the columns back and check once more.
+			self::restore_row( $id, $body, $ticket_id );
+			if ( ! self::stored_as( $id, $expected ) ) {
+				self::remove( array( $id ) );
+				throw new \RuntimeException( 'save_failed' );
+			}
+		}
+
+		// The ticket may have been deleted since the caller read it. Its deliveries go with it.
+		if ( $ticket_id > 0 && ! self::ticket_exists( $ticket_id ) ) {
+			self::remove( array( $id ) );
+			return 0;
+		}
+
+		if ( $full ) {
+			self::finish( $id, self::FAILED, array( 'error' => 'queue_full' ) );
+			self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
+		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED ) ) {
+			self::remove( array( $id ) );
+			throw new \RuntimeException( 'save_failed' );
+		}
+		return $id;
+	}
+
+	/**
+	 * Queued deliveries whose next attempt is due, earliest first.
+	 *
+	 * A next attempt that is missing, not a number (SQL reads it as 0) or impossibly
+	 * far away counts as due, so damaged data can never hide a delivery.
+	 *
+	 * @param int $now   Unix time.
+	 * @param int $limit Most IDs to return.
+	 * @return list<int> Post IDs.
+	 */
+	public static function due( int $now, int $limit ): array {
+		global $wpdb;
+		return self::ids(
+			$wpdb->prepare(
+				"SELECT p.ID FROM {$wpdb->posts} p
+				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s
+				WHERE p.post_type = %s AND p.post_status = %s
+				AND ( m.meta_value IS NULL OR CAST( m.meta_value AS SIGNED ) <= %d OR CAST( m.meta_value AS SIGNED ) > %d )
+				GROUP BY p.ID
+				ORDER BY MIN( CAST( m.meta_value AS SIGNED ) ), p.ID
+				LIMIT %d",
+				self::META_NEXT,
+				self::POST_TYPE,
+				self::QUEUED,
+				$now,
+				$now + self::MAX_DELAY,
+				$limit
+			)
+		);
+	}
+
+	/**
+	 * Take one queued delivery for sending. Only one process can succeed.
+	 *
+	 * The attempt is counted here, before anything is sent, so a delivery that
+	 * crashes PHP every time still runs out of attempts.
+	 */
+	public static function claim( int $id ): bool {
+		$claimed_at = gmdate( 'Y-m-d H:i:s' );
+		if ( ! self::move( $id, self::QUEUED, self::SENDING, null, $claimed_at ) ) {
+			return false;
+		}
+		// When the attempt cannot be counted, do not send. The delivery returns to the queue as stale.
+		if ( ! update_post_meta( $id, self::META_ATTEMPTS, self::meta_int( $id, self::META_ATTEMPTS ) + 1 ) ) {
+			return false;
+		}
+		self::$claims[ $id ] = $claimed_at;
+		return true;
+	}
+
+	/**
+	 * Deal with deliveries left in `swh_sending` by a process that died.
+	 *
+	 * They go back to the queue, or fail as `interrupted` when all attempts are
+	 * used; that counts toward auto-pause and fires `swh_webhook_failed`. An interrupted
+	 * ping always fails, and does neither, because pings are never retried.
+	 *
+	 * @param int $now Unix time.
+	 * @return int Deliveries moved out of `swh_sending`.
+	 */
+	public static function reclaim_stale( int $now ): int {
+		global $wpdb;
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_modified_gmt FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s AND post_modified_gmt < %s ORDER BY ID", self::POST_TYPE, self::SENDING, gmdate( 'Y-m-d H:i:s', $now - self::STALE_AFTER ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$moved = 0;
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			if ( ! is_object( $row ) || ! isset( $row->ID, $row->post_modified_gmt ) || ! is_numeric( $row->ID ) || ! is_string( $row->post_modified_gmt ) ) {
+				continue;
+			}
+			$id       = (int) $row->ID;
+			$delivery = self::get( $id );
+			if ( null === $delivery ) {
+				continue;
+			}
+			if ( '' === $delivery['subscription_id'] || '' === $delivery['event'] || '' === $delivery['delivery_id'] ) {
+				// The request that was storing it died half way. It can neither be sent nor shown.
+				self::remove( array( $id ) );
+				++$moved;
+				continue;
+			}
+			$is_ping = Payload::PING === $delivery['event'];
+			$spent   = $is_ping || $delivery['attempts'] >= self::MAX_ATTEMPTS;
+			if ( ! self::move( $id, self::SENDING, $spent ? self::FAILED : self::QUEUED, $row->post_modified_gmt ) ) {
+				continue;
+			}
+			++$moved;
+			if ( ! $spent ) {
+				continue;
+			}
+			update_post_meta( $id, self::META_ERROR, 'interrupted' );
+			if ( ! $is_ping ) {
+				if ( Subscriptions::record_failure( $delivery['subscription_id'] ) ) {
+					self::fail_queued( $delivery['subscription_id'], 'subscription_paused' );
+				}
+				self::announce_failure( $delivery['delivery_id'], $delivery['subscription_id'], $delivery['event'], 'interrupted' );
+			}
+			self::trim( $delivery['subscription_id'] );
+		}
+		return $moved;
+	}
+
+	/**
+	 * One delivery, read past this process's caches. Null when there is no such delivery.
+	 *
+	 * Damaged fields come back as '' or 0. A delivery whose `body` is '' cannot be sent.
+	 *
+	 * @return Delivery|null
+	 */
+	public static function get( int $id ): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT ID, post_content, post_status, post_parent, post_date_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s", $id, self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( ! is_object( $row ) ) {
+			return null;
+		}
+		self::forget( $id );
+		return self::shape( $id, $row );
+	}
+
+	/**
+	 * Store the final result of a claimed delivery, then trim the subscription's log.
+	 *
+	 * Does nothing when the claim no longer stands: the delivery was reclaimed,
+	 * failed or deleted meanwhile. Fires no hook and counts no failure; the sender does.
+	 *
+	 * @param int                  $id     Delivery post ID.
+	 * @param string               $status {@see DELIVERED} or {@see FAILED}.
+	 * @param array<string, mixed> $result `code`, `duration_ms` and `error`, as {@see Transport::send()} returns them.
+	 * @throws \InvalidArgumentException With `invalid_status`.
+	 */
+	public static function finish( int $id, string $status, array $result ): void {
+		if ( self::DELIVERED !== $status && self::FAILED !== $status ) {
+			throw new \InvalidArgumentException( 'invalid_status' );
+		}
+		if ( self::settle( $id, $status, self::result_meta( $result ) ) ) {
+			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		}
+	}
+
+	/**
+	 * Put a claimed delivery back in the queue for a later attempt.
+	 *
+	 * Does nothing when the claim no longer stands; see {@see finish()}.
+	 *
+	 * @param int                  $id              Delivery post ID.
+	 * @param int                  $next_attempt_at Unix time of the next attempt.
+	 * @param array<string, mixed> $result          Result of this attempt; see {@see finish()}.
+	 */
+	public static function reschedule( int $id, int $next_attempt_at, array $result ): void {
+		self::settle( $id, self::QUEUED, array( self::META_NEXT => $next_attempt_at ) + self::result_meta( $result ) );
+	}
+
+	/**
+	 * A subscription's deliveries in any status, newest first, for the log.
+	 *
+	 * Same fields as {@see get()} plus `id`, without `body`: the log never shows ticket data.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param int    $limit           Most deliveries to return.
+	 * @return list<array<string, mixed>>
+	 */
+	public static function for_subscription( string $subscription_id, int $limit = 100 ): array {
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_status, p.post_parent, p.post_date_gmt FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s WHERE p.post_type = %s ORDER BY p.ID DESC LIMIT %d", self::META_SUBSCRIPTION, $subscription_id, self::POST_TYPE, $limit ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$rows = array_filter( is_array( $rows ) ? $rows : array(), static fn( $row ) => is_object( $row ) && isset( $row->ID ) && is_numeric( $row->ID ) );
+		update_meta_cache( 'post', array_map( static fn( $row ) => (int) $row->ID, $rows ) );
+		$out = array();
+		foreach ( $rows as $row ) {
+			$id       = (int) $row->ID;
+			$delivery = self::shape( $id, $row );
+			unset( $delivery['body'] );
+			$out[] = array( 'id' => $id ) + $delivery;
+		}
+		return $out;
+	}
+
+	/**
+	 * Fail everything a subscription has queued, for example because it was paused.
+	 *
+	 * Fires no hook and counts no failure. A delivery being sent right now is left alone.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param string $reason          Short code stored as the error.
+	 */
+	public static function fail_queued( string $subscription_id, string $reason ): void {
+		foreach ( self::ids_for_subscription( $subscription_id, array( self::QUEUED ) ) as $id ) {
+			if ( self::move( $id, self::QUEUED, self::FAILED ) ) {
+				update_post_meta( $id, self::META_ERROR, self::short_code( $reason ) );
+			}
+		}
+		self::trim( $subscription_id );
+	}
+
+	/**
+	 * Delete every delivery of a subscription, whatever its status.
+	 */
+	public static function delete_for_subscription( string $subscription_id ): void {
+		self::remove( self::ids_for_subscription( $subscription_id, array( self::QUEUED, self::SENDING, self::DELIVERED, self::FAILED ) ) );
+	}
+
+	/**
+	 * Delete every delivery of a ticket. They hold its personal data.
+	 */
+	public static function delete_for_ticket( int $ticket_id ): void {
+		global $wpdb;
+		if ( $ticket_id <= 0 ) {
+			return; // Parent 0 is every delivery without a ticket.
+		}
+		self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s", $ticket_id, self::POST_TYPE ) ) );
+	}
+
+	/**
+	 * Delete every delivery on the site. Used by uninstall and the factory reset.
+	 *
+	 * Needs no registered post type. Also removes meta left without a delivery.
+	 */
+	public static function delete_all(): void {
+		global $wpdb;
+		self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s", self::POST_TYPE ) ) );
+		foreach ( array( self::META_SUBSCRIPTION, self::META_EVENT, self::META_DELIVERY_ID, self::META_ATTEMPTS, self::META_NEXT, self::META_CODE, self::META_DURATION, self::META_ERROR ) as $key ) {
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
+	}
+
+	/**
+	 * Tell site code that a delivery failed for good. An exception in a listener is logged, never passed on.
+	 *
+	 * @internal For the webhook classes only.
+	 * @param string $delivery_id     Delivery UUID.
+	 * @param string $subscription_id Subscription ID.
+	 * @param string $event           Event name.
+	 * @param string $reason          Short code.
+	 */
+	public static function announce_failure( string $delivery_id, string $subscription_id, string $event, string $reason ): void {
+		try {
+			/**
+			 * Fires when a webhook delivery fails for good.
+			 *
+			 * Does not fire for test pings, or for deliveries failed because their
+			 * subscription was paused.
+			 *
+			 * @since 4.2.0
+			 * @param string $delivery_id     Delivery UUID, as sent in `X-SWH-Delivery`.
+			 * @param string $subscription_id Subscription UUID.
+			 * @param string $event           Event name, for example `ticket.created`.
+			 * @param string $reason          Short code, for example `queue_full` or `interrupted`.
+			 */
+			do_action( 'swh_webhook_failed', $delivery_id, $subscription_id, $event, $reason );
+		} catch ( \Throwable $e ) {
+			Events::log( $event, $e );
+		}
+	}
+
+	private static function count_queued(): int {
+		global $wpdb;
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s", self::POST_TYPE, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return is_numeric( $count ) ? (int) $count : 0;
+	}
+
+	private static function ticket_exists( int $ticket_id ): bool {
+		global $wpdb;
+		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE ID = %d AND post_type = 'helpdesk_ticket'", $ticket_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/**
+	 * Whether the stored delivery is exactly what was meant to be stored.
+	 *
+	 * @param int               $id       Delivery post ID.
+	 * @param array<int, mixed> $expected Subscription ID, event, delivery ID, body, status, ticket ID.
+	 */
+	private static function stored_as( int $id, array $expected ): bool {
+		$stored = self::get( $id );
+		return null !== $stored && array( $stored['subscription_id'], $stored['event'], $stored['delivery_id'], $stored['body'], $stored['status'], $stored['ticket_id'] ) === $expected;
+	}
+
+	/** Write the columns of a just inserted delivery directly, past any filter. */
+	private static function restore_row( int $id, string $body, int $ticket_id ): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_type = %s, post_status = %s, post_parent = %d, post_content = %s WHERE ID = %d", self::POST_TYPE, self::SENDING, $ticket_id, base64_encode( $body ), $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+		self::forget( $id );
+	}
+
+	/**
+	 * Change a delivery's status in one UPDATE, only if it still has the expected one.
+	 *
+	 * @param int         $id    Delivery post ID.
+	 * @param string      $from  Expected status.
+	 * @param string      $to    New status.
+	 * @param string|null $claim Expected `post_modified_gmt`, or null for any.
+	 * @param string|null $at    New `post_modified_gmt`; now when null.
+	 * @return bool Whether this call made the change.
+	 */
+	private static function move( int $id, string $from, string $to, ?string $claim = null, ?string $at = null ): bool {
+		global $wpdb;
+		$at  = $at ?? gmdate( 'Y-m-d H:i:s' );
+		$sql = $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_status = %s, post_modified = %s, post_modified_gmt = %s WHERE ID = %d AND post_type = %s AND post_status = %s", $to, get_date_from_gmt( $at ), $at, $id, self::POST_TYPE, $from );
+		if ( null !== $claim ) {
+			$sql .= $wpdb->prepare( ' AND post_modified_gmt = %s', $claim );
+		}
+		$changed = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Both parts are prepared above.
+		self::forget( $id );
+		return 1 === $changed;
+	}
+
+	/**
+	 * Store the result of a claimed delivery and move it out of `swh_sending`.
+	 *
+	 * Meta goes first: once the status changes, another process may act on it.
+	 *
+	 * @param int                       $id     Delivery post ID.
+	 * @param string                    $status New status.
+	 * @param array<string, int|string> $meta   Meta to store.
+	 * @return bool Whether the claim still stood.
+	 */
+	private static function settle( int $id, string $status, array $meta ): bool {
+		global $wpdb;
+		$claim = self::$claims[ $id ] ?? null;
+		unset( self::$claims[ $id ] );
+		$since = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( ! is_string( $since ) || ( null !== $claim && $claim !== $since ) ) {
+			return false;
+		}
+		foreach ( $meta as $key => $value ) {
+			update_post_meta( $id, $key, $value );
+		}
+		if ( self::move( $id, self::SENDING, $status, $since ) ) {
+			return true;
+		}
+		if ( null === self::get( $id ) ) {
+			// Deleted in this instant. Do not leave the meta just written behind.
+			self::remove( array( $id ) );
+		}
+		return false;
+	}
+
+	/**
+	 * Delete a subscription's oldest finished deliveries beyond the limit, by finish time.
+	 */
+	private static function trim( string $subscription_id ): void {
+		global $wpdb;
+		self::remove(
+			self::ids(
+				$wpdb->prepare(
+					"SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s
+					WHERE p.post_type = %s AND p.post_status IN ( %s, %s )
+					ORDER BY p.post_modified_gmt DESC, p.ID DESC LIMIT %d, 10000",
+					self::META_SUBSCRIPTION,
+					$subscription_id,
+					self::POST_TYPE,
+					self::DELIVERED,
+					self::FAILED,
+					self::KEEP_FINISHED
+				)
+			)
+		);
+	}
+
+	/**
+	 * Delete deliveries and their meta directly, so no plugin can veto it and 1,000 stay cheap.
+	 *
+	 * @param array $ids Delivery post IDs.
+	 * @phpstan-param list<int> $ids
+	 */
+	private static function remove( array $ids ): void {
+		global $wpdb;
+		foreach ( array_chunk( $ids, 200 ) as $chunk ) {
+			$in = implode( ',', $chunk );
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->posts} WHERE ID IN ($in) AND post_type = %s", self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
+			$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ($in)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
+			foreach ( $chunk as $id ) {
+				self::forget( $id );
+			}
+		}
+	}
+
+	/**
+	 * A subscription's deliveries in the given statuses.
+	 *
+	 * @param string        $subscription_id Subscription ID.
+	 * @param array<string> $statuses        Statuses to include.
+	 * @return list<int> Post IDs, oldest first.
+	 */
+	private static function ids_for_subscription( string $subscription_id, array $statuses ): array {
+		global $wpdb;
+		$in = implode( ', ', array_fill( 0, count( $statuses ), '%s' ) );
+		return self::ids( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s WHERE p.post_type = %s AND p.post_status IN ( $in ) ORDER BY p.ID", self::META_SUBSCRIPTION, $subscription_id, self::POST_TYPE, ...$statuses ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+	}
+
+	/**
+	 * Run a prepared query for post IDs.
+	 *
+	 * @param string|null $sql Prepared SQL.
+	 * @return list<int>
+	 */
+	private static function ids( ?string $sql ): array {
+		global $wpdb;
+		$ids = $wpdb->get_col( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Callers prepare it.
+		$out = array();
+		foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+			if ( is_numeric( $id ) ) {
+				$out[] = (int) $id;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Drop the cached copies of one delivery. clean_post_cache() would read the whole post first.
+	 */
+	private static function forget( int $id ): void {
+		wp_cache_delete( $id, 'posts' );
+		wp_cache_delete( $id, 'post_meta' );
+	}
+
+	/**
+	 * Turn a row and its meta into a delivery.
+	 *
+	 * @param int    $id  Delivery post ID.
+	 * @param object $row Post columns; `post_content` may be left out.
+	 * @return Delivery
+	 */
+	private static function shape( int $id, object $row ): array {
+		$columns = get_object_vars( $row );
+		$content = $columns['post_content'] ?? '';
+		$body    = is_string( $content ) ? base64_decode( $content, true ) : false; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- See the class docblock.
+		$created = is_string( $columns['post_date_gmt'] ?? null ) ? strtotime( $columns['post_date_gmt'] . ' UTC' ) : false;
+		return array(
+			'subscription_id' => self::meta_string( $id, self::META_SUBSCRIPTION ),
+			'event'           => self::meta_string( $id, self::META_EVENT ),
+			'delivery_id'     => self::meta_string( $id, self::META_DELIVERY_ID ),
+			'body'            => false === $body ? '' : $body,
+			'attempts'        => self::meta_int( $id, self::META_ATTEMPTS ),
+			'next_attempt_at' => self::meta_int( $id, self::META_NEXT ),
+			'code'            => self::meta_int( $id, self::META_CODE ),
+			'duration_ms'     => self::meta_int( $id, self::META_DURATION ),
+			'error'           => self::meta_string( $id, self::META_ERROR ),
+			'status'          => is_string( $columns['post_status'] ?? null ) ? $columns['post_status'] : '',
+			'ticket_id'       => is_numeric( $columns['post_parent'] ?? null ) ? (int) $columns['post_parent'] : 0,
+			'created_at'      => false === $created ? 0 : $created,
+		);
+	}
+
+	/**
+	 * Attempt result as meta. Keeps only numbers and a short code, never response text.
+	 *
+	 * @param array<string, mixed> $result See {@see finish()}.
+	 * @return array<string, int|string>
+	 */
+	private static function result_meta( array $result ): array {
+		return array(
+			self::META_CODE     => isset( $result['code'] ) && is_int( $result['code'] ) ? $result['code'] : 0,
+			self::META_DURATION => isset( $result['duration_ms'] ) && is_int( $result['duration_ms'] ) ? $result['duration_ms'] : 0,
+			self::META_ERROR    => self::short_code( isset( $result['error'] ) && is_string( $result['error'] ) ? $result['error'] : '' ),
+		);
+	}
+
+	private static function short_code( string $value ): string {
+		return substr( (string) preg_replace( '/[^a-z0-9_]/', '', strtolower( $value ) ), 0, 64 );
+	}
+
+	private static function meta_string( int $id, string $key ): string {
+		$value = get_post_meta( $id, $key, true );
+		return is_string( $value ) ? $value : '';
+	}
+
+	private static function meta_int( int $id, string $key ): int {
+		$value = get_post_meta( $id, $key, true );
+		return is_numeric( $value ) ? (int) $value : 0;
+	}
+}

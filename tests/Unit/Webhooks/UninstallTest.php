@@ -4,13 +4,14 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Webhooks;
 
 use PHPUnit\Framework\TestCase;
-use SWH\Tests\Support\FakeWpdb;
 use SWH\Tests\Support\OptionStore;
+use SWH\Tests\Support\SqliteWpdb;
 use SWH\Webhooks\Subscriptions;
 use WP_Mock;
 
 require_once dirname( __DIR__, 2 ) . '/Support/OptionStore.php';
 require_once dirname( __DIR__, 2 ) . '/Support/FakeWpdb.php';
+require_once dirname( __DIR__, 2 ) . '/Support/SqliteWpdb.php';
 
 /**
  * Uninstall removes the webhook options, which hold signing secrets (#371).
@@ -21,7 +22,10 @@ final class UninstallTest extends TestCase {
 
 	private OptionStore $store;
 
-	private FakeWpdb $wpdb;
+	private SqliteWpdb $wpdb;
+
+	/** @var array<int, string> Cron hooks cleared. */
+	private array $cleared = array();
 
 	/** @var mixed */
 	private $previous_wpdb;
@@ -35,12 +39,15 @@ final class UninstallTest extends TestCase {
 		$this->store->install();
 
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
-		$this->wpdb          = new FakeWpdb( $this->store );
+		$this->wpdb          = new SqliteWpdb( $this->store );
 		$GLOBALS['wpdb']     = $this->wpdb;
 
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $v ) => trim( strip_tags( (string) $v ) ) ) );
 		WP_Mock::userFunction( 'get_posts', array( 'return' => fn() => array() ) );
-		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => function ( $hook ) {
+			$this->cleared[] = $hook;
+			return 0;
+		} ) );
 		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => fn() => array( 'basedir' => sys_get_temp_dir() ) ) );
 		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $p ) => rtrim( (string) $p, '/' ) . '/' ) );
 		WP_Mock::userFunction( 'get_users', array( 'return' => fn() => array() ) );
@@ -92,5 +99,31 @@ final class UninstallTest extends TestCase {
 		$this->assertArrayHasKey( 'swh_webhook_subscriptions', $this->store->options );
 		$this->assertArrayHasKey( 'swh_webhook_state_' . $id, $this->store->options );
 		$this->assertSame( array(), $this->wpdb->queries );
+	}
+
+	public function test_uninstall_deletes_every_delivery_when_opted_in(): void {
+		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
+		foreach ( array( 'swh_queued', 'swh_sending', 'swh_delivered', 'swh_failed' ) as $status ) {
+			$post = $this->wpdb->seed( 'wp_posts', array( 'post_type' => 'swh_webhook_delivery', 'post_status' => $status, 'post_parent' => 999 ) );
+			$this->wpdb->seed( 'wp_postmeta', array( 'post_id' => $post, 'meta_key' => '_swh_webhook_event', 'meta_value' => 'ticket.created' ) );
+		}
+		$this->wpdb->seed( 'wp_posts', array( 'post_type' => 'page' ) );
+
+		swh_uninstall();
+
+		$this->assertSame( array( 'page' ), $this->wpdb->pdo->query( 'SELECT post_type FROM wp_posts' )->fetchAll( \PDO::FETCH_COLUMN ) );
+		$this->assertSame( 0, (int) $this->wpdb->pdo->query( 'SELECT COUNT(*) FROM wp_postmeta' )->fetchColumn() );
+	}
+
+	public function test_uninstall_and_deactivation_clear_every_cron_event(): void {
+		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
+		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );
+
+		swh_uninstall();
+		$this->assertEqualsCanonicalizing( $hooks, $this->cleared );
+
+		$this->cleared = array();
+		swh_deactivate();
+		$this->assertEqualsCanonicalizing( $hooks, $this->cleared );
 	}
 }

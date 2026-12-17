@@ -65,6 +65,7 @@ function swh_deactivate() {
 	wp_clear_scheduled_hook( 'swh_retention_tickets_event' );
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
 	wp_clear_scheduled_hook( 'swh_sla_check_event' );
+	wp_clear_scheduled_hook( 'swh_webhook_dispatch' );
 	// Clear legacy hooks just in case.
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
@@ -233,6 +234,8 @@ function swh_uninstall() {
 	wp_clear_scheduled_hook( 'swh_autoclose_event' );
 	wp_clear_scheduled_hook( 'swh_retention_tickets_event' );
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
+	wp_clear_scheduled_hook( 'swh_sla_check_event' );
+	wp_clear_scheduled_hook( 'swh_webhook_dispatch' );
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
 	// Remove upload protection files and directory.
@@ -262,6 +265,8 @@ function swh_uninstall() {
 	// Outbound webhooks: subscriptions (they hold signing secrets), the pause threshold and
 	// every state option, including ones left by an entry that no longer parses.
 	\SWH\Webhooks\Subscriptions::purge_all();
+	// Deliveries hold ticket data. Those of deleted tickets are gone already; this takes the rest.
+	\SWH\Webhooks\Deliveries::delete_all();
 	// Delete migration flags.
 	delete_option( 'swh_tech_caps_v2' );
 	delete_option( 'swh_comment_type_migrated' );

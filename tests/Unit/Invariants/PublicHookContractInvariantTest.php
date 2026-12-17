@@ -37,6 +37,7 @@ class PublicHookContractInvariantTest extends SourceScanTestCase {
 			'swh_ticket_assigned',
 			'swh_csat_submitted',
 			'swh_sla_breached',
+			'swh_webhook_failed',
 		);
 	}
 

@@ -51,6 +51,9 @@ require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Subscriptions.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Payload.php';
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Signer.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Deliveries.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Events.php';
+\SWH\Webhooks\Events::boot();
 
 // v4.1.0 public REST surface — Phase 2 bootstrap registers the `swh/v1`
 // namespace owner; Phase 3+ controllers plug in via Bootstrap::register_controller().
