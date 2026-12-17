@@ -1166,7 +1166,6 @@ if ( ! function_exists( 'swh_enqueue_toast_script' ) ) {
 		$deps       = array();
 		$version    = SWH_VERSION;
 		if ( file_exists( $asset_file ) ) {
-			// @phpstan-ignore-next-line include.fileNotFound
 			$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 			if ( is_array( $asset ) ) {
 				if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {

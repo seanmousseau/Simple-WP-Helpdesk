@@ -86,7 +86,6 @@ function swh_inbox_enqueue( string $hook ): void {
 	$version    = SWH_VERSION;
 
 	if ( file_exists( $asset_file ) ) {
-		// @phpstan-ignore-next-line include.fileNotFound
 		$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 		if ( is_array( $asset ) ) {
 			if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
