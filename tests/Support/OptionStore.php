@@ -51,6 +51,9 @@ final class OptionStore {
 	/** @var (callable(string): void)|null Runs after every update_option(), to simulate a concurrent request. */
 	public $after_update = null;
 
+	/** @var (callable(string): void)|null Runs at the start of every update_option() and delete_option(), to simulate a concurrent request. */
+	public $before_write = null;
+
 	/** @var (callable(string): void)|null Runs at the start of every get_option(), to simulate a concurrent request. */
 	public $before_get = null;
 
@@ -125,6 +128,9 @@ final class OptionStore {
 			array(
 				'return' => function ( $key, $value, $autoload = null ) {
 					$this->calls[] = array( 'update_option', $key, $value, $autoload );
+					if ( null !== $this->before_write ) {
+						( $this->before_write )( (string) $key );
+					}
 					if ( $this->fails( (string) $key ) ) {
 						return false;
 					}
@@ -167,6 +173,9 @@ final class OptionStore {
 			array(
 				'return' => function ( $key ) {
 					$this->calls[] = array( 'delete_option', $key );
+					if ( null !== $this->before_write ) {
+						( $this->before_write )( (string) $key );
+					}
 					unset( $this->options[ $key ], $this->autoload[ $key ], $this->cache[ $key ] );
 					$this->missing[ $key ] = true;
 					return true;

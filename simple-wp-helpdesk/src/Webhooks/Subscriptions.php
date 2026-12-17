@@ -15,8 +15,8 @@ use function wp_cache_set;
  * Outbound webhook subscriptions and their running state.
  *
  * Subscriptions live in `swh_webhook_subscriptions`; running state (last delivery,
- * failures, auto-pause, slow) in one `swh_webhook_state_{id}` option each. Neither is
- * autoloaded.
+ * failures, auto-pause) in one `swh_webhook_state_{id}` option each, and the mark of a slow
+ * receiver in `swh_webhook_slow_{id}`. None is autoloaded.
  *
  * **Secrets.** Stored recoverably, because signing needs them. {@see all()} and
  * {@see find()} return them for server-side code only; {@see create()} and
@@ -46,7 +46,7 @@ use function wp_cache_set;
  * they target and keep a malformed entry as it is.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
- * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, slow: bool}
+ * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool}
  *
  * @since 4.2.0
  */
@@ -66,6 +66,7 @@ final class Subscriptions {
 
 	public const OPTION           = 'swh_webhook_subscriptions';
 	public const STATE_PREFIX     = 'swh_webhook_state_';
+	public const SLOW_PREFIX      = 'swh_webhook_slow_';
 	public const THRESHOLD_OPTION = 'swh_webhook_pause_threshold';
 
 	public const DEFAULT_THRESHOLD = 20;
@@ -311,21 +312,24 @@ final class Subscriptions {
 			return false;
 		}
 		delete_option( self::STATE_PREFIX . $id );
+		delete_option( self::SLOW_PREFIX . $id );
 		return true;
 	}
 
 	/**
 	 * Delete every webhook option. Used by uninstall and the factory reset.
 	 *
-	 * State options are found by prefix, so ones left by an entry that no longer
+	 * State options and slow marks are found by prefix, so ones left by an entry that no longer
 	 * parses go too. Each is removed with delete_option(), which also drops its cached copy.
 	 */
 	public static function purge_all(): void {
 		global $wpdb;
-		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::STATE_PREFIX ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		foreach ( is_array( $names ) ? $names : array() as $name ) {
-			if ( is_string( $name ) ) {
-				delete_option( $name );
+		foreach ( array( self::STATE_PREFIX, self::SLOW_PREFIX ) as $prefix ) {
+			$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			foreach ( is_array( $names ) ? $names : array() as $name ) {
+				if ( is_string( $name ) ) {
+					delete_option( $name );
+				}
 			}
 		}
 		delete_option( self::OPTION );
@@ -354,7 +358,6 @@ final class Subscriptions {
 			'failures'         => 0,
 			'auto_paused'      => false,
 			'ever_delivered'   => false,
-			'slow'             => false,
 		);
 		if ( ! self::is_uuid( $id ) ) {
 			return $state;
@@ -374,7 +377,6 @@ final class Subscriptions {
 		}
 		$state['auto_paused']    = isset( $raw['auto_paused'] ) && true === $raw['auto_paused'];
 		$state['ever_delivered'] = isset( $raw['ever_delivered'] ) && true === $raw['ever_delivered'];
-		$state['slow']           = isset( $raw['slow'] ) && true === $raw['slow'];
 		return $state;
 	}
 
@@ -424,16 +426,22 @@ final class Subscriptions {
 	/**
 	 * Remember whether the last attempt was slow. The sender serves slow subscriptions last.
 	 *
-	 * Not a setting, and never a reason to pause. Writes only a change, and nothing when
-	 * the state cannot be read, as that would lose the failure count and auto-pause.
+	 * Not a setting, and never a reason to pause. Kept in an option of its own, which exists
+	 * only while the subscription is slow. In the state option, storing it could undo a
+	 * failure or auto-pause that another run stores at the same moment.
 	 */
 	public static function mark_slow( string $id, bool $slow ): void {
-		$state = self::read_state( $id, true );
-		if ( self::read_failed() || $slow === $state['slow'] ) {
+		self::flush( self::SLOW_PREFIX . $id );
+		if ( self::is_slow( $id ) === $slow ) {
 			return;
 		}
-		$state['slow'] = $slow;
-		self::write_state( $id, $state );
+		if ( $slow ) {
+			self::store( self::SLOW_PREFIX . $id, '1' );
+		}
+		// Also when it was deleted during the attempt: leave nothing behind.
+		if ( ! $slow || null === self::locate( $id, true ) ) {
+			delete_option( self::SLOW_PREFIX . $id );
+		}
 	}
 
 	/**
@@ -442,7 +450,11 @@ final class Subscriptions {
 	 * @return list<string> Subscription IDs.
 	 */
 	public static function slow(): array {
-		return array_values( array_filter( array_column( self::all(), 'id' ), static fn( string $id ): bool => self::state( $id )['slow'] ) );
+		return array_values( array_filter( array_column( self::all(), 'id' ), array( self::class, 'is_slow' ) ) );
+	}
+
+	private static function is_slow( string $id ): bool {
+		return '1' === get_option( self::SLOW_PREFIX . $id, '' );
 	}
 
 	/**

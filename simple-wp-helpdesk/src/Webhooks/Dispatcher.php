@@ -206,8 +206,8 @@ final class Dispatcher {
 	 *
 	 * @param int $delivery_id Delivery post ID.
 	 * @return int Post ID of the copy. 0 when nothing will be sent: the delivery is gone, unreadable
-	 *             or a ping, its subscription is not active, or the copy could not be stored. With a
-	 *             full queue the copy exists but has failed with `queue_full`.
+	 *             or a ping, its subscription is not active, or the copy could not be stored. When the
+	 *             queue is full for its subscription, the copy exists but has failed with `queue_full`.
 	 */
 	public static function redeliver( int $delivery_id ): int {
 		try {

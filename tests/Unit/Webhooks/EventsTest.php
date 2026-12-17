@@ -282,7 +282,8 @@ final class EventsTest extends TestCase {
 	public function test_failure_listener_that_fires_events_cannot_loop_forever(): void {
 		$sub = $this->subscribe();
 		for ( $i = 0; $i < 1000; $i++ ) {
-			$this->db->seed( 'wp_posts', array( 'post_type' => Deliveries::POST_TYPE, 'post_status' => 'swh_queued' ) );
+			$id = $this->db->seed( 'wp_posts', array( 'post_type' => Deliveries::POST_TYPE, 'post_status' => 'swh_queued' ) );
+			$this->write_meta( $id, '_swh_webhook_subscription_id', $sub['id'] );
 		}
 		$calls = 0;
 		add_action( 'swh_webhook_failed', function () use ( &$calls ): void {

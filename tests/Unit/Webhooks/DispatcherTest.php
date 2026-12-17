@@ -386,7 +386,7 @@ final class DispatcherTest extends TestCase {
 	}
 
 	private function is_slow( ?array $sub = null ): bool {
-		return Subscriptions::state( ( $sub ?? $this->sub )['id'] )['slow'];
+		return in_array( ( $sub ?? $this->sub )['id'], Subscriptions::slow(), true );
 	}
 
 	/** @param array<int, int> $ids */
@@ -490,7 +490,7 @@ final class DispatcherTest extends TestCase {
 		$this->receivers( array( 'hooks.example.com' => array( 9, 200 ) ) );
 		$thrown                  = false;
 		$this->store->before_get = function ( string $key ) use ( &$thrown ): void {
-			if ( ! $thrown && array() !== $this->http->sent && str_starts_with( $key, 'swh_webhook_state_' ) ) {
+			if ( ! $thrown && array() !== $this->http->sent && str_starts_with( $key, 'swh_webhook_slow_' ) ) {
 				$thrown = true;
 				throw new \DomainException( 'private detail' );
 			}
@@ -1141,6 +1141,16 @@ final class DispatcherTest extends TestCase {
 
 		$this->insert_filter = null;
 		$this->assertGreaterThan( 0, Dispatcher::redeliver( $id ), 'Control: the same delivery can be sent again.' );
+	}
+
+	public function test_redelivery_fits_while_the_subscription_is_below_its_share(): void {
+		$id = $this->enqueue();
+		Dispatcher::run();
+		for ( $i = 0; $i < 1000; $i++ ) {
+			$this->db->seed( 'wp_posts', array( 'post_type' => Deliveries::POST_TYPE, 'post_status' => 'swh_queued' ) );
+		}
+
+		$this->assertSame( 'swh_queued', $this->status_of( Dispatcher::redeliver( $id ) ) );
 	}
 
 	public function test_redelivery_returns_the_copy_when_the_check_after_it_cannot_be_made(): void {

@@ -247,6 +247,68 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'], 'A full queue says nothing about the receiver.' );
 	}
 
+	private function fill_queue( string $subscription_id, int $count ): void {
+		for ( $i = 0; $i < $count; $i++ ) {
+			$this->seed_delivery( 'swh_queued', $subscription_id );
+		}
+	}
+
+	public function test_full_site_still_takes_a_subscriptions_equal_share(): void {
+		$other = $this->subscribe();
+		$this->subscribe( array( 'ticket.created' ), false ); // Disabled ones count too: 1,000 / 3 = 333.
+		$this->fill_queue( $other['id'], 1000 );
+		$this->fill_queue( $this->sub['id'], 332 );
+
+		$this->assertSame( 'swh_queued', $this->status_of( $this->enqueue() ), 'The 333rd still fits.' );
+		$this->assertSame( 'queue_full', $this->meta( $this->enqueue(), 'error' ) );
+		$this->assertSame( 'queue_full', $this->meta( $this->enqueue( 'ticket.created', 42, $other ), 'error' ) );
+	}
+
+	public function test_one_subscription_may_use_all_free_room(): void {
+		$this->subscribe();
+		$this->fill_queue( $this->sub['id'], 999 );
+
+		$this->assertSame( 'swh_queued', $this->status_of( $this->enqueue() ) );
+		$this->assertSame( 'queue_full', $this->meta( $this->enqueue(), 'error' ) );
+	}
+
+	public function test_share_is_at_least_one(): void {
+		$list = array( $this->sub );
+		for ( $i = 0; $i < 1000; $i++ ) {
+			$list[] = array( 'id' => Subscriptions::new_uuid() ) + $this->sub;
+		}
+		$this->store->seed( 'swh_webhook_subscriptions', $list );
+		$this->fill_queue( $list[1]['id'], 1000 );
+
+		$this->assertSame( 'swh_queued', $this->status_of( $this->enqueue() ) );
+		$this->assertSame( 'queue_full', $this->meta( $this->enqueue(), 'error' ) );
+	}
+
+	public function test_own_queue_is_counted_only_when_the_site_is_full(): void {
+		$counts = fn() => count( $this->db->queries_like( 'SELECT COUNT(*)' ) );
+		$this->fill_queue( $this->sub['id'], 999 );
+		$this->enqueue();
+		$this->assertSame( 1, $counts() );
+		$this->enqueue();
+		$this->assertSame( 3, $counts() );
+	}
+
+	/** @return array<string, array{0: bool}> */
+	public function counts(): array {
+		return array( 'site' => array( false ), 'own' => array( true ) );
+	}
+
+	/** @dataProvider counts */
+	public function test_failed_count_does_not_refuse_an_event( bool $own ): void {
+		$this->fill_queue( $this->sub['id'], 1000 );
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'SELECT COUNT(*)' ) && $own === str_contains( $sql, 'INNER JOIN' );
+
+		$id = $this->enqueue();
+
+		$this->db->fails = null;
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+	}
+
 	public function test_ping_in_a_full_queue_fires_no_hook(): void {
 		for ( $i = 0; $i < 1000; $i++ ) {
 			$this->seed_delivery( 'swh_queued', $this->sub['id'] );

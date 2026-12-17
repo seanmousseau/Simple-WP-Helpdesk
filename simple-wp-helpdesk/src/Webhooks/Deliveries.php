@@ -50,7 +50,11 @@ final class Deliveries {
 	/** Attempts in total: the first one plus five retries. */
 	public const MAX_ATTEMPTS = 6;
 
-	/** Queued deliveries allowed across the site. Approximate when several requests store at once. */
+	/**
+	 * Queued deliveries across the site from which on each subscription may queue only its
+	 * equal share of this number. So the total stays below twice this. Approximate when
+	 * several requests store at once. See {@see is_full()}.
+	 */
 	public const MAX_QUEUED = 1000;
 
 	/** Finished deliveries kept per subscription. */
@@ -138,7 +142,7 @@ final class Deliveries {
 	 *
 	 * The row is inserted as `swh_sending` and queued only once its meta is
 	 * written, so a cron run in between cannot pick up half a delivery. When the
-	 * site-wide queue is full, the delivery is stored as failed with `queue_full`
+	 * queue is full for this subscription, the delivery is stored as failed with `queue_full`
 	 * and `swh_webhook_failed` fires, except for a ping.
 	 *
 	 * @param array<string, mixed> $subscription Subscription as stored; only its ID is used.
@@ -224,7 +228,7 @@ final class Deliveries {
 	 * @throws \RuntimeException With `save_failed`.
 	 */
 	private static function add_to_queue( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body ): int {
-		$full = self::count_queued() >= self::MAX_QUEUED;
+		$full = self::is_full( $subscription_id );
 		$id   = self::insert( $subscription_id, $event, $ticket_id, $delivery_id, $body, 0 );
 		if ( 0 === $id ) {
 			return 0;
@@ -665,10 +669,24 @@ final class Deliveries {
 		}
 	}
 
-	private static function count_queued(): int {
+	/**
+	 * Whether the queue takes no more deliveries for this subscription.
+	 *
+	 * Only when the site is at {@see MAX_QUEUED} and the subscription has its equal share
+	 * of that queued. So a receiver that is down cannot cost the others their events.
+	 * A count that fails never refuses a delivery.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 */
+	private static function is_full( string $subscription_id ): bool {
 		global $wpdb;
-		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s", self::POST_TYPE, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return is_numeric( $count ) ? (int) $count : 0;
+		$all = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s", self::POST_TYPE, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( ! is_numeric( $all ) || (int) $all < self::MAX_QUEUED ) {
+			return false;
+		}
+		$own   = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s WHERE p.post_type = %s AND p.post_status = %s", self::META_SUBSCRIPTION, $subscription_id, self::POST_TYPE, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$share = max( 1, intdiv( self::MAX_QUEUED, max( 1, count( Subscriptions::all() ) ) ) );
+		return is_numeric( $own ) && (int) $own >= $share;
 	}
 
 	private static function ticket_exists( int $ticket_id ): bool {
@@ -771,7 +789,7 @@ final class Deliveries {
 	}
 
 	/**
-	 * Delete deliveries and their meta directly, so no plugin can veto it and 1,000 stay cheap.
+	 * Delete deliveries and their meta directly, so no plugin can veto it and 2,000 stay cheap.
 	 *
 	 * @param array $ids Delivery post IDs.
 	 * @phpstan-param list<int> $ids
