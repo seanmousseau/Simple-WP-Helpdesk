@@ -219,7 +219,7 @@ Each subscription has a signing secret, `swhs_` plus 40 letters and digits, draw
 - **Internal notes are never sent.** `Payload::ticket_data()` throws for a reply whose `_is_internal_note` meta is anything other than empty or zero, so an unexpected value fails closed.
 - **URL checks are not here.** `Subscriptions` checks only that a URL is well formed http or https. The caller must run the network check before saving, and the sender checks again before every attempt.
 - **Cleanup.** Uninstall and the factory reset both call `Subscriptions::purge_all()`, which deletes the subscriptions, every state option found by prefix (including orphans) and the threshold.
-- **Failed saves.** Every write is confirmed by reading the option back; a save that did not store is reported as a failure (`create()` throws `save_failed`, `update()` and `delete()` return false, `regenerate_secret()` returns `''`), so the caller never shows a secret that is not in use.
+- **Failed saves.** When `update_option()` returns false, the option is read back, because false means either a failed write or an unchanged value. A save that did not store is reported as a failure (`create()` throws `save_failed`, `update()` and `delete()` return false, `regenerate_secret()` returns `''`), so the caller never shows a secret that is not in use.
 
 ### Related privacy lever
 

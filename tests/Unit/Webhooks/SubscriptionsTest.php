@@ -363,6 +363,33 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options, 'A state option must not outlive its subscription.' );
 	}
 
+	public function test_a_pause_is_not_reported_when_a_delete_landed_meanwhile(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$this->delete_during_state_write();
+
+		$this->assertFalse( Subscriptions::record_failure( $id ), 'There is no subscription left to pause.' );
+		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+	}
+
+	public function test_enabling_reports_failure_when_a_delete_landed_meanwhile(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$this->assertTrue( Subscriptions::record_failure( $id ) );
+		$this->delete_during_state_write();
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+	}
+
+	/** Another process deletes every subscription just after the next state write. */
+	private function delete_during_state_write(): void {
+		$this->store->after_update = function ( string $key ): void {
+			if ( 0 === strpos( $key, 'swh_webhook_state_' ) ) {
+				$this->store->external_write( 'swh_webhook_subscriptions', array() );
+			}
+		};
+	}
+
 	// ---- Running state and auto-pause --------------------------------------
 
 	public function test_twentieth_consecutive_failure_auto_pauses(): void {

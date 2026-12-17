@@ -36,7 +36,8 @@ use function wp_cache_set;
  * stray state update, never an overwrite of settings.
  *
  * **Saves.** `update_option()` returns false both on failure and for an unchanged
- * value, so every write is confirmed by reading the option back. A failed save is
+ * value. So when it returns false, the option is read back, and the write counts only
+ * if the stored value is the intended one; a true result is trusted. A failed save is
  * reported as failure (create throws `save_failed`; update, delete and
  * regenerate_secret return false or ''), never as success.
  *
@@ -262,7 +263,7 @@ final class Subscriptions {
 	/**
 	 * Replace a subscription's secret. Takes effect immediately, including for queued retries.
 	 *
-	 * @return string The new secret, to show once; '' when the ID is unknown.
+	 * @return string The new secret, to show once; '' when the ID is unknown or the save failed. After '' the old secret is still in use.
 	 */
 	public static function regenerate_secret( string $id ): string {
 		$sub = self::locate( $id, true );
@@ -505,7 +506,7 @@ final class Subscriptions {
 	 * @param string               $id    Subscription ID.
 	 * @param array<string, mixed> $state New state.
 	 * @phpstan-param State $state
-	 * @return bool Whether the state was stored.
+	 * @return bool Whether the state was stored and the subscription still exists.
 	 */
 	private static function write_state( string $id, array $state ): bool {
 		$stored = self::store( self::STATE_PREFIX . $id, $state );
@@ -513,6 +514,7 @@ final class Subscriptions {
 		// leave state behind for a subscription that is gone.
 		if ( null === self::locate( $id, true ) ) {
 			delete_option( self::STATE_PREFIX . $id );
+			return false;
 		}
 		return $stored;
 	}
