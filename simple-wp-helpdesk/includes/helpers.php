@@ -911,9 +911,14 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	// Merge root-level attachment URLs (files attached to the ticket, not to a reply comment).
 	$source_attach = get_post_meta( $source_id, '_ticket_attachments', true );
 	$target_attach = get_post_meta( $target_id, '_ticket_attachments', true );
+	$moved         = true;
 	if ( is_array( $source_attach ) && ! empty( $source_attach ) ) {
 		$merged_attach = is_array( $target_attach ) ? array_merge( $target_attach, $source_attach ) : $source_attach;
-		update_post_meta( $target_id, '_ticket_attachments', $merged_attach );
+		// Only one ticket may list a file: deleting either would otherwise delete it for both.
+		$moved = false !== update_post_meta( $target_id, '_ticket_attachments', $merged_attach );
+		if ( $moved ) {
+			delete_post_meta( $source_id, '_ticket_attachments' );
+		}
 	}
 
 	// Merge attachment orignames (URL → original filename maps).
@@ -921,7 +926,9 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$target_names = get_post_meta( $target_id, '_swh_attachment_orignames', true );
 	if ( is_array( $source_names ) && ! empty( $source_names ) ) {
 		$merged = is_array( $target_names ) ? array_merge( $target_names, $source_names ) : $source_names;
-		update_post_meta( $target_id, '_swh_attachment_orignames', $merged );
+		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', $merged ) && $moved ) {
+			delete_post_meta( $source_id, '_swh_attachment_orignames' );
+		}
 	}
 
 	// Add system notes.
