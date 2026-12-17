@@ -415,10 +415,13 @@ final class EventsTest extends TestCase {
 		$sub  = $this->subscribe();
 		$post = get_post( 42 );
 		do_action( 'before_delete_post', 42, $post );
-		Deliveries::enqueue( $sub, 'ticket.closed', 42, 1700000000, array() ); // Another request.
+		$id = Deliveries::enqueue( $sub, 'ticket.closed', 42, 1700000000, array() ); // Another request.
+		$this->assertGreaterThan( 0, $id, 'The delivery was stored.' );
+		$this->assertSame( array( $id ), array_map( fn( $r ) => (int) $r['ID'], $this->rows() ), 'It exists until the second hook.' );
 		do_action( 'deleted_post', 42, $post );
 
-		$this->assertSame( array(), $this->rows() );
+		$this->assertSame( array(), $this->rows(), 'The deleted_post sweep removed that same delivery.' );
+		$this->assertNull( Deliveries::get( $id ) );
 	}
 
 	public function test_deleting_another_post_type_runs_no_delivery_query(): void {

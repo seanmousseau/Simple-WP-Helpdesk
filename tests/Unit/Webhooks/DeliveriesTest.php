@@ -143,10 +143,16 @@ final class DeliveriesTest extends TestCase {
 	public function test_delivery_cannot_be_claimed_before_it_is_complete(): void {
 		// Another process tries to take every queued delivery each time this one touches the database.
 		$stolen                  = array();
-		$this->db->before_query = function () use ( &$stolen ): void {
+		$required                = array( 'subscription_id', 'event', 'delivery_id', 'attempts', 'next_attempt_at', 'code', 'duration_ms', 'error' );
+		$this->db->before_query = function () use ( &$stolen, $required ): void {
 			foreach ( $this->rows() as $row ) {
-				if ( 'swh_queued' === $row['post_status'] && null === $this->meta( (int) $row['ID'], 'delivery_id' ) ) {
-					$stolen[] = $row['ID'];
+				if ( 'swh_queued' !== $row['post_status'] ) {
+					continue;
+				}
+				// Every field that controls claiming, retrying or showing the row must be there already.
+				$missing = array_filter( $required, fn( $name ) => null === $this->meta( (int) $row['ID'], $name ) );
+				if ( array() !== $missing ) {
+					$stolen[] = $row['ID'] . ' lacks ' . implode( ', ', $missing );
 				}
 			}
 		};

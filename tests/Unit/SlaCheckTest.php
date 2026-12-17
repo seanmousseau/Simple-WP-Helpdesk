@@ -116,8 +116,11 @@ final class SlaCheckTest extends TestCase {
 			$column = $clause['column'] ?? 'post_date';
 			$rows   = array_values( array_filter( $rows, fn( $row ) => $row->$column < $clause['before'] ) );
 		}
-		$dir = strtoupper( (string) ( $args['order'] ?? 'DESC' ) );
-		usort( $rows, fn( $a, $b ) => 'ASC' === $dir ? strcmp( $a->post_date, $b->post_date ) : strcmp( $b->post_date, $a->post_date ) );
+		// Honour orderby, like core: an ID order would return the youngest tickets first here.
+		$dir     = strtoupper( (string) ( $args['order'] ?? 'DESC' ) );
+		$orderby = (string) ( $args['orderby'] ?? 'date' );
+		$key     = static fn( $row ) => 'ID' === $orderby ? $row->ID : $row->post_date;
+		usort( $rows, fn( $a, $b ) => 'ASC' === $dir ? $key( $a ) <=> $key( $b ) : $key( $b ) <=> $key( $a ) );
 		return array_slice( $rows, 0, (int) $args['posts_per_page'] );
 	}
 
@@ -136,10 +139,12 @@ final class SlaCheckTest extends TestCase {
 		switch ( $clause['compare'] ) {
 			case 'IN':
 				return $has && in_array( $value, (array) $clause['value'], true );
+			// Like core: a value comparison needs a row with the key. A ticket with no
+			// key is left to the NOT EXISTS clause.
 			case 'NOT IN':
-				return ! $has || ! in_array( $value, (array) $clause['value'], true );
+				return $has && ! in_array( $value, (array) $clause['value'], true );
 			case '!=':
-				return ! $has || $value !== $clause['value'];
+				return $has && $value !== $clause['value'];
 			case 'NOT EXISTS':
 				return ! $has;
 		}

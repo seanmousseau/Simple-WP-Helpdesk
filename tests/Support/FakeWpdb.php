@@ -50,8 +50,22 @@ final class FakeWpdb {
 		if ( 1 !== preg_match( "/LIKE '(.*)%'\$/", $query, $m ) ) {
 			return array();
 		}
-		$prefix = stripslashes( $m[1] );
-		return array_values( array_filter( array_keys( $this->store->options ), fn( $k ) => 0 === strpos( (string) $k, $prefix ) ) );
+		// LIKE semantics: an escaped character is literal, an unescaped _ is any one character and % any run.
+		$regex = '';
+		$text  = $m[1];
+		for ( $i = 0, $n = strlen( $text ); $i < $n; $i++ ) {
+			$c = $text[ $i ];
+			if ( '\\' === $c && $i + 1 < $n ) {
+				$regex .= preg_quote( $text[ ++$i ], '/' );
+			} elseif ( '_' === $c ) {
+				$regex .= '.';
+			} elseif ( '%' === $c ) {
+				$regex .= '.*';
+			} else {
+				$regex .= preg_quote( $c, '/' );
+			}
+		}
+		return array_values( array_filter( array_keys( $this->store->options ), fn( $k ) => 1 === preg_match( '/^' . $regex . '/s', (string) $k ) ) );
 	}
 
 	public function query( string $sql ): int {

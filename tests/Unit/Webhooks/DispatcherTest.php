@@ -1138,7 +1138,8 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 'outcome' => 'failed', 'code' => 0, 'duration_ms' => 0, 'error' => 'unknown_subscription' ), Dispatcher::ping( '99999999-9999-4999-8999-999999999999' ) );
 
 		$this->insert_filter = fn() => 0;
-		$this->assertSame( array( 'failed', 'save_failed' ), array( Dispatcher::ping( $this->sub['id'] )['outcome'], Dispatcher::ping( $this->sub['id'] )['error'] ) );
+		$ping = Dispatcher::ping( $this->sub['id'] );
+		$this->assertSame( array( 'failed', 'save_failed' ), array( $ping['outcome'], $ping['error'] ), 'One result carries both.' );
 		$this->assertSame( array(), $this->http->posts );
 
 		$this->insert_filter  = null;
