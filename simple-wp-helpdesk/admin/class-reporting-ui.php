@@ -53,9 +53,9 @@ function swh_enqueue_reporting_assets( $hook ) {
 	wp_enqueue_script( 'swh-admin', SWH_PLUGIN_URL . 'assets/swh-admin.js', array( 'swh-toast' ), SWH_VERSION, true );
 	wp_enqueue_script(
 		'swh-chartjs',
-		'https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js',
+		SWH_PLUGIN_URL . 'assets/vendor/chartjs/chart.umd.min.js',
 		array(),
-		'4',
+		'4.6.3',
 		true
 	);
 	wp_enqueue_script(
