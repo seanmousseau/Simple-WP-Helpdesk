@@ -50,7 +50,7 @@ function swh_ticket_frontend( $atts = array() ) {
 	/**
 	 * Filters the list of allowed file extensions for ticket attachments.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $exts Array of lowercase file extension strings.
 	 */
@@ -59,7 +59,7 @@ function swh_ticket_frontend( $atts = array() ) {
 		array( array( 'jpg', 'jpeg', 'jpe', 'png', 'gif', 'pdf', 'doc', 'docx', 'txt' ) ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$tmpl_raw     = swh_get_option( 'tools', 'ticket_templates', array() );
 	$tmpl_raw     = is_array( $tmpl_raw ) ? $tmpl_raw : array();
@@ -196,7 +196,7 @@ function swh_render_submission_form( $atts = array() ) {
 				array( $data ),
 				'4.0',
 				'',
-				'Filter is retained for back-compat through SWH 4.2; subscribe via the v4.1 REST API events instead.'
+				'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); subscribe via the v4.1 REST API events instead.'
 			);
 			/**
 			 * Fires immediately before a new ticket is inserted.
@@ -230,16 +230,15 @@ function swh_render_submission_form( $atts = array() ) {
 						update_post_meta( $ticket_id, '_swh_attachment_orignames', $attach_names );
 					}
 				}
-				$token             = wp_generate_password( 20, false );
-				$data['ticket_id'] = 'TKT-' . str_pad( (string) $ticket_id, 4, '0', STR_PAD_LEFT );
+				// Identity first, so the portal token exists before any link is built.
+				swh_bootstrap_ticket_identity( $ticket_id );
+				$data['ticket_id'] = swh_get_string_meta( $ticket_id, '_ticket_uid' );
 				$data['admin_url'] = swh_admin_ticket_url( $ticket_id );
-				update_post_meta( $ticket_id, '_ticket_uid', $data['ticket_id'] );
 				update_post_meta( $ticket_id, '_ticket_name', $data['name'] );
 				update_post_meta( $ticket_id, '_ticket_email', $data['email'] );
 				update_post_meta( $ticket_id, '_ticket_status', $data['status'] );
 				update_post_meta( $ticket_id, '_ticket_priority', $data['priority'] );
-				update_post_meta( $ticket_id, '_ticket_token', $token );
-				update_post_meta( $ticket_id, '_ticket_token_created', time() );
+				// The form keeps the URL of the page it sits on; the helper only writes a portal-page URL.
 				update_post_meta( $ticket_id, '_ticket_url', get_permalink() );
 				// v4.0.0 #354 — inbox orders by this meta key; meta_value_num
 				// ordering excludes posts missing the key, so seed it on create
@@ -267,14 +266,8 @@ function swh_render_submission_form( $atts = array() ) {
 					$attach_urls
 				);
 				swh_send_email( $admin_email, 'swh_em_admin_new_sub', 'swh_em_admin_new_body', $data, $proxy_urls );
-				/**
-				 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
-				 *
-				 * @since 2.1.0
-				 * @param int                   $ticket_id The new ticket post ID.
-				 * @param array<string, string> $data      Submission data including ticket_id, ticket_url, email.
-				 */
-				do_action( 'swh_ticket_created', $ticket_id, $data );
+				// Fires swh_ticket_created with the submission data (documented on swh_fire_ticket_created()).
+				swh_fire_ticket_created( $ticket_id, $data );
 				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_new', is_string( $defs['swh_msg_success_new'] ) ? $defs['swh_msg_success_new'] : '' ) ) . '</div>';
 				if ( $attach_skipped > 0 ) {
 					$max_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
@@ -537,7 +530,7 @@ function swh_helpdesk_portal_shortcode( $atts = array() ) {
 		array( array( 'jpg', 'jpeg', 'jpe', 'png', 'gif', 'pdf', 'doc', 'docx', 'txt' ) ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	wp_localize_script(
 		'swh-frontend',

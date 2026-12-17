@@ -47,17 +47,23 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 
 | Threat | Mitigation | Code location |
 |---|---|---|
+| Reply spam with a leaked ticket link | Accepted risk. The portal has no CAPTCHA, so someone who has the link can post replies on that ticket, at most one every 30 seconds per IP address. Token expiry ends access, and "Resend my ticket links" creates a new token. | `swh_check_antispam( false )` in `frontend/class-portal.php`. |
 | Spam ticket submission | Honeypot field (`swh_website_url_hp`) zero-config + optional reCAPTCHA v2/Enterprise / Cloudflare Turnstile + per-IP rate limit. | `swh_check_antispam()` at `includes/helpers.php:375-458`; `swh_is_rate_limited()` at `helpers.php:777-794`. |
 | Portal token replay | Constant-time compare with `hash_equals`; optional TTL via `swh_token_expiration_days` (default 90; 0 disables). Pre-v1.9.0 tickets grandfathered (no `_ticket_token_created` → never expired). | `swh_is_token_expired()` at `helpers.php:336-346`; portal handlers in `frontend/class-portal.php`. |
-| Direct file URL access | `swh_serve_file()` proxy validates the resolved path starts inside `wp_get_upload_dir()['basedir']`. Attached files are served only through this proxy. `.htaccess` + `index.php` are written under `wp-content/uploads/swh-helpdesk/` to block direct listing. | `includes/class-ticket.php:21` (action priority 1 on `init`); `swh_ensure_upload_protection()` called from `swh_activate()` at `class-installer.php:55`. |
+| Direct file URL access | `swh_serve_file()` proxy validates the resolved path starts inside `wp_get_upload_dir()['basedir']`. Attached files are served only through this proxy. Since 4.2.0 a ticket link opens only files that ticket owns: its own list, a public reply's list, or a file moved by a merge (a grant tied to the moved reply's comment ID or to the ticket-level list, to the file's SHA-1, and to an intact merge chain). Staff with `edit_posts` open any file. Remaining cases: a file removed outside the plugin (for example by FTP) whose name is then reused for a new file, which a stale name in the ticket's own list would still match; and a byte-identical file re-uploaded under the same name to the target opens through the old link, which only shows that client content they already had. Upload names are not random, which is extra hardening not yet done. `.htaccess` + `index.php` are written under `wp-content/uploads/swh-helpdesk/` to block direct listing. | `includes/class-ticket.php:21` (action priority 1 on `init`); `swh_ensure_upload_protection()` called from `swh_activate()` at `class-installer.php:55`. |
 | Inbound webhook spoofing | Three-factor: `Authorization: Bearer <swh_inbound_secret>` header; `[TKT-XXXX]` UID parsed from the subject; sender email compared to `_ticket_email` with `hash_equals`. All three must pass. | `swh_handle_inbound_email()` at `includes/class-email.php:222-`. |
 | CSRF on form submission | `wp_verify_nonce()` on every POST handler. `check_ajax_referer()` on AJAX. REST endpoints either rely on cookie+nonce (capability callback) or the Bearer secret. | Throughout. Canonical: AJAX merge at `simple-wp-helpdesk.php:184`. |
 | Privilege escalation via ticket comments | Reply comments are typed `helpdesk_reply` so they never leak into the site's default comment templates. Internal notes (`_is_internal_note=1`) are filtered out of frontend renderers in `frontend/class-portal.php`. | Comment-type migration at `class-installer.php:92-105`. |
 | XSS on rendered ticket content | `esc_html()` for text, `esc_attr()` for attributes, `wp_kses_post()` for admin-edited HTML fields. Translations with HTML use `wp_kses()` with an explicit allowlist (e.g. `<code>` only) — see `simple-wp-helpdesk.php:136`. | Throughout. |
 | Mass-assignment on ticket save | `swh_save_ticket_data()` in `admin/class-ticket-editor.php` reads only the documented input fields by name; no `$_POST` loop. | `admin/class-ticket-editor.php`. |
 | File upload abuse | Extension allowlist via `swh_allowed_file_types` filter (`jpg, jpeg, jpe, png, gif, pdf, doc, docx, txt` by default — `class-shortcode.php:57, 517`). Size/count limits (`swh_max_upload_size`, `swh_max_upload_count`). Uploads confined to `wp-content/uploads/swh-helpdesk/`. Retention cron prunes orphans. | `frontend/class-shortcode.php` upload handlers; retention cron at `includes/class-cron.php`. |
+| Reply or mail flooding through failed portal saves | The rate-limit lock is held while a request is processed and released only when nothing was saved, so each client IP has at most one attempt per ticket and action in progress. Email to staff about unsaved messages has its own 30-second lock. | `swh_release_rate_limit()` in `includes/helpers.php`; `swh_portal_may_email_unsaved()` in `frontend/class-portal.php`. |
+| Personal data left after deletion | Every delete tool finds tickets in all post statuses, Trash and auto-drafts included. The query is fixed to the `helpdesk_ticket` post type, and a per-email delete compares the address again in PHP, because database collations can treat `é` and `e` as equal. Factory reset and uninstall delete every `swh_settings_*` group, which hold API key hashes and the inbound secret. On a database error every tool stops and reports it, and factory reset and uninstall then keep the settings. | `swh_deletion_query()`, `swh_find_ticket_ids_in_any_status()` and `swh_find_client_ticket_ids()` in `includes/class-ticket.php`; `swh_delete_all_settings()` in `includes/class-installer.php`. |
+| Deleting data that is still needed | A file is deleted only when no other ticket or reply lists it, and never when it belongs to the Media Library. Retention counts in UTC, keeps tickets with a recent reply, and never changes reply text. | `swh_delete_ticket_file()` and `swh_older_than_sql()` in `includes/class-ticket.php`; `includes/class-cron.php`. |
 | SQL injection | All raw SQL is parameterised through `$wpdb->prepare()`. The plugin runs no string-concatenated queries; direct queries (e.g. the comment-type migration at `class-installer.php:94-103` and the uninstall sweeps at `class-installer.php:228-229`) use `prepare()` or static string literals with no user input. | `class-installer.php:94-103, 228-229, 119`. |
 | Misconfigured anti-spam | Fails **closed**. Missing reCAPTCHA Enterprise credentials, invalid JSON response, or missing success flag all return `true` (i.e. "block submission"). | `helpers.php:392-393, 404, 421-422, 435-437, 453-455`. |
+| SSRF through an outbound webhook URL | HTTPS only, every resolved address must be public, the connection is pinned to a checked address, redirects are never followed. See [Outbound webhook requests](#outbound-webhook-requests-v420-374). | `src/Webhooks/UrlGuard.php`, `src/Webhooks/Transport.php`. |
+| Script changed on someone else's server | Scripts and styles ship with the plugin. Only the CAPTCHA widgets load from their provider. | `ScriptOriginInvariantTest` |
 | Side-channel timing on token compare | `hash_equals()` is used everywhere portal tokens are compared. | Portal handlers. |
 
 ## Capability matrix
@@ -66,7 +72,7 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 |---|---|---|
 | Submit a ticket | none (anonymous) | nonce + antispam + rate limit |
 | View own ticket via portal | none (token-authenticated) | `hash_equals` on token + TTL |
-| Reply via portal | none (token-authenticated) | `hash_equals` + rate limit (per-action key) |
+| Reply via portal | none (token-authenticated) | `hash_equals` + honeypot check (no CAPTCHA) + rate limit (per-action key) |
 | Close own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_close_*`) |
 | Reopen own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_reopen_*` — distinct from close so immediate reopen is not blocked) |
 | Submit CSAT rating | none (nopriv AJAX) | nonce + ticket_id match |
@@ -196,6 +202,7 @@ The drift-detector suite also asserts that **none** of the following option keys
 
 - `swh_inbound_secret` / `inbound_webhook_secret` — bearer token for the inbound email webhook.
 - `api_keys` — v4.1.0 API key entries (Phase 6 surface).
+- `swh_webhook_subscriptions` — v4.2.0 outbound webhook subscriptions; every entry holds a signing secret. The per-subscription `swh_webhook_state_{id}` and `swh_webhook_slow_{id}` options and `swh_webhook_pause_threshold` are never read by the public endpoint either; `test_webhook_options_are_not_in_public_settings` fails if a webhook option is read or its content appears in the response.
 - `smtp_password`, `smtp_user`, `smtp_host` — third-party SMTP-plugin patterns.
 - `swh_recaptcha_secret_key`, `swh_recaptcha_api_key`, `swh_turnstile_secret_key` — anti-spam provider secrets.
 - `swh_em_user_new_body`, `swh_em_admin_new_body`, etc. — operator-authored email template bodies, which may contain internal phrasing, signed URLs, or workflow details.
@@ -206,9 +213,81 @@ If a future PR adds any of these to the allowlist, `test_known_secrets_are_not_i
 
 `test_no_wildcard_or_prefix_match` reads the `PublicSettingsAllowlist` source file and asserts it contains **none** of: `preg_match`, `preg_match_all`, `fnmatch`, `str_starts_with`, `str_ends_with`, `wp_load_alloptions`, or a `foreach` over `$wpdb`. The allowlist must remain an explicit array of named keys. Anyone trying to introduce "expose all `swh_settings_general` keys" fails CI.
 
+### Outbound webhook secrets (v4.2.0, #371)
+
+Each subscription has a signing secret, `swhs_` plus 40 letters and digits, drawn with `random_int()` (IDs use `random_bytes()`). It is stored recoverably in `swh_webhook_subscriptions`, because signing needs it. This matches the inbound secret and differs from API keys, which store only a hash.
+
+- **Shown once.** `Subscriptions::create()` and `regenerate_secret()` return it; nothing else does. `find()` and `all()` include it for server-side code, and `Subscriptions::redact()` strips it before anything is serialised to a REST response.
+- **Never logged.** Exception messages are short codes (`invalid_label`, `invalid_url`, `invalid_events`, `invalid_secret`); none contains a secret or a ticket's content.
+- **Regenerating** replaces the secret immediately, including for queued retries: the sender reads the URL and secret from the database again for every attempt, and signs at that moment.
+- **Delivery results cannot undo it.** `record_success()` and `record_failure()` write only the state option. An auto-pause is a flag in the state, not a rewrite of the subscription, so a delivery that runs for minutes cannot restore a secret the admin has since regenerated. These two methods read past WordPress's per-process options cache, and the admin writers read fresh just before writing. A small window remains between a check and a write; the worst outcome is one stray state update, not an overwrite of settings.
+- **Internal notes are never sent.** `Payload::ticket_data()` throws for a reply whose `_is_internal_note` meta is anything other than empty or zero, so an unexpected value fails closed.
+- **URL checks are not here.** `Subscriptions` checks only that a URL is well formed http or https. The caller must run the network check before saving, and the sender checks again before every attempt.
+- **Cleanup.** Uninstall and the factory reset both call `Subscriptions::purge_all()`, which deletes the subscriptions, every state option and slow mark found by prefix (including orphans) and the threshold.
+- **Failed saves.** When `update_option()` returns false, the option is read back, because false means either a failed write or an unchanged value. A save that did not store is reported as a failure (`create()` throws `save_failed`, `update()` and `delete()` return false, `regenerate_secret()` returns `''`), so the caller never shows a secret that is not in use.
+
+- **Management screen (#371 UI).** The five `swh_webhook_*` AJAX actions need nonce `swh_webhooks` and `manage_options`, and have no `nopriv` variant. Only the create and regenerate responses carry a secret; every other response and the localized page data go through `redact()`, and the page never renders one. `UrlGuard::check()` runs before every create and every update that sends a URL; a rejected address is a field error, and no message contains the URL. The URL is read as typed (a text sanitiser would drop percent-encoded characters) and validated by `UrlGuard`. The script shows labels and URLs with `textContent`.
+
 ### Related privacy lever
 
 `GET /swh/v1/users/technicians` (also v4.1.0 Phase 5) is gated by `read` scope but the email field can be a privacy concern for some operators. The `swh_hide_staff_email` filter, when it returns `true`, OMITS the `email` key from every object in the response. Default is `false` (email exposed to authenticated `read`-scope callers).
+
+### Stored webhook deliveries (v4.2.0, #373)
+
+A delivery holds the ticket's data: subject, requester name and email, and the reply text.
+
+- **No access from outside the plugin.** The post type has no screen, REST route, search result or export. Its capabilities belong to no role, so generic post tools and XML-RPC refuse it, also for administrators.
+- **Internal notes are checked last.** `Events` reads the note flag at the end of the request, when comment meta is final, and `Payload::ticket_data()` checks again. WordPress returns an empty value for a meta read that failed, which looks like a public reply. `Payload::is_internal()` therefore also asks the database directly, and a reply whose flag cannot be read is not sent.
+- **Removed with the ticket.** `Events` deletes a ticket's deliveries on `before_delete_post` and again on `deleted_post`, to catch one that another request stored in between. Moving a ticket to the Trash does not fire the deletion hooks, so its deliveries and bodies stay until the ticket is deleted permanently. This covers permanent deletion from the admin, the retention job, the per-email purge and a rolled-back REST create.
+- **Logs stay empty of data.** A failure to store or send logs only the event name and the exception class.
+- **Delete Client Data matches the requester.** A client address that appears only in the CC list of another ticket is not found.
+- **No WordPress privacy tools.** The plugin registers no personal data exporter or eraser, for tickets or deliveries. Use **Delete Client Data** on the Tools tab; it deletes the deliveries of the tickets it deletes.
+- **How long a body stays.** A delivery's body is kept for as long as the delivery exists. A delivery that is waiting is never trimmed. Once finished (delivered or failed) it is one of the newest 100 finished deliveries of its webhook; each new one pushes the oldest out and deletes it. It is also deleted with its ticket, with its webhook, by the factory reset, and by uninstalling with **Delete all Plugin Data when uninstalled**. A webhook that rarely fires keeps old bodies for a long time. The body has the requester's name and email and the text of replies. A receiver stores its own copy, which this plugin cannot delete.
+- **The receiver guide** is [docs/developer/webhooks.md](../developer/webhooks.md). It tells receivers to check the signature on the raw body, to limit replays to five minutes and to drop repeated delivery IDs.
+
+## Outbound webhook requests (v4.2.0, #374)
+
+An administrator chooses the webhook URL and the server sends the request, so the URL is treated as untrusted. `UrlGuard` decides whether a URL may be contacted. `Transport` sends the request. Both run on every attempt, not only when the URL is saved.
+
+### URL and address rules
+
+| Rule | Rejected with |
+|---|---|
+| Printable ASCII only. No spaces, backslashes, fragments, credentials or percent-encoded hosts. Internationalised names must be in `xn--` form. | `invalid_url` |
+| HTTPS only. | `https_required` |
+| A host whose last label is a number must be a plain dotted IPv4 address. `2130706433`, `0x7f.1`, `0177.0.0.1` and `127.1` are refused. | `blocked_address` |
+| Every A and AAAA address must be public. One blocked or unreadable address rejects the URL. | `blocked_address` |
+| The host must resolve. | `dns_failure` |
+
+Blocked IPv4 ranges: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`.
+
+IPv6 works the other way round: only `2000::/3` is allowed, minus `2001::/32`, `2001:db8::/32` and `2002::/16`. This also blocks loopback, link-local, unique-local, multicast, NAT64 and IPv4-mapped addresses.
+
+There are two exemptions:
+
+- `localhost` and `127.0.0.1` while `WP_DEBUG` is true. They may use HTTP, but must still resolve to loopback.
+- Hosts returned by the `swh_webhook_allowed_hosts` filter (exact match). It is empty by default and has no setting, so an administrator account alone cannot use it.
+
+Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for input it cannot compare, which lets the address through. `UrlGuard` validates the address first and compares each IP family only with its own ranges.
+
+### Request rules
+
+- **Pinning.** `CURLOPT_RESOLVE` ties the connection to the first checked IPv4 address, or the first IPv6 address if there is none. A name that resolves differently a moment later (DNS rebinding) has no effect. The URL that is sent is rebuilt from the host and port that were checked.
+- **No pin, no request.** This also holds for sites with a WordPress HTTP proxy. The result is `failed` with `pin_unavailable` when cURL or its SSL support is missing, when WordPress has switched to another transport, or when cURL refuses the option. Pinning a name to an IPv6 address needs libcurl 7.57 or newer.
+- **Environment proxies are ignored.** cURL reads `https_proxy` and similar variables by itself. `Transport` turns that off because a proxy does its own DNS lookup.
+- **Fixed limits.** No redirects, 10-second timeout, TLS verification on. They are applied again after other `http_request_args` and `https_ssl_verify` filters. A custom certificate bundle is kept.
+- **cURL options are put back.** Another plugin's `http_api_curl` hook may already have changed the handle. `Transport` runs last and resets the options that decide where the connection goes (URL, port, `CONNECT_TO`, Unix socket, proxies, redirects) and whether TLS is checked. Other options are left as they are.
+- **The response body is dropped as it arrives.** Only the status code is used. Requests decompresses any body it keeps, with no size limit, so a reply of about 2 KB could otherwise exhaust PHP's memory. For the same reason cURL's own decompression is off. The transfer stops when the response headers pass 256 KB.
+- **Only its own request.** A random fragment on the URL marks the request. The receiver never sees it, and filters cannot remove it. The hooks ignore every URL without the mark, and a `finally` block removes them.
+- **No Referer.** WordPress before 6.2 would send the webhook URL, which may hold a secret, as the `Referer` header. `Transport` removes it.
+- **No secrets in results.** Error values are short codes. They never contain the URL or a raw error message.
+
+### Known limitations
+
+- **HTTP proxy.** When `WP_PROXY_HOST` and `WP_PROXY_PORT` apply to the URL, the proxy does the DNS lookup and the pin has no effect. The address check still runs, but a name that changes between the check and the proxy's lookup can reach whatever the proxy can reach. Sites that use a proxy should block private addresses on the proxy itself.
+- **The site's own public address** is allowed. A service that listens there and trusts the server's IP can be reached.
+- **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, adds its own hook after ours, or sets a cURL option that is not listed above, is outside this boundary.
+- **DNS lookups** use PHP's resolver and are not covered by the 10-second limit.
 
 ## Explicit non-threats
 

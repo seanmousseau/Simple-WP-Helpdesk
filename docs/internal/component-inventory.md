@@ -398,10 +398,24 @@ relying on colour alone.
 
 ## v4.1 primitives
 
+### Webhook table and status badge (`.swh-webhooks-table`, `.swh-webhook-status`)
+
+**Status:** Shipped in 4.2.0 (#371 UI, #376).
+**Used by:** Settings → Integrations → Outbound webhooks.
+**Files:** `simple-wp-helpdesk/admin/class-webhooks-ui.php`, `simple-wp-helpdesk/assets/swh-webhooks.js`, `simple-wp-helpdesk/assets/swh-webhooks.css`.
+
+One `<tbody class="swh-webhook-item">` per webhook: a main row and a hidden `.swh-webhook-detail` row for the delivery log. The empty state is `#swh-webhooks-empty` in its own `<tbody>`, using `.swh-empty-state`. Below 783 px the table turns into one card per webhook; each cell carries `data-label`.
+
+The status badge pairs a word with a shape, so colour is never the only cue: solid circle (Enabled), hollow circle (Never delivered), two bars (Paused), triangle (Auto-paused). Shapes and colours have dark-scheme variants.
+
+The table and the form panel set their own background from the shared tokens. Text that sits on the page itself (headings, the threshold label) does not set a colour, because the dark schemes change the tokens but not the page background.
+
+Stable ids for tests: `#swh-webhooks-add`, `#swh-webhooks-form-panel`, `#swh-webhook-label`, `#swh-webhook-url`, `#swh-webhook-enabled`, `#swh-webhook-save`, `#swh-webhooks-table`, `#swh-webhook-secret-modal`, `#swh-webhook-confirm-modal`, `#swh-webhooks-live`, `#swh-webhook-threshold`.
+
 ### Shown-once secret modal (`.swh-apikey-modal`)
 
 **Status:** Shipped in v4.1.0 Phase 6 (#365 UI half).
-**Used by:** Integrations tab → REST API keys → Generate.
+**Used by:** Integrations tab → REST API keys → Generate, and Outbound webhooks → add a webhook or create a new secret (4.2.0). The webhook copy has its own ids (`#swh-webhook-secret-modal`) and script, and reuses the `.swh-apikey-modal*` classes.
 **Files:** `simple-wp-helpdesk/admin/class-settings.php` (markup in `swh_render_api_keys_section()`), `simple-wp-helpdesk/assets/swh-api-keys.js`, `simple-wp-helpdesk/assets/swh-api-keys.css`.
 
 The "shown-once secret" interaction has a single defining constraint: the user is about to see a high-stakes secret that **cannot be recovered later**. The modal's job is to make that unambiguous, then make the copy action feel reliable, then make closing the modal a deliberate decision.

@@ -6,7 +6,7 @@ Working-memory for AI agents on Simple WP Helpdesk. Hot invariants, dev commands
 
 Simple WP Helpdesk — a WordPress helpdesk/ticketing plugin. No custom DB tables; uses CPT (`helpdesk_ticket`), comments, post meta, and `wp_options`.
 
-- **Version:** 4.1.1 | **WP:** 6.0+ | **PHP:** 8.0+ | **Repo:** seanmousseau/Simple-WP-Helpdesk
+- **Version:** 4.2.0 | **WP:** 6.0+ | **PHP:** 8.0+ | **Repo:** seanmousseau/Simple-WP-Helpdesk
 - **Plugin lives in:** `simple-wp-helpdesk/` subdir. Repo root holds dev tooling only.
 
 ## Session start — read these every session
@@ -63,14 +63,15 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 6. **No custom DB tables.** All storage is CPT + meta + comments + options + transients. See `docs/internal/data-dictionary.md`.
 7. **Comment isolation:** `comment_type='helpdesk_reply'` segregates ticket activity; internal notes carry `_is_internal_note=1` and must be filtered from frontend.
 8. **`swh_update_ticket_fields()` is the only correct way to mutate ticket fields** (v4.1+, invariant #19). Both `swh_save_ticket_data()` (admin) and the REST PATCH path delegate to this helper for status/priority/assignee/client name+email/CC list/resolved-timestamp. Direct `update_post_meta()` bypasses the same lifecycle hooks that #1 protects.
-9. **`swh_insert_helpdesk_reply()` is the only correct way to insert a reply** (v4.1+, invariant #20). Admin reply and REST replies endpoint both go through this helper — keeps comment-type, internal-note flagging, and downstream hooks consistent.
+9. **`swh_insert_helpdesk_reply()` is the only correct way to insert a reply** (v4.1+, invariant #20). Admin reply, REST replies endpoint, inbox drawer, portal and ticket merge all go through this helper (only inbound email and cron notes insert directly) — keeps comment-type, internal-note flagging, and downstream hooks consistent.
+10. **Webhook deliveries are stored only by `SWH\Webhooks\Deliveries` and sent only by `Transport::send()`** (v4.2+, invariant #21). Never `wp_remote_post()` to a webhook URL: it would skip the address check. Receiver docs and examples: `docs/developer/webhooks.md` (kept in step with `tests/webhook-examples/` by `ReceiverGuideTest`).
 
 ## Dev commands
 
 | Command | What it does |
 |---|---|
 | `make test-docker` | **Required before push** — full PHP gate (lint, PHPCS, PHPStan L9, PHPUnit, Semgrep) inside Docker. Enforced by pre-push hook. |
-| `make e2e-docker` | Self-contained Playwright — spins stack, runs 64 sections, tears down. ~5 min. |
+| `make e2e-docker` | Self-contained Playwright — spins stack, runs 86 sections, tears down. ~6 min. |
 | `make e2e` | Playwright against an existing stack (`WP_MODE=docker` or SSH vars). |
 | `make js-build` | Build `simple-wp-helpdesk/assets/dist/` from `assets/src/` via `@wordpress/scripts`. |
 | `make bench` | Perf baseline against the Docker stack (`COUNT=N`, default 100). |

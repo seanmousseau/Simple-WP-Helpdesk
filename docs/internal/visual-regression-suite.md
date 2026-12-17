@@ -55,7 +55,11 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `06-antispam-recaptcha` | Settings → Anti-Spam (reCAPTCHA v2 selected) | Conditional rows visible |
 | `06-antispam-recaptcha-enterprise` | Settings → Anti-Spam (reCAPTCHA Enterprise) | Threshold row visible |
 | `06-antispam-turnstile` | Settings → Anti-Spam (Turnstile) | — |
-| `07-integrations` | Settings → Integrations | Webhook URL + secret + coming-soon block |
+| `07-integrations` | Settings → Integrations | Inbound webhook URL + secret, API keys, outbound webhooks section |
+| `07-webhooks-table` | Settings → Integrations → Outbound webhooks | At least two webhooks: one enabled, one paused |
+| `07-webhooks-log` | Same, Deliveries open on one webhook | Delivered, failed and queued rows visible |
+| `07-webhooks-secret` | Same, after saving a new webhook | Shown-once secret dialog. The secret is real: mask or crop it before the image is saved, keep the visual output folder out of version control, and delete the test webhook or choose **New secret** after the capture |
+| `07-webhooks-confirm` | Same, after choosing Delete | Confirmation dialog |
 | `08-canned` | Settings → Canned Responses | At least one entry |
 | `09-templates` | Settings → Templates | At least one entry |
 | `10-tools` | Settings → Tools | Retention values + danger zone visible |
@@ -107,6 +111,7 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `settings/01-general`
 - `settings/03-portal`
 - `settings/07-integrations`
+- `settings/07-webhooks-table`, `settings/07-webhooks-log` and `settings/07-webhooks-secret` (also the violet theme)
 - `admin/inbox-light` (capture `inbox-dark`)
 - `admin/editor-open` (capture `editor-open-dark`)
 - `portal/submit-form` (capture `submit-form-dark`)

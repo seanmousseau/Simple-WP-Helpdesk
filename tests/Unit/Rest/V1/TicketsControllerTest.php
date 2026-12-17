@@ -7,9 +7,12 @@ use PHPUnit\Framework\TestCase;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
 use SWH\Rest\V1\TicketsController;
+use SWH\Tests\Support\ReplyPathHarness;
 use WP_Mock;
 use WP_REST_Request;
 use WP_REST_Server;
+
+require_once dirname( __DIR__, 3 ) . '/Support/ReplyPathHarness.php';
 
 /**
  * Unit tests for {@see \SWH\Rest\V1\TicketsController} — the v4.1.0 Phase 3
@@ -29,6 +32,7 @@ use WP_REST_Server;
  *  - get_items honours per_page clamp + emits X-WP-Total / X-WP-TotalPages.
  */
 final class TicketsControllerTest extends TestCase {
+	use ReplyPathHarness;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -60,13 +64,26 @@ final class TicketsControllerTest extends TestCase {
 				'swh_ticket_priorities' => 'Low, Medium, High, Urgent',
 				'swh_resolved_status'   => 'Resolved',
 			);
-			return $map[ $key ] ?? $default;
+			// Tests that boot the in-memory fake set options on $this->options.
+			return $this->options[ $key ] ?? $map[ $key ] ?? $default;
 		} ) );
 		WP_Mock::userFunction( 'apply_filters', array( 'return' => function ( $tag, $value ) { return $value; } ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => function ( $tag, $args ) { return $args[0]; } ) );
 		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
 		WP_Mock::userFunction( '_deprecated_hook', array( 'return' => null ) );
-		WP_Mock::userFunction( 'wp_update_post', array( 'return' => 42 ) );
+		WP_Mock::userFunction(
+			'wp_update_post',
+			array(
+				'return' => function ( $args ) {
+					// Like core: the title and content are stored, which get_post() then returns.
+					$this->inserted[42] = array(
+						'post_title'   => $args['post_title'] ?? 'Subject',
+						'post_content' => $args['post_content'] ?? 'Body',
+					);
+					return 42;
+				},
+			)
+		);
 		WP_Mock::userFunction( 'wp_set_post_terms', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'sanitize_email', array( 'return' => function ( $v ) { return strtolower( trim( (string) $v ) ); } ) );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => function ( $v ) { return trim( (string) $v ); } ) );
@@ -254,6 +271,89 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 201, $response->get_status() );
 	}
 
+
+	// -----------------------------------------------------------------------
+	// swh_ticket_created (#565)
+	// -----------------------------------------------------------------------
+
+	/** @return array<int, array<int, mixed>> Every swh_ticket_created call: [ 'action', name, args ]. */
+	private function created_events(): array {
+		return array_values( array_filter( $this->events_of( 'action' ), fn( $e ) => 'swh_ticket_created' === $e[1] ) );
+	}
+
+	private function boot_rest_create(): void {
+		$this->fake_wordpress( array() );
+		WP_Mock::userFunction( 'get_post_type', array( 'return' => 'helpdesk_ticket' ) );
+	}
+
+	private function create_request( array $params = array() ): WP_REST_Request {
+		$req = new WP_REST_Request( 'POST', '/swh/v1/tickets' );
+		$params = $params + array(
+			'subject'         => 'Need help',
+			'body'            => 'Some body',
+			'requester_email' => 'client@example.com',
+			'requester_name'  => 'Jane Client',
+		);
+		foreach ( $params as $k => $v ) {
+			$req->set_param( $k, $v );
+		}
+		return $req;
+	}
+
+	/** REST create stores identity first, seeds defaults, then fires once with the portal link. */
+	public function test_rest_create_fires_created_once_with_uid_and_ticket_url(): void {
+		$this->boot_rest_create();
+		$this->options['swh_ticket_page_id'] = 9;
+
+		$response = ( new TicketsController() )->create_item( $this->create_request() );
+
+		$this->assertSame( 201, $response->get_status() );
+		$fired = $this->created_events();
+		$this->assertCount( 1, $fired, 'swh_ticket_created must fire exactly once.' );
+		$this->assertSame( 77, $fired[0][2][0] );
+		$data = $fired[0][2][1];
+		$this->assertSame( 'TKT-0077', $data['ticket_id'] );
+		$this->assertSame( 'https://example.com/portal-9/?swh_ticket=77&token=tok-1', $data['ticket_url'] );
+		$this->assertSame( 'Open', $data['status'], 'Defaults are seeded before the event.' );
+		$this->assertSame( 'Medium', $data['priority'] );
+		$this->assertSame( 'client@example.com', $data['email'] );
+		$this->assertSame( 'Jane Client', $data['name'] );
+		$this->assertSame( 'Need help', $data['title'] );
+
+		// Order: identity, then the seeded defaults, then the event.
+		$event_at = $this->position( 'action' );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_uid' ) );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_token' ) );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_status' ) );
+		$this->assertLessThan( $event_at, $this->position( 'post_meta', '_ticket_priority' ) );
+		$this->assertSame( array(), $this->mails(), 'REST create never emails the client.' );
+		$this->assertSame( array(), array_filter( $this->events_of( 'action' ), fn( $e ) => 'swh_ticket_status_changed' === $e[1] ) );
+	}
+
+	/** Identity is written before the field patch, so a patch-triggered link has its token. */
+	public function test_rest_create_writes_identity_before_field_patch(): void {
+		$this->boot_rest_create();
+
+		( new TicketsController() )->create_item( $this->create_request( array( 'priority' => 'High' ) ) );
+
+		$this->assertLessThan( $this->position( 'post_meta', '_ticket_priority' ), $this->position( 'post_meta', '_ticket_token' ) );
+		$this->assertCount( 1, $this->created_events() );
+	}
+
+	/** A create that fails field validation is rolled back with no event, no mail and no identity left. */
+	public function test_rest_create_rolled_back_fires_nothing(): void {
+		$this->boot_rest_create();
+
+		$result = ( new TicketsController() )->create_item( $this->create_request( array( 'priority' => 'Bogus' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( array(), $this->created_events(), 'A rolled-back create fires nothing.' );
+		$this->assertSame( array(), $this->events_of( 'action' ), 'No lifecycle action of any kind.' );
+		$this->assertSame( array(), $this->mails() );
+		$this->assertCount( 1, $this->events_of( 'delete_post' ), 'The post is deleted.' );
+		$this->assertArrayNotHasKey( 77, $this->post_meta, 'No identity meta survives the rollback.' );
+	}
+
 	// -----------------------------------------------------------------------
 	// update_item
 	// -----------------------------------------------------------------------
@@ -329,6 +429,246 @@ final class TicketsControllerTest extends TestCase {
 
 		$response = ( new TicketsController() )->update_item( $req );
 		$this->assertSame( 200, $response->get_status() );
+	}
+
+	// -----------------------------------------------------------------------
+	// update_item — optional version check and version bump (#565)
+	// -----------------------------------------------------------------------
+
+	/** Boot the in-memory fake with ticket 42 at version 5. */
+	private function boot_rest_update( array $meta = array() ): void {
+		$this->fake_wordpress( array( 42 => $meta + array(
+			'_ticket_status'   => 'Open',
+			'_ticket_priority' => 'Medium',
+			'_swh_version'     => 5,
+		) ) );
+		$this->options['swh_ticket_statuses']   = 'Open, In Progress, Resolved, Closed';
+		$this->options['swh_ticket_priorities'] = 'Low, Medium, High, Urgent';
+		$this->options['swh_resolved_status']   = 'Resolved';
+	}
+
+	/** @param array<string,mixed> $params */
+	private function patch_request( array $params ): WP_REST_Request {
+		$req = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		foreach ( $params as $k => $v ) {
+			$req->set_param( $k, $v );
+		}
+		return $req;
+	}
+
+	/** A stale expected_version is a 409 carrying the current version, and nothing is written or fired. */
+	public function test_stale_expected_version_returns_409_and_changes_nothing(): void {
+		$this->boot_rest_update();
+		$before = $this->post_meta;
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array(
+			'expected_version' => 4,
+			'status'           => 'Resolved',
+			'priority'         => 'High',
+		) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VERSION_CONFLICT, $err->get_error_code() );
+		$this->assertSame( 'swh_rest_version_conflict', $err->get_error_code() );
+		$data = $err->get_error_data();
+		$this->assertSame( 409, $data['status'] );
+		$this->assertSame( 5, $data['current_version'] );
+		$this->assertSame( array(), $this->events, 'No write, no mail and no lifecycle action of any kind.' );
+		$this->assertSame( $before, $this->post_meta );
+	}
+
+	/** A stale client gets the 409 even when its patch is empty. */
+	public function test_stale_expected_version_on_empty_patch_returns_409(): void {
+		$this->boot_rest_update();
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 3 ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VERSION_CONFLICT, $err->get_error_code() );
+		$this->assertSame( 5, $err->get_error_data()['current_version'] );
+		$this->assertSame( array(), $this->events );
+	}
+
+	/** A matching expected_version (JSON integer or digit string) is accepted. */
+	public function test_matching_expected_version_updates(): void {
+		foreach ( array( 5, '5' ) as $expected ) {
+			$this->boot_rest_update();
+			$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => $expected, 'priority' => 'High' ) ) );
+			$this->assertSame( 200, $response->get_status(), 'expected_version ' . var_export( $expected, true ) );
+			$this->assertSame( 'High', $this->post_meta[42]['_ticket_priority'] );
+			$this->assertSame( 6, $response->get_data()['version'] );
+		}
+	}
+
+	/** Existing clients that never send expected_version keep working. */
+	public function test_omitted_expected_version_updates_as_before(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'priority' => 'High' ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'High', $this->post_meta[42]['_ticket_priority'] );
+	}
+
+	/**
+	 * Anything that is not a whole number of at least 1 is a 400 in the validation envelope,
+	 * before anything is written.
+	 *
+	 * @return array<string, array<int, mixed>>
+	 */
+	public static function bad_expected_versions(): array {
+		return array(
+			'float'          => array( 5.5 ),
+			'decimal string' => array( '5.5' ),
+			'true'           => array( true ),
+			'false'          => array( false ),
+			'zero'           => array( 0 ),
+			'zero string'    => array( '0' ),
+			'negative'       => array( -1 ),
+			'negative str'   => array( '-1' ),
+			'text'           => array( 'abc' ),
+			'trailing text'  => array( '5abc' ),
+			'empty string'   => array( '' ),
+			'array'          => array( array( 5 ) ),
+		);
+	}
+
+	/** @dataProvider bad_expected_versions */
+	public function test_non_integer_expected_version_returns_400( $value ): void {
+		$this->boot_rest_update();
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => $value, 'priority' => 'High' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VALIDATION_FAILED, $err->get_error_code() );
+		$data = $err->get_error_data();
+		$this->assertSame( 400, $data['status'] );
+		$this->assertArrayHasKey( 'expected_version', $data['errors'] );
+		$this->assertSame( array(), $this->events, 'Nothing is written for a malformed version.' );
+	}
+
+	/** The route must not register expected_version with a type: core would answer rest_invalid_param, not our envelope. */
+	public function test_expected_version_is_not_type_validated_by_the_route(): void {
+		$registered = array();
+		WP_Mock::userFunction( 'register_rest_route', array(
+			'return' => function ( string $namespace, string $route, array $args ) use ( &$registered ) {
+				$registered[ $route ] = $args;
+				return true;
+			},
+		) );
+		( new TicketsController() )->register_routes();
+
+		foreach ( $registered['/tickets/(?P<id>\d+)'] as $key => $entry ) {
+			if ( is_int( $key ) && isset( $entry['args'] ) ) {
+				$this->assertArrayNotHasKey( 'type', $entry['args']['expected_version'] ?? array(), 'A registered type would bypass the swh_rest_validation_failed envelope.' );
+			}
+		}
+	}
+
+	public function test_priority_only_patch_bumps_version(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'priority' => 'High' ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 1, $this->version_bumps( 42 ), 'Exactly one bump.' );
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+		$this->assertSame( 6, $response->get_data()['version'] );
+	}
+
+	/** swh_set_ticket_status() bumps itself, so the controller must not bump a second time. */
+	public function test_status_patch_bumps_version_once(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'status' => 'Resolved', 'priority' => 'High' ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 1, $this->version_bumps( 42 ), 'The status change and the priority change share one bump.' );
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+	}
+
+	/** A field applied before another is rejected still changed the ticket, so it bumps. */
+	public function test_partial_patch_bumps_once_even_though_it_returns_400(): void {
+		$this->boot_rest_update();
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'priority' => 'High', 'status' => 'Bogus' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VALIDATION_FAILED, $err->get_error_code() );
+		$this->assertSame( 'High', $this->post_meta[42]['_ticket_priority'], 'The valid field was written.' );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+	}
+
+	/** Status applied, another field rejected: the status change already bumped, so no second bump. */
+	public function test_partial_patch_with_status_applied_bumps_once(): void {
+		$this->boot_rest_update();
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'status' => 'Resolved', 'priority' => 'Bogus' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	/** Nothing applied (only invalid fields): no bump. */
+	public function test_patch_with_nothing_applied_does_not_bump(): void {
+		$this->boot_rest_update();
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'priority' => 'Bogus' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( 0, $this->version_bumps( 42 ) );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+	}
+
+	/** Resending the stored values changes nothing, so the version stays (a retry or autosave must not 409 others). */
+	public function test_same_values_patch_does_not_bump(): void {
+		$this->boot_rest_update( array( '_ticket_assigned_to' => 3, '_ticket_name' => 'Cleo', '_ticket_email' => 'cleo@example.com', '_ticket_cc_emails' => 'a@example.com' ) );
+
+		$response = ( new TicketsController() )->update_item(
+			$this->patch_request(
+				array(
+					'status'          => 'Open',
+					'priority'        => 'medium',
+					'requester_name'  => 'Cleo',
+					'requester_email' => 'cleo@example.com',
+					'cc_emails'       => 'a@example.com',
+				)
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 0, $this->version_bumps( 42 ) );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+	}
+
+	/** A real change to a field other than priority bumps once. */
+	public function test_requester_name_patch_bumps_once(): void {
+		$this->boot_rest_update( array( '_ticket_name' => 'Cleo' ) );
+
+		( new TicketsController() )->update_item( $this->patch_request( array( 'requester_name' => 'Cleo B', 'status' => 'Open' ) ) );
+
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	/** A subject PATCH goes through wp_update_post() and raises the version exactly once. */
+	public function test_subject_patch_bumps_once(): void {
+		$this->boot_rest_update();
+
+		( new TicketsController() )->update_item( $this->patch_request( array( 'subject' => 'A new subject' ) ) );
+
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	/** An empty patch writes nothing and does not bump. */
+	public function test_empty_patch_does_not_bump(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5 ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array(), $this->events );
 	}
 
 	// -----------------------------------------------------------------------

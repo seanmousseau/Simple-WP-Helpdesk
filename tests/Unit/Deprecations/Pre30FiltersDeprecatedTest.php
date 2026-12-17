@@ -131,7 +131,7 @@ class Pre30FiltersDeprecatedTest extends TestCase {
 			array( 3 ),
 			'4.0',
 			null,
-			'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+			'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 		);
 
 		$this->assertSame( 3, $result );
@@ -162,7 +162,7 @@ class Pre30FiltersDeprecatedTest extends TestCase {
 			array( 30, 'portal_reply_1' ),
 			'4.0',
 			null,
-			'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+			'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 		);
 
 		$this->assertSame( 30, $result );
@@ -195,7 +195,7 @@ class Pre30FiltersDeprecatedTest extends TestCase {
 			array( $default_exts ),
 			'4.0',
 			null,
-			'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+			'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 		);
 
 		$this->assertIsArray( $result );
@@ -229,7 +229,7 @@ class Pre30FiltersDeprecatedTest extends TestCase {
 			array( $data ),
 			'4.0',
 			null,
-			'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+			'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 		);
 
 		$this->assertIsArray( $result );
@@ -266,7 +266,7 @@ class Pre30FiltersDeprecatedTest extends TestCase {
 			array( 'Hello {name}', array( 'name' => 'World' ) ),
 			'4.0',
 			null,
-			'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+			'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 		);
 
 		$this->assertSame( 'Hello {name}', $result );
@@ -299,7 +299,7 @@ class Pre30FiltersDeprecatedTest extends TestCase {
 			array( $headers, 'to@example.com', 'Subject' ),
 			'4.0',
 			null,
-			'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+			'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 		);
 
 		$this->assertIsArray( $result );

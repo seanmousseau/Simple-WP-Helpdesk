@@ -36,41 +36,27 @@ Ideas that violate identity don't make the roadmap — they go to `parked_featur
 
 ## Now
 
-**v4.0.x — Foundation polish & accessibility.**
+**v4.2.0 — Outbound webhooks and signing.**
 
-Ship-quality polish on top of the v4.0 foundation: tab UX, accessibility (focus rings, fieldset semantics), settings grouping, theme dedup, dark-mode parity. Cross-cutting bug fixes from real-world usage.
+Signed HTTPS requests to an operator's own service when a ticket event happens: a management screen, a queue with retries, a delivery log with Resend, an address check that keeps webhooks off the private network, and [a guide for the developer who receives them](../developer/webhooks.md). Ships after the release gates in `planning-and-release-process.md`.
 
-See `release_v4.x.x_roadmap.md` for the current shipped + open issue list.
+See `release_v4.x.x_roadmap.md` for the issue list.
 
 ---
 
 ## Next
 
-**v4.1.x — REST API surface.**
+**v4.3.0 — Native integrations.**
 
-Promote the internal helper functions and ad-hoc admin-ajax endpoints into a coherent **public `/swh/v1/` REST API**, scoped by API keys managed in **Settings → Integrations**. Includes:
+Slack, Microsoft Teams and Discord on top of the v4.2 webhook queue. Zapier is parked; see `parked_features.md`. Configured in **Settings → Integrations**, where placeholders stand today.
 
-- Scoped API keys (read-only, read-write, admin).
-- Stable, versioned endpoints for tickets, replies, settings, reports.
-- Authentication via `Authorization: Bearer <key>` (same pattern as inbound webhook).
-- Rate limiting on key.
-- Audit log of API access.
-
-**Theme:** "Open the helpdesk to integrations." Lays the foundation for native Slack / Teams / Discord / Zapier in v4.3.
+**Theme:** "Use the helpdesk from the tools people already have open." The v4.1 REST API (pull) and the v4.2 webhooks (push) shipped before it.
 
 ---
 
 ## Later
 
 In rough order of strategic priority. No commitment until promoted to a milestone.
-
-### v4.2 — Outbound webhooks
-
-HMAC-signed event subscriptions with retry + delivery log. Pairs with the v4.1 API; this is the "push" complement to the v4.1 "pull" model. Customers can subscribe to `ticket.created`, `ticket.replied`, `ticket.status_changed`, etc.
-
-### v4.3 — Native integrations
-
-First-class Slack, Microsoft Teams, Discord, Zapier integrations built on the v4.1 + v4.2 primitives. Configured in **Settings → Integrations**. Replaces the "coming soon" placeholders shown there today.
 
 ### Workflows & automation
 
@@ -111,7 +97,7 @@ For the record — these have been considered and rejected, with rationale:
 | Custom DB tables | Conflicts with "no custom DB tables" identity. Comments + post meta have served us through v4. |
 | Bundled SMTP / outbound mail provider | WordPress already has WP Mail SMTP and equivalents. Adding another would be reinventing a mature ecosystem. |
 | Cloud-hosted SaaS option | Conflicts with "native WordPress, data stays on your server" identity. |
-| Replacing WP Comments as the reply storage | Same as custom tables. Comments are battle-tested, hooked-everywhere, GDPR-tooled. |
+| Replacing WP Comments as the reply storage | Same as custom tables. Comments are battle-tested and hooked-everywhere. |
 | Required Composer install at runtime | The plugin ships `vendor/` committed. Site admins can't run `composer install`. |
 
 Long-form rationales for any of the above live in `parked_features.md`.

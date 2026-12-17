@@ -9,7 +9,7 @@ It is **not** end-user documentation, and it is **excluded from the published Gi
 | Location | Audience | Content |
 |---|---|---|
 | `docs/` (root) | Operators, site admins, integrators using the plugin | Install, configure, use, troubleshoot, integrate (including the public **Hooks Reference** and **Inbound Email Webhook** guide). |
-| `docs/developer/` | Integrators writing PHP against the plugin | Deprecation policy (versioning rules for hook removal). |
+| `docs/developer/` | Integrators writing PHP against the plugin, and developers who receive its webhooks | Deprecation policy (versioning rules for hook removal); the receiver guide `webhooks.md`. |
 | `docs/internal/` | Plugin contributors and AI coding agents | Architecture, invariants, conventions, internal data model, test strategy, release process, per-area contracts. |
 
 When in doubt: if the reader is *using* the plugin, it belongs in `docs/`. If the reader is *modifying* the plugin, it belongs here.
@@ -59,6 +59,7 @@ These are **the** authoritative description of each major functional area. Read 
 | Touch ticket status / merge / close / reopen | `contract-ticket-lifecycle.md`, `design-document.md` invariants | the contract |
 | Touch portal forms / auth / rate limiting | `contract-portal.md`, `security-model.md` | both |
 | Touch email send / template render | `contract-email-templates.md` | the contract + `data-dictionary.md` if new option keys |
+| Touch outbound webhooks (events, payload, signing, retries) | `design-document.md` invariant 21, `security-model.md`, end-user `docs/configuration.md` | the receiver guide `docs/developer/webhooks.md`, whose samples and examples a test keeps current (`ReceiverGuideTest`) |
 | Touch inbound webhook | `contract-inbound-webhook.md`, end-user `docs/inbound-webhook.md`, `security-model.md` | the contract + end-user doc |
 | Touch anti-spam | `contract-anti-spam.md`, `security-model.md` | the contract + `config-reference.md` |
 | Touch reports | `contract-reporting.md`, `performance-baseline.md` | the contract |

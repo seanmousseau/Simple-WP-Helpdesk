@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SWH\Rest\V1\Schemas;
 
+use SWH\Concurrency\TicketVersion;
 use WP_Post;
 
 use function get_post_meta;
@@ -10,6 +11,7 @@ use function get_term;
 use function get_userdata;
 use function rest_url;
 use function swh_get_int_meta;
+use function swh_get_int_option;
 use function swh_get_string_meta;
 use function wp_get_post_terms;
 
@@ -37,13 +39,18 @@ use function wp_get_post_terms;
  * assignee            { id:int|null, display_name:string|null }
  * requester           { email:string, name:string|null }
  * category            { id:int|null, name:string|null, slug:string|null }
+ * version             int (>= 1; optimistic-lock counter, send back as `expected_version`)
  * sla                 { due_at:int|null, breached:bool }
- * csat                { score:int|null, comment:string|null }
+ * csat                { score:int|null, comment:null (reserved, always null) }
  * created_at          int (unix)
  * updated_at          int (unix)
  * first_response_at   int|null
  * links               { self:string, replies:string }
  * ```
+ *
+ * `sla.breached` is true when the SLA cron has marked the ticket (`_ticket_sla_status`
+ * is `breach`). `sla.due_at` is the creation time plus `swh_sla_breach_hours`, the same
+ * measure the cron uses, or null when breach tracking is off (hours of 0).
  *
  * @since 4.1.0
  */
@@ -110,8 +117,13 @@ final class Ticket {
 						'slug' => array( 'type' => array( 'string', 'null' ) ),
 					),
 				),
+				'version'           => array(
+					'description' => 'Optimistic-lock version, starting at 1. Send it back as `expected_version` on PATCH to detect a conflicting edit.',
+					'type'        => 'integer',
+					'readonly'    => true,
+				),
 				'sla'               => array(
-					'description' => 'SLA due-at unix timestamp and breach flag.',
+					'description' => 'SLA breach deadline (creation time plus the breach threshold; null when breach tracking is off) and breach flag.',
 					'type'        => 'object',
 					'properties'  => array(
 						'due_at'   => array( 'type' => array( 'integer', 'null' ) ),
@@ -119,11 +131,14 @@ final class Ticket {
 					),
 				),
 				'csat'              => array(
-					'description' => 'Client satisfaction rating (1–5) + optional comment.',
+					'description' => 'Client satisfaction rating (1–5). The comment is reserved and always null.',
 					'type'        => 'object',
 					'properties'  => array(
 						'score'   => array( 'type' => array( 'integer', 'null' ) ),
-						'comment' => array( 'type' => array( 'string', 'null' ) ),
+						'comment' => array(
+							'description' => 'Reserved. Always null.',
+							'type'        => array( 'string', 'null' ),
+						),
 					),
 				),
 				'created_at'        => array(
@@ -197,15 +212,11 @@ final class Ticket {
 		}
 
 		// SLA.
-		$sla_due_at       = swh_get_int_meta( $id, '_ticket_sla_due_at' );
-		$sla_breached_raw = get_post_meta( $id, '_ticket_sla_breached_at', true );
-		$sla_breached     = is_scalar( $sla_breached_raw ) && '' !== (string) $sla_breached_raw && '0' !== (string) $sla_breached_raw;
+		$sla_breached = 'breach' === swh_get_string_meta( $id, '_ticket_sla_status' );
 
 		// CSAT.
-		$csat_score_raw   = get_post_meta( $id, '_ticket_csat', true );
-		$csat_score       = is_numeric( $csat_score_raw ) ? (int) $csat_score_raw : null;
-		$csat_comment_raw = get_post_meta( $id, '_ticket_csat_comment', true );
-		$csat_comment     = is_string( $csat_comment_raw ) && '' !== $csat_comment_raw ? $csat_comment_raw : null;
+		$csat_score_raw = get_post_meta( $id, '_ticket_csat', true );
+		$csat_score     = is_numeric( $csat_score_raw ) ? (int) $csat_score_raw : null;
 
 		// Timestamps.
 		$created_at = '' !== $post->post_date_gmt ? strtotime( $post->post_date_gmt . ' UTC' ) : 0;
@@ -215,6 +226,12 @@ final class Ticket {
 			$ts         = strtotime( $post->post_modified_gmt . ' UTC' );
 			$updated_at = is_int( $ts ) ? $ts : 0;
 		}
+		// Due at: the same measure swh_process_sla_check() uses — creation time (GMT)
+		// plus the breach threshold in hours, default 8. Hours of 0 or less mean breach
+		// tracking is off.
+		$breach_hours = swh_get_int_option( 'swh_sla_breach_hours', 8 );
+		$sla_due_at   = $breach_hours > 0 && $created_at > 0 ? $created_at + ( $breach_hours * HOUR_IN_SECONDS ) : null;
+
 		$first_response_raw = get_post_meta( $id, '_ticket_first_response_at', true );
 		$first_response_at  = is_numeric( $first_response_raw ) && (int) $first_response_raw > 0 ? (int) $first_response_raw : null;
 
@@ -232,13 +249,14 @@ final class Ticket {
 				'name'  => '' !== swh_get_string_meta( $id, '_ticket_name' ) ? swh_get_string_meta( $id, '_ticket_name' ) : null,
 			),
 			'category'          => $category,
+			'version'           => TicketVersion::current( $id ),
 			'sla'               => array(
-				'due_at'   => $sla_due_at > 0 ? $sla_due_at : null,
+				'due_at'   => $sla_due_at,
 				'breached' => $sla_breached,
 			),
 			'csat'              => array(
 				'score'   => $csat_score,
-				'comment' => $csat_comment,
+				'comment' => null, // Reserved: nothing stores a CSAT comment.
 			),
 			'created_at'        => $created_at,
 			'updated_at'        => $updated_at,

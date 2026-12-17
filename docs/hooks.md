@@ -12,7 +12,7 @@ Simple WP Helpdesk exposes the following WordPress filters and actions for custo
 
 ## Filters
 
-> ⚠️ **All filters on this page are deprecated as of v4.0** and continue to fire only for back-compatibility (they emit `_doing_it_wrong` notices under `WP_DEBUG`). Earliest scheduled removal: **v4.2**, per the two-minor-release deprecation window. New integrations should subscribe to **action hooks** (next section) and watch the [Deprecation Policy](developer/deprecations) for replacements as v4.1 / v4.2 land. If you're already hooked into one of these filters, please open a feature request describing your use case so we can shape the right replacement before removal.
+> ⚠️ **All filters on this page except `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are deprecated as of v4.0** and continue to fire only for back-compatibility (they emit `_doing_it_wrong` notices under `WP_DEBUG`). They still work in v4.2. Earliest scheduled removal: **v5.0**. New integrations should subscribe to **action hooks** (next section) and watch the [Deprecation Policy](developer/deprecations) for replacements as they land. If you're already hooked into one of these filters, please open a feature request describing your use case so we can shape the right replacement before removal.
 
 ### `swh_ticket_statuses`
 
@@ -151,6 +151,25 @@ add_filter( 'swh_sla_open_statuses', function( array $statuses ): array {
 
 ---
 
+### `swh_webhook_allowed_hosts`
+
+*Since 4.2.0.* Let outbound webhooks reach specific hosts over plain HTTP or at a private address. By default, webhooks only go to HTTPS URLs on public addresses.
+
+```php
+add_filter( 'swh_webhook_allowed_hosts', function( array $hosts ): array {
+    $hosts[] = 'automation.internal'; // A receiver on the private network.
+    return $hosts;
+} );
+```
+
+**Parameters:** `$hosts` (array) — hostnames or IP addresses. Default empty.
+
+Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are not supported, so `automation.internal` does not allow `api.automation.internal`. An IPv6 address may be written in any form, with or without brackets. Every port on the host is allowed.
+
+> ⚠️ Anyone who can manage webhooks can make your server send requests to these hosts. Add only hosts you control.
+
+---
+
 ## Actions
 
 All actions follow WordPress conventions: register with `add_action()`, use the documented signature, and treat the action as fire-and-forget (return values are ignored).
@@ -175,9 +194,15 @@ add_action( 'swh_pre_ticket_create', function ( array $data ) {
 
 ### `swh_ticket_created`
 
-*Since 2.1.0.*
+*Since 2.1.0. Fires for every source since 4.2.0.*
 
-Fires after a new ticket has been fully created — meta written, attachments stored, assignment rules applied, and confirmation emails dispatched.
+Fires once for each new ticket, whether it comes from the public form, the wp-admin editor or `POST /swh/v1/tickets`. It fires after the ticket's identity (UID, portal token) and default status and priority are saved. For the public form it also fires after attachments are stored, assignment rules applied and confirmation emails sent.
+
+Before 4.2.0 only the public form fired it. Listeners now also receive admin-created and REST-created tickets. A ticket that was created through REST in v4.1 and is saved in wp-admin for the first time does not fire it.
+
+A ticket that is first saved as a **draft** in wp-admin fires `swh_ticket_created` (and sends the `ticket.created` webhook) at that first save, not when it is published later. Publishing the draft fires nothing more.
+
+A REST create that is rolled back because a field was invalid fires nothing.
 
 ```php
 add_action( 'swh_ticket_created', function ( int $ticket_id, array $data ) {
@@ -185,7 +210,17 @@ add_action( 'swh_ticket_created', function ( int $ticket_id, array $data ) {
 }, 10, 2 );
 ```
 
-**Args:** `$ticket_id` (int) — the new ticket post ID; `$data` (array) — submission data including `ticket_id` (UID), `ticket_url`, `email`.
+**Args:** `$ticket_id` (int) — the new ticket post ID; `$data` (array) — ticket data with these keys:
+
+| Key | Value |
+|---|---|
+| `name`, `email`, `title`, `message` | Client name, client email, subject and body. |
+| `status`, `priority` | The saved values. |
+| `ticket_id` | The ticket UID (`TKT-0042`), not the post ID. |
+| `ticket_url` | The client portal link, or an empty string when none can be built. |
+| `admin_url` | The wp-admin link to the ticket. |
+
+Tickets from the public form pass the submission data as before, so extra keys added by `swh_submission_data` are still present.
 
 ---
 
@@ -309,6 +344,34 @@ add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {
 ```
 
 **Args:** `$ticket_id` (int), `$rating` (int, 1–5).
+
+---
+
+### `swh_webhook_failed`
+
+*Since 4.2.0.*
+
+Fires when an outbound webhook delivery fails for good. It does not fire for test pings, or for deliveries failed because their webhook was paused.
+
+```php
+add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscription_id, string $event, string $reason ) {
+    error_log( sprintf( 'Webhook %s: %s was not delivered (%s).', $subscription_id, $event, $reason ) );
+}, 10, 4 );
+```
+
+**Args:** `$delivery_id` (string, UUID of the delivery, as sent in the `X-SWH-Delivery-ID` header), `$subscription_id` (string, UUID of the webhook), `$event` (string, for example `ticket.created`), `$reason` (string, a short code). It fires at most once per delivery, after the last attempt, not for every attempt. If PHP stops just after the failure was stored, it does not fire.
+
+| Reason | Meaning |
+|---|---|
+| `http_404`, `http_503` and so on | The status of the last answer |
+| `dns_failure`, `curl_error_28` and similar | The receiver could not be reached |
+| `blocked_address`, `https_required`, `invalid_url` | The URL is not allowed |
+| `queue_full` | 1,000 deliveries were already waiting, and this webhook had its equal share of them |
+| `interrupted` | PHP stopped during the last attempt |
+| `exception` | Code of another plugin threw an exception during the last attempt |
+| `invalid_body`, `invalid_delivery` | The stored delivery is damaged |
+
+More reasons may be added. Treat an unknown one as a failure.
 
 ---
 

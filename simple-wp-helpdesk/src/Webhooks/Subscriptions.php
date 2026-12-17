@@ -1,0 +1,701 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Webhooks;
+
+use function delete_option;
+use function get_option;
+use function sanitize_text_field;
+use function update_option;
+use function wp_cache_delete;
+use function wp_cache_get;
+use function wp_cache_set;
+
+/**
+ * Outbound webhook subscriptions and their running state.
+ *
+ * Subscriptions live in `swh_webhook_subscriptions`; running state (last delivery,
+ * failures, auto-pause) in one `swh_webhook_state_{id}` option each, and the mark of a slow
+ * receiver in `swh_webhook_slow_{id}`. None is autoloaded.
+ *
+ * **Secrets.** Stored recoverably, because signing needs them. {@see all()} and
+ * {@see find()} return them for server-side code only; {@see create()} and
+ * {@see regenerate_secret()} hand one out to show once; {@see redact()} strips it
+ * before anything goes into a REST response. No exception message contains one.
+ *
+ * **URLs.** Only checked for being well-formed http or https. The caller must run
+ * the network check (`UrlGuard`) before saving, and the sender checks again on
+ * every attempt, because DNS can change.
+ *
+ * **Pausing never touches the subscription.** {@see record_success()} and
+ * {@see record_failure()} write only the state option, so a delivery that runs for
+ * minutes cannot undo an admin's edit. An auto-pause is the `auto_paused` flag
+ * there; the stored `enabled` stays true, so the queue must ask {@see is_active()},
+ * not read `enabled`. Both methods read past the options cache. A small window
+ * remains between their check and their write; the worst it can leave is one
+ * stray state update, never an overwrite of settings.
+ *
+ * **Saves.** `update_option()` returns false both on failure and for an unchanged
+ * value. So when it returns false, the option is read back, and the write counts only
+ * if the stored value is the intended one; a true result is trusted. A failed save is
+ * reported as failure (create throws `save_failed`; update, delete and
+ * regenerate_secret return false or ''), never as success.
+ *
+ * **Damaged data.** Options may be missing, corrupt or the wrong type. Reads
+ * return only well-formed entries and never throw. Writes touch only the entry
+ * they target and keep a malformed entry as it is.
+ *
+ * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
+ * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool}
+ *
+ * @since 4.2.0
+ */
+final class Subscriptions {
+
+	/** Events a subscription can listen to, in the order the UI shows them. `ping` is deliberately absent. */
+	public const EVENTS = array(
+		'ticket.created',
+		'ticket.replied',
+		'ticket.status_changed',
+		'ticket.assigned',
+		'ticket.closed',
+		'ticket.reopened',
+		'sla.breached',
+		'csat.submitted',
+	);
+
+	public const OPTION           = 'swh_webhook_subscriptions';
+	public const STATE_PREFIX     = 'swh_webhook_state_';
+	public const SLOW_PREFIX      = 'swh_webhook_slow_';
+	public const THRESHOLD_OPTION = 'swh_webhook_pause_threshold';
+
+	public const DEFAULT_THRESHOLD = 20;
+	public const MIN_THRESHOLD     = 1;
+	public const MAX_THRESHOLD     = 1000;
+
+	private const LABEL_MAX = 60;
+	private const URL_MAX   = 2048;
+	private const SECRET_RE = '/\Aswhs_[A-Za-z0-9]{40}\z/';
+	private const UUID_RE   = '/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/';
+	private const ALPHABET  = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+	/**
+	 * Every well-formed subscription, secrets included. Server-side only.
+	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
+	 * @return list<Subscription>
+	 */
+	public static function all( bool $fresh = false ): array {
+		return self::load( $fresh );
+	}
+
+	/**
+	 * Well-formed subscriptions, optionally bypassing the options cache.
+	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
+	 * @return list<Subscription>
+	 */
+	private static function load( bool $fresh ): array {
+		$out = array();
+		foreach ( self::raw( $fresh ) as $entry ) {
+			$sub = self::normalise( $entry );
+			if ( null !== $sub ) {
+				$out[] = $sub;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * One subscription by ID, secret included. Server-side only.
+	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Read from the database, for code that runs long enough for the cached copy to be outdated.
+	 * @return Subscription|null
+	 */
+	public static function find( string $id, bool $fresh = false ): ?array {
+		return self::locate( $id, $fresh );
+	}
+
+	/**
+	 * Whether the queue may queue or send for this subscription right now.
+	 *
+	 * True only when it exists, is `enabled` and is not auto-paused. The stored
+	 * `enabled` flag alone is not enough: an auto-pause leaves it true. Reads
+	 * fresh data, so a long delivery run sees an admin's delete or disable.
+	 */
+	public static function is_active( string $id ): bool {
+		$sub = self::locate( $id, true );
+		return null !== $sub && $sub['enabled'] && ! self::read_state( $id, true )['auto_paused'];
+	}
+
+	/**
+	 * Whether a fresh read confirms that this subscription no longer exists.
+	 *
+	 * A read that failed looks like "no subscription", and proves nothing. This is
+	 * false for it, so a caller that deletes data for a removed webhook never acts
+	 * on a failed read.
+	 *
+	 * @param string $id Subscription ID.
+	 */
+	public static function is_gone( string $id ): bool {
+		return null === self::locate( $id, true ) && ! self::read_failed();
+	}
+
+	/**
+	 * One subscription by ID, optionally bypassing the options cache.
+	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Bypass the options cache.
+	 * @return Subscription|null
+	 */
+	private static function locate( string $id, bool $fresh ): ?array {
+		foreach ( self::load( $fresh ) as $sub ) {
+			if ( $sub['id'] === $id ) {
+				return $sub;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A subscription without its secret, safe for a REST response or the admin list.
+	 *
+	 * @param array<string, mixed> $subscription Subscription as stored.
+	 * @return array<string, mixed>
+	 */
+	public static function redact( array $subscription ): array {
+		unset( $subscription['secret'] );
+		return $subscription;
+	}
+
+	/**
+	 * Create a subscription.
+	 *
+	 * The caller must already have run the network check on `$url`.
+	 *
+	 * @param string       $label   1 to 60 characters.
+	 * @param string       $url     Well-formed http or https URL.
+	 * @param array<mixed> $events  One or more of {@see EVENTS}.
+	 * @param bool         $enabled Whether it receives events.
+	 * @return array{subscription: array<string, mixed>, secret: string} The subscription without its secret, and the secret to show once.
+	 * @throws \InvalidArgumentException With the message `invalid_label`, `invalid_url` or `invalid_events`.
+	 * @throws \RuntimeException With the message `save_failed` when the subscription could not be stored.
+	 */
+	public static function create( string $label, string $url, array $events, bool $enabled ): array {
+		$clean_label  = self::clean_label( $label );
+		$clean_url    = self::clean_url( $url );
+		$clean_events = self::clean_events( $events );
+		if ( null === $clean_label ) {
+			throw new \InvalidArgumentException( 'invalid_label' );
+		}
+		if ( null === $clean_url ) {
+			throw new \InvalidArgumentException( 'invalid_url' );
+		}
+		if ( null === $clean_events ) {
+			throw new \InvalidArgumentException( 'invalid_events' );
+		}
+
+		$secret = self::new_secret();
+		$sub    = array(
+			'id'         => self::new_uuid(),
+			'label'      => $clean_label,
+			'target_url' => $clean_url,
+			'secret'     => $secret,
+			'events'     => $clean_events,
+			'enabled'    => $enabled,
+			'created_at' => time(),
+		);
+
+		$raw   = self::raw( true );
+		$raw[] = $sub;
+		if ( ! self::store( self::OPTION, $raw ) ) {
+			throw new \RuntimeException( 'save_failed' );
+		}
+
+		return array(
+			'subscription' => self::redact( $sub ),
+			'secret'       => $secret,
+		);
+	}
+
+	/**
+	 * Change label, target_url, events or enabled. Anything else is ignored.
+	 *
+	 * Returns false and changes nothing when the ID is unknown or any of those
+	 * four keys has a bad value. Switching a subscription on clears its failure
+	 * count and auto-pause. The caller must run the network check on a new URL.
+	 *
+	 * Change `enabled` only through {@see Dispatcher::set_enabled()}, which also deals
+	 * with the deliveries stored so far and the cron event. Called directly, this would
+	 * let old ticket data be sent after the subscription is enabled again.
+	 *
+	 * Activating is the last write. So after false with `enabled` on, the subscription
+	 * was not activated, though other fields may have been saved.
+	 *
+	 * @param string       $id      Subscription ID.
+	 * @param array<mixed> $changes Keys to change.
+	 */
+	public static function update( string $id, array $changes ): bool {
+		$sub = self::locate( $id, true );
+		if ( null === $sub ) {
+			return false;
+		}
+
+		// Only the fields the caller changes; they are applied to a fresh copy of the entry.
+		$fields = array();
+		if ( array_key_exists( 'label', $changes ) ) {
+			$value = is_string( $changes['label'] ) ? self::clean_label( $changes['label'] ) : null;
+			if ( null === $value ) {
+				return false;
+			}
+			$fields['label'] = $value;
+		}
+		if ( array_key_exists( 'target_url', $changes ) ) {
+			$value = is_string( $changes['target_url'] ) ? self::clean_url( $changes['target_url'] ) : null;
+			if ( null === $value ) {
+				return false;
+			}
+			$fields['target_url'] = $value;
+		}
+		if ( array_key_exists( 'events', $changes ) ) {
+			$value = is_array( $changes['events'] ) ? self::clean_events( $changes['events'] ) : null;
+			if ( null === $value ) {
+				return false;
+			}
+			$fields['events'] = $value;
+		}
+		if ( array_key_exists( 'enabled', $changes ) ) {
+			if ( ! is_bool( $changes['enabled'] ) ) {
+				return false;
+			}
+			$fields['enabled'] = $changes['enabled'];
+		}
+
+		// Switching a subscription on clears its failures. An auto-pause leaves
+		// `enabled` true, so this cannot hinge on `enabled` changing; it hinges on the
+		// caller asking for it. Saving without `enabled` never resets.
+		$switch_on = true === ( $fields['enabled'] ?? null );
+		if ( $switch_on && ! $sub['enabled'] ) {
+			return self::reset_failures( $id ) && null !== self::apply( $id, $fields );
+		}
+		if ( null === self::apply( $id, $fields ) ) {
+			return false;
+		}
+		if ( ! $switch_on ) {
+			return true;
+		}
+		$paused = self::read_state( $id, true )['auto_paused'];
+		return ! self::read_failed() && ( ! $paused || self::reset_failures( $id ) );
+	}
+
+	/**
+	 * Replace a subscription's secret. Takes effect immediately, including for queued retries.
+	 *
+	 * @return string The new secret, to show once; '' when the ID is unknown or the save failed. After '' the old secret is still in use.
+	 */
+	public static function regenerate_secret( string $id ): string {
+		$sub = self::locate( $id, true );
+		if ( null === $sub ) {
+			return '';
+		}
+		$secret = self::new_secret();
+		return null !== self::apply( $id, array( 'secret' => $secret ) ) ? $secret : '';
+	}
+
+	/**
+	 * Delete a subscription and its running state.
+	 */
+	public static function delete( string $id ): bool {
+		$raw   = self::raw( true );
+		$found = false;
+		foreach ( $raw as $key => $entry ) {
+			$sub = self::normalise( $entry );
+			if ( null !== $sub && $sub['id'] === $id ) {
+				unset( $raw[ $key ] );
+				$found = true;
+				break;
+			}
+		}
+		if ( ! $found ) {
+			return false;
+		}
+		// Keep the state when the list could not be saved: the subscription still exists.
+		if ( ! self::store( self::OPTION, array_values( $raw ) ) ) {
+			return false;
+		}
+		delete_option( self::STATE_PREFIX . $id );
+		delete_option( self::SLOW_PREFIX . $id );
+		return true;
+	}
+
+	/**
+	 * Delete every webhook option. Used by uninstall and the factory reset.
+	 *
+	 * State options and slow marks are found by prefix, so ones left by an entry that no longer
+	 * parses go too. Each is removed with delete_option(), which also drops its cached copy.
+	 */
+	public static function purge_all(): void {
+		global $wpdb;
+		foreach ( array( self::STATE_PREFIX, self::SLOW_PREFIX ) as $prefix ) {
+			$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			foreach ( is_array( $names ) ? $names : array() as $name ) {
+				if ( is_string( $name ) ) {
+					delete_option( $name );
+				}
+			}
+		}
+		delete_option( self::OPTION );
+		delete_option( self::THRESHOLD_OPTION );
+	}
+
+	/**
+	 * Running state of a subscription. Defaults when none is stored or it is damaged.
+	 *
+	 * @return State
+	 */
+	public static function state( string $id ): array {
+		return self::read_state( $id, false );
+	}
+
+	/**
+	 * Running state, optionally bypassing the options cache.
+	 *
+	 * @param string $id    Subscription ID.
+	 * @param bool   $fresh Read from the database, not the per-process cache.
+	 * @return State
+	 */
+	private static function read_state( string $id, bool $fresh ): array {
+		$state = array(
+			'last_delivery_at' => 0,
+			'failures'         => 0,
+			'auto_paused'      => false,
+			'ever_delivered'   => false,
+		);
+		if ( ! self::is_uuid( $id ) ) {
+			return $state;
+		}
+		if ( $fresh ) {
+			self::flush( self::STATE_PREFIX . $id );
+		}
+		$raw = get_option( self::STATE_PREFIX . $id, array() );
+		if ( ! is_array( $raw ) ) {
+			return $state;
+		}
+		if ( isset( $raw['last_delivery_at'] ) && is_int( $raw['last_delivery_at'] ) && $raw['last_delivery_at'] > 0 ) {
+			$state['last_delivery_at'] = $raw['last_delivery_at'];
+		}
+		if ( isset( $raw['failures'] ) && is_int( $raw['failures'] ) && $raw['failures'] > 0 ) {
+			$state['failures'] = $raw['failures'];
+		}
+		$state['auto_paused']    = isset( $raw['auto_paused'] ) && true === $raw['auto_paused'];
+		$state['ever_delivered'] = isset( $raw['ever_delivered'] ) && true === $raw['ever_delivered'];
+		return $state;
+	}
+
+	/**
+	 * Record a delivery that succeeded. Does nothing when the subscription no longer exists.
+	 *
+	 * A real delivery clears the failure count. A test ping only proves the
+	 * receiver is reachable, so it leaves the count alone.
+	 */
+	public static function record_success( string $id, bool $is_ping ): void {
+		if ( null === self::locate( $id, true ) ) {
+			return;
+		}
+		$state                     = self::read_state( $id, true );
+		$state['last_delivery_at'] = time();
+		$state['ever_delivered']   = true;
+		if ( ! $is_ping ) {
+			$state['failures'] = 0;
+		}
+		self::write_state( $id, $state );
+	}
+
+	/**
+	 * Record a delivery that ran out of retries or failed permanently.
+	 *
+	 * Writes only the state option. An auto-pause sets `auto_paused` there and
+	 * leaves the subscription itself alone; see {@see is_active()}.
+	 *
+	 * @return bool True only when this failure auto-paused the subscription.
+	 */
+	public static function record_failure( string $id ): bool {
+		$sub = self::locate( $id, true );
+		if ( null === $sub ) {
+			return false;
+		}
+		$state = self::read_state( $id, true );
+		++$state['failures'];
+
+		$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= self::pause_threshold();
+		if ( $pause ) {
+			$state['auto_paused'] = true;
+		}
+		// Report a pause only when it was really stored.
+		return self::write_state( $id, $state ) && $pause;
+	}
+
+	/**
+	 * Remember whether the last attempt was slow. The sender serves slow subscriptions last.
+	 *
+	 * Not a setting, and never a reason to pause. Kept in an option of its own, which exists
+	 * only while the subscription is slow. In the state option, storing it could undo a
+	 * failure or auto-pause that another run stores at the same moment.
+	 */
+	public static function mark_slow( string $id, bool $slow ): void {
+		self::flush( self::SLOW_PREFIX . $id );
+		if ( self::is_slow( $id ) === $slow ) {
+			return;
+		}
+		if ( $slow ) {
+			self::store( self::SLOW_PREFIX . $id, '1' );
+		}
+		// Also when it was deleted during the attempt: leave nothing behind.
+		if ( ! $slow || null === self::locate( $id, true ) ) {
+			delete_option( self::SLOW_PREFIX . $id );
+		}
+	}
+
+	/**
+	 * Subscriptions marked by {@see mark_slow()}.
+	 *
+	 * @return list<string> Subscription IDs.
+	 */
+	public static function slow(): array {
+		return array_values( array_filter( array_column( self::all(), 'id' ), array( self::class, 'is_slow' ) ) );
+	}
+
+	private static function is_slow( string $id ): bool {
+		return '1' === get_option( self::SLOW_PREFIX . $id, '' );
+	}
+
+	/**
+	 * Consecutive failures that pause a subscription. Option value clamped to 1-1000; 20 when unset or not a number.
+	 */
+	public static function pause_threshold(): int {
+		$stored = get_option( self::THRESHOLD_OPTION, self::DEFAULT_THRESHOLD );
+		if ( is_string( $stored ) && 1 === preg_match( '/\A-?\d+\z/', trim( $stored ) ) ) {
+			$stored = (int) trim( $stored );
+		}
+		if ( ! is_int( $stored ) ) {
+			return self::DEFAULT_THRESHOLD;
+		}
+		return max( self::MIN_THRESHOLD, min( self::MAX_THRESHOLD, $stored ) );
+	}
+
+	/**
+	 * Whether a string has the shape of a subscription or delivery UUID.
+	 */
+	public static function is_uuid( string $value ): bool {
+		return 1 === preg_match( self::UUID_RE, $value );
+	}
+
+	/**
+	 * A random version 4 UUID from a cryptographically secure source.
+	 */
+	public static function new_uuid(): string {
+		$bytes    = random_bytes( 16 );
+		$bytes[6] = chr( ( ord( $bytes[6] ) & 0x0f ) | 0x40 );
+		$bytes[8] = chr( ( ord( $bytes[8] ) & 0x3f ) | 0x80 );
+		$hex      = bin2hex( $bytes );
+		return substr( $hex, 0, 8 ) . '-' . substr( $hex, 8, 4 ) . '-' . substr( $hex, 12, 4 ) . '-' . substr( $hex, 16, 4 ) . '-' . substr( $hex, 20, 12 );
+	}
+
+	/** `swhs_` plus 40 letters and digits, each drawn with random_int() so none is biased. */
+	private static function new_secret(): string {
+		$secret = '';
+		$max    = strlen( self::ALPHABET ) - 1;
+		for ( $i = 0; $i < 40; $i++ ) {
+			$secret .= self::ALPHABET[ random_int( 0, $max ) ];
+		}
+		return 'swhs_' . $secret;
+	}
+
+	/**
+	 * The stored list as it is.
+	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
+	 * @return array<mixed> Empty when the option is missing or not an array.
+	 */
+	private static function raw( bool $fresh = false ): array {
+		if ( $fresh ) {
+			self::flush( self::OPTION );
+		}
+		$raw = get_option( self::OPTION, array() );
+		return is_array( $raw ) ? $raw : array();
+	}
+
+	/**
+	 * Write an option with autoload off and confirm it was stored.
+	 *
+	 * Core applies the autoload argument when it creates the option and when it
+	 * changes the value, so every write passes it. update_option() returns false
+	 * for a failed write and for an unchanged value alike; on false the option is
+	 * read back, and the write counts only if the stored value is what was meant.
+	 *
+	 * @param string $option Option name.
+	 * @param mixed  $value  Value to store.
+	 */
+	private static function store( string $option, $value ): bool {
+		if ( update_option( $option, $value, false ) ) {
+			return true;
+		}
+		self::flush( $option );
+		return get_option( $option, null ) === $value;
+	}
+
+	/**
+	 * Apply fields to the freshly read entry with this ID and save the list.
+	 *
+	 * Only the given fields change, so a concurrent edit to any other field survives.
+	 *
+	 * @param string               $id     Subscription ID.
+	 * @param array<string, mixed> $fields Fields to set.
+	 * @return array<string, mixed>|null The saved entry, or null when it is gone or not saved.
+	 */
+	private static function apply( string $id, array $fields ): ?array {
+		$raw = self::raw( true );
+		foreach ( $raw as $key => $entry ) {
+			$sub = self::normalise( $entry );
+			if ( null !== $sub && $sub['id'] === $id ) {
+				$raw[ $key ] = array_merge( $sub, $fields );
+				return self::store( self::OPTION, $raw ) ? $raw[ $key ] : null;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Store running state, then drop it again if the subscription vanished meanwhile.
+	 *
+	 * @param string               $id    Subscription ID.
+	 * @param array<string, mixed> $state New state.
+	 * @phpstan-param State $state
+	 * @return bool Whether the state was stored and the subscription still exists.
+	 */
+	private static function write_state( string $id, array $state ): bool {
+		$stored = self::store( self::STATE_PREFIX . $id, $state );
+		// A delete can land between the existence check and this write. Never
+		// leave state behind for a subscription that is gone.
+		if ( null === self::locate( $id, true ) ) {
+			delete_option( self::STATE_PREFIX . $id );
+			return false;
+		}
+		return $stored;
+	}
+
+	/**
+	 * Drop the cached copy of one option, so the next get_option() reads the database.
+	 *
+	 * Like core, also removes this option (only) from the `notoptions` cache, or a
+	 * value another process created would still look absent.
+	 */
+	private static function flush( string $option ): void {
+		wp_cache_delete( $option, 'options' );
+		$missing = wp_cache_get( 'notoptions', 'options' );
+		if ( is_array( $missing ) && isset( $missing[ $option ] ) ) {
+			unset( $missing[ $option ] );
+			wp_cache_set( 'notoptions', $missing, 'options' );
+		}
+	}
+
+	/** Whether the last database read failed. WordPress clears the error before each query. */
+	public static function read_failed(): bool {
+		global $wpdb;
+		return '' !== $wpdb->last_error;
+	}
+
+	/** Clear the failure count and auto-pause. False when that could not be read or stored. */
+	private static function reset_failures( string $id ): bool {
+		$state = self::read_state( $id, true );
+		if ( self::read_failed() ) {
+			return false; // It may be auto-paused.
+		}
+		if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
+			return true;
+		}
+		$state['failures']    = 0;
+		$state['auto_paused'] = false;
+		return self::write_state( $id, $state );
+	}
+
+	/**
+	 * Validate one stored entry.
+	 *
+	 * @param mixed $entry Value found in the option.
+	 * @return Subscription|null Null when the entry is not well formed.
+	 */
+	private static function normalise( $entry ): ?array {
+		if ( ! is_array( $entry ) ) {
+			return null;
+		}
+		if ( ! isset( $entry['id'], $entry['label'], $entry['target_url'], $entry['secret'], $entry['events'], $entry['enabled'], $entry['created_at'] ) ) {
+			return null;
+		}
+		$id     = $entry['id'];
+		$label  = $entry['label'];
+		$url    = $entry['target_url'];
+		$secret = $entry['secret'];
+		if ( ! is_string( $id ) || ! self::is_uuid( $id ) || ! is_string( $label ) || ! is_string( $url ) || ! is_string( $secret ) ) {
+			return null;
+		}
+		if ( 1 !== preg_match( self::SECRET_RE, $secret ) || ! is_array( $entry['events'] ) || ! is_bool( $entry['enabled'] ) || ! is_int( $entry['created_at'] ) ) {
+			return null;
+		}
+		$length = mb_strlen( $label );
+		if ( $length < 1 || $length > self::LABEL_MAX || null === self::clean_url( $url ) ) {
+			return null;
+		}
+		$events = self::clean_events( $entry['events'] );
+		if ( null === $events ) {
+			return null;
+		}
+		return array(
+			'id'         => $id,
+			'label'      => $label,
+			'target_url' => $url,
+			'secret'     => $secret,
+			'events'     => $events,
+			'enabled'    => $entry['enabled'],
+			'created_at' => $entry['created_at'],
+		);
+	}
+
+	private static function clean_label( string $label ): ?string {
+		$label  = trim( sanitize_text_field( $label ) );
+		$length = mb_strlen( $label );
+		return ( $length >= 1 && $length <= self::LABEL_MAX ) ? $label : null;
+	}
+
+	/** Well-formed http or https URL with a host. Not a network check. */
+	private static function clean_url( string $url ): ?string {
+		$url = trim( $url );
+		if ( '' === $url || strlen( $url ) > self::URL_MAX || false === filter_var( $url, FILTER_VALIDATE_URL ) ) {
+			return null;
+		}
+		$parts = parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Plain PHP parse is wanted for a syntax check; no WP dependency.
+		if ( ! is_array( $parts ) || ! isset( $parts['scheme'], $parts['host'] ) || '' === $parts['host'] ) {
+			return null;
+		}
+		return in_array( strtolower( $parts['scheme'] ), array( 'http', 'https' ), true ) ? $url : null;
+	}
+
+	/**
+	 * Known events only, deduplicated, in the order of {@see EVENTS}.
+	 *
+	 * @param array<mixed> $events Candidate events.
+	 * @return list<string>|null Null when empty or when any entry is not a known event.
+	 */
+	private static function clean_events( array $events ): ?array {
+		if ( array() === $events ) {
+			return null;
+		}
+		foreach ( $events as $event ) {
+			if ( ! is_string( $event ) || ! in_array( $event, self::EVENTS, true ) ) {
+				return null;
+			}
+		}
+		return array_values( array_intersect( self::EVENTS, $events ) );
+	}
+}

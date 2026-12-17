@@ -32,7 +32,7 @@ That is the complete shipped dependency list. **Everything else is hand-rolled i
 
 | Package | Version | License | Purpose | Notes |
 |---|---|---|---|---|
-| `chart.js` | (bundled) | MIT | Reporting dashboard charts. | Bundled, not from npm — loaded via `wp_enqueue_script` from `simple-wp-helpdesk/assets/`. |
+| `chart.js` | 4.6.3 | MIT | Charts on the Reports page. | Vendored file at `simple-wp-helpdesk/assets/vendor/chartjs/chart.umd.min.js`, copied unchanged from the npm package. Loaded only on the Reports page. Until v4.2.0 it came from the jsDelivr CDN. **SHA256 (v4.6.3):** `aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8`. Dependabot does not watch it: check for a new version with every minor release. |
 | `redoc` | 2.5.2 | MIT | OpenAPI 3.1 viewer for **Tools → Helpdesk API Reference** (admin) and the Pages-rendered `docs/api-reference.html`. | Vendored bundle at `simple-wp-helpdesk/assets/vendor/redoc/redoc.standalone.js` (940KB minified). A second copy ships under `docs/assets/redoc.standalone.js` for the Pages site. No CDN — same security-model.md rationale as every other shipped asset. Conditional enqueue: loaded ONLY on the API Reference page (`tools_page_swh-api-reference`), never on the rest of wp-admin. **SHA256 (v2.5.2):** `6beb5aea23b71d09122ee35de8f326e38aec050e774f3bfba1f34e5c36608986`. **Upgrade cadence:** every minor release of Simple WP Helpdesk; refresh the bundle, update the SHA256 here, and re-validate `docs/openapi.yaml` against `npx @redocly/cli lint`. |
 
 No other JS runtime dependencies. The JS source under `simple-wp-helpdesk/assets/src/` is plain ES modules; the build tool is dev-only.
@@ -64,7 +64,7 @@ Repo-root `package.json` (`devDependencies`):
 
 | Package | Purpose |
 |---|---|
-| `@wordpress/scripts` ^32.2.0 | Build tooling for `simple-wp-helpdesk/assets/src/` → `dist/`. Wraps webpack, eslint, prettier. |
+| `@wordpress/scripts` ^37.3.0 | Build tooling for `simple-wp-helpdesk/assets/src/` → `dist/`. Wraps webpack, eslint, prettier. Needs Node 22.22.2+, 24.15+ or 26+. |
 
 Entry points: `toast`, `admin-inbox`, `views-settings`, `theme-violet`, `portal-v2`, `reports-v2`.
 
@@ -82,6 +82,7 @@ These don't ship with the plugin but are required for the test suites:
 | Python 3.11+ | E2E test runner | system |
 | Playwright (Python) | E2E suite | `pip install -r testing/requirements.txt` |
 | MailHog | Email assertions in E2E | container (`docker-compose.test.yml`) |
+| Mock webhook receiver | Outbound webhook E2E (sections 83–86) | container `webhook-receiver` (`docker-compose.test.yml`, `php:8.2.36-cli-alpine3.23`, the gate image's pinned tag; code in `docker/webhook-receiver/`) |
 | Semgrep | SAST gate | `make semgrep` / Semgrep MCP server |
 | `wp-cli` | Inside the test container | container |
 
@@ -135,7 +136,9 @@ Adding a runtime dependency requires explicit user approval before the PR opens.
 ## Dependency hygiene
 
 - **Dependabot is enabled.** Open Dependabot PRs are triaged at the start of every release cycle. Security advisories are merged inside the current cycle, not deferred.
-- **npm `overrides` for vulnerable transitives.** When `@wordpress/scripts` ships a vulnerable transitive that upstream hasn't bumped yet, we use the `overrides` block in `package.json` to force a patched version. As of v4.0.7 the override list is `serialize-javascript ^7.0.5`, `minimatch ^10.2.5`, `webpack-dev-server ^5.2.4`, `uuid ^11.1.1`. **Always verify the production build (`npm run build`) succeeds after adding an override** — these are dev tools so they don't ship, but they can break the build if the major bump is incompatible with how `@wordpress/scripts` invokes them. Drop an override once the upstream catches up.
+- **npm `overrides` for vulnerable transitives.** When `@wordpress/scripts` ships a vulnerable transitive that upstream hasn't bumped yet, we use the `overrides` block in `package.json` to force a patched version. The list is empty since v4.2.0. Old overrides can hold back a fix: `webpack-dev-server ^5.2.4` kept a critical advisory open after the build tool had moved to version 6. **Always verify the production build (`npm run build`) succeeds after adding an override** — these are dev tools so they don't ship, but they can break the build if the major bump is incompatible with how `@wordpress/scripts` invokes them. Drop an override once the upstream catches up.
+- **Composer lockfile rule (v4.2.0).** `composer.lock` is committed and CI installs from it. `composer.json` sets `config.platform.php` to `8.1.0` (the lowest CI version), so the lock resolves versions that install on PHP 8.1, 8.2 and 8.3. Regenerate it only inside the `phptest` container (`docker compose -f docker-compose.test.yml run --rm phptest "composer update --no-interaction --no-scripts"`), never on the host PHP, and commit the result in the same PR as any `composer.json` change. Run `composer audit --locked` before release.
+- **Pinned gate image (v4.2.0).** `docker/phptest/Dockerfile` pins the PHP patch + Alpine tag (`php:8.2.36-cli-alpine3.23`), composer (`2.11.4`), pcov (`1.0.12`) and Semgrep (`1.157.0`). Never use a floating `php:8.2-cli-alpine` tag: it moved to Python 3.14, which Semgrep's `ruamel.yaml.clib` cannot build against. Bump pins deliberately and verify by building the image.
 - **Lock file commits.** `composer.lock` and `package-lock.json` are committed. The plugin's bundled `vendor/` is committed (we ship from `main`; we don't `composer install` at runtime).
 - **Audit before release.** As part of the `release → dev` documentation review (Gate 2), spot-check that this doc still matches reality. New deps must be added here in the same PR.
 

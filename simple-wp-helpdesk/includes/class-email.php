@@ -62,7 +62,7 @@ function swh_parse_template( $template, $data ) {
 	/**
 	 * Filters the fully-rendered email template string.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string               $template The rendered template output.
 	 * @param array<string, mixed> $data     The template data array.
@@ -72,7 +72,7 @@ function swh_parse_template( $template, $data ) {
 		array( $template, $data ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -108,7 +108,7 @@ function swh_send_email( $to, $subject_key, $body_key, $data, $attachments = arr
 	/**
 	 * Filters the email headers array before sending.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $headers Array of header strings (e.g. 'Content-Type: text/html; charset=UTF-8').
 	 * @param string   $to      Recipient email address.
@@ -119,7 +119,7 @@ function swh_send_email( $to, $subject_key, $body_key, $data, $attachments = arr
 		array( $headers, $to, $subject ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	if ( 'html' === $format ) {
 		$body = swh_wrap_html_email( $body, $attachments );

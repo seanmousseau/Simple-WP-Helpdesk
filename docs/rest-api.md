@@ -35,6 +35,12 @@ Quick summary:
 
 ---
 
+## Version check on ticket updates
+
+Every ticket returned by `swh/v1/tickets` carries a `version` (starting at 1) that rises with each change. To avoid overwriting someone else's edit, send the `version` you last read as `expected_version` in a `PATCH /wp-json/swh/v1/tickets/<id>`. If the ticket has changed since, nothing is updated and the response is `409` with code `swh_rest_version_conflict` and `data.current_version`. Reload the ticket and retry. A patch that changes nothing does not raise the version. `expected_version` is optional; leave it out and the update is applied as before. The check is not a lock: two requests that arrive at the same moment can both pass it, and the later write wins. Do not rely on `expected_version` to serialize writers. A value that is not a whole number of 1 or more is rejected with `400`.
+
+---
+
 ## Coming in v4.1.0
 
 Per the [project roadmap](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/roadmap.md), v4.1.0 will introduce a full **public REST API** with:

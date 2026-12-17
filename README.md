@@ -4,7 +4,7 @@
 
 A lightweight, full-featured ticketing system built natively for WordPress. No third-party services required — all data stays on your server.
 
-**Version:** 4.1.1 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
+**Version:** 4.2.0 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
 
 ## Features
 
@@ -19,7 +19,7 @@ A lightweight, full-featured ticketing system built natively for WordPress. No t
 - **HTML and plain-text email notifications** — 14 fully customizable templates with dynamic placeholders and conditional blocks (`{if key}...{endif key}`)
 - **Email branding** — header band with logo, site name, and footer; `swh_email_logo_url` option
 - **Background automation** — auto-close resolved tickets and scheduled data retention
-- **Anti-spam** on all forms — honeypot, Google reCAPTCHA v2, reCAPTCHA Enterprise (score-based), and Cloudflare Turnstile
+- **Anti-spam** — honeypot, or a CAPTCHA on the new ticket form: Google reCAPTCHA v2, reCAPTCHA Enterprise (score-based), or Cloudflare Turnstile
 - **CDN/proxy-aware rate limiting** — persistent, per-action keys, survives cache flushes
 - **Protected file uploads** served through a proxy endpoint (no direct URL access)
 - **Token expiration** with configurable TTL and auto-rotation for portal links
@@ -34,6 +34,7 @@ A lightweight, full-featured ticketing system built natively for WordPress. No t
 - **Unified design token system** — shadow, z-index, and easing scales in `swh-shared.css`
 - **CSAT satisfaction prompt** — optional 1–5 star rating after ticket closure
 - **GDPR tools** — per-email data purge, retention policies, full uninstall cleanup
+- **Outbound webhooks** — signed JSON requests to your own service on ticket events, with retries, a delivery log and Resend. Receiver guide with PHP, Node.js and Python examples: [Receiving webhooks](https://seanmousseau.github.io/Simple-WP-Helpdesk/developer/webhooks)
 - **Inbound email webhook** — `POST /wp-json/swh/v1/inbound-email` with Bearer auth — see [end-user guide](https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook)
 - **Public REST API v1** (`swh/v1`) — tickets CRUD, replies, technicians, categories, public-settings allowlist. Scoped, bcrypt-hashed, revocable API keys with per-key rate-limit override. OpenAPI 3.1 spec + admin Redoc viewer. See [API keys](https://seanmousseau.github.io/Simple-WP-Helpdesk/api-keys) and [API reference](https://seanmousseau.github.io/Simple-WP-Helpdesk/api-reference).
 - **Accessibility (WCAG 2.2 AA)** — semantic fieldsets, ARIA labels, focus rings in both themes

@@ -303,8 +303,15 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		/**
 		 * Sets the dirty flag when any form field changes.
 		 */
-		settingsForm.addEventListener( 'input', function () { swhDirty = true; } );
-		settingsForm.addEventListener( 'change', function () { swhDirty = true; } );
+		// A control that belongs to another form (the webhook form uses the form attribute)
+		// bubbles its events here, but is not a change to these settings.
+		const markDirty = function ( e ) {
+			const form = e.target && e.target.form;
+			if ( form && form !== settingsForm ) { return; }
+			swhDirty = true;
+		};
+		settingsForm.addEventListener( 'input', markDirty );
+		settingsForm.addEventListener( 'change', markDirty );
 
 		/**
 		 * Clears the dirty flag when the form is submitted (user chose to save).

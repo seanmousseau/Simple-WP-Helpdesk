@@ -189,7 +189,9 @@ Customize the frontend text shown to clients after form actions:
 | **Google reCAPTCHA Enterprise** | Score-based; requires Site Key, Project ID, API Key, and a score threshold (0.0 = likely bot, 1.0 = likely human) |
 | **Cloudflare Turnstile** | Privacy-friendly CAPTCHA alternative; requires Site Key + Secret Key |
 
-Protection applies to: the ticket submission form, the ticket lookup form, and the portal reply/close/reopen forms.
+reCAPTCHA and Turnstile protect the **new ticket form** only. Clients reach the portal through the private link to their ticket, so replying, closing, and re-opening need no CAPTCHA. Anyone who has a ticket link can post replies on that ticket, at most one every 30 seconds per IP address.
+
+The honeypot check runs for new tickets, the ticket lookup form, and portal replies.
 
 ---
 
@@ -206,12 +208,54 @@ Third-party integrations and inbound channels.
 
 Full setup instructions, payload format, response codes, and troubleshooting: **[Inbound Email Webhook](inbound-webhook)**.
 
+### Outbound webhooks
+
+*Since 4.2.0.* Send a signed HTTPS request to your own service when something happens to a ticket. Manage webhooks in **Settings → Integrations → Outbound webhooks**.
+
+| Field | Description |
+|---|---|
+| **Label** | A name for you, 1 to 60 characters. |
+| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. |
+| **Events** | One or more of: ticket created, reply added, status changed, ticket assigned, ticket closed, ticket reopened, SLA breached, satisfaction rating submitted. |
+| **Send events to this webhook** | Untick to keep the webhook saved but paused. |
+
+**Signing secret.** Creating a webhook, or choosing **New secret**, shows its secret once in a dialog. Copy it then; it cannot be shown again. Your receiver uses it to check the `X-SWH-Signature` header. A new secret replaces the old one at once, including for deliveries waiting to be retried.
+
+**Test.** Saving a webhook sends one test event, and the **Test** button sends another. The result appears in the row in plain words. A failed test does not undo a save. A test never counts toward auto-pause, and a webhook shows **Never delivered** until a delivery succeeds.
+
+**Status.**
+
+| Status | Meaning |
+|---|---|
+| **Enabled** | Active, and something has been delivered. |
+| **Never delivered** | Active, but nothing has been delivered yet. |
+| **Paused** | Switched off by you. Nothing is sent. Events that were waiting are dropped. |
+| **Auto-paused** | Stopped after too many failed deliveries in a row. Use **Resume** once the receiver works. |
+
+**Auto-pause threshold.** A webhook pauses after this many failed deliveries in a row. Default 20; allowed 1 to 1000. A delivery counts as failed once its last retry has failed.
+
+**Deliveries.** Choose **Deliveries** on a row to open its log. It loads when you open it and shows the newest 100 deliveries, newest first. Choose **Refresh** to load it again. Times are in the time zone of your site.
+
+| Column | Meaning |
+|---|---|
+| **Time** | When the delivery was stored. |
+| **Event** | The event that caused it. A test event shows as **Test ping**. |
+| **Delivery ID** | The ID your receiver gets in the `X-SWH-Delivery-ID` header. A retry keeps it; a resend gets a new one. |
+| **Status** | **Queued** (waiting to be sent or retried), **Sending**, **Delivered** or **Failed**. A failed or retrying delivery says why in plain words. |
+| **Response** | The HTTP status your receiver answered, or a dash. |
+| **Attempts** and **Duration** | How many times it was tried, and how long the last try took. |
+| **Next retry** | When the next try is due. Only queued deliveries have one. |
+
+The log never shows the body of an event, its headers or your secret.
+
+**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so.
+
+**Delete** removes the webhook and its delivery log.
+
 ### Coming soon
 
-The Integrations tab currently lists these planned features as placeholders:
+The Integrations tab lists this planned feature as a placeholder:
 
-- **REST API keys** — scoped key management for the public `/swh/v1` API (v4.1)
-- **Outbound webhooks** — HMAC-signed event subscriptions with delivery log + retry (v4.2)
 - **Native integrations** — Slack, Microsoft Teams, Discord, Zapier (v4.3)
 
 ---
@@ -246,22 +290,26 @@ When templates are configured, the submission form displays a **Request Type** d
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Attachment Retention Days** | Delete physical files older than N days (0 = disabled) | `0` |
-| **Ticket Retention Days** | Delete entire tickets inactive for N days (0 = disabled) | `0` |
+| **Attachment Retention Days** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
+| **Ticket Retention Days** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
 
-Retention jobs run hourly in micro-batches to avoid server timeouts.
+Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
+
+No tool deletes files in your Media Library, or files that another ticket still uses. That also applies to the Danger Zone and to uninstalling.
 
 ### Uninstallation
 
-Check **Delete all plugin data on uninstall** to permanently remove all tickets, attachments, and settings when the plugin is deleted from WordPress.
+Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
 
 ### Danger Zone
 
 | Action | Effect |
 |--------|--------|
-| **Purge All Tickets** | Permanently deletes every ticket and its attachments |
-| **GDPR Email Purge** | Deletes all tickets, replies, and files associated with a specific email address |
-| **Factory Reset** | Resets all settings to defaults; does not delete tickets |
+| **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
+| **Delete Client Data** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
+| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
+
+If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
 
 ---
 

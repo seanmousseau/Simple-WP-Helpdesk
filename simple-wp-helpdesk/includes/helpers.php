@@ -333,6 +333,29 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 }
 
 /**
+ * Stores the staff-only flag on a freshly inserted internal note.
+ *
+ * Every consumer treats a comment without `_is_internal_note` as public, so a note
+ * whose flag was not stored must not survive: it is deleted and the caller stops
+ * before any hook, webhook, email or version bump can see it.
+ *
+ * @since 4.2.0
+ *
+ * @param int $comment_id Comment ID returned by `wp_insert_comment()`.
+ * @return bool True when the flag is stored; false when the note was deleted.
+ */
+function swh_store_internal_note_flag( int $comment_id ): bool {
+	if ( false !== update_comment_meta( $comment_id, '_is_internal_note', '1' ) ) {
+		return true;
+	}
+	if ( ! wp_delete_comment( $comment_id, true ) ) {
+		// Neither marked nor deleted: the note may be shown as public. Log the ID only, never the text.
+		error_log( sprintf( 'Simple WP Helpdesk: internal note %d could not be marked or deleted and may be visible to the requester.', $comment_id ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- A rare data-integrity failure that must reach the site owner.
+	}
+	return false;
+}
+
+/**
  * Fires `swh_ticket_replied` after a helpdesk reply comment is inserted.
  *
  * Centralises the staff-detection logic: an author is treated as a staff
@@ -381,6 +404,56 @@ function swh_get_all_option_keys() {
 }
 
 /**
+ * Normalizes a status or priority label for comparison.
+ *
+ * Lower case (multibyte aware, so `Открыт`, `Élevée` and `Überfällig` work), and every
+ * run of spaces, hyphens and underscores becomes one underscore. The inbox JavaScript
+ * builds the same key (`toLowerCase()` and `/[\s_-]+/g`). Text that is not valid UTF-8
+ * gives an empty string, which matches nothing.
+ *
+ * @since 4.2.0
+ * @param string $label Label, key or token.
+ * @return string Normalized form, or '' when empty or not valid UTF-8.
+ */
+function swh_normalize_label( string $label ): string {
+	if ( '' === $label || 1 !== preg_match( '//u', $label ) ) {
+		return '';
+	}
+	// Without mbstring only ASCII capitals are lowered; the rest must then match exactly.
+	$lower      = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	$normalized = preg_replace( '/[\s_-]+/u', '_', $lower );
+	return is_string( $normalized ) ? $normalized : '';
+}
+
+/**
+ * Finds the configured label a status or priority value stands for.
+ *
+ * An exact label always wins. Otherwise exactly one label must have the same
+ * normalized form (see swh_normalize_label()); two labels that normalize alike
+ * make the value ambiguous and nothing matches.
+ *
+ * @since 4.2.0
+ * @param string   $value  Label or token from a client.
+ * @param string[] $labels Configured labels.
+ * @return string The configured label, or '' when none or more than one matches.
+ */
+function swh_resolve_label( string $value, array $labels ): string {
+	if ( '' === $value ) {
+		return '';
+	}
+	$labels = array_values( array_filter( $labels, static fn( $label ): bool => is_string( $label ) && '' !== $label ) );
+	if ( in_array( $value, $labels, true ) ) {
+		return $value;
+	}
+	$wanted = swh_normalize_label( $value );
+	if ( '' === $wanted ) {
+		return '';
+	}
+	$matches = array_values( array_unique( array_filter( $labels, static fn( string $label ): bool => swh_normalize_label( $label ) === $wanted ) ) );
+	return 1 === count( $matches ) ? $matches[0] : '';
+}
+
+/**
  * Returns the configured list of ticket statuses.
  *
  * @return string[] Trimmed status label strings.
@@ -392,7 +465,7 @@ function swh_get_statuses() {
 	/**
 	 * Filters the list of available ticket statuses.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $statuses Array of status label strings.
 	 */
@@ -401,7 +474,7 @@ function swh_get_statuses() {
 		array( $statuses ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -417,7 +490,7 @@ function swh_get_priorities() {
 	/**
 	 * Filters the list of available ticket priorities.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param string[] $priorities Array of priority label strings.
 	 */
@@ -426,7 +499,7 @@ function swh_get_priorities() {
 		array( $priorities ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 }
 
@@ -628,7 +701,7 @@ function swh_ip_in_list( string $ip, array $cidrs ): bool {
  *
  * Returns true if spam is detected (i.e., the submission should be blocked).
  *
- * @param bool $check_captcha Whether to check CAPTCHA (skip on lookup forms that have no CAPTCHA).
+ * @param bool $check_captcha Whether to check CAPTCHA (skip on the lookup and portal forms, which show none).
  * @return bool True if the submission is spam, false if it is legitimate.
  */
 function swh_check_antispam( $check_captcha = true ) {
@@ -876,9 +949,12 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
  * @since 3.0.0
  * @param int $source_id Ticket to merge from (will be closed).
  * @param int $target_id Ticket to merge into (receives all conversation).
- * @return bool True on success, false if either post is invalid.
+ * @return bool True on success, false if either post is invalid or both are the same.
  */
 function swh_merge_tickets( int $source_id, int $target_id ): bool {
+	if ( $source_id === $target_id ) {
+		return false;
+	}
 	$source = get_post( $source_id );
 	$target = get_post( $target_id );
 	if ( ! $source || ! $target || 'helpdesk_ticket' !== $source->post_type || 'helpdesk_ticket' !== $target->post_type ) {
@@ -896,6 +972,48 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		)
 	);
 	$comments = is_array( $comments ) ? $comments : array();
+
+	// The source ticket's old link must keep opening the files it had, and only those
+	// exact files. Record, before anything moves, a grant for each public file about to
+	// move: its name, a fingerprint of the file as it is now, and the ID of the reply it
+	// belongs to (0 for the ticket's own list). Internal notes never get a grant.
+	// swh_merged_grant_holds() checks the grant again on every request.
+	$grants    = array();
+	$own_files = get_post_meta( $source_id, '_ticket_attachments', true );
+	foreach ( is_array( $own_files ) ? $own_files : array() as $url ) {
+		$grants[] = swh_make_file_grant( is_string( $url ) ? $url : '', 0 );
+	}
+	foreach ( $comments as $comment ) {
+		if ( ! $comment instanceof WP_Comment ) {
+			continue;
+		}
+		$comment_id = (int) $comment->comment_ID;
+		$internal   = get_comment_meta( $comment_id, '_is_internal_note', true );
+		if ( is_scalar( $internal ) && ! in_array( (string) $internal, array( '', '0' ), true ) ) {
+			continue;
+		}
+		$reply_files = get_comment_meta( $comment_id, '_attachments', true );
+		foreach ( is_array( $reply_files ) ? $reply_files : array() as $url ) {
+			$grants[] = swh_make_file_grant( is_string( $url ) ? $url : '', $comment_id );
+		}
+		$legacy_file = get_comment_meta( $comment_id, '_attachment_url', true );
+		if ( is_string( $legacy_file ) ) {
+			$grants[] = swh_make_file_grant( $legacy_file, $comment_id );
+		}
+	}
+	$grants = array_values( array_filter( $grants ) );
+	if ( array() !== $grants ) {
+		$kept = get_post_meta( $source_id, '_swh_merged_files', true );
+		update_post_meta( $source_id, '_swh_merged_files', array_merge( is_array( $kept ) ? $kept : array(), $grants ) );
+	}
+	// Where the ticket went. A ticket merged again (chain) keeps the earlier targets.
+	$targets = get_post_meta( $source_id, '_swh_merged_into', true );
+	$targets = is_array( $targets ) ? $targets : array();
+	if ( ! in_array( $target_id, $targets, true ) ) {
+		$targets[] = $target_id;
+		update_post_meta( $source_id, '_swh_merged_into', $targets );
+	}
+
 	foreach ( $comments as $comment ) {
 		if ( ! $comment instanceof WP_Comment ) {
 			continue;
@@ -911,9 +1029,14 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	// Merge root-level attachment URLs (files attached to the ticket, not to a reply comment).
 	$source_attach = get_post_meta( $source_id, '_ticket_attachments', true );
 	$target_attach = get_post_meta( $target_id, '_ticket_attachments', true );
+	$moved         = true;
 	if ( is_array( $source_attach ) && ! empty( $source_attach ) ) {
 		$merged_attach = is_array( $target_attach ) ? array_merge( $target_attach, $source_attach ) : $source_attach;
-		update_post_meta( $target_id, '_ticket_attachments', $merged_attach );
+		// Only one ticket may list a file: deleting either would otherwise delete it for both.
+		$moved = false !== update_post_meta( $target_id, '_ticket_attachments', $merged_attach );
+		if ( $moved ) {
+			delete_post_meta( $source_id, '_ticket_attachments' );
+		}
 	}
 
 	// Merge attachment orignames (URL → original filename maps).
@@ -921,32 +1044,33 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$target_names = get_post_meta( $target_id, '_swh_attachment_orignames', true );
 	if ( is_array( $source_names ) && ! empty( $source_names ) ) {
 		$merged = is_array( $target_names ) ? array_merge( $target_names, $source_names ) : $source_names;
-		update_post_meta( $target_id, '_swh_attachment_orignames', $merged );
+		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', $merged ) && $moved ) {
+			delete_post_meta( $source_id, '_swh_attachment_orignames' );
+		}
 	}
 
 	// Add system notes.
-	$source_uid        = swh_get_string_meta( $source_id, '_ticket_uid' );
-	$target_uid        = swh_get_string_meta( $target_id, '_ticket_uid' );
-	$target_comment_id = wp_insert_comment(
-		array(
-			'comment_post_ID'  => $target_id,
-			'comment_type'     => 'helpdesk_reply',
-			'comment_content'  => sprintf( 'Merged from ticket %s.', $source_uid ),
-			'comment_approved' => 1,
-			'comment_meta'     => array( '_is_internal_note' => '1' ),
-		)
+	$source_uid = swh_get_string_meta( $source_id, '_ticket_uid' );
+	$target_uid = swh_get_string_meta( $target_id, '_ticket_uid' );
+	$notes      = array(
+		$target_id => sprintf( 'Merged from ticket %s.', $source_uid ),
+		$source_id => sprintf( 'Merged into ticket %s.', $target_uid ),
 	);
-	swh_fire_ticket_replied( $target_id, $target_comment_id, 0 );
-	$source_comment_id = wp_insert_comment(
-		array(
-			'comment_post_ID'  => $source_id,
-			'comment_type'     => 'helpdesk_reply',
-			'comment_content'  => sprintf( 'Merged into ticket %s.', $target_uid ),
-			'comment_approved' => 1,
-			'comment_meta'     => array( '_is_internal_note' => '1' ),
-		)
-	);
-	swh_fire_ticket_replied( $source_id, $source_comment_id, 0 );
+	foreach ( $notes as $note_ticket_id => $note ) {
+		swh_insert_helpdesk_reply(
+			$note_ticket_id,
+			array(
+				'body'             => $note,
+				'is_internal_note' => true,
+				'is_system'        => true,
+				'dispatch_email'   => false,
+			),
+			array(
+				'source'   => 'merge',
+				'actor_id' => get_current_user_id(),
+			)
+		);
+	}
 
 	// Close the source ticket.
 	$defs          = swh_get_defaults();
@@ -1043,7 +1167,7 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	/**
 	 * Filters the rate-limit TTL (in seconds) for a given action.
 	 *
-	 * @deprecated 4.0 Retained for back-compat through SWH 4.2.
+	 * @deprecated 4.0 Retained for back-compat through SWH 4.x (earliest removal: SWH 5.0).
 	 * @since 2.1.0
 	 * @param int    $ttl    Lock duration in seconds.
 	 * @param string $action The action identifier being rate-limited.
@@ -1053,7 +1177,7 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 		array( $ttl, $action ),
 		'4.0',
 		'',
-		'Filter is retained for back-compat through SWH 4.2; no direct replacement yet.'
+		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	$ttl          = is_scalar( $filtered_ttl ) ? intval( $filtered_ttl ) : $ttl;
 	$key          = 'swh_rl_' . md5( $action . '_' . swh_get_client_ip() );
@@ -1061,8 +1185,42 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	if ( false !== $val && is_scalar( $val ) && intval( $val ) > time() ) {
 		return true;
 	}
-	update_option( $key, time() + $ttl, false );
+	$expires = time() + $ttl;
+	update_option( $key, $expires, false );
+	// Remember what this request locked, so swh_release_rate_limit() can only
+	// release its own lock.
+	$held                             = isset( $GLOBALS['_swh_held_rate_limits'] ) && is_array( $GLOBALS['_swh_held_rate_limits'] ) ? $GLOBALS['_swh_held_rate_limits'] : array();
+	$held[ $key ]                     = $expires;
+	$GLOBALS['_swh_held_rate_limits'] = $held;
 	return false;
+}
+
+/**
+ * Releases a rate-limit lock that this request took with swh_is_rate_limited().
+ *
+ * Call it when the action did not happen, so the client can try again at once.
+ * Keep the lock while the request is processed and release it last: a client
+ * then never has more than one attempt per action in progress.
+ *
+ * Does nothing when this request does not hold the lock, or when the lock has
+ * expired and may belong to a later request.
+ *
+ * @since 4.2.0
+ * @param string $action The action identifier passed to swh_is_rate_limited().
+ * @return void
+ */
+function swh_release_rate_limit( string $action ): void {
+	$key  = 'swh_rl_' . md5( $action . '_' . swh_get_client_ip() );
+	$held = isset( $GLOBALS['_swh_held_rate_limits'] ) && is_array( $GLOBALS['_swh_held_rate_limits'] ) ? $GLOBALS['_swh_held_rate_limits'] : array();
+	if ( ! isset( $held[ $key ] ) ) {
+		return;
+	}
+	$expires = $held[ $key ];
+	unset( $held[ $key ] );
+	$GLOBALS['_swh_held_rate_limits'] = $held;
+	if ( is_int( $expires ) && $expires > time() ) {
+		delete_option( $key );
+	}
 }
 
 if ( ! function_exists( 'swh_render_empty_state' ) ) {
@@ -1166,7 +1324,6 @@ if ( ! function_exists( 'swh_enqueue_toast_script' ) ) {
 		$deps       = array();
 		$version    = SWH_VERSION;
 		if ( file_exists( $asset_file ) ) {
-			// @phpstan-ignore-next-line include.fileNotFound
 			$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 			if ( is_array( $asset ) ) {
 				if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
@@ -1212,4 +1369,81 @@ if ( ! function_exists( 'swh_rest_require' ) ) {
 	function swh_rest_require( string $scope ): callable {
 		return \SWH\Rest\Auth::require_scope( $scope );
 	}
+}
+
+/**
+ * Gives a new ticket its identity: UID, portal token and, when a portal page
+ * is configured, the portal URL.
+ *
+ * Writes `_ticket_uid`, `_ticket_token`, `_ticket_token_created` and (only
+ * when `swh_ticket_page_id` is set) `_ticket_url`. Does nothing and returns
+ * false when the ticket already has a UID, so callers can use the return value
+ * to tell a new ticket from one that is already set up.
+ *
+ * The token is stored here, before any caller builds a link with
+ * {@see swh_get_secure_ticket_link()}.
+ *
+ * @since 4.2.0
+ * @param int $ticket_id Ticket post ID.
+ * @return bool True if identity was written, false if a UID already existed.
+ */
+function swh_bootstrap_ticket_identity( int $ticket_id ): bool {
+	if ( '' !== swh_get_string_meta( $ticket_id, '_ticket_uid' ) ) {
+		return false;
+	}
+	update_post_meta( $ticket_id, '_ticket_uid', 'TKT-' . str_pad( (string) $ticket_id, 4, '0', STR_PAD_LEFT ) );
+	update_post_meta( $ticket_id, '_ticket_token', wp_generate_password( 20, false ) );
+	update_post_meta( $ticket_id, '_ticket_token_created', time() );
+	$portal_page_id = swh_get_int_option( 'swh_ticket_page_id', 0 );
+	if ( $portal_page_id ) {
+		update_post_meta( $ticket_id, '_ticket_url', get_permalink( $portal_page_id ) );
+	}
+	return true;
+}
+
+/**
+ * Fires `swh_ticket_created` with the same data shape the public form sends.
+ *
+ * Values are read from the ticket (`name`, `email`, `title`, `message`,
+ * `status`, `priority`, `ticket_id`, `ticket_url`, `admin_url`). Anything in
+ * `$data` wins over what is read, and extra keys pass through. `ticket_url`
+ * is an empty string when no portal link can be built.
+ *
+ * Call this once per new ticket, after its identity and defaults are saved.
+ *
+ * @since 4.2.0
+ * @param int                  $ticket_id Ticket post ID.
+ * @param array<string, mixed> $data      Values that override the ones read from the ticket.
+ * @return void
+ */
+function swh_fire_ticket_created( int $ticket_id, array $data = array() ): void {
+	$post       = get_post( $ticket_id );
+	$secure_url = swh_get_secure_ticket_link( $ticket_id );
+	$read       = array(
+		'name'       => swh_get_string_meta( $ticket_id, '_ticket_name' ),
+		'email'      => swh_get_string_meta( $ticket_id, '_ticket_email' ),
+		'title'      => $post instanceof WP_Post ? $post->post_title : '',
+		'message'    => $post instanceof WP_Post ? $post->post_content : '',
+		'status'     => swh_get_string_meta( $ticket_id, '_ticket_status' ),
+		'priority'   => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
+		'ticket_id'  => swh_get_string_meta( $ticket_id, '_ticket_uid' ),
+		'ticket_url' => false !== $secure_url ? $secure_url : '',
+		'admin_url'  => swh_admin_ticket_url( $ticket_id ),
+	);
+	// `$data + $read` keeps the caller's key order and lets its values win.
+	$payload = $data + $read;
+
+	/**
+	 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
+	 *
+	 * Fires once per ticket from the public form, the admin editor and the REST API.
+	 * A ticket first saved as a draft in wp-admin fires at that first save, not when it
+	 * is published later (see docs/hooks.md).
+	 *
+	 * @since 2.1.0
+	 * @since 4.2.0 Also fires for tickets created in wp-admin and through REST v1.
+	 * @param int                  $ticket_id The new ticket post ID.
+	 * @param array<string, mixed> $data      Ticket data: name, email, title, message, status, priority, ticket_id, ticket_url, admin_url.
+	 */
+	do_action( 'swh_ticket_created', $ticket_id, $payload );
 }

@@ -60,23 +60,29 @@ Every entry point below ultimately routes through `swh_update_ticket_fields()` (
 | Admin save-post (`save_post_helpdesk_ticket`) | `admin/class-ticket-editor.php` (`swh_save_ticket_data`) | WP nonce + `edit_post` capability |
 | Internal REST drawer (`PATCH /swh/v1/tickets/{id}`) | `src/Rest/TicketController.php` | Logged-in `edit_posts` capability |
 | **Public REST v1** (`POST /swh/v1/tickets`, `PATCH /swh/v1/tickets/{id}`) | `src/Rest/V1/TicketsController.php` | `swh_rest_require( 'write' )` — logged-in `edit_posts` or `write`-scoped API key |
-| Bulk action controller (`POST /swh/v1/bulk-action`) | `src/Rest/BulkController.php` | Logged-in `edit_posts` |
+| Bulk action controller (`POST /swh/v1/bulk-action`) | `src/Rest/BulkController.php` | Logged-in `edit_posts`. The inbox sends the configured label; goes through `swh_update_ticket_fields()` with the configured labels; `close` stores the first configured closed status; a value that is not configured is reported as a `invalid_value` conflict |
 | Inbound email webhook | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token (`swh_inbound_secret`) |
 | Portal close / reopen | `frontend/class-portal.php` (admin-post handlers) | `_ticket_token` (`hash_equals`) + WP nonce |
 | Auto-close cron | `includes/class-cron.php` | n/a (server-side) |
 
 ### Entry points that insert a reply (`helpdesk_reply` comment)
 
-Every entry point below ultimately routes through `swh_insert_helpdesk_reply()` (invariant #20 in `design-document.md`). The helper handles body sanitisation (`wp_kses_post`), attachment validation, `_swh_unread` / `_ticket_first_response_at` bookkeeping, email dispatch via `swh_send_email()` (invariant #2), and firing `swh_ticket_replied`.
+Every entry point below except inbound email routes through `swh_insert_helpdesk_reply()` (invariant #20 in `design-document.md`). The helper handles body sanitisation (`wp_kses_post`, or `sanitize_textarea_field` for portal text), attachment validation, `_swh_unread` / `_ticket_first_response_at` bookkeeping, email dispatch via `swh_send_email()` (invariant #2), and firing `swh_ticket_replied`.
 
 | Entry point | File | Auth |
 |---|---|---|
 | Admin form ("Add Reply" / "Add Internal Note") | `admin/class-ticket-editor.php` (`swh_save_ticket_data`) | WP nonce + `edit_post` capability |
 | **Public REST v1** (`POST /swh/v1/tickets/{id}/replies`) | `src/Rest/V1/RepliesController.php` | `swh_rest_require( 'write' )` — logged-in `edit_posts` or `write`-scoped API key |
-| Internal REST drawer (`POST /swh/v1/tickets/{id}/reply` — legacy) | `src/Rest/TicketController.php` | Logged-in `edit_posts` (migration to the canonical helper is scheduled for v4.2) |
-| Portal reply | `frontend/class-portal.php` | `_ticket_token` (`hash_equals`) + WP nonce (migration scheduled for v4.2) |
-| Inbound email webhook (when matched to an existing ticket) | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token (migration scheduled for v4.2) |
+| Internal REST drawer (`POST /swh-admin/v1/tickets/{id}/reply`) | `src/Rest/TicketController.php` | Logged-in `edit_posts` |
+| Portal reply, close and reopen | `frontend/class-portal.php` (`swh_portal_insert_reply`) | `_ticket_token` (`hash_equals`) + WP nonce |
+| Inbound email webhook (when matched to an existing ticket) | `simple-wp-helpdesk.php` + `class-email.php` | Bearer token. Inserts directly; stores its metadata before firing the event |
 | Merge breadcrumb | `includes/helpers.php` (`swh_merge_tickets`) | n/a (server-side, fired by admin merge UI) |
+
+The version rises once for an admin edit (editor save, Quick Edit or Bulk Edit), a REST PATCH, an inbox drawer PATCH or a bulk tag change that changes a field (status, priority, assignee, requester, CC list, title, content or category), and not at all when the saved values equal the stored ones. The admin edit compares against values read in `pre_post_update`, before core writes the title, content and categories; `swh_finish_ticket_save()` bumps once, after the whole save. Autosaves, revisions, new tickets and `wp_update_post()` calls from other code (REST, merge) are not counted there. A title or description changed through XML-RPC or WP-CLI does not raise the version. A reply bumps it through `swh_insert_helpdesk_reply()`. If the internal-note flag of a note cannot be stored, the note is deleted and the helper returns `false` before the version, the hook or any email. In the ticket editor the staff member then sees an error notice after the redirect (`swh_note_failed`). Close and empty-reopen comments carry `_swh_status_marker = 1`. Merge notes are system notes: internal, with no version bump, unread flag or activity update. The merge moves `_ticket_attachments` and `_swh_attachment_orignames`: the source no longer lists the files, so deleting it leaves them alone. It also records `_swh_merged_into` and one `_swh_merged_files` grant per moved public file, so the source's old link still opens them (see `contract-file-uploads.md`).
+
+**One-time repair of stored labels (4.2.0).** Before 4.2.0 the inbox bulk actions stored values such as `closed` or `in_progress` instead of the configured label. `swh_repair_stored_ticket_labels()`, called once from `swh_run_upgrade_routine()` (flag `swh_labels_repaired_v1`), rewrites a stored `_ticket_status` / `_ticket_priority` only when it is not a configured label and exactly one configured label equals it after lower-casing and treating space, hyphen and underscore alike. No match, or more than one, leaves it unchanged; `closed` is not mapped onto a renamed closed status. It compares case-sensitively, covers `helpdesk_ticket` posts in every post status including Trash, and runs one UPDATE per wrong value. It is a deliberate exception to invariants #1 and #19: it writes `_ticket_status` / `_ticket_priority` in SQL, fires no hooks, writes no `_resolved_timestamp` and changes no other field. Effects: a repaired In Progress ticket rejoins the SLA check and staff may get a breach email; a repaired Closed ticket can be rated and reopened by its client again (also by email); a repaired Resolved ticket gets no resolved time, so auto-close skips it unless it still carries an old one from an earlier proper resolve. Matching uses `swh_normalize_label()` (multibyte lower case, runs of space, hyphen and underscore as one) and `swh_resolve_label()` (an exact label wins; otherwise exactly one label may match). Values stored through `sanitize_key()` that lost non-ASCII letters cannot be matched and are left alone.
+
+**Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email.
 
 ---
 
@@ -105,7 +111,7 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | Event | Action(s) fired |
 |---|---|
 | Pre-create | `swh_pre_ticket_create( $data )` |
-| Created | `swh_ticket_created( $ticket_id, $data )` |
+| Created | `swh_ticket_created( $ticket_id, $data )`, once per ticket from the public form, the admin editor and REST v1 (see "Created event" below) |
 | Any reply inserted | `swh_ticket_replied( $ticket_id, $comment_id, $is_staff_reply )` |
 | Status changed | `swh_ticket_status_changed( $ticket_id, $old, $new )` |
 | Transitioned to closed | `swh_ticket_closed( $ticket_id, $previous_status )` |
@@ -115,6 +121,20 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )` |
 
 Signatures are public API; see `api-contract.md`.
+
+### Created event
+
+`swh_ticket_created` fires exactly once per ticket, through `swh_fire_ticket_created()`, after `swh_bootstrap_ticket_identity()` has stored `_ticket_uid`, `_ticket_token`, `_ticket_token_created` and, when a portal page is configured, `_ticket_url`.
+
+| Source | When it fires |
+|---|---|
+| Public form | After meta, attachments, assignment rules and both emails. The form keeps `_ticket_url` as the permalink of the page holding the form. |
+| Admin editor | In the save that gives the ticket its identity, and only when the ticket had no status and no UID before that save. The check reads `_ticket_status` before the same save writes it. Autosaves, auto-drafts, revisions, Quick Edit and bulk edit never fire it. |
+| REST `POST /tickets` | After identity (written before the field patch), the field patch and the seeded defaults, before the response is built. A create rolled back for an invalid field deletes the post and does not fire `swh_ticket_created`; the hooks of the field changes that were made before the rollback have already fired. |
+
+A ticket created through REST in v4.1 has a status but no UID. Its first admin save writes the identity and does not fire the event.
+
+The event never comes with a status-changed event: initial-create sites write the first status directly or through `swh_set_ticket_status()`, which stays silent when there was no prior status.
 
 ---
 
@@ -128,6 +148,18 @@ Signatures are public API; see `api-contract.md`.
 | Token expired on portal load | Lookup form rendered; focus moved to the email field |
 | `swh_set_ticket_status` called with current status | No-op; no hooks fired |
 | `wp_insert_post` fails inside `swh_create_ticket` | Rolls back any pre-inserted meta; user sees error |
+
+---
+
+## Outbound webhook events (v4.2.0)
+
+`SWH\Webhooks\Events` listens to the eight lifecycle actions at priority 20. A listener only notes the event. On `shutdown` the plugin reads the finished ticket and stores one delivery per active webhook that wants the event.
+
+- `ticket.created` is stored before the ticket's other events. The rest keep the order in which they fired.
+- The body describes the ticket as it was at the end of the request. Its `timestamp` is when the action fired.
+- `changes` is present on `ticket.status_changed` (`status`) and `ticket.assigned` (`assignee`, where `null` means unassigned).
+- A ticket or reply that is gone by then sends nothing. Internal notes and portal status lines are never sent.
+- A fatal error can lose the events of that request.
 
 ---
 
