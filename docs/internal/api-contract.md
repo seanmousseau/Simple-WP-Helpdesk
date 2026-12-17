@@ -54,7 +54,7 @@ Listed in `docs/hooks.md`. Enumerated for reference:
 | Hook | Signature | Since |
 |---|---|---|
 | `swh_pre_ticket_create` | `(array $data)` | 2.1.0 |
-| `swh_ticket_created` | `(int $ticket_id, array $data)` | 2.1.0 |
+| `swh_ticket_created` | `(int $ticket_id, array $data)` | 2.1.0 (fires from the form, the admin editor and REST v1 since 4.2.0) |
 | `swh_ticket_status_changed` | `(int $ticket_id, string $old_status, string $new_status)` | 3.7.0 |
 | `swh_ticket_closed` | `(int $ticket_id, string $previous_status)` | 3.7.0 |
 | `swh_ticket_reopened` | `(int $ticket_id, string $previous_status)` | 3.7.0 |
@@ -139,6 +139,7 @@ Locked code enum (also defined as `SWH\Rest\Errors` class constants):
 | `swh_rest_rate_limited` | 429 | Per-key rate limit exceeded (Phase 7) |
 | `swh_rest_not_found` | 404 | Resource lookup failed |
 | `swh_rest_validation_failed` | 400 | Schema / input validation failure |
+| `swh_rest_version_conflict` | 409 | `expected_version` on a PATCH no longer matches the ticket (v4.2.0). `data.current_version` carries the live version. |
 
 ### Endpoints
 
@@ -178,6 +179,7 @@ Pagination headers: `X-WP-Total` (total result count) and `X-WP-TotalPages` (tot
   "assignee": { "id": 3, "display_name": "Jane Tech" },
   "requester": { "email": "client@example.com", "name": "Alice Client" },
   "category": { "id": 7, "name": "Billing", "slug": "billing" },
+  "version": 6,
   "sla": { "due_at": 1779999999, "breached": false },
   "csat": { "score": null, "comment": null },
   "created_at": 1779800000,
@@ -192,6 +194,8 @@ Pagination headers: `X-WP-Total` (total result count) and `X-WP-TotalPages` (tot
 
 Internal post meta (`_swh_unread`, `_swh_api_access_log`, `_ticket_token`, …) is intentionally excluded.
 
+Since v4.2.0: `version` is the optimistic-lock counter (starts at 1). `sla.breached` is true when `_ticket_sla_status` is `breach`. `sla.due_at` is the creation time plus `swh_sla_breach_hours`, measured the way `swh_process_sla_check()` measures a breach, or `null` when breach hours is 0 or less. `csat.comment` is reserved and always `null`.
+
 **POST `/swh/v1/tickets` body (minimum):**
 
 ```json
@@ -202,12 +206,15 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 
 **PATCH `/swh/v1/tickets/{id}` body** — any subset of the keys above (no `subject` is required; PATCH is partial). Status / priority / assignee / category / subject / body / requester contact mutations all route through `swh_update_ticket_fields()` (invariant #19, design-document.md). Invalid values are rejected before any side effects with `swh_rest_validation_failed`.
 
+**`expected_version` (optional, v4.2.0)** — send the `version` from your last read. It is checked before anything is written, and before the empty-patch shortcut. A stale value returns `409` `swh_rest_version_conflict` with `data.current_version`; nothing is written and no event fires. A value that is not a whole number of 1 or more (`5.5`, `true`, `0`, `-1`, `"abc"`; the digit string `"5"` is accepted) returns `400` `swh_rest_validation_failed` with `data.errors.expected_version`. Omit it and the PATCH behaves as it did in v4.1. Every PATCH that applies at least one field raises `version` by one (a status change already does, and is not counted twice). This includes a patch that returns `400` because another field was invalid: the helper writes the valid fields first, and a silent write would defeat the check.
+
 **Error codes** (in addition to the standard `swh_rest_*` envelope from §"Error envelope"):
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `swh_rest_validation_failed` | Required field missing / unknown enum value / role check fails. Field keys are in `data.errors`. |
 | 404 | `swh_rest_not_found` | Ticket ID unknown or post type mismatch. |
+| 409 | `swh_rest_version_conflict` | PATCH `expected_version` is stale. `data.current_version` is the live version. |
 
 #### `swh/v1/tickets/{id}/replies` — Replies subcollection (Phase 4, #363)
 

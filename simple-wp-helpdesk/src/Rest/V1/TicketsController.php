@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SWH\Rest\V1;
 
 use SWH\Admin\ApiAccessLog;
+use SWH\Concurrency\TicketVersion;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
 use SWH\Rest\V1\Schemas\Ticket as TicketSchema;
@@ -20,6 +21,8 @@ use function get_current_user_id;
 use function register_rest_route;
 use function sanitize_email;
 use function sanitize_text_field;
+use function swh_bootstrap_ticket_identity;
+use function swh_fire_ticket_created;
 use function swh_get_defaults;
 use function swh_get_string_meta;
 use function swh_get_string_option;
@@ -349,6 +352,11 @@ final class TicketsController extends WP_REST_Controller {
 		}
 		$ticket_id = (int) $insert_result;
 
+		// Identity before the field patch: the patch can send an assignment
+		// email whose portal link needs the token. A rollback below deletes
+		// the post and with it this meta.
+		swh_bootstrap_ticket_identity( $ticket_id );
+
 		// Apply optional fields through the canonical helper. If the field
 		// patch fails validation, hard-rollback the inserted post so we
 		// never leave an orphan ticket whose status/priority/assignee never
@@ -394,6 +402,8 @@ final class TicketsController extends WP_REST_Controller {
 			// it's already gone.
 			return Errors::respond( Errors::NOT_FOUND, 404, __( 'Ticket not found after create.', 'simple-wp-helpdesk' ) );
 		}
+		// Defaults are seeded and the post exists, so the event sees a complete ticket.
+		swh_fire_ticket_created( $ticket_id );
 		$response = ResponseDecorator::with_rate_limit_headers(
 			new WP_REST_Response( TicketSchema::from_post( $post ), 201 ),
 			$request
@@ -415,6 +425,16 @@ final class TicketsController extends WP_REST_Controller {
 			return Errors::respond( Errors::NOT_FOUND, 404, __( 'Ticket not found.', 'simple-wp-helpdesk' ) );
 		}
 
+		// Optional optimistic-lock check. It runs before anything is written, and before
+		// the empty-patch shortcut so a stale client always learns it is stale.
+		$expected = $this->parse_expected_version( $request );
+		if ( $expected instanceof \WP_Error ) {
+			return $expected;
+		}
+		if ( null !== $expected && ! TicketVersion::check( $id, $expected ) ) {
+			return $this->version_conflict( $id );
+		}
+
 		$fields = $this->build_field_patch( $request );
 		if ( empty( $fields ) ) {
 			// Nothing to do — return the current ticket. Audit-log this as a
@@ -428,7 +448,18 @@ final class TicketsController extends WP_REST_Controller {
 			return $response;
 		}
 
-		$result = swh_update_ticket_fields( $id, $fields, $this->context_for( $request ) );
+		$old_status = swh_get_string_meta( $id, '_ticket_status' );
+		$result     = swh_update_ticket_fields( $id, $fields, $this->context_for( $request ) );
+
+		// Every applied change must move the version, or a client holding the old one
+		// would pass the next check. A status change has already bumped it inside
+		// swh_set_ticket_status(), so bump here only when the status did not change.
+		// This also covers a partial patch: the helper writes the valid fields before it
+		// reports the invalid ones, and an unannounced write would defeat the check.
+		if ( ! empty( $result['applied'] ) && swh_get_string_meta( $id, '_ticket_status' ) === $old_status ) {
+			TicketVersion::bump( $id );
+		}
+
 		if ( ! $result['ok'] ) {
 			return $this->validation_error( $result['errors'] );
 		}
@@ -443,6 +474,50 @@ final class TicketsController extends WP_REST_Controller {
 		);
 		$this->record_access( $id, 'write', $request );
 		return $response;
+	}
+
+	/**
+	 * Read the optional `expected_version` body field.
+	 *
+	 * Deliberately not registered with a type on the route: core would reject a bad
+	 * value as `rest_invalid_param` before this runs, outside the locked error envelope.
+	 * Accepts a JSON integer, an integral float (`5.0`) or a string of digits; anything
+	 * else, and anything below 1 (versions start at 1), is a validation error.
+	 *
+	 * @return int|null|\WP_Error Version, null when omitted, or the validation error.
+	 */
+	private function parse_expected_version( WP_REST_Request $request ) {
+		$raw = $request->get_param( 'expected_version' );
+		if ( null === $raw ) {
+			return null;
+		}
+		$value = null;
+		if ( is_int( $raw ) ) {
+			$value = $raw;
+		} elseif ( is_float( $raw ) && floor( $raw ) === $raw && abs( $raw ) < PHP_INT_MAX ) {
+			$value = (int) $raw;
+		} elseif ( is_string( $raw ) && 1 === preg_match( '/^[0-9]{1,18}$/', $raw ) ) {
+			$value = (int) $raw;
+		}
+		if ( null === $value || $value < 1 ) {
+			return $this->validation_error( array( 'expected_version' => __( 'expected_version must be a whole number of 1 or more.', 'simple-wp-helpdesk' ) ) );
+		}
+		return $value;
+	}
+
+	/**
+	 * Build the 409 returned when `expected_version` is stale. `data.current_version`
+	 * lets the client refetch and retry.
+	 */
+	private function version_conflict( int $id ): \WP_Error {
+		return new \WP_Error(
+			Errors::VERSION_CONFLICT,
+			__( 'The ticket was changed by someone else. Reload it and try again.', 'simple-wp-helpdesk' ),
+			array(
+				'status'          => 409,
+				'current_version' => TicketVersion::current( $id ),
+			)
+		);
 	}
 
 	/**

@@ -88,6 +88,15 @@ trait ReplyPathHarness {
 
 	private int $next_comment_id = 1001;
 
+	/** @var array<int, array<string, mixed>> Arguments wp_insert_post() received, by new ID. */
+	private array $inserted = array();
+
+	/** Next ID wp_insert_post() hands out. */
+	private int $next_post_id = 77;
+
+	/** Counter for wp_generate_password(), so every token is distinct. */
+	private int $next_token = 1;
+
 	/** Load the real plugin files before any same-named stub can be registered. */
 	private function load_reply_path_files(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
@@ -107,13 +116,16 @@ trait ReplyPathHarness {
 		$this->comment_meta = array();
 		$this->events       = array();
 		$this->insert_fails = false;
+		$this->next_post_id = 77;
+		$this->next_token   = 1;
+		$this->inserted     = array();
 		$this->mail_fails   = false;
 		$this->new_request();
 		$this->options      = array( 'swh_settings_email' => array( 'email_format' => 'text' ), 'admin_email' => 'admin@example.com' );
 
 		$stubs = array(
 			'get_post'              => fn( $id = 0 ) => isset( $this->post_meta[ $id ] )
-				? new \WP_Post( array( 'ID' => (int) $id, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject', 'post_content' => 'Body' ) )
+				? new \WP_Post( array( 'ID' => (int) $id, 'post_type' => 'helpdesk_ticket', 'post_title' => $this->inserted[ $id ]['post_title'] ?? 'Subject', 'post_content' => $this->inserted[ $id ]['post_content'] ?? 'Body' ) )
 				: null,
 			'get_post_meta'         => fn( $id, $key = '', $single = false ) => $this->post_meta[ $id ][ $key ] ?? '',
 			'update_post_meta'      => function ( $id, $key, $value ) {
@@ -220,6 +232,24 @@ trait ReplyPathHarness {
 			'wp_remote_retrieve_body' => fn( $response ) => $response['body'],
 			'wp_json_encode'        => fn( $v ) => json_encode( $v ),
 			'wp_verify_nonce'       => fn() => true,
+			// Ticket creation: the form page is the post being rendered (no argument).
+			'get_permalink'         => fn( $id = 0 ) => 0 === $id ? 'https://example.com/form/' : 'https://example.com/portal-' . $id . '/',
+			'wp_generate_password'  => fn() => 'tok-' . ( $this->next_token++ ),
+			'wp_is_post_revision'   => fn() => false,
+			'wp_set_post_terms'     => fn() => array(),
+			'wp_insert_post'        => function ( $args ) {
+				$id                     = $this->next_post_id++;
+				$this->post_meta[ $id ] = array();
+				$this->inserted[ $id ]  = $args;
+				$this->events[]         = array( 'insert_post', $id, $args );
+				return $id;
+			},
+			// Like core, deleting a post removes its meta.
+			'wp_delete_post'        => function ( $id ) {
+				unset( $this->post_meta[ $id ] );
+				$this->events[] = array( 'delete_post', $id );
+				return true;
+			},
 			'is_wp_error'           => fn( $v ) => $v instanceof \WP_Error,
 			'wp_safe_redirect'      => function ( $url ) {
 				throw new RequestEnded( 'redirect', $url, 302 );
@@ -275,7 +305,7 @@ trait ReplyPathHarness {
 		$actions->setAccessible( true );
 
 		$recorders = array( 'swh_ticket_replied' => fn( array $args ) => $this->record_replied( ...$args ) );
-		foreach ( array( 'swh_ticket_status_changed', 'swh_ticket_closed', 'swh_ticket_reopened', 'swh_ticket_assigned' ) as $name ) {
+		foreach ( array( 'swh_ticket_status_changed', 'swh_ticket_closed', 'swh_ticket_reopened', 'swh_ticket_assigned', 'swh_ticket_created' ) as $name ) {
 			$recorders[ $name ] = function ( array $args ) use ( $name ): void {
 				$this->events[] = array( 'action', $name, $args );
 			};

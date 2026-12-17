@@ -69,10 +69,10 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 
 | Feature | L1 | L2 | L3 | L4 | L5 |
 |---|---|---|---|---|---|
-| Ticket create — admin | N/A | R (no admin-create REST) | R | P test_06 | R (drawer) |
-| Ticket create — frontend shortcode | N/A | N/A | R (`swh_ticket_frontend` direct test) | ✓ test_03 | R |
+| Ticket create — admin | N/A | R (no admin-create REST) | ✓ `LifecycleActionsTest` (event once, email only with the checkbox, REST ticket without UID, no nonce, auto-draft) | P test_06 | R (drawer) |
+| Ticket create — frontend shortcode | N/A | N/A | ✓ `LifecycleActionsTest` (event once with the form's data, form page URL kept) | ✓ test_03 | R |
 | Ticket create — email-to-ticket | N/A | ✓ `InboundEmailTest` (REST) | ✓ `InboundEmailTest` | R (14) | N/A |
-| Ticket create — REST | N/A | R (no POST endpoint — confirm intentional) | N/A | N/A | N/A |
+| Ticket create — REST | N/A | ✓ `TicketsControllerTest` (201, defaults, event once with UID and portal link, rollback fires nothing and leaves no meta) | N/A | N/A | N/A |
 | Reply — admin via drawer | ✓ `ReplyInsertInvariantTest` | ✓ `TicketControllerTest` (200, `empty_reply` 400, `comment_insert_failed` and `resolve_failed` 500), `TicketControllerContractTest` (404/409) | ✓ `TicketControllerTest` (event, files, resolve, internal note, emails) | ✓ test_66 (reply + resolve → auto-close, error cleared after a resend) | R |
 | Reply — portal | ✓ `ReplyInsertInvariantTest` | N/A (portal posts to admin-post.php) | ✓ `PortalReplyPathsTest` (classic + v2: refusals, failed save, resend, email limit) | P test_08, test_72 (attachment in admin thread, unsaved reply shows an error) | R |
 | Reply — inbound email | R (15) | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R | N/A |
@@ -392,6 +392,8 @@ Phase 10 of v4.1.0 adds seven Playwright sections (`testing/scripts/test_helpdes
 | Tickets GET single + 404 | N/A | ✓ `TicketsControllerTest` | ✓ | **✓ test_77_rest_tickets_crud** | N/A |
 | Tickets POST create (201, allowlist, validation) | N/A | ✓ `TicketsControllerTest` | ✓ | **✓ test_77_rest_tickets_crud** | N/A |
 | Tickets PATCH update + status enum reject | invariant #19 helper | ✓ `TicketsControllerTest` | ✓ `swh_update_ticket_fields` | **✓ test_77_rest_tickets_crud** | N/A |
+| Tickets PATCH `expected_version` (409 + `current_version`, 400 on malformed, bump rules incl. partial patch) | N/A | ✓ `TicketsControllerTest` | ✓ | **✓ test_77_rest_tickets_crud** | N/A |
+| Ticket payload: `version`, `sla.breached`, `sla.due_at` | N/A | ✓ `TicketSchemaTest` | ✓ | **✓ test_77_rest_tickets_crud** | N/A |
 | Replies GET list + internal-note scope visibility | N/A | ✓ `RepliesControllerTest` | ✓ | **✓ test_78_rest_replies** | N/A |
 | Replies POST create + attachment validation | N/A | ✓ `RepliesControllerTest` | ✓ | **✓ test_78_rest_replies** | N/A |
 | Technicians / Categories / Settings/public | N/A | ✓ `UsersControllerTest`, `CategoriesControllerTest`, `SettingsControllerTest` | ✓ `PublicSettingsAllowlistTest` | **✓ test_79_rest_ancillary** | N/A |

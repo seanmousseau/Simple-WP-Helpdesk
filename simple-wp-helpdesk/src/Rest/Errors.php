@@ -20,7 +20,7 @@ use WP_Error;
  * constructor into the HTTP response status, so the helper passes `status`
  * as the only entry in `$data`.
  *
- * Error code enum (locked across all v4.1.0 phases):
+ * Error code enum (locked across all v4.1.0 phases; VERSION_CONFLICT added in v4.2.0):
  *
  * | Constant                 | Status | Code string                    |
  * |--------------------------|--------|--------------------------------|
@@ -31,6 +31,7 @@ use WP_Error;
  * | RATE_LIMITED             | 429    | swh_rest_rate_limited          |
  * | NOT_FOUND                | 404    | swh_rest_not_found             |
  * | VALIDATION_FAILED        | 400    | swh_rest_validation_failed     |
+ * | VERSION_CONFLICT         | 409    | swh_rest_version_conflict      |
  *
  * @since 4.1.0
  */
@@ -43,6 +44,7 @@ final class Errors {
 	public const RATE_LIMITED        = 'swh_rest_rate_limited';
 	public const NOT_FOUND           = 'swh_rest_not_found';
 	public const VALIDATION_FAILED   = 'swh_rest_validation_failed';
+	public const VERSION_CONFLICT    = 'swh_rest_version_conflict';
 
 	/**
 	 * Build a `WP_Error` whose JSON envelope matches the locked v4.1.0 shape.

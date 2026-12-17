@@ -109,7 +109,7 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | Event | Action(s) fired |
 |---|---|
 | Pre-create | `swh_pre_ticket_create( $data )` |
-| Created | `swh_ticket_created( $ticket_id, $data )` |
+| Created | `swh_ticket_created( $ticket_id, $data )`, once per ticket from the public form, the admin editor and REST v1 (see "Created event" below) |
 | Any reply inserted | `swh_ticket_replied( $ticket_id, $comment_id, $is_staff_reply )` |
 | Status changed | `swh_ticket_status_changed( $ticket_id, $old, $new )` |
 | Transitioned to closed | `swh_ticket_closed( $ticket_id, $previous_status )` |
@@ -119,6 +119,20 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )` |
 
 Signatures are public API; see `api-contract.md`.
+
+### Created event
+
+`swh_ticket_created` fires exactly once per ticket, through `swh_fire_ticket_created()`, after `swh_bootstrap_ticket_identity()` has stored `_ticket_uid`, `_ticket_token`, `_ticket_token_created` and, when a portal page is configured, `_ticket_url`.
+
+| Source | When it fires |
+|---|---|
+| Public form | After meta, attachments, assignment rules and both emails. The form keeps `_ticket_url` as the permalink of the page holding the form. |
+| Admin editor | In the save that gives the ticket its identity, and only when the ticket had no status and no UID before that save. The check reads `_ticket_status` before the same save writes it. Autosaves, auto-drafts, revisions, Quick Edit and bulk edit never fire it. |
+| REST `POST /tickets` | After identity (written before the field patch), the field patch and the seeded defaults, before the response is built. A create rolled back for an invalid field deletes the post and fires nothing. |
+
+A ticket created through REST in v4.1 has a status but no UID. Its first admin save writes the identity and does not fire the event.
+
+The event never comes with a status-changed event: initial-create sites write the first status directly or through `swh_set_ticket_status()`, which stays silent when there was no prior status.
 
 ---
 

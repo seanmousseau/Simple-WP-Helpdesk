@@ -185,6 +185,7 @@
                           "name": "Bug",
                           "slug": "bug"
                         },
+                        "version": 1,
                         "sla": {
                           "due_at": 1716835200,
                           "breached": false
@@ -340,7 +341,7 @@
           "Tickets"
         ],
         "summary": "Update a ticket",
-        "description": "Partial update. Only keys recognised by `swh_update_ticket_fields()` are\nforwarded; unknown keys are ignored. Requires `write` scope.\n",
+        "description": "Partial update. Only keys recognised by `swh_update_ticket_fields()` are\nforwarded; unknown keys are ignored. Requires `write` scope.\n\nSend `expected_version` (the `version` from your last read) to refuse the\nupdate when someone else changed the ticket meanwhile. The check runs\nbefore anything is written, also for an empty patch. Omit it to skip the\ncheck. Every applied change raises `version` by one, including the valid\nfields of a patch that is then rejected with `400`.\n",
         "operationId": "updateTicket",
         "requestBody": {
           "required": true,
@@ -383,6 +384,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict"
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -849,6 +853,28 @@
           }
         }
       },
+      "VersionConflict": {
+        "description": "`expected_version` no longer matches the ticket. Nothing was changed.\n`data.current_version` is the version to retry with after reloading.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "stale": {
+                "value": {
+                  "code": "swh_rest_version_conflict",
+                  "message": "The ticket was changed by someone else. Reload it and try again.",
+                  "data": {
+                    "status": 409,
+                    "current_version": 6
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "RateLimited": {
         "description": "Per-key or per-IP rate limit exceeded.",
         "headers": {
@@ -906,7 +932,8 @@
               "swh_rest_capability_required",
               "swh_rest_rate_limited",
               "swh_rest_not_found",
-              "swh_rest_validation_failed"
+              "swh_rest_validation_failed",
+              "swh_rest_version_conflict"
             ]
           },
           "message": {
@@ -941,6 +968,7 @@
           "category",
           "sla",
           "csat",
+          "version",
           "created_at",
           "updated_at",
           "first_response_at",
@@ -1019,6 +1047,12 @@
               }
             }
           },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "readOnly": true,
+            "description": "Optimistic-lock version, starting at 1. Send it back as `expected_version` on PATCH to detect a conflicting edit."
+          },
           "sla": {
             "type": "object",
             "properties": {
@@ -1026,10 +1060,12 @@
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "description": "Unix time the ticket breaches its SLA (creation time plus the breach threshold). Null when breach tracking is off."
               },
               "breached": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "True once the SLA check has marked the ticket as breached."
               }
             }
           },
@@ -1046,7 +1082,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Reserved. Always null."
               }
             }
           },
@@ -1164,6 +1201,11 @@
               "type": "string",
               "format": "email"
             }
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. A value that is\nnot a whole number of 1 or more is a `400`.\n"
           }
         }
       },

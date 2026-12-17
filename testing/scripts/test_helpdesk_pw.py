@@ -5261,6 +5261,52 @@ def test_77_rest_tickets_crud(page: Page):
         check("77 rest crud: 400 carries swh_rest_validation_failed",
               (r.json() if r.status == 400 else {}).get("code") == "swh_rest_validation_failed")
 
+        # ── Version check (#565) ────────────────────────────────────────
+        tid = state["rest_77_id"]
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        v0 = (r.json() if r.status == 200 else {}).get("version")
+        check("77 rest crud: ticket exposes an integer version >= 1",
+              isinstance(v0, int) and v0 >= 1, f"got {v0!r}")
+
+        # Matching expected_version → 200, version rises by one.
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "High", "expected_version": v0})
+        check("77 rest crud: PATCH with matching expected_version → 200",
+              r.status == 200, f"got {r.status}: {r.text()[:200]}")
+        v1 = (r.json() if r.status == 200 else {}).get("version")
+        check("77 rest crud: version rises by one after a priority-only PATCH",
+              isinstance(v0, int) and v1 == v0 + 1, f"{v0!r} -> {v1!r}")
+
+        # Stale expected_version → 409, current_version reported, nothing changed.
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Low", "expected_version": v0})
+        check("77 rest crud: PATCH with stale expected_version → 409",
+              r.status == 409, f"got {r.status}: {r.text()[:200]}")
+        body409 = r.json() if r.status == 409 else {}
+        check("77 rest crud: 409 carries swh_rest_version_conflict",
+              body409.get("code") == "swh_rest_version_conflict")
+        check("77 rest crud: 409 carries data.current_version",
+              (body409.get("data") or {}).get("current_version") == v1,
+              f"got {body409!r}")
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        after = r.json() if r.status == 200 else {}
+        check("77 rest crud: a 409 changes nothing (priority and version kept)",
+              after.get("priority") == "High" and after.get("version") == v1,
+              f"got priority={after.get('priority')!r} version={after.get('version')!r}")
+
+        # Malformed expected_version → 400 in the validation envelope.
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Low", "expected_version": "abc"})
+        check("77 rest crud: non-integer expected_version → 400 swh_rest_validation_failed",
+              r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
+              f"got {r.status}: {r.text()[:200]}")
+
+        # Omitting expected_version keeps working.
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Medium"})
+        check("77 rest crud: PATCH without expected_version → 200",
+              r.status == 200, f"got {r.status}: {r.text()[:200]}")
+
     screenshot(page, "77_rest_tickets_crud")
 
 
