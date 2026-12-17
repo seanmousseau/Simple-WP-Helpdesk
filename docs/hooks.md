@@ -164,7 +164,7 @@ add_filter( 'swh_webhook_allowed_hosts', function( array $hosts ): array {
 
 **Parameters:** `$hosts` (array) — hostnames or IP addresses. Default empty.
 
-Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are not supported, so `automation.internal` does not allow `api.automation.internal`. Every port on the host is allowed.
+Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are not supported, so `automation.internal` does not allow `api.automation.internal`. An IPv6 address may be written in any form, with or without brackets. Every port on the host is allowed.
 
 > ⚠️ Anyone who can manage webhooks can make your server send requests to these hosts. Add only hosts you control.
 

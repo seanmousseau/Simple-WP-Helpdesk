@@ -239,17 +239,19 @@ Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for
 ### Request rules
 
 - **Pinning.** `CURLOPT_RESOLVE` ties the connection to the first checked IPv4 address, or the first IPv6 address if there is none. A name that resolves differently a moment later (DNS rebinding) has no effect. The URL that is sent is rebuilt from the host and port that were checked.
-- **No pin, no request.** The result is `failed` with `pin_unavailable` when cURL or its SSL support is missing, when WordPress has switched to another transport, or when cURL refuses the option. Pinning a name to an IPv6 address needs libcurl 7.57 or newer.
+- **No pin, no request.** This also holds for sites with a WordPress HTTP proxy. The result is `failed` with `pin_unavailable` when cURL or its SSL support is missing, when WordPress has switched to another transport, or when cURL refuses the option. Pinning a name to an IPv6 address needs libcurl 7.57 or newer.
 - **Environment proxies are ignored.** cURL reads `https_proxy` and similar variables by itself. `Transport` turns that off because a proxy does its own DNS lookup.
-- **Fixed limits.** No redirects, 10-second timeout, 1 MB of response kept, TLS verification on. The limits are applied again after every `http_request_args` and `https_ssl_verify` filter, so other plugins cannot loosen them. A custom certificate bundle is kept.
-- **Only its own request.** A random token in the request arguments marks the request. The hooks ignore every other request, and a `finally` block removes them.
+- **Fixed limits.** No redirects, 10-second timeout, TLS verification on. They are applied again after other `http_request_args` and `https_ssl_verify` filters. A custom certificate bundle is kept.
+- **cURL options are put back.** Another plugin's `http_api_curl` hook may already have changed the handle. `Transport` runs last and resets the options that decide where the connection goes (URL, port, `CONNECT_TO`, Unix socket, proxies, redirects) and whether TLS is checked. Other options are left as they are.
+- **The response body is dropped as it arrives.** Only the status code is used. Requests decompresses any body it keeps, with no size limit, so a reply of about 2 KB could otherwise exhaust PHP's memory. For the same reason cURL's own decompression is off. The transfer stops when the response headers pass 256 KB.
+- **Only its own request.** A random fragment on the URL marks the request. The receiver never sees it, and filters cannot remove it. The hooks ignore every URL without the mark, and a `finally` block removes them.
 - **No secrets in results.** Error values are short codes. They never contain the URL or a raw error message.
 
 ### Known limitations
 
 - **HTTP proxy.** When `WP_PROXY_HOST` and `WP_PROXY_PORT` apply to the URL, the proxy does the DNS lookup and the pin has no effect. The address check still runs, but a name that changes between the check and the proxy's lookup can reach whatever the proxy can reach. Sites that use a proxy should block private addresses on the proxy itself.
 - **The site's own public address** is allowed. A service that listens there and trusts the server's IP can be reached.
-- **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, or rewrites the cURL handle after the pin, is outside this boundary.
+- **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, adds its own hook after ours, or sets a cURL option that is not listed above, is outside this boundary.
 - **DNS lookups** use PHP's resolver and are not covered by the 10-second limit.
 
 ## Explicit non-threats
