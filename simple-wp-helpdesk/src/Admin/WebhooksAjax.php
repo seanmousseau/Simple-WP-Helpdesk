@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace SWH\Admin;
 
 use SWH\Webhooks\Deliveries;
+use SWH\Rest\RateLimiter;
 use SWH\Webhooks\Dispatcher;
+use SWH\Webhooks\Payload;
 use SWH\Webhooks\Subscriptions;
 use SWH\Webhooks\UrlGuard;
 
@@ -13,6 +15,7 @@ use function add_action;
 use function check_ajax_referer;
 use function current_user_can;
 use function esc_html__;
+use function get_current_user_id;
 use function get_option;
 use function sanitize_text_field;
 use function update_option;
@@ -30,6 +33,8 @@ use function wp_unslash;
  *   - `swh_webhook_regenerate` replace the signing secret.
  *   - `swh_webhook_ping`       send a test event now.
  *   - `swh_webhook_threshold`  set the auto-pause threshold.
+ *   - `swh_webhook_log`        the newest deliveries of one webhook (#375).
+ *   - `swh_webhook_redeliver`  queue a copy of one finished delivery (#375).
  *
  * Every endpoint needs the nonce `swh_webhooks` in `_nonce` and `manage_options`.
  * Errors use the API Keys envelope `{ code, message[, field] }`.
@@ -46,6 +51,16 @@ use function wp_unslash;
  * update that sends a URL. A rejected address is an error on `target_url`; a host
  * that does not resolve only warns, as DNS may come up later.
  *
+ * **Delivery log.** Each row is built from a fixed list of fields in
+ * {@see present_delivery()}, never from the stored delivery as a whole, so a field added
+ * to a delivery later cannot reach the browser. A row has no body, headers or secret.
+ *
+ * **Resend.** {@see Dispatcher::redeliver()} queues a copy; the next cron run sends it.
+ * The server refuses test pings, deliveries that are queued or being sent (a second copy
+ * would deliver twice) and paused webhooks, whatever the browser offers. At most
+ * {@see REDELIVER_LIMIT} per minute per admin, checked after those refusals so they do
+ * not use up the allowance and before anything is stored.
+ *
  * @phpstan-import-type Subscription from Subscriptions
  * @phpstan-type Row array<string, mixed>
  * @since 4.2.0
@@ -57,6 +72,15 @@ final class WebhooksAjax {
 
 	/** Nonce field name in the POST body. */
 	public const NONCE_FIELD = '_nonce';
+
+	/** Deliveries in the log of one webhook. */
+	public const LOG_LIMIT = 100;
+
+	/** Resends per admin per minute. */
+	public const REDELIVER_LIMIT = 10;
+
+	/** Rate-limit bucket of resends; the admin's user ID is added. */
+	public const REDELIVER_BUCKET = 'swh_rl_wh_redeliver_';
 
 	/** Longest label {@see Subscriptions} accepts. */
 	private const LABEL_MAX = 60;
@@ -70,6 +94,8 @@ final class WebhooksAjax {
 		add_action( 'wp_ajax_swh_webhook_regenerate', array( self::class, 'handle_regenerate' ) );
 		add_action( 'wp_ajax_swh_webhook_ping', array( self::class, 'handle_ping' ) );
 		add_action( 'wp_ajax_swh_webhook_threshold', array( self::class, 'handle_threshold' ) );
+		add_action( 'wp_ajax_swh_webhook_log', array( self::class, 'handle_log' ) );
+		add_action( 'wp_ajax_swh_webhook_redeliver', array( self::class, 'handle_redeliver' ) );
 	}
 
 	/**
@@ -201,6 +227,87 @@ final class WebhooksAjax {
 		}
 
 		wp_send_json_success( array( 'threshold' => $value ) );
+	}
+
+	/**
+	 * `swh_webhook_log`: the newest deliveries of one webhook, newest first.
+	 */
+	public static function handle_log(): void {
+		self::assert_request();
+		$id = self::require_existing_id();
+
+		$active = Subscriptions::is_active( $id );
+		$format = self::time_format();
+		$rows   = array();
+		foreach ( Deliveries::for_subscription( $id, self::LOG_LIMIT ) as $delivery ) {
+			$rows[] = self::present_delivery( $delivery, $active, $format );
+		}
+
+		wp_send_json_success(
+			array(
+				'id'         => $id,
+				'active'     => $active,
+				'limit'      => self::LOG_LIMIT,
+				'deliveries' => $rows,
+			)
+		);
+	}
+
+	/**
+	 * `swh_webhook_redeliver`: queue a copy of one delivery. It is sent by the next cron run.
+	 *
+	 * The answer says what happened to the copy: queued, or refused because the queue is full.
+	 */
+	public static function handle_redeliver(): void {
+		self::assert_request();
+		$id  = self::require_existing_id();
+		$raw = self::read_string( 'delivery' );
+		if ( 1 !== preg_match( '/\A[1-9]\d{0,9}\z/', $raw ) ) {
+			self::error( 'swh_webhook_delivery_invalid', __( 'Invalid delivery ID.', 'simple-wp-helpdesk' ), 400, array( 'field' => 'delivery' ) );
+		}
+		$delivery_id = (int) $raw;
+
+		// Only another webhook's delivery, or none, is "not found": a webhook may not resend what is not its own.
+		$delivery = Deliveries::get( $delivery_id );
+		if ( null === $delivery || $delivery['subscription_id'] !== $id ) {
+			self::error( 'swh_webhook_delivery_not_found', __( 'This delivery no longer exists.', 'simple-wp-helpdesk' ), 404 );
+		}
+		$blocked = self::resend_blocked( $delivery['status'], $delivery['event'], Subscriptions::is_active( $id ) );
+		if ( '' !== $blocked ) {
+			self::resend_error( $blocked );
+		}
+
+		$state = RateLimiter::check( self::REDELIVER_BUCKET . get_current_user_id(), self::REDELIVER_LIMIT );
+		if ( ! $state['allowed'] ) {
+			$wait = max( 1, $state['reset'] - time() );
+			self::error(
+				'swh_webhook_rate_limited',
+				/* translators: 1: resends allowed per minute, 2: seconds to wait. */
+				sprintf( __( 'You can resend %1$d deliveries a minute. Try again in %2$d seconds.', 'simple-wp-helpdesk' ), self::REDELIVER_LIMIT, $wait ),
+				429,
+				array( 'retry_after' => $wait )
+			);
+		}
+
+		$copy_id = Dispatcher::redeliver( $delivery_id );
+		$copy    = $copy_id > 0 ? Deliveries::get( $copy_id ) : null;
+		if ( null === $copy ) {
+			self::error( 'swh_webhook_redeliver_failed', __( 'Could not queue the delivery again. Nothing was sent. Try again.', 'simple-wp-helpdesk' ), 500 );
+		}
+		if ( Deliveries::FAILED === $copy['status'] ) {
+			if ( 'queue_full' === $copy['error'] ) {
+				self::error( 'swh_webhook_redeliver_queue_full', __( 'The queue for this webhook is full, so the delivery was not queued. Try again when it has emptied.', 'simple-wp-helpdesk' ), 503 );
+			}
+			self::resend_error( 'paused' );
+		}
+
+		wp_send_json_success(
+			array(
+				'outcome'  => 'queued',
+				'message'  => __( 'Queued for resending. The next scheduled run delivers it, within about a minute.', 'simple-wp-helpdesk' ),
+				'delivery' => self::present_delivery( array( 'id' => $copy_id ) + $copy, Subscriptions::is_active( $id ), self::time_format() ),
+			)
+		);
 	}
 
 	// ---- Create and update -------------------------------------------------
@@ -462,11 +569,24 @@ final class WebhooksAjax {
 		return null === $subscription ? null : self::present( $subscription );
 	}
 
-	private static function format_time( int $timestamp ): string {
+	/**
+	 * A time in the time zone and format of the site.
+	 *
+	 * @param int         $timestamp Unix time.
+	 * @param string|null $format    Format from {@see time_format()}; read when not given.
+	 */
+	private static function format_time( int $timestamp, ?string $format = null ): string {
+		$text = wp_date( $format ?? self::time_format(), $timestamp );
+		return is_string( $text ) ? $text : '';
+	}
+
+	/**
+	 * The date and time format the site is set to.
+	 */
+	private static function time_format(): string {
 		$date = get_option( 'date_format', 'Y-m-d' );
 		$time = get_option( 'time_format', 'H:i' );
-		$text = wp_date( ( is_string( $date ) ? $date : 'Y-m-d' ) . ' ' . ( is_string( $time ) ? $time : 'H:i' ), $timestamp );
-		return is_string( $text ) ? $text : '';
+		return ( is_string( $date ) ? $date : 'Y-m-d' ) . ' ' . ( is_string( $time ) ? $time : 'H:i' );
 	}
 
 	/**
@@ -503,6 +623,16 @@ final class WebhooksAjax {
 	 * @param string $error Short code from the sender.
 	 */
 	private static function failure_text( string $error ): string {
+		$known = self::known_error_text( $error );
+		return null === $known ? __( 'The test failed for an unknown reason.', 'simple-wp-helpdesk' ) : $known;
+	}
+
+	/**
+	 * A sentence for an error the sender can produce. Null when the code is not known.
+	 *
+	 * @param string $error Short code from the sender.
+	 */
+	private static function known_error_text( string $error ): ?string {
 		if ( 1 === preg_match( '/\Ahttp_(\d{3})\z/', $error, $m ) ) {
 			$status = (int) $m[1];
 			if ( $status >= 300 && $status < 400 ) {
@@ -562,7 +692,126 @@ final class WebhooksAjax {
 			case 'invalid_body':
 				return __( 'The test event could not be built.', 'simple-wp-helpdesk' );
 		}
-		return __( 'The test failed for an unknown reason.', 'simple-wp-helpdesk' );
+		return null;
+	}
+
+	/**
+	 * One delivery as the browser sees it, built field by field.
+	 *
+	 * @param array<string, mixed> $delivery From {@see Deliveries::for_subscription()}, or {@see Deliveries::get()} plus `id`.
+	 * @param bool                 $active   Whether its webhook is active.
+	 * @param string               $format   Date format of the site.
+	 * @return array<string, mixed>
+	 */
+	private static function present_delivery( array $delivery, bool $active, string $format ): array {
+		$names   = array(
+			Deliveries::QUEUED    => array( 'queued', __( 'Queued', 'simple-wp-helpdesk' ) ),
+			Deliveries::SENDING   => array( 'sending', __( 'Sending', 'simple-wp-helpdesk' ) ),
+			Deliveries::DELIVERED => array( 'delivered', __( 'Delivered', 'simple-wp-helpdesk' ) ),
+			Deliveries::FAILED    => array( 'failed', __( 'Failed', 'simple-wp-helpdesk' ) ),
+		);
+		$raw     = is_string( $delivery['status'] ?? null ) ? $delivery['status'] : '';
+		$status  = $names[ $raw ] ?? array( 'unknown', __( 'Unknown', 'simple-wp-helpdesk' ) );
+		$event   = self::code( $delivery['event'] ?? '', '.' );
+		$error   = self::code( $delivery['error'] ?? '' );
+		$created = self::number( $delivery['created_at'] ?? 0 );
+		$next    = Deliveries::QUEUED === $raw ? self::number( $delivery['next_attempt_at'] ?? 0 ) : 0;
+		$blocked = self::resend_blocked( $raw, $event, $active );
+
+		return array(
+			'id'              => self::number( $delivery['id'] ?? 0 ),
+			'delivery_id'     => self::code( $delivery['delivery_id'] ?? '', '-' ),
+			'event'           => $event,
+			'status'          => $status[0],
+			'status_label'    => $status[1],
+			'code'            => self::number( $delivery['code'] ?? 0 ),
+			'attempts'        => self::number( $delivery['attempts'] ?? 0 ),
+			'duration_ms'     => self::number( $delivery['duration_ms'] ?? 0 ),
+			'error'           => $error,
+			'error_text'      => self::delivery_error_text( $error ),
+			'time'            => $created,
+			'time_text'       => $created > 0 ? self::format_time( $created, $format ) : '',
+			'next_retry'      => $next,
+			'next_retry_text' => $next > 0 ? self::format_time( $next, $format ) : '',
+			'can_resend'      => '' === $blocked,
+			'resend_blocked'  => $blocked,
+		);
+	}
+
+	/**
+	 * Why a delivery cannot be resent: `ping`, `pending` or `paused`; '' when it can.
+	 *
+	 * @param string $status Post status of the delivery.
+	 * @param string $event  Its event.
+	 * @param bool   $active Whether its webhook is active.
+	 */
+	private static function resend_blocked( string $status, string $event, bool $active ): string {
+		if ( Payload::PING === $event ) {
+			return 'ping';
+		}
+		if ( Deliveries::QUEUED === $status || Deliveries::SENDING === $status ) {
+			return 'pending';
+		}
+		return $active ? '' : 'paused';
+	}
+
+	/**
+	 * Refuse a resend that cannot work. Exits.
+	 *
+	 * @param string $blocked `ping`, `pending` or `paused`.
+	 * @return never
+	 */
+	private static function resend_error( string $blocked ): void {
+		if ( 'ping' === $blocked ) {
+			self::error( 'swh_webhook_redeliver_ping', __( 'A test event cannot be resent. Use Test to send a new one.', 'simple-wp-helpdesk' ), 409 );
+		}
+		if ( 'pending' === $blocked ) {
+			self::error( 'swh_webhook_redeliver_pending', __( 'This delivery has not finished yet. Resending it now would deliver it twice.', 'simple-wp-helpdesk' ), 409 );
+		}
+		self::error( 'swh_webhook_redeliver_paused', __( 'This webhook is paused, so nothing can be sent. Resume it first.', 'simple-wp-helpdesk' ), 409 );
+	}
+
+	/**
+	 * A stored short code or name, kept to the characters such a value can hold.
+	 *
+	 * @param mixed  $value Stored value.
+	 * @param string $extra Characters allowed besides letters, digits and underscore.
+	 */
+	private static function code( $value, string $extra = '' ): string {
+		$clean = is_string( $value ) ? preg_replace( '/[^a-zA-Z0-9_' . preg_quote( $extra, '/' ) . ']/', '', $value ) : '';
+		return is_string( $clean ) ? substr( $clean, 0, 64 ) : '';
+	}
+
+	/**
+	 * A stored number, never below zero.
+	 *
+	 * @param mixed $value Stored value.
+	 */
+	private static function number( $value ): int {
+		return is_numeric( $value ) ? max( 0, (int) $value ) : 0;
+	}
+
+	/**
+	 * A sentence for the error of a delivery. A code not known here is shown as it is.
+	 *
+	 * @param string $error Short code stored with the delivery.
+	 */
+	private static function delivery_error_text( string $error ): string {
+		switch ( $error ) {
+			case '':
+				return '';
+			case 'queue_full':
+				return __( 'The queue for this webhook was full, so this was not queued.', 'simple-wp-helpdesk' );
+			case 'interrupted':
+				return __( 'The server stopped while this was being sent, so the result is unknown.', 'simple-wp-helpdesk' );
+			case Deliveries::PAUSED:
+				return __( 'The webhook was paused, so this was not sent.', 'simple-wp-helpdesk' );
+			case 'invalid_body':
+			case 'invalid_delivery':
+				return __( 'The stored event could not be read, so nothing was sent.', 'simple-wp-helpdesk' );
+		}
+		$known = self::known_error_text( $error );
+		return null === $known ? $error : $known;
 	}
 
 	// ---- Request plumbing --------------------------------------------------

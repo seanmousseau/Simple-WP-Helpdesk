@@ -122,6 +122,13 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] Escape closes the open form panel and returns focus to the control that opened it.
 - [x] At 200% zoom (640 CSS px) the table becomes cards with no horizontal scroll.
 - [x] Dark scheme and the violet theme checked: table, form, status shapes, buttons and modals keep their contrast.
+- [x] **Delivery log.** The **Deliveries** control is a real `<button>` with `aria-expanded` and `aria-controls` that points at the panel. Enter and Space open and close it, and focus stays on it.
+- [x] The log is a real `<table>` with a screen-reader caption and `<th scope="col">` on every header. Empty cells hold a dash and a screen-reader word, not nothing.
+- [x] A delivery status is a word plus a shape (solid circle, triangle, hollow square, diamond); the error is plain text under it.
+- [x] Each load or resend gives one live-region message (the count, "No deliveries yet", the error, or the resend result). The panel itself is not a live region, so nothing is read twice.
+- [x] A resend returns focus to the same Resend button; a failed load moves it to **Try again**; **Refresh** keeps it.
+- [x] Where Resend cannot work the row says why in text ("Not for test events", "Not finished yet", "Webhook paused"); there is no disabled button, and a paused webhook shows one note above the table.
+- [x] At 200% zoom (640 CSS px) and at 375 px each delivery is a card with its column name above each value. No horizontal scroll of its own. Dark scheme and violet theme checked.
 
 #### API keys table (Integrations tab)
 

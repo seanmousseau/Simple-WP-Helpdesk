@@ -115,6 +115,47 @@ function swh_webhooks_script_data(): array {
 			'networkError'      => __( 'Network error. Please try again.', 'simple-wp-helpdesk' ),
 			'genericError'      => __( 'Something went wrong.', 'simple-wp-helpdesk' ),
 			'fixFields'         => __( 'Fix the highlighted fields and save again.', 'simple-wp-helpdesk' ),
+			'deliveries'        => __( 'Deliveries', 'simple-wp-helpdesk' ),
+			/* translators: %s: webhook label. */
+			'deliveriesAria'    => __( 'Deliveries of %s', 'simple-wp-helpdesk' ),
+			'logHeading'        => __( 'Deliveries', 'simple-wp-helpdesk' ),
+			/* translators: %s: webhook label. */
+			'logCaption'        => __( 'Deliveries of %s, newest first', 'simple-wp-helpdesk' ),
+			/* translators: %d: most deliveries shown. */
+			'logNote'           => __( 'Newest first, up to %d deliveries. Times are in the time zone of the site.', 'simple-wp-helpdesk' ),
+			'logLoading'        => __( 'Loading deliveries…', 'simple-wp-helpdesk' ),
+			'logEmpty'          => __( 'No deliveries yet. Events appear here once they are queued.', 'simple-wp-helpdesk' ),
+			'logFailed'         => __( 'Could not load the deliveries.', 'simple-wp-helpdesk' ),
+			'logCountOne'       => __( '1 delivery shown.', 'simple-wp-helpdesk' ),
+			/* translators: %d: number of deliveries. */
+			'logCountMany'      => __( '%d deliveries shown.', 'simple-wp-helpdesk' ),
+			'refresh'           => __( 'Refresh', 'simple-wp-helpdesk' ),
+			/* translators: %s: webhook label. */
+			'refreshAria'       => __( 'Refresh the deliveries of %s', 'simple-wp-helpdesk' ),
+			'retry'             => __( 'Try again', 'simple-wp-helpdesk' ),
+			/* translators: %s: webhook label. */
+			'retryAria'         => __( 'Try again to load the deliveries of %s', 'simple-wp-helpdesk' ),
+			'colWhen'           => __( 'Time', 'simple-wp-helpdesk' ),
+			'colEvent'          => __( 'Event', 'simple-wp-helpdesk' ),
+			'colDeliveryId'     => __( 'Delivery ID', 'simple-wp-helpdesk' ),
+			'colDeliveryStatus' => __( 'Status', 'simple-wp-helpdesk' ),
+			'colResponse'       => __( 'Response', 'simple-wp-helpdesk' ),
+			'colAttempts'       => __( 'Attempts', 'simple-wp-helpdesk' ),
+			'colDuration'       => __( 'Duration', 'simple-wp-helpdesk' ),
+			'colNext'           => __( 'Next retry', 'simple-wp-helpdesk' ),
+			'colResend'         => __( 'Resend', 'simple-wp-helpdesk' ),
+			'testPing'          => __( 'Test ping', 'simple-wp-helpdesk' ),
+			/* translators: %d: milliseconds. */
+			'ms'                => __( '%d ms', 'simple-wp-helpdesk' ),
+			'none'              => __( 'None', 'simple-wp-helpdesk' ),
+			'resend'            => __( 'Resend', 'simple-wp-helpdesk' ),
+			'resending'         => __( 'Resending…', 'simple-wp-helpdesk' ),
+			/* translators: %s: time of the delivery. */
+			'resendAria'        => __( 'Resend the delivery of %s', 'simple-wp-helpdesk' ),
+			'blockedPing'       => __( 'Not for test events', 'simple-wp-helpdesk' ),
+			'blockedPending'    => __( 'Not finished yet', 'simple-wp-helpdesk' ),
+			'blockedPaused'     => __( 'Webhook paused', 'simple-wp-helpdesk' ),
+			'pausedNote'        => __( 'This webhook is paused, so nothing can be resent. Resume it first.', 'simple-wp-helpdesk' ),
 		),
 	);
 }
@@ -219,7 +260,7 @@ function swh_render_webhooks_section(): void {
 			<?php
 			/*
 			 * One tbody per webhook is added here by the script: a main row and a hidden
-			 * detail row, which the delivery log (#375) opens. The empty state sits in
+			 * detail row, which the delivery log (#375) fills. The empty state sits in
 			 * its own tbody, which the script hides once there is a webhook.
 			 */
 			?>

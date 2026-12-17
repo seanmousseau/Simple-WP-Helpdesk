@@ -61,6 +61,27 @@ Closed` (mt_rand with seed 42). The SLA cron iterates the subset matching the
 - **REST inbound webhook** at ~100ms median is the single-request floor.
   Concurrency/throughput under `siege` is **not** captured here — see Gaps.
 
+## Webhook delivery log (v4.2.0, #375)
+
+The `swh_webhook_log` admin-AJAX action returns the newest 100 deliveries of
+one webhook. Target: under 200 ms for 100 rows.
+
+- **Stack:** local `docker-compose.test.yml` (WordPress `php8.2-apache`, MySQL 8),
+  no persistent object cache, macOS and Docker Desktop. Nothing else was running.
+- **Data:** one webhook with 100 finished deliveries (85 delivered, 15 failed),
+  each with a stored body of about 2.9 KB. The response was 34,760 bytes.
+- **Driven via:** 20 sequential `curl -w '%{time_total}'` POSTs to
+  `admin-ajax.php` with an admin session cookie and nonce.
+
+| Scenario | Rows | Median (ms) | Slowest (ms) | Fastest (ms) |
+|---|---|---|---|---|
+| `swh_webhook_log`, 20 requests | 100 | 137 | 169 | 133 |
+
+It meets the target. The query does not read the bodies, and one query primes
+the meta of all 100 rows. The 137 ms median includes the cost of an
+`admin-ajax.php` request on this stack. The log loads when its panel opens, so
+the page itself is not slowed.
+
 ## Gaps
 
 These were deliberately deferred from the v3.7.0 Phase 7 baseline run. Re-run
