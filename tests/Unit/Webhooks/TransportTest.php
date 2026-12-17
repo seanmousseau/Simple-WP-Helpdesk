@@ -248,6 +248,7 @@ final class TransportTest extends TestCase {
 		// A plugin repeats our request after it was answered, when cURL is no longer the transport.
 		$copy                 = null;
 		$this->http->response = static function ( WebhookHttpHarness $http ) use ( &$copy ) {
+			$http->response = array( 'response' => array( 'code' => 200 ) ); // Answers the copy, if it is wrongly sent.
 			\WpOrg\Requests\Requests::$transport[ serialize( array( 'ssl' => true ) ) ] = 'WpOrg\Requests\Transport\Fsockopen';
 			$copy = $http->request( $http->sent[0]['url'], $http->sent[0]['args'] );
 			return array( 'response' => array( 'code' => 200 ) );
