@@ -89,8 +89,9 @@ function swh_run_upgrade_routine() {
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.
 	// Uses a fresh flag name (v2) so previous broken migration flags don't block it.
 	// No WHERE on comment_type — catches NULL, empty, 'comment', or any other value.
-	// Group 'tools' — installer/migration operational flag, catch-all for admin ops.
-	if ( ! swh_get_option( 'tools', 'comment_type_v2' ) ) {
+	// The flag is the flat option written below. Reading the grouped setting
+	// instead never finds it, and the UPDATE would run on every admin request.
+	if ( ! get_option( 'swh_comment_type_v2' ) ) {
 		global $wpdb;
 		$wpdb->query(
 			$wpdb->prepare(
@@ -194,8 +195,8 @@ add_action( 'admin_init', 'swh_ensure_technician_caps' );
  * @return void
  */
 function swh_ensure_technician_caps() {
-	// Group 'tools' — installer/migration operational flag, catch-all for admin ops.
-	if ( swh_get_option( 'tools', 'tech_caps_v2' ) ) {
+	// The flag is the flat option written below (see swh_run_upgrade_routine()).
+	if ( get_option( 'swh_tech_caps_v2' ) ) {
 		return;
 	}
 	$tech = get_role( 'technician' );
