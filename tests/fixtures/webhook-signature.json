@@ -1,0 +1,7 @@
+{
+  "_comment": "signature generated with: { printf '%s.' \"$timestamp\"; printf '%s' \"$body\"; } | openssl dgst -sha256 -hmac \"$secret\"",
+  "secret": "swhs_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn",
+  "timestamp": 1766000000,
+  "body": "{\"version\":\"1\",\"event\":\"ping\",\"delivery_id\":\"6f1c2b9e-3a4d-4e5f-8a7b-9c0d1e2f3a4b\",\"timestamp\":1765999990,\"data\":{\"note\":\"<b>\\\"C:\\\\tmp\\\"</b> 🎉 café\"}}",
+  "signature": "sha256=74d6bf96e45cf8ce293e7cf39084fe5d7b58b144d2e3f13bdcf5f0f26d0050f2"
+}

@@ -140,6 +140,9 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 |---|---|---|---|---|---|
 | Multisite activation | N/A | N/A | R | R | N/A |
 | Auto-updater (plugin-update-checker) | N/A | N/A | R | R | N/A |
+| Outbound webhooks — subscriptions, secrets, auto-pause, state | N/A | N/A | ✓ `SubscriptionsTest` (secret shown once, validation, corrupt options, autoload off, no recreate after delete, auto-pause at the threshold, delivery results never write the subscriptions option, stale-cache races), `UninstallTest`, `FactoryResetTest` (webhook options removed) | N/A — no screen or sender yet; sections 84–86 (#378) must replace this | N/A |
+| Outbound webhooks — event body, ticket data, signing | N/A | N/A | ✓ `PayloadTest` (round trip, determinism, internal notes never returned, ping), `SignerTest` (openssl fixture, seven headers) | N/A — nothing sends webhooks yet; sections 84–86 (#378) must replace this | N/A |
+| Webhook secrets never in public settings | ✓ `PublicSettingsAllowlistTest::test_webhook_options_are_not_in_public_settings` | N/A | N/A | N/A | N/A |
 | Uninstall — option cleanup honors `swh_delete_on_uninstall` | N/A | N/A | ✓ `DataDeletionTest` | R | N/A |
 | Danger zone — client delete, purge, factory reset | N/A | N/A — no REST route | ✓ `DataDeletionTest` (every status, exact address, other post types kept, defaults restored, database errors) | P test_28 (client delete of a trashed ticket) | N/A — no visual change |
 | Public hooks (`swh_ticket_*`, `swh_csat_submitted`, `swh_sla_breached`) fire with documented payloads | ✓ `PublicHookContractInvariantTest` (presence + typo guards) | N/A | P `LifecycleActionsTest` (lifecycle subset only) | R | N/A |

@@ -299,6 +299,9 @@ function swh_uninstall() {
 	global $wpdb;
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'swh\_rl\_%' OR option_name LIKE '\_swh\_rl\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_swh\_%' OR option_name LIKE '_transient_timeout_swh\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	// Outbound webhooks: subscriptions (they hold signing secrets), the pause threshold and
+	// every state option, including ones left by an entry that no longer parses.
+	\SWH\Webhooks\Subscriptions::purge_all();
 	// Delete migration flags.
 	delete_option( 'swh_tech_caps_v2' );
 	delete_option( 'swh_comment_type_migrated' );

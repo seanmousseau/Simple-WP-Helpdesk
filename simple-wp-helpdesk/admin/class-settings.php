@@ -244,6 +244,8 @@ function swh_handle_settings_save() {
 		} catch ( RuntimeException $e ) {
 			swh_redirect_deletion_failed( $e );
 		}
+		// Webhook subscriptions hold signing secrets and are not in the defaults list.
+		\SWH\Webhooks\Subscriptions::purge_all();
 		swh_reset_settings();
 		wp_safe_redirect(
 			add_query_arg(
