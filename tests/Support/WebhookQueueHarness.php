@@ -49,6 +49,9 @@ trait WebhookQueueHarness {
 	/** @var (callable(int, string): bool)|null Post meta writes for which this returns true fail and store nothing. */
 	private $meta_write_fails = null;
 
+	/** Seconds by which core gets post_date_gmt wrong when it has to derive it from the local time, as in the repeated hour in autumn. */
+	private int $gmt_drift = 0;
+
 	/** When true, post meta cannot be read: core then returns '' and leaves an error on $wpdb. */
 	private bool $meta_reads_fail = false;
 
@@ -143,10 +146,13 @@ trait WebhookQueueHarness {
 		}
 		$meta = $args['meta_input'] ?? array();
 		unset( $args['meta_input'] );
-		$now = gmdate( 'Y-m-d H:i:s' );
+		$now     = gmdate( 'Y-m-d H:i:s' );
+		$derived = gmdate( 'Y-m-d H:i:s', time() - $this->gmt_drift );
+		// Core copies post_date(_gmt) to post_modified(_gmt) for a new post.
+		$args += array( 'post_date' => $now, 'post_date_gmt' => $derived );
 		// Core unslashes what it stores.
 		$args = array_map( fn( $v ) => is_string( $v ) ? stripslashes( $v ) : $v, $args );
-		$id   = $this->db->seed( 'wp_posts', $args + array( 'post_date' => $now, 'post_date_gmt' => $now, 'post_modified' => $now, 'post_modified_gmt' => $now ) );
+		$id   = $this->db->seed( 'wp_posts', $args + array( 'post_modified' => $args['post_date'], 'post_modified_gmt' => $args['post_date_gmt'] ) );
 		foreach ( $meta as $key => $value ) {
 			$this->write_meta( $id, $key, $value );
 		}

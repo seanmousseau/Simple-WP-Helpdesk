@@ -65,6 +65,14 @@ final class Deliveries {
 	/** An interrupted delivery older than this is given up, even if its attempts could not be counted. */
 	private const MAX_AGE = 3 * 86400;
 
+	/**
+	 * Error of a delivery that was not sent because its subscription was paused.
+	 *
+	 * On a delivery that is still `swh_sending` it is a mark: if this attempt does not
+	 * succeed, there must be no other one. See {@see abandon()}.
+	 */
+	public const PAUSED = 'subscription_paused';
+
 	private const META_SUBSCRIPTION = '_swh_webhook_subscription_id';
 	private const META_EVENT        = '_swh_webhook_event';
 	private const META_DELIVERY_ID  = '_swh_webhook_delivery_id';
@@ -248,9 +256,14 @@ final class Deliveries {
 	 */
 	private static function insert( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body, int $attempts ): int {
 		global $wpdb;
+		$now = time();
+		$gmt = gmdate( 'Y-m-d H:i:s', $now );
 		try {
 			$id = wp_insert_post(
 				array(
+					// Given only the local time, core gets the GMT one wrong by an hour when the clocks go back.
+					'post_date'      => get_date_from_gmt( $gmt ),
+					'post_date_gmt'  => $gmt,
 					'post_type'      => self::POST_TYPE,
 					'post_status'    => self::SENDING,
 					'post_parent'    => $ticket_id,
@@ -264,7 +277,7 @@ final class Deliveries {
 						self::META_EVENT        => $event,
 						self::META_DELIVERY_ID  => $delivery_id,
 						self::META_ATTEMPTS     => $attempts,
-						self::META_NEXT         => time(),
+						self::META_NEXT         => $now,
 						self::META_CODE         => 0,
 						self::META_DURATION     => 0,
 						self::META_ERROR        => '',
@@ -306,28 +319,30 @@ final class Deliveries {
 	 * A next attempt that is missing, not a number (SQL reads it as 0) or impossibly
 	 * far away counts as due, so damaged data can never hide a delivery.
 	 *
-	 * @param int $now   Unix time.
-	 * @param int $limit Most IDs to return.
+	 * @param int           $now                Unix time.
+	 * @param int           $limit              Most IDs to return.
+	 * @param array<string> $skip_subscriptions IDs of subscriptions to leave out.
 	 * @return list<int> Post IDs.
 	 */
-	public static function due( int $now, int $limit ): array {
+	public static function due( int $now, int $limit, array $skip_subscriptions = array() ): array {
 		global $wpdb;
+		$skip = '';
+		if ( array() !== $skip_subscriptions ) {
+			$in   = implode( ', ', array_fill( 0, count( $skip_subscriptions ), '%s' ) );
+			$skip = $wpdb->prepare( "AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} s WHERE s.post_id = p.ID AND s.meta_key = %s AND s.meta_value IN ( $in ) )", self::META_SUBSCRIPTION, ...$skip_subscriptions ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+		}
 		return self::ids(
 			$wpdb->prepare(
 				"SELECT p.ID FROM {$wpdb->posts} p
 				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s
 				WHERE p.post_type = %s AND p.post_status = %s
-				AND ( m.meta_value IS NULL OR CAST( m.meta_value AS SIGNED ) <= %d OR CAST( m.meta_value AS SIGNED ) > %d )
-				GROUP BY p.ID
-				ORDER BY MIN( CAST( m.meta_value AS SIGNED ) ), p.ID
-				LIMIT %d",
+				AND ( m.meta_value IS NULL OR CAST( m.meta_value AS SIGNED ) <= %d OR CAST( m.meta_value AS SIGNED ) > %d ) ",
 				self::META_NEXT,
 				self::POST_TYPE,
 				self::QUEUED,
 				$now,
-				$now + self::MAX_DELAY,
-				$limit
-			)
+				$now + self::MAX_DELAY
+			) . $skip . $wpdb->prepare( ' GROUP BY p.ID ORDER BY MIN( CAST( m.meta_value AS SIGNED ) ), p.ID LIMIT %d', $limit )
 		);
 	}
 
@@ -372,7 +387,8 @@ final class Deliveries {
 	 * They go back to the queue, or fail as `interrupted` when all attempts are
 	 * used or the delivery is three days old; that counts toward auto-pause and fires
 	 * `swh_webhook_failed`. An interrupted ping always fails, and does neither, because
-	 * pings are never retried. An exception from another plugin's hook is logged and
+	 * pings are never retried. One marked by {@see abandon()} fails as `subscription_paused`,
+	 * and does neither. An exception from another plugin's hook is logged and
 	 * leaves that delivery for the next sweep.
 	 *
 	 * @param int $now Unix time.
@@ -420,20 +436,21 @@ final class Deliveries {
 		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $taken ) ) {
 			return false;
 		}
-		foreach ( self::result_meta( array( 'error' => 'interrupted' ) ) as $key => $value ) {
+		$is_ping = Payload::PING === $delivery['event'];
+		$paused  = ! $is_ping && self::is_abandoned( $id );
+		foreach ( self::result_meta( array( 'error' => $paused ? self::PAUSED : 'interrupted' ) ) as $key => $value ) {
 			update_post_meta( $id, $key, $value );
 		}
-		$is_ping = Payload::PING === $delivery['event'];
-		$spent   = $is_ping || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
+		$spent = $is_ping || $paused || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
 		if ( ! self::move( $id, self::SENDING, $spent ? self::FAILED : self::QUEUED, $taken ) ) {
 			return false;
 		}
 		if ( ! $spent ) {
 			return true;
 		}
-		if ( ! $is_ping ) {
+		if ( ! $is_ping && ! $paused ) {
 			if ( Subscriptions::record_failure( $delivery['subscription_id'] ) ) {
-				self::fail_queued( $delivery['subscription_id'], 'subscription_paused' );
+				self::fail_queued( $delivery['subscription_id'], self::PAUSED );
 			}
 			self::announce_failure( $delivery['delivery_id'], $delivery['subscription_id'], $delivery['event'], 'interrupted' );
 		}
@@ -485,13 +502,18 @@ final class Deliveries {
 	/**
 	 * Put a claimed delivery back in the queue for a later attempt.
 	 *
-	 * Does nothing when the claim no longer stands; see {@see finish()}.
+	 * Does nothing when the claim no longer stands; see {@see finish()}. A delivery that
+	 * {@see abandon()} marked meanwhile fails instead.
 	 *
 	 * @param int                  $id              Delivery post ID.
 	 * @param int                  $next_attempt_at Unix time of the next attempt.
 	 * @param array<string, mixed> $result          Result of this attempt; see {@see finish()}.
 	 */
 	public static function reschedule( int $id, int $next_attempt_at, array $result ): void {
+		if ( self::is_abandoned( $id ) ) {
+			self::finish( $id, self::FAILED, array( 'error' => self::PAUSED ) + $result );
+			return;
+		}
 		self::settle( $id, self::QUEUED, array( self::META_NEXT => $next_attempt_at ) + self::result_meta( $result ) );
 	}
 
@@ -534,6 +556,53 @@ final class Deliveries {
 			}
 		}
 		self::trim( $subscription_id );
+	}
+
+	/**
+	 * Make sure that nothing stored for a subscription so far is sent later.
+	 *
+	 * For a subscription about to be enabled again. A crash may have left deliveries behind:
+	 * queued ones fail now. One in `swh_sending` may belong to a process that is still
+	 * running, so it is only marked. If that process succeeds, its result counts; otherwise
+	 * the delivery fails instead of going back to the queue. Pings are left alone.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @return bool Whether nothing is left that could be sent. False after a database error.
+	 */
+	public static function abandon( string $subscription_id ): bool {
+		global $wpdb;
+		foreach ( self::ids_for_subscription( $subscription_id, array( self::SENDING ) ) as $id ) {
+			self::forget( $id );
+			if ( Payload::PING !== self::meta_string( $id, self::META_EVENT ) ) {
+				update_post_meta( $id, self::META_ERROR, self::PAUSED );
+			}
+		}
+		self::fail_queued( $subscription_id, self::PAUSED );
+
+		$left = $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s
+				WHERE p.post_type = %s AND ( p.post_status = %s OR ( p.post_status = %s AND NOT EXISTS (
+					SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND ( ( m.meta_key = %s AND m.meta_value = %s ) OR ( m.meta_key = %s AND m.meta_value = %s ) )
+				) ) )",
+				self::META_SUBSCRIPTION,
+				$subscription_id,
+				self::POST_TYPE,
+				self::QUEUED,
+				self::SENDING,
+				self::META_ERROR,
+				self::PAUSED,
+				self::META_EVENT,
+				Payload::PING
+			)
+		);
+		return is_numeric( $left ) && 0 === (int) $left;
+	}
+
+	/** Whether {@see abandon()} marked this delivery. Read past this process's caches. */
+	private static function is_abandoned( int $id ): bool {
+		self::forget( $id );
+		return self::PAUSED === self::meta_string( $id, self::META_ERROR );
 	}
 
 	/**

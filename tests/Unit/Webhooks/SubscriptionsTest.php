@@ -642,16 +642,42 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( 'CRM', Subscriptions::find( $id )['label'] ?? null );
 	}
 
-	public function test_update_does_not_reset_failures_when_its_save_failed(): void {
+	public function test_update_stays_disabled_when_its_save_failed(): void {
 		$id = $this->make( 'CRM', array( 'ticket.created' ), false )['subscription']['id'];
 		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 9, 'auto_paused' => false, 'ever_delivered' => false ) );
 		$this->store->writes_fail = true;
-		$this->store->calls       = array();
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
 
 		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
-		$this->assertSame( 9, Subscriptions::state( $id )['failures'] );
-		$this->assertSame( array(), array_filter( $this->store->calls_to( 'update_option' ), fn( $c ) => 0 === strpos( (string) $c[1], 'swh_webhook_state_' ) ), 'No reset is attempted after a failed save.' );
+		$this->assertFalse( Subscriptions::is_active( $id ) );
+	}
+
+	public function test_update_does_not_enable_when_the_reset_cannot_be_stored(): void {
+		$id = $this->make( 'CRM', array( 'ticket.created' ), false )['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 9, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+		$this->assertFalse( Subscriptions::is_active( $id ), 'False must mean that it is not active.' );
+	}
+
+	/** @dataProvider stored_enabled */
+	public function test_update_returns_false_when_the_auto_pause_cannot_be_read( bool $enabled ): void {
+		$id = $this->make( 'CRM', array( 'ticket.created' ), $enabled )['subscription']['id'];
+		$this->seed_state( $id, array( 'last_delivery_at' => 0, 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => false ) );
+		$this->store->read_fails_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'enabled' => true ) ) );
+
+		$this->store->read_fails_prefix = null;
+		$this->assertFalse( Subscriptions::is_active( $id ), 'Still paused, and the caller was told.' );
+	}
+
+	/** @return array<string, array{0: bool}> */
+	public function stored_enabled(): array {
+		return array( 'enabled' => array( true ), 'disabled' => array( false ) );
 	}
 
 	public function test_update_returns_false_when_the_reset_cannot_be_stored(): void {

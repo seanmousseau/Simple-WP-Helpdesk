@@ -89,7 +89,10 @@ final class Dispatcher {
 	 * still has to be dealt with. Call this after every change to the subscriptions.
 	 */
 	public static function sync_schedule(): void {
-		$enabled   = in_array( true, array_column( Subscriptions::all(), 'enabled' ), true );
+		$enabled = in_array( true, array_column( Subscriptions::all( true ), 'enabled' ), true );
+		if ( self::read_failed() ) {
+			return; // Looks like no subscriptions at all, but says nothing.
+		}
 		$scheduled = false !== wp_next_scheduled( self::HOOK );
 		if ( $enabled && ! $scheduled ) {
 			wp_schedule_event( self::now(), self::SCHEDULE, self::HOOK );
@@ -101,17 +104,32 @@ final class Dispatcher {
 	/**
 	 * Send what is due. The cron handler.
 	 *
-	 * The list of due deliveries is read once, so a run tries each delivery at most once.
+	 * Tries each delivery at most once. After a subscription's receiver did not answer, the
+	 * run starts no more of its deliveries, so that a hanging receiver, which takes 10
+	 * seconds each time, does not hold up the others. They stay queued as they are.
 	 */
 	public static function run(): void {
 		$started = self::now();
 		Deliveries::reclaim_stale( $started );
-		foreach ( Deliveries::due( self::now(), self::BATCH ) as $id ) {
-			if ( self::now() - $started >= self::BUDGET ) {
+		$due    = Deliveries::due( self::now(), self::BATCH );
+		$tried  = array();
+		$silent = array();
+		while ( array() !== $due ) {
+			if ( self::now() - $started >= self::BUDGET || count( $tried ) >= self::BATCH ) {
 				return;
 			}
+			$id = array_shift( $due );
+			if ( isset( $tried[ $id ] ) ) {
+				continue;
+			}
+			$tried[ $id ] = true;
 			try {
-				self::process( $id );
+				$no_answer_from = self::process( $id );
+				if ( '' !== $no_answer_from ) {
+					$silent[] = $no_answer_from;
+					// Its backlog may have filled the whole list.
+					$due = Deliveries::due( self::now(), self::BATCH, $silent );
+				}
 			} catch ( \Throwable $e ) {
 				// The result could not be stored. The delivery returns to the queue once its claim is stale.
 				Events::log( 'delivery', $e );
@@ -180,7 +198,8 @@ final class Dispatcher {
 			}
 			$id = Deliveries::copy( $delivery_id );
 			// An admin may have paused or deleted the subscription while the copy was being stored.
-			return $id > 0 && self::may_send( $delivery['subscription_id'] ) ? $id : 0;
+			// When that cannot be read, the copy stays queued and the next run checks again.
+			return $id > 0 && false !== self::may_send( $delivery['subscription_id'] ) ? $id : 0;
 		} catch ( \Throwable $e ) {
 			Events::log( 'redelivery', $e );
 			return 0;
@@ -188,21 +207,36 @@ final class Dispatcher {
 	}
 
 	/**
-	 * Enable or pause a subscription by hand. Pausing also fails what it has queued.
+	 * Enable or pause a subscription by hand. The only way to change `enabled`.
 	 *
-	 * The subscription is saved first. An event that arrives in between then finds it
-	 * paused, where the other order could leave that event queued.
+	 * Nothing stored before a pause is sent after it. Pausing saves the subscription
+	 * first and then fails its queue. An event that arrives in between finds it paused,
+	 * where the other order could leave that event queued.
+	 *
+	 * A crash can still leave deliveries behind. So before a subscription that is not
+	 * active is enabled, {@see Deliveries::abandon()} deals with them. The queue of one
+	 * that is already active is left alone.
 	 *
 	 * @param string $subscription_id Subscription ID.
 	 * @param bool   $enabled         New state.
-	 * @return bool False when it could not be saved or does not exist; the queue is then untouched.
+	 * @return bool False when the subscription does not exist, or could not be read or saved. It is
+	 *              then as active as before. Old deliveries may already have failed when enabling.
 	 */
 	public static function set_enabled( string $subscription_id, bool $enabled ): bool {
+		if ( $enabled ) {
+			$active = Subscriptions::is_active( $subscription_id );
+			if ( self::read_failed() || null === Subscriptions::find( $subscription_id ) ) {
+				return false;
+			}
+			if ( ! $active && ! Deliveries::abandon( $subscription_id ) ) {
+				return false;
+			}
+		}
 		if ( ! Subscriptions::update( $subscription_id, array( 'enabled' => $enabled ) ) ) {
 			return false;
 		}
 		if ( ! $enabled ) {
-			Deliveries::fail_queued( $subscription_id, 'subscription_paused' );
+			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		}
 		self::sync_schedule();
 		return true;
@@ -226,25 +260,29 @@ final class Dispatcher {
 	 * Claim one due delivery, send it and store the result.
 	 *
 	 * @param int $id Delivery post ID.
+	 * @return string ID of its subscription when the receiver did not answer, otherwise ''.
 	 */
-	private static function process( int $id ): void {
+	private static function process( int $id ): string {
 		$listed = Deliveries::get( $id );
 		if ( null === $listed || Deliveries::QUEUED !== $listed['status'] ) {
-			return; // Deleted, or dealt with since it was listed.
+			return ''; // Deleted, or dealt with since it was listed.
 		}
 		$subscription_id = $listed['subscription_id'];
 		// Without an ID there is no subscription to ask. The delivery is claimed and failed below.
-		if ( '' !== $subscription_id && ! self::may_send( $subscription_id ) ) {
-			return;
+		if ( '' !== $subscription_id && true !== self::may_send( $subscription_id ) ) {
+			return '';
 		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
-			return;
+			return '';
 		}
 		$delivery = Deliveries::get( $id );
 		if ( null === $delivery ) {
-			return; // Its ticket was deleted just now.
+			return ''; // Its ticket was deleted just now.
 		}
-		self::settle( $id, $delivery, self::attempt( $delivery ) );
+		$result = self::attempt( $delivery );
+		self::settle( $id, $delivery, $result );
+		$no_answer = in_array( $result['error'], array( 'dns_failure', 'transport_error' ), true ) || str_starts_with( $result['error'], 'curl_error_' );
+		return $no_answer ? $subscription_id : '';
 	}
 
 	/**
@@ -254,11 +292,12 @@ final class Dispatcher {
 	 * everything is removed. A database error means "not now" and changes nothing.
 	 *
 	 * @param string $subscription_id Subscription ID.
+	 * @return bool|null Null after a database error.
 	 */
-	private static function may_send( string $subscription_id ): bool {
+	private static function may_send( string $subscription_id ): ?bool {
 		$active = Subscriptions::is_active( $subscription_id );
 		if ( self::read_failed() ) {
-			return false;
+			return null;
 		}
 		if ( $active ) {
 			return true;
@@ -266,7 +305,7 @@ final class Dispatcher {
 		if ( null === Subscriptions::find( $subscription_id ) ) {
 			Deliveries::delete_for_subscription( $subscription_id );
 		} else {
-			Deliveries::fail_queued( $subscription_id, 'subscription_paused' );
+			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		}
 		return false;
 	}
@@ -294,14 +333,22 @@ final class Dispatcher {
 		if ( '' === $delivery['body'] ) {
 			return self::failure( 'invalid_body' );
 		}
+		$is_ping = Payload::PING === $delivery['event'];
+		if ( ! $is_ping && Deliveries::PAUSED === $delivery['error'] ) {
+			return self::failure( Deliveries::PAUSED ); // Marked by abandon() just before it was queued.
+		}
 		try {
-			// Read last, so that a new URL or secret counts from now on.
-			$subscription = Subscriptions::find( $delivery['subscription_id'], true );
-			if ( null === $subscription ) {
-				return self::read_failed() ? self::retry( 'subscription_unreadable' ) : self::failure( 'subscription_deleted' );
+			// Read last, so that a pause, a new URL or a new secret counts from now on.
+			$active = Subscriptions::is_active( $delivery['subscription_id'] );
+			if ( self::read_failed() ) {
+				return self::retry( 'subscription_unreadable' );
 			}
-			if ( Payload::PING !== $delivery['event'] && ! $subscription['enabled'] ) {
-				return self::failure( 'subscription_paused' );
+			$subscription = Subscriptions::find( $delivery['subscription_id'] );
+			if ( null === $subscription ) {
+				return self::failure( 'subscription_deleted' );
+			}
+			if ( ! $is_ping && ! $active ) {
+				return self::failure( Deliveries::PAUSED );
 			}
 			$headers = Signer::headers( $delivery['event'], $delivery['delivery_id'], $subscription['id'], $delivery['body'], $subscription['secret'], self::now() );
 			return Transport::send( $subscription['target_url'], $delivery['body'], $headers );
@@ -346,11 +393,11 @@ final class Dispatcher {
 			Deliveries::delete_for_subscription( $subscription_id );
 			return;
 		}
-		if ( ! Deliveries::finish( $id, Deliveries::FAILED, $result ) || $is_ping || 'subscription_paused' === $result['error'] ) {
+		if ( ! Deliveries::finish( $id, Deliveries::FAILED, $result ) || $is_ping || Deliveries::PAUSED === $result['error'] ) {
 			return;
 		}
 		if ( Subscriptions::record_failure( $subscription_id ) ) {
-			Deliveries::fail_queued( $subscription_id, 'subscription_paused' );
+			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		}
 		Deliveries::announce_failure( $delivery['delivery_id'], $subscription_id, $delivery['event'], $result['error'] );
 	}

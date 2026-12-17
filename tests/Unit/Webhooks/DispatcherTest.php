@@ -106,6 +106,17 @@ final class DispatcherTest extends TestCase {
 		return Subscriptions::state( ( $sub ?? $this->sub )['id'] )['failures'];
 	}
 
+	/** Answer like WordPress does when the receiver does not. */
+	private function hang( string $host, string $message = 'cURL error 28: Operation timed out', int $seconds = 10 ): void {
+		$this->http->response = function ( $http ) use ( $host, $message, $seconds ) {
+			if ( ! str_contains( $http->sent[ count( $http->sent ) - 1 ]['url'], $host ) ) {
+				return array( 'response' => array( 'code' => 200 ) );
+			}
+			$this->now += $seconds;
+			return new \WP_Error( 'http_request_failed', $message );
+		};
+	}
+
 	/** Change the stored subscription the way another process would, past this process's cache. */
 	private function edit_elsewhere( array $sub, array $changes ): void {
 		$all = $this->store->options['swh_webhook_subscriptions'];
@@ -349,6 +360,90 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( 1, $this->result_of( $ids[1] )[3] );
 	}
 
+	/** @return array<string, array{0: string, 1: string}> */
+	public function no_answers(): array {
+		return array(
+			'timeout'   => array( 'cURL error 28: Operation timed out', 'curl_error_28' ),
+			'refused'   => array( 'cURL error 7: Failed to connect', 'curl_error_7' ),
+			'transport' => array( 'something else', 'transport_error' ),
+		);
+	}
+
+	/** @dataProvider no_answers */
+	public function test_receiver_that_does_not_answer_is_tried_once_per_run( string $message, string $error ): void {
+		$healthy = $this->subscribe();
+		$this->edit_elsewhere( $healthy, array( 'target_url' => 'https://new.example.com/y' ) );
+		$hanging = array();
+		for ( $i = 0; $i < 60; $i++ ) {
+			$hanging[] = $this->enqueue(); // More than one batch, and all of it earlier.
+		}
+		$waiting = array( $this->enqueue( $healthy ), $this->enqueue( $healthy ) );
+		$this->hang( 'hooks.example.com', $message );
+
+		Dispatcher::run();
+
+		$this->assertSame( array( $this->uuid( $hanging[0] ), $this->uuid( $waiting[0] ), $this->uuid( $waiting[1] ) ), $this->sent_ids() );
+		$this->assertSame( array( 'swh_queued', 0, $error, 1 ), $this->result_of( $hanging[0] ) );
+		$this->assertSame( array( 'swh_queued', 0, '', 0 ), $this->result_of( $hanging[1] ), 'Skipped, not tried.' );
+		$this->assertSame( 'swh_delivered', $this->status_of( $waiting[1] ) );
+		Dispatcher::run();
+		$this->assertSame( $this->uuid( $hanging[1] ), $this->sent_ids()[3], 'The next run tries again.' );
+	}
+
+	public function test_batch_limit_holds_when_the_list_is_read_again(): void {
+		$healthy = $this->subscribe();
+		$this->edit_elsewhere( $healthy, array( 'target_url' => 'https://new.example.com/y' ) );
+		$this->enqueue();
+		for ( $i = 0; $i < 60; $i++ ) {
+			$this->enqueue( $healthy );
+		}
+		$this->hang( 'hooks.example.com' );
+
+		Dispatcher::run();
+
+		$this->assertCount( 50, $this->http->sent );
+	}
+
+	public function test_name_that_does_not_resolve_is_tried_once_per_run(): void {
+		$this->http->dns['hooks.example.com'] = array( false, false );
+		$first                                = $this->enqueue();
+		$second                               = $this->enqueue();
+
+		Dispatcher::run();
+
+		$this->assertSame( array( 1, 0 ), array( $this->result_of( $first )[3], $this->result_of( $second )[3] ) );
+	}
+
+	public function test_receiver_that_answers_with_an_error_is_still_sent_the_rest(): void {
+		$this->enqueue();
+		$this->enqueue();
+		$this->answer( array( 503 ) );
+
+		Dispatcher::run();
+
+		$this->assertCount( 2, $this->http->sent );
+	}
+
+	public function test_delivery_is_tried_once_per_run_even_when_the_list_is_read_again(): void {
+		$other = $this->subscribe();
+		$this->edit_elsewhere( $other, array( 'target_url' => 'https://new.example.com/y' ) );
+		$retried                                   = $this->enqueue( $other );
+		$this->http->dns['new.example.com'] = array( array( '93.184.216.34' ), array() );
+		$this->enqueue();
+		$this->http->response = function ( $http ) use ( $retried ) {
+			if ( str_contains( $http->sent[ count( $http->sent ) - 1 ]['url'], 'new.example.com' ) ) {
+				return array( 'response' => array( 'code' => 503 ) );
+			}
+			$this->write_meta( $retried, '_swh_webhook_next_attempt_at', $this->now ); // Its retry comes due at once.
+			return new \WP_Error( 'http_request_failed', 'cURL error 28: x' );
+		};
+
+		Dispatcher::run();
+
+		$this->assertCount( 2, $this->http->sent );
+		$this->assertSame( 1, $this->result_of( $retried )[3] );
+	}
+
 	// ---- Changes while a run is busy ----------------------------------------
 
 	public function test_delivery_for_deleted_subscription_is_not_sent(): void {
@@ -453,6 +548,17 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array(), $this->http->posts );
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
 		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
+
+	public function test_subscription_auto_paused_right_after_the_claim_is_not_sent_to(): void {
+		$id = $this->enqueue();
+		$this->after_claim( fn() => $this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'auto_paused' => true, 'failures' => 20 ) ) );
+
+		Dispatcher::run();
+
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 0, 'subscription_paused', 1 ), $this->result_of( $id ) );
+		$this->assertSame( array( 20, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 
 	public function test_subscription_deleted_right_after_the_claim_is_not_sent_to(): void {
@@ -601,7 +707,133 @@ final class DispatcherTest extends TestCase {
 		$this->assertCount( 2, $this->cron, 'Nothing to clear.' );
 	}
 
+	public function test_failed_read_does_not_remove_the_cron_event(): void {
+		$this->scheduled = 1;
+		Subscriptions::all(); // A cached copy must not hide the failure.
+		$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+		Dispatcher::sync_schedule();
+		$this->assertSame( array(), $this->cron );
+
+		$this->store->read_fails_prefix = null;
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		Dispatcher::sync_schedule();
+		$this->assertSame( array( array( 'clear', 'swh_webhook_dispatch' ) ), $this->cron, 'Control, and it must see a change made elsewhere.' );
+	}
+
 	// ---- Pausing by hand ----------------------------------------------------
+
+	/** @return array<string, array{0: int}> Seconds between the crash and enabling again. */
+	public function pauses(): array {
+		return array( 'two days' => array( 2 * DAY_IN_SECONDS ), 'one minute' => array( 60 ) );
+	}
+
+	/** @dataProvider pauses */
+	public function test_delivery_from_a_crash_is_not_sent_after_enabling_again( int $pause ): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id, $this->now ); // PHP dies while sending.
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], false ) );
+		$this->now += $pause;
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+		for ( $i = 0; $i < 10; $i++ ) {
+			Dispatcher::run();
+			$this->now += 60;
+		}
+
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 0, 'subscription_paused', 1 ), $this->result_of( $id ) );
+		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
+
+	public function test_queue_left_by_a_crash_while_pausing_is_failed_before_enabling(): void {
+		$id = $this->enqueue();
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) ); // Saved, then PHP died.
+		$enabled                = null;
+		$this->db->before_query = function ( string $sql ) use ( &$enabled ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_failed'" ) ) {
+				$enabled = $this->store->options['swh_webhook_subscriptions'][0]['enabled'];
+			}
+		};
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+		$this->assertFalse( $enabled, 'Before it is enabled, or a run could send it.' );
+		$this->assertSame( array( 'swh_failed', 0, 'subscription_paused', 0 ), $this->result_of( $id ) );
+		$new = $this->enqueue();
+		Dispatcher::run();
+		$this->assertSame( array( $this->uuid( $new ) ), $this->sent_ids(), 'New events are sent.' );
+	}
+
+	public function test_enabling_an_auto_paused_webhook_fails_what_it_left_behind(): void {
+		$id = $this->enqueue();
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'auto_paused' => true, 'failures' => 20 ) );
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+		$this->assertTrue( Subscriptions::is_active( $this->sub['id'] ) );
+		$this->assertSame( array( 'swh_failed', 0, 'subscription_paused', 0 ), $this->result_of( $id ) );
+	}
+
+	public function test_enabling_an_active_webhook_leaves_its_queue_alone(): void {
+		$queued  = $this->enqueue();
+		$sending = $this->enqueue();
+		Deliveries::claim( $sending, $this->now );
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+		$this->assertSame( array( 'swh_queued', 0, '', 0 ), $this->result_of( $queued ) );
+		$this->assertSame( array( 'swh_sending', 0, '', 1 ), $this->result_of( $sending ) );
+	}
+
+	/** @dataProvider unreadable_options */
+	public function test_enabling_changes_nothing_when_the_database_cannot_be_read( string $option ): void {
+		foreach ( array( true, false ) as $active ) {
+			$id = $this->enqueue();
+			$this->edit_elsewhere( $this->sub, array( 'enabled' => $active ) );
+			$this->store->read_fails_prefix = $option;
+
+			$this->assertFalse( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+			$this->store->read_fails_prefix = null;
+			if ( $active || 'swh_webhook_state_' !== $option ) { // Known to be disabled, the old queue may fail.
+				$this->assertSame( array( 'swh_queued', 0, '', 0 ), $this->result_of( $id ) );
+			}
+			$this->assertSame( $active, $this->store->options['swh_webhook_subscriptions'][0]['enabled'] );
+		}
+	}
+
+	public function test_webhook_stays_paused_when_its_old_deliveries_cannot_be_failed(): void {
+		$id = $this->enqueue();
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'INNER JOIN' );
+
+		$this->assertFalse( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+		$this->assertFalse( $this->store->options['swh_webhook_subscriptions'][0]['enabled'] );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+	}
+
+	public function test_enabling_reports_what_is_stored_when_the_state_cannot_be_saved(): void {
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'failures' => 3 ) );
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+		$this->assertFalse( $this->store->options['swh_webhook_subscriptions'][0]['enabled'] );
+		$this->assertSame( array(), $this->cron );
+	}
+
+	public function test_delivery_marked_as_left_behind_is_not_sent_even_if_queued(): void {
+		$id = $this->enqueue();
+		$this->write_meta( $id, '_swh_webhook_error', 'subscription_paused' ); // It was still being stored when it was marked.
+
+		Dispatcher::run();
+
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+	}
 
 	public function test_disabling_saves_first_then_fails_the_queue(): void {
 		$id                     = $this->enqueue();
@@ -811,6 +1043,21 @@ final class DispatcherTest extends TestCase {
 
 		$this->insert_filter = null;
 		$this->assertGreaterThan( 0, Dispatcher::redeliver( $id ), 'Control: the same delivery can be sent again.' );
+	}
+
+	public function test_redelivery_returns_the_copy_when_the_check_after_it_cannot_be_made(): void {
+		$id                  = $this->enqueue();
+		$this->insert_filter = function ( array $args ): array {
+			$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+			return $args;
+		};
+
+		$copy = Dispatcher::redeliver( $id );
+
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( (int) $this->rows()[1]['ID'], $copy );
+		Dispatcher::run();
+		$this->assertContains( $this->uuid( $copy ), $this->sent_ids(), 'It is sent, so 0 would be wrong.' );
 	}
 
 	public function test_redelivery_to_a_subscription_paused_meanwhile_is_not_left_queued(): void {

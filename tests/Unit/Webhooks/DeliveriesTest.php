@@ -545,6 +545,74 @@ final class DeliveriesTest extends TestCase {
 		$this->assertNull( $this->meta( $id, 'error' ), 'The other process owns it now.' );
 	}
 
+	public function test_new_delivery_is_not_stale_in_the_repeated_hour_of_the_clock_change(): void {
+		$this->gmt_drift = 3600;
+		$id              = Deliveries::open_ping( $this->sub, time(), array() );
+
+		$this->assertSame( 0, Deliveries::reclaim_stale( time() ) );
+
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+		$this->assertEqualsWithDelta( time(), Deliveries::get( $id )['created_at'], 2 );
+	}
+
+	public function test_due_can_leave_out_subscriptions(): void {
+		$other = $this->subscribe();
+		$this->enqueue();
+		$this->enqueue();
+		$theirs = $this->enqueue( 'ticket.created', 42, $other );
+		$lost   = $this->enqueue();
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE post_id = $lost AND meta_key = '_swh_webhook_subscription_id'" );
+
+		$this->assertSame( array( $theirs, $lost ), Deliveries::due( time(), 2, array( $this->sub['id'] ) ), 'They must not use up the limit either.' );
+	}
+
+	// ---- Left behind by a pause ---------------------------------------------
+
+	public function test_abandoned_deliveries_are_never_sent_but_a_running_send_can_finish(): void {
+		$other   = $this->subscribe();
+		$queued  = $this->enqueue();
+		$crashed = $this->enqueue();
+		$success = $this->enqueue();
+		$retry   = $this->enqueue();
+		$theirs  = $this->enqueue( 'ticket.created', 42, $other );
+		foreach ( array( $crashed, $success, $retry ) as $id ) {
+			Deliveries::claim( $id );
+		}
+
+		$this->assertTrue( Deliveries::abandon( $this->sub['id'] ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $queued ), $this->meta( $queued, 'error' ) ) );
+		$this->assertSame( 'swh_queued', $this->status_of( $theirs ) );
+		$this->assertTrue( Deliveries::finish( $success, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+		$this->assertSame( array( 'swh_delivered', '' ), array( $this->status_of( $success ), $this->meta( $success, 'error' ) ) );
+		Deliveries::reschedule( $retry, time() + 60, array( 'code' => 503, 'error' => 'http_503' ) );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused', '503' ), array( $this->status_of( $retry ), $this->meta( $retry, 'error' ), $this->meta( $retry, 'code' ) ) );
+		Deliveries::reclaim_stale( time() + 302 );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $crashed ), $this->meta( $crashed, 'error' ) ) );
+		$this->assertSame( array( 0, array() ), array( Subscriptions::state( $this->sub['id'] )['failures'], $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
+
+	public function test_abandon_leaves_a_ping_alone(): void {
+		$id = Deliveries::open_ping( $this->sub, time(), array() );
+
+		$this->assertTrue( Deliveries::abandon( $this->sub['id'] ) );
+
+		$this->assertSame( array( 'swh_sending', '' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_abandon_reports_what_it_could_not_do(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->meta_write_fails = fn() => true;
+		$this->assertFalse( Deliveries::abandon( $this->sub['id'] ), 'The mark was not stored.' );
+		$this->meta_write_fails = null;
+
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'INNER JOIN' );
+		$this->assertFalse( Deliveries::abandon( $this->sub['id'] ) );
+		$this->db->fails = null;
+		$this->assertTrue( Deliveries::abandon( $this->sub['id'] ) );
+	}
+
 	public function test_half_stored_delivery_is_removed_when_stale(): void {
 		$id = $this->seed_delivery( 'swh_sending', $this->sub['id'], '2020-01-01 00:00:00' );
 		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE post_id = $id AND meta_key <> '_swh_webhook_event'" );

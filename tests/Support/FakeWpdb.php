@@ -11,6 +11,9 @@ namespace SWH\Tests\Support;
 
 final class FakeWpdb {
 
+	/** As core's wpdb: empty unless the last query failed. */
+	public string $last_error = '';
+
 	public string $options = 'wp_options';
 
 	/** @var array<int, string> Every query seen, with %s already filled in. */

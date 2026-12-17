@@ -81,10 +81,11 @@ final class Subscriptions {
 	/**
 	 * Every well-formed subscription, secrets included. Server-side only.
 	 *
+	 * @param bool $fresh Read from the database, not the per-process cache.
 	 * @return list<Subscription>
 	 */
-	public static function all(): array {
-		return self::load( false );
+	public static function all( bool $fresh = false ): array {
+		return self::load( $fresh );
 	}
 
 	/**
@@ -211,6 +212,13 @@ final class Subscriptions {
 	 * four keys has a bad value. Switching a subscription on clears its failure
 	 * count and auto-pause. The caller must run the network check on a new URL.
 	 *
+	 * Change `enabled` only through {@see Dispatcher::set_enabled()}, which also deals
+	 * with the deliveries stored so far and the cron event. Called directly, this would
+	 * let old ticket data be sent after the subscription is enabled again.
+	 *
+	 * Activating is the last write. So after false with `enabled` on, the subscription
+	 * was not activated, though other fields may have been saved.
+	 *
 	 * @param string       $id      Subscription ID.
 	 * @param array<mixed> $changes Keys to change.
 	 */
@@ -250,16 +258,21 @@ final class Subscriptions {
 			$fields['enabled'] = $changes['enabled'];
 		}
 
-		if ( null === self::apply( $id, $fields ) ) {
-			return false;
-		}
 		// Switching a subscription on clears its failures. An auto-pause leaves
 		// `enabled` true, so this cannot hinge on `enabled` changing; it hinges on the
 		// caller asking for it. Saving without `enabled` never resets.
-		if ( true === ( $changes['enabled'] ?? null ) && ( ! $sub['enabled'] || self::read_state( $id, true )['auto_paused'] ) ) {
-			return self::reset_failures( $id );
+		$switch_on = true === ( $fields['enabled'] ?? null );
+		if ( $switch_on && ! $sub['enabled'] ) {
+			return self::reset_failures( $id ) && null !== self::apply( $id, $fields );
 		}
-		return true;
+		if ( null === self::apply( $id, $fields ) ) {
+			return false;
+		}
+		if ( ! $switch_on ) {
+			return true;
+		}
+		$paused = self::read_state( $id, true )['auto_paused'];
+		return ! self::read_failed() && ( ! $paused || self::reset_failures( $id ) );
 	}
 
 	/**
@@ -536,8 +549,18 @@ final class Subscriptions {
 		}
 	}
 
+	/** Whether the last database read failed. WordPress clears the error before each query. */
+	private static function read_failed(): bool {
+		global $wpdb;
+		return '' !== $wpdb->last_error;
+	}
+
+	/** Clear the failure count and auto-pause. False when that could not be read or stored. */
 	private static function reset_failures( string $id ): bool {
 		$state = self::read_state( $id, true );
+		if ( self::read_failed() ) {
+			return false; // It may be auto-paused.
+		}
 		if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
 			return true;
 		}
