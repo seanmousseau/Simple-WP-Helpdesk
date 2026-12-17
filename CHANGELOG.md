@@ -10,8 +10,13 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Added
+
+- **`version` on REST tickets and an optional version check on PATCH (#565)** — `GET`/`POST`/`PATCH /swh/v1/tickets` now return `version`. `PATCH /swh/v1/tickets/{id}` accepts an optional `expected_version`; if it no longer matches, the PATCH returns `409` with `swh_rest_version_conflict` and `data.current_version`, and nothing is changed. A value that is not a whole number of 1 or more returns `400`. Clients that do not send it work as before. A PATCH that applies at least one field raises `version` by one, including the valid fields of a patch that then returns `400`. The webhooks added later in 4.2 reuse this payload.
+
 ### Fixed
 
+- **REST `sla.breached` and `sla.due_at` now carry real data (#565)** — Both read meta that nothing wrote, so `breached` was always `false` and `due_at` always `null`. `breached` is now true once the SLA check has marked the ticket as breached. `due_at` is the creation time plus the breach threshold (default 8 hours), or `null` when breach tracking is off. `csat.comment` is documented as reserved and is always `null`.
 - **Drawer "Mark resolved on send" now auto-closes** — The drawer stored the literal status `resolved` and no resolved time, so the auto-close job never closed those tickets. It now stores the configured Resolved label and the timestamp. If that label is not a valid status, the request fails and the client is not told the ticket is resolved. (#564)
 - **Every reply fires `swh_ticket_replied` with its data in place** — Drawer replies fired no event, and portal replies and merge notes fired it at points where the client marker or files could still be missing. The drawer, portal and ticket merge now use the shared reply helper, which stores files, markers and the new version first. (#564)
 - **Portal replies that cannot be saved no longer report success** — The client now sees an error. Staff still get the notification email, which contains the text. (#564)

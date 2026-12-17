@@ -115,6 +115,7 @@ paths:
                       assignee: { id: 5, display_name: "Alice Tech" }
                       requester: { email: "client@example.com", name: "Bob Client" }
                       category: { id: 12, name: "Bug", slug: "bug" }
+                      version: 1
                       sla: { due_at: 1716835200, breached: false }
                       csat: { score: null, comment: null }
                       created_at: 1716748800
@@ -187,6 +188,12 @@ paths:
       description: |
         Partial update. Only keys recognised by `swh_update_ticket_fields()` are
         forwarded; unknown keys are ignored. Requires `write` scope.
+
+        Send `expected_version` (the `version` from your last read) to refuse the
+        update when someone else changed the ticket meanwhile. The check runs
+        before anything is written, also for an empty patch. Omit it to skip the
+        check. Every applied change raises `version` by one, including the valid
+        fields of a patch that is then rejected with `400`.
       operationId: updateTicket
       requestBody:
         required: true
@@ -209,6 +216,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/VersionConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /swh/v1/tickets/{id}/replies:
     parameters:
@@ -455,6 +463,19 @@ components:
                   status: 400
                   errors:
                     requester_email: "A valid requester_email is required."
+    VersionConflict:
+      description: |
+        `expected_version` no longer matches the ticket. Nothing was changed.
+        `data.current_version` is the version to retry with after reloading.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            stale:
+              value:
+                code: swh_rest_version_conflict
+                message: "The ticket was changed by someone else. Reload it and try again."
+                data: { status: 409, current_version: 6 }
     RateLimited:
       description: Per-key or per-IP rate limit exceeded.
       headers:
@@ -488,6 +509,7 @@ components:
             - swh_rest_rate_limited
             - swh_rest_not_found
             - swh_rest_validation_failed
+            - swh_rest_version_conflict
         message:
           type: string
           description: Human-readable description. Translation is the caller's responsibility.
@@ -515,6 +537,7 @@ components:
         - category
         - sla
         - csat
+        - version
         - created_at
         - updated_at
         - first_response_at
@@ -543,16 +566,25 @@ components:
             id: { type: [integer, "null"] }
             name: { type: [string, "null"] }
             slug: { type: [string, "null"] }
+        version:
+          type: integer
+          minimum: 1
+          readOnly: true
+          description: Optimistic-lock version, starting at 1. Send it back as `expected_version` on PATCH to detect a conflicting edit.
         sla:
           type: object
           properties:
-            due_at: { type: [integer, "null"] }
-            breached: { type: boolean }
+            due_at:
+              type: [integer, "null"]
+              description: Unix time the ticket breaches its SLA (creation time plus the breach threshold). Null when breach tracking is off.
+            breached:
+              type: boolean
+              description: True once the SLA check has marked the ticket as breached.
         csat:
           type: object
           properties:
             score: { type: [integer, "null"] }
-            comment: { type: [string, "null"] }
+            comment: { type: [string, "null"], description: Reserved. Always null. }
         created_at: { type: integer, description: Unix timestamp. }
         updated_at: { type: integer, description: Unix timestamp. }
         first_response_at: { type: [integer, "null"] }
@@ -593,6 +625,13 @@ components:
         cc_emails:
           type: array
           items: { type: string, format: email }
+        expected_version:
+          type: integer
+          minimum: 1
+          description: |
+            Optional. The ticket `version` the client last read. When it no longer
+            matches, nothing is changed and the response is `409`. A value that is
+            not a whole number of 1 or more is a `400`.
     Reply:
       type: object
       description: |
