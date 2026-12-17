@@ -199,9 +199,9 @@ class BulkController extends WP_REST_Controller {
 				$priority = isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '';
 				return $this->update_fields( $id, array( 'priority' => $priority ) );
 			case 'tag':
-				$raw_tags = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
-				$tags     = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
-				$append   = ! empty( $params['append'] );
+				$raw_tags       = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
+				$tags           = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
+				$append         = ! empty( $params['append'] );
 				$before         = swh_ticket_fields_snapshot( $id );
 				$version_before = TicketVersion::current( $id );
 				wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );

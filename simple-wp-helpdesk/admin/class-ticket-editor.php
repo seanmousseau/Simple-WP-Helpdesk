@@ -426,6 +426,19 @@ function swh_conversation_meta_box_html( $post ) {
 add_action( 'save_post_helpdesk_ticket', 'swh_save_ticket_data', 10, 3 );
 
 /**
+ * The values remembered by `swh_capture_ticket_before_save()`, by ticket ID.
+ *
+ * @since 4.2.0
+ * @return array<int, array{fields: array<string, mixed>, version: int}>
+ */
+function swh_ticket_save_states(): array {
+	$states = $GLOBALS['swh_ticket_save_state'] ?? array();
+	// phpcs:ignore Generic.Commenting.DocComment.MissingShort -- Type hint for static analysis.
+	/** @var array<int, array{fields: array<string, mixed>, version: int}> $states */
+	return is_array( $states ) ? $states : array();
+}
+
+/**
  * Remember a ticket's stored values before core writes the edit form.
  *
  * Core writes the title, content and categories before `save_post_helpdesk_ticket`
@@ -449,9 +462,14 @@ function swh_capture_ticket_before_save( $post_id ) {
 	if ( 'auto-draft' === get_post_status( $post_id ) ) {
 		return;
 	}
-	$GLOBALS['swh_ticket_save_state'][ $post_id ] = array(
-		'fields'  => swh_ticket_fields_snapshot( $post_id ),
-		'version' => \SWH\Concurrency\TicketVersion::current( $post_id ),
+	$GLOBALS['swh_ticket_save_state'] = array_replace(
+		swh_ticket_save_states(),
+		array(
+			$post_id => array(
+				'fields'  => swh_ticket_fields_snapshot( $post_id ),
+				'version' => \SWH\Concurrency\TicketVersion::current( $post_id ),
+			),
+		)
 	);
 }
 add_action( 'pre_post_update', 'swh_capture_ticket_before_save', 10, 1 );
@@ -469,9 +487,11 @@ add_action( 'pre_post_update', 'swh_capture_ticket_before_save', 10, 1 );
  */
 function swh_finish_ticket_save( $post_id ) {
 	$post_id = (int) $post_id;
-	$state   = $GLOBALS['swh_ticket_save_state'][ $post_id ] ?? null;
-	unset( $GLOBALS['swh_ticket_save_state'][ $post_id ] );
-	if ( ! is_array( $state ) || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || wp_is_post_revision( $post_id ) ) {
+	$states  = swh_ticket_save_states();
+	$state   = $states[ $post_id ] ?? null;
+	unset( $states[ $post_id ] );
+	$GLOBALS['swh_ticket_save_state'] = $states;
+	if ( null === $state || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || wp_is_post_revision( $post_id ) ) {
 		return;
 	}
 	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['version'] );
