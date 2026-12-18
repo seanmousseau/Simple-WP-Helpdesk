@@ -312,7 +312,7 @@ function swh_merged_grant_holds( int $ticket_id, string $name, bool $staff = fal
 			$urls = swh_query_file_urls(
 				(string) $wpdb->prepare(
 					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $ids is a list of integers; the visibility condition is built from literals.
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ( $staff ? '' : ' AND ' . swh_not_parked_reply_sql( 'c' ) ),
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ( $staff ? '' : ' AND ' . swh_not_parked_reply_sql( 'c' ) . " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pt WHERE pt.post_id = c.comment_post_ID AND pt.meta_key = '_swh_retention_retry_after' )" ),
 					$comment
 				),
 				$ticket_id,

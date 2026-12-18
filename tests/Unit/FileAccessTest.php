@@ -681,6 +681,13 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 200, $this->request( 1, 'r.pdf', '' )['status'] );
 	}
 
+	public function test_a_token_gets_404_for_a_merged_reply_file_whose_chain_ticket_is_marked(): void {
+		$this->merged_pair();
+		$this->assertSame( 200, $this->request( 1, 'r.pdf', 'src' )['status'], 'Unmarked: the reply file opens.' );
+		$this->db->run( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (22, '_swh_retention_retry_after', '0')" );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'], 'The chain ticket is marked: a token is refused.' );
+	}
+
 	public function test_unrestricted_staff_still_open_any_file(): void {
 		$this->file( 'any.pdf' );
 		$this->ticket( 1, 'tok' );
