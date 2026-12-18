@@ -108,6 +108,41 @@ final class UploadNamingTest extends TestCase {
 		$this->assertTrue( mb_check_encoding( $name, 'UTF-8' ) );
 	}
 
+	/** @return array<string, array{string}> */
+	public function multibyte_chars(): array {
+		return array(
+			'2-byte' => array( 'é' ),
+			'3-byte' => array( '€' ),
+			'4-byte' => array( '😀' ),
+		);
+	}
+
+	/** @dataProvider multibyte_chars */
+	public function test_the_fallback_cut_never_splits_a_character( string $char ): void {
+		$text = 'a' . $char . 'b' . $char . $char;
+		for ( $n = 0; $n <= strlen( $text ) + 1; $n++ ) {
+			foreach ( array( 'swh_utf8_cut_bytes', 'swh_utf8_cut' ) as $fn ) {
+				$cut = $fn( $text, $n );
+				$this->assertTrue( mb_check_encoding( $cut, 'UTF-8' ), "$fn at $n" );
+				$this->assertLessThanOrEqual( $n, strlen( $cut ) );
+				$this->assertTrue( str_starts_with( $text, $cut ) );
+			}
+			$this->assertSame( mb_strcut( $text, 0, $n, 'UTF-8' ), swh_utf8_cut_bytes( $text, $n ), "same as mb_strcut at $n" );
+		}
+	}
+
+	public function test_proxy_attachments_return_proxy_urls_and_a_label_map(): void {
+		WP_Mock::userFunction( 'get_post_meta', array( 'return' => 'tok' ) );
+		WP_Mock::userFunction( 'site_url', array( 'return' => 'https://example.com/' ) );
+		WP_Mock::userFunction( 'add_query_arg', array( 'return' => fn( $args, $url ) => $url . '?' . http_build_query( $args ) ) );
+		$a = 'https://example.com/up/swh-helpdesk/a-0123456789abcdef.pdf';
+		$b = 'https://example.com/up/swh-helpdesk/b-0123456789abcdef.pdf';
+		list( $urls, $labels ) = swh_proxy_attachments( array( $a, $b ), 5, array( $a => 'Invoice.pdf' ) );
+		$this->assertCount( 2, $urls );
+		$this->assertStringContainsString( 'swh_file=a-0123456789abcdef.pdf', $urls[0] );
+		$this->assertSame( array( $urls[0] => 'Invoice.pdf' ), $labels, 'A URL with no map entry has no label.' );
+	}
+
 	public function test_an_existing_name_is_never_returned_and_the_fallback_ends_the_loop(): void {
 		$dir = $this->dir . '/swh-helpdesk';
 		$a   = swh_unique_upload_name( $dir, 'a.pdf', '.pdf' );

@@ -75,7 +75,8 @@ function swh_file_response_headers( string $filename, string $mimetype, int $siz
 /**
  * Builds a Content-Disposition value that offers the original file name.
  *
- * CR, LF, quotes, semicolons, backslashes and control characters are removed. A name with
+ * Control characters (CR, LF), quotes and semicolons are removed by the regex; slashes and
+ * backslashes by str_replace(). A name with
  * non-ASCII characters gets an ASCII `filename` plus an RFC 5987 `filename*`. Falls back to the
  * stored name when there is no original name.
  *
@@ -629,6 +630,54 @@ function swh_get_file_proxy_url( $url, $ticket_id ) {
 }
 
 /**
+ * Cuts a string to at most $bytes bytes without splitting a UTF-8 character.
+ *
+ * Uses mb_strcut() when the mbstring extension is loaded (WordPress has no polyfill for it),
+ * otherwise swh_utf8_cut_bytes().
+ *
+ * @since 4.2.2
+ * @param string $text  Text to cut.
+ * @param int    $bytes Maximum length in bytes.
+ * @return string The longest valid prefix that fits.
+ */
+function swh_utf8_cut( string $text, int $bytes ): string {
+	if ( function_exists( 'mb_strcut' ) ) {
+		return mb_strcut( $text, 0, $bytes, 'UTF-8' );
+	}
+	return swh_utf8_cut_bytes( $text, $bytes );
+}
+
+/**
+ * Byte cut that drops a trailing incomplete UTF-8 sequence (fallback of swh_utf8_cut()).
+ *
+ * @since 4.2.2
+ * @param string $text  Text to cut.
+ * @param int    $bytes Maximum length in bytes.
+ * @return string Prefix of at most $bytes bytes that does not end inside a character.
+ */
+function swh_utf8_cut_bytes( string $text, int $bytes ): string {
+	$cut = substr( $text, 0, max( 0, $bytes ) );
+	if ( strlen( $cut ) === strlen( $text ) ) {
+		return $cut;
+	}
+	// Walk back over continuation bytes to the lead byte of the last character.
+	$len = strlen( $cut );
+	$i   = $len - 1;
+	while ( $i >= 0 && ( ord( $cut[ $i ] ) & 0xC0 ) === 0x80 && $len - $i < 4 ) {
+		--$i;
+	}
+	if ( $i < 0 ) {
+		return '';
+	}
+	$lead = ord( $cut[ $i ] );
+	if ( $lead < 0x80 ) {
+		return $cut;
+	}
+	$need = $lead >= 0xF0 ? 4 : ( $lead >= 0xE0 ? 3 : ( $lead >= 0xC0 ? 2 : 1 ) );
+	return ( $len - $i ) >= $need ? $cut : substr( $cut, 0, $i );
+}
+
+/**
  * Picks the stored name of a new upload: `<sanitized stem>-<16 hex><ext>`.
  *
  * Used as the `unique_filename_callback` of wp_handle_upload(). The random suffix means a name
@@ -653,7 +702,7 @@ function swh_unique_upload_name( $dir, $name, $ext ) {
 	// 255-byte file name limit: keep room for "-", 16 hex characters and the extension.
 	$room = 255 - 17 - strlen( $ext );
 	if ( strlen( $stem ) > $room ) {
-		$stem = rtrim( mb_strcut( $stem, 0, max( 1, $room ), 'UTF-8' ), '-._ ' );
+		$stem = rtrim( swh_utf8_cut( $stem, max( 1, $room ) ), '-._ ' );
 		if ( '' === $stem ) {
 			$stem = 'file';
 		}

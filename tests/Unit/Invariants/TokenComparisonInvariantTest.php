@@ -33,8 +33,8 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		//   class-portal.php:798 — portal close
 		//   class-portal.php:884 — portal reopen
 		//   class-portal.php:965 — portal v2 CSAT redirect
-		//   class-ticket.php:300 — merged-file grant fingerprint (a file hash, not a token)
-		//   class-ticket.php:436 — file proxy token check
+		//   class-ticket.php:301 — merged-file grant fingerprint (a file hash, not a token)
+		//   class-ticket.php:437 — file proxy token check
 		//   class-email.php:249  — inbound-email bearer auth
 		//   class-email.php:312  — inbound-email From-address match
 		//   src/Rest/ApiKeys.php:157 — API key prefix comparison (v4.1.0 #365;
@@ -49,8 +49,8 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 			'frontend/class-portal.php:798',
 			'frontend/class-portal.php:884',
 			'frontend/class-portal.php:965',
-			'includes/class-ticket.php:300',
-			'includes/class-ticket.php:436',
+			'includes/class-ticket.php:301',
+			'includes/class-ticket.php:437',
 			'includes/class-email.php:249',
 			'includes/class-email.php:312',
 			'src/Rest/ApiKeys.php:157',
