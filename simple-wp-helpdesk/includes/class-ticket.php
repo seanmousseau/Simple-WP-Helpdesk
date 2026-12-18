@@ -270,7 +270,8 @@ function swh_resolve_file_request( int $ticket_id, string $filename, string $tok
 		return $deny( 404, __( 'Invalid ticket.', 'simple-wp-helpdesk' ) );
 	}
 
-	$is_staff = current_user_can( 'edit_posts' );
+	// Staff skip the token, except a technician restricted to assigned tickets for a ticket that is not theirs.
+	$is_staff = current_user_can( 'edit_posts' ) && swh_user_can_access_ticket( $ticket_id );
 	if ( ! $is_staff ) {
 		$db_token = swh_get_string_meta( $ticket_id, '_ticket_token' );
 		if ( ! $db_token || ! hash_equals( $db_token, $token ) ) {

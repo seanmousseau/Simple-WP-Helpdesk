@@ -89,6 +89,8 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 
 ## REST authentication
 
+**Per-request permission cache (4.2.0).** `Auth::check_request()` caches its answer per request and scope (WP calls `permission_callback` again to build the `Allow:` header). The cache is a private static `WeakMap` keyed by the request object. It must never live in request parameters: `get_param()` also reads the client's JSON body, query string and form body, so a parameter-based cache could be forged (`{"_swh_auth_result_write": true}` passed the check in 4.1.0 and 4.1.1).
+
 All `swh/v1` endpoints authenticate via standard WP REST `permission_callback` (except `inbound-email`, which uses a `Bearer` token in the header — see #441 / #442 callouts in `api-contract.md`). This means:
 
 - **Cookie auth** — works for browser-based requests (admin UI calls).

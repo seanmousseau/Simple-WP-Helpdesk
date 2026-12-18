@@ -530,7 +530,15 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	if ( ! isset( $_POST['swh_ticket_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_ticket_nonce'] ) ? $_POST['swh_ticket_nonce'] : '' ) ), 'swh_save_ticket' ) ) {
 		return;
 	}
-	if ( ! current_user_can( 'edit_post', $post_id ) ) {
+	// A technician restricted to assigned tickets who creates a ticket here: it is theirs, but it
+	// is still unassigned when core and this handler check access, so it is let through once and
+	// assigned to them below when they chose nobody. See includes/ticket-access.php.
+	$restricted_new = swh_is_restricted_to_assigned()
+		&& get_current_user_id() === (int) $post->post_author
+		&& 0 === swh_get_int_meta( $post_id, '_ticket_assigned_to' )
+		&& '' === swh_get_string_meta( $post_id, '_ticket_status' )
+		&& '' === swh_get_string_meta( $post_id, '_ticket_uid' );
+	if ( ! $restricted_new && ! current_user_can( 'edit_post', $post_id ) ) {
 		return;
 	}
 
@@ -562,6 +570,10 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	if ( isset( $_POST['ticket_assigned_to'] ) && is_scalar( $_POST['ticket_assigned_to'] ) ) {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- absint() is sufficient.
 		$_field_patch['assignee'] = absint( $_POST['ticket_assigned_to'] );
+	}
+	if ( $restricted_new && empty( $_field_patch['assignee'] ) ) {
+		// Keeps the new ticket reachable for the technician who created it.
+		$_field_patch['assignee'] = get_current_user_id();
 	}
 
 	swh_update_ticket_fields(

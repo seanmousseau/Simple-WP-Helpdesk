@@ -69,6 +69,10 @@ function swh_user_can_access_ticket( int $ticket_id, ?int $user_id = null ): boo
 		return true;
 	}
 	$user_id = null === $user_id ? (int) get_current_user_id() : $user_id;
+	// Classic "Add New": the technician's own auto-draft is theirs until it is saved and assigned.
+	if ( 'auto-draft' === get_post_status( $ticket_id ) && (int) get_post_field( 'post_author', $ticket_id ) === $user_id ) {
+		return true;
+	}
 	return swh_get_int_meta( $ticket_id, '_ticket_assigned_to' ) === $user_id;
 }
 
@@ -148,4 +152,69 @@ function swh_ticket_access_restrict_query( $query ) {
 
 	$query->set( 'meta_query', $combined ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- The restriction is a meta condition by definition.
 	$query->set( 'swh_assigned_only', 1 );
+}
+
+add_filter( 'comments_list_table_query_args', 'swh_ticket_access_comment_list_args' );
+/**
+ * Keeps ticket replies and internal notes out of the classic Comments screen for a restricted technician.
+ *
+ * The helpdesk comment filter steps aside for `comment_type=helpdesk_reply` and for a ticket's
+ * `p=<id>`, and core's list table fills both from the request. Restricted technicians use the
+ * inbox for replies, so neither is honoured for them.
+ *
+ * @since 4.2.0
+ * @param array<string,mixed> $args Comment query args built by the list table.
+ * @return array<string,mixed>
+ */
+function swh_ticket_access_comment_list_args( $args ) {
+	if ( ! is_array( $args ) || ! swh_is_restricted_to_assigned() ) {
+		return $args;
+	}
+	$args['type']    = '';
+	$args['post_id'] = 0;
+	return $args;
+}
+
+add_filter( 'wp_count_comments', 'swh_ticket_access_count_comments', 10, 2 );
+/**
+ * Counts comments without ticket replies for a restricted technician (the Comments screen's totals).
+ *
+ * @since 4.2.0
+ * @param mixed $stats   Counts so far (empty when nothing has filtered them).
+ * @param int   $post_id Post the counts are for; 0 means the whole site.
+ * @return mixed
+ */
+function swh_ticket_access_count_comments( $stats, $post_id ) {
+	if ( (int) $post_id > 0 || ! swh_is_restricted_to_assigned() ) {
+		return $stats;
+	}
+	global $wpdb;
+	$rows  = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT comment_approved, COUNT(*) AS num FROM {$wpdb->comments} WHERE comment_post_ID NOT IN ( SELECT ID FROM {$wpdb->posts} WHERE post_type = %s ) GROUP BY comment_approved",
+			'helpdesk_ticket'
+		),
+		ARRAY_A
+	);
+	$map   = array(
+		'0'            => 'moderated',
+		'1'            => 'approved',
+		'spam'         => 'spam',
+		'trash'        => 'trash',
+		'post-trashed' => 'post-trashed',
+	);
+	$count = array_fill_keys( array_values( $map ), 0 );
+	$total = 0;
+	foreach ( (array) $rows as $row ) {
+		$key = (string) $row['comment_approved'];
+		if ( isset( $map[ $key ] ) ) {
+			$count[ $map[ $key ] ] = (int) $row['num'];
+			if ( ! in_array( $key, array( 'trash', 'post-trashed', 'spam' ), true ) ) {
+				$total += (int) $row['num'];
+			}
+		}
+	}
+	$count['all']            = $total;
+	$count['total_comments'] = array_sum( array_intersect_key( $count, array_flip( array( 'moderated', 'approved', 'spam', 'trash', 'post-trashed' ) ) ) );
+	return (object) $count;
 }

@@ -58,9 +58,9 @@ use function is_user_logged_in;
  * `_swh_rate_limit_state` stash 2-3× per request. Effective rate-limit became
  * 30/min instead of the documented 60/min.
  *
- * Fix: cache the per-scope result on the request via
- * `WP_REST_Request::set_param( '_swh_auth_result_<scope>', $result )` and
- * short-circuit at the top of {@see check_request()}. The cache is
+ * Fix: cache the per-scope result in a private static `WeakMap` keyed by the request
+ * object (never in request params, which a client can set through its JSON body, query
+ * string or form body) and short-circuit at the top of {@see check_request()}. The cache is
  * scope-aware because a single route may bind two handlers with different
  * required scopes; each must answer independently but only do the auth + rate
  * limit work once. The actual logic lives in the private helper
@@ -69,6 +69,13 @@ use function is_user_logged_in;
  * @since 4.1.0
  */
 final class Auth {
+
+	/**
+	 * Per-request permission results, by request object and scope.
+	 *
+	 * @var \WeakMap<WP_REST_Request, array<string,true|\WP_Error>>|null
+	 */
+	private static ?\WeakMap $result_cache = null;
 
 	/** Bearer-token prefix (matches {@see ApiKeys}). */
 	private const PLAINTEXT_PREFIX = 'swhk_';
@@ -117,14 +124,22 @@ final class Auth {
 		// `read` and a PATCH handler that wants `write`. Both run under the
 		// Allow-header walk and must answer independently — but each scope
 		// answer only needs to be computed once.
-		$cache_key = '_swh_auth_result_' . $scope;
-		$cached    = $request->get_param( $cache_key );
-		if ( true === $cached || $cached instanceof \WP_Error ) {
-			return $cached;
+		// The cache is kept OUT of the request parameters: get_param() also reads the
+		// client's JSON body, query string and form body, so a cache stored there could be
+		// forged (`{"_swh_auth_result_write": true}`). It lives in a WeakMap keyed by the
+		// request object instead, which a client cannot reach.
+		$cache = self::$result_cache ??= new \WeakMap();
+		if ( isset( $cache[ $request ][ $scope ] ) ) {
+			$cached = $cache[ $request ][ $scope ];
+			if ( true === $cached || $cached instanceof \WP_Error ) {
+				return $cached;
+			}
 		}
 
-		$result = self::compute_check( $request, $scope, $api_key_lookup );
-		$request->set_param( $cache_key, $result );
+		$result            = self::compute_check( $request, $scope, $api_key_lookup );
+		$entry             = isset( $cache[ $request ] ) ? $cache[ $request ] : array();
+		$entry[ $scope ]   = $result;
+		$cache[ $request ] = $entry;
 		return $result;
 	}
 
