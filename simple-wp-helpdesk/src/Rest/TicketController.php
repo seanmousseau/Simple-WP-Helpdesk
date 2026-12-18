@@ -348,8 +348,8 @@ class TicketController extends WP_REST_Controller {
 		}
 
 		// Upload first so the reply helper stores the files before it fires
-		// `swh_ticket_replied`. As in the ticket editor, uploaded files stay on
-		// disk if the insert fails.
+		// `swh_ticket_replied`. If the insert fails, this request's uploads
+		// are deleted again below, so a failed reply leaves no stray file.
 		$attach_urls  = array();
 		$attach_names = null;
 		$skipped      = 0;
@@ -392,6 +392,7 @@ class TicketController extends WP_REST_Controller {
 			);
 			// Never resolve, email or report success for a reply that was not saved.
 			if ( ! $comment_id ) {
+				swh_discard_uploads( $attach_urls );
 				return new WP_REST_Response(
 					array(
 						'error'   => 'comment_insert_failed',

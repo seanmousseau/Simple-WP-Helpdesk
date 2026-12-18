@@ -296,6 +296,8 @@ When templates are configured, the submission form displays a **Request Type** d
 
 Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
 
+If a file cannot be removed, the Danger Zone and uninstall still delete the ticket and report that some files could not be removed ("Some files may remain"); a database error while the files are being checked shows "deletion stopped" and leaves the ticket as it was. Attachment retention keeps the attachment list of a file it could not delete and tries again on the next run.
+
 No tool deletes files that you added to your Media Library, or files that another ticket still uses. One exception: a ticket from before v1.0 can point at a Media Library item (`_ticket_attachment_id`). Retention and ticket deletion delete that item unless it is attached to another post or another ticket or reply links to its file. The check does not see other pre-1.0 tickets that point at the same item, or files in an uploads subfolder that is a link to somewhere outside the uploads folder, so in those cases an item another ticket still uses can be deleted. That also applies to the Danger Zone and to uninstalling.
 
 ### Uninstallation
@@ -308,7 +310,7 @@ Check **Delete all Plugin Data when uninstalled** to permanently remove all tick
 |--------|--------|
 | **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
 | **Delete Client Data** | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
-| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
+| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. If it cannot read or delete the settings, it stops with a "deletion stopped" notice; run it again, because some settings may already be deleted. API keys, the inbound webhook secret, and shared views are deleted |
 
 If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
 

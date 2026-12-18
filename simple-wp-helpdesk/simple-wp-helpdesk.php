@@ -280,7 +280,7 @@ function swh_ajax_merge_ticket() {
 		wp_send_json_error( array( 'message' => __( 'Invalid ticket IDs.', 'simple-wp-helpdesk' ) ) );
 	}
 	if ( ! swh_merge_tickets( $source_id, $target_id ) ) {
-		wp_send_json_error( array( 'message' => __( 'Merge failed. Check that both tickets exist.', 'simple-wp-helpdesk' ) ) );
+		wp_send_json_error( array( 'message' => __( 'Merge failed. Nothing was moved. Check that both tickets exist, then try again.', 'simple-wp-helpdesk' ) ) );
 	}
 	wp_send_json_success( array( 'message' => __( 'Tickets merged successfully.', 'simple-wp-helpdesk' ) ) );
 }

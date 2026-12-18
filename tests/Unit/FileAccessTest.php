@@ -239,6 +239,46 @@ final class FileAccessTest extends TestCase {
 		unlink( $this->uploads . '/outside.txt' );
 	}
 
+	public function test_a_sibling_folder_with_the_same_prefix_is_outside(): void {
+		mkdir( $this->uploads . '/swh-helpdesk-old' );
+		file_put_contents( $this->uploads . '/swh-helpdesk-old/a.txt', 'x' );
+		$dir  = (string) realpath( $this->uploads . '/swh-helpdesk' );
+		$path = (string) realpath( $this->uploads . '/swh-helpdesk-old/a.txt' );
+		$this->assertFalse( swh_file_is_inside( $path, $dir ) );
+		$this->file( 'in.txt' );
+		$this->assertTrue( swh_file_is_inside( (string) realpath( $this->uploads . '/swh-helpdesk/in.txt' ), $dir ) );
+		$this->assertFalse( swh_file_is_inside( '', $dir ), 'a failed realpath is refused' );
+		$this->assertFalse( swh_file_is_inside( $path, '' ) );
+		unlink( $this->uploads . '/swh-helpdesk-old/a.txt' );
+		rmdir( $this->uploads . '/swh-helpdesk-old' );
+	}
+
+	public function test_a_directory_is_not_a_file(): void {
+		mkdir( $this->uploads . '/swh-helpdesk/sub' );
+		$dir = (string) realpath( $this->uploads . '/swh-helpdesk' );
+		$this->assertFalse( swh_file_is_inside( $dir . DIRECTORY_SEPARATOR . 'sub', $dir ) );
+		rmdir( $this->uploads . '/swh-helpdesk/sub' );
+	}
+
+	public function test_resolve_refuses_a_symlink_into_a_sibling_folder(): void {
+		mkdir( $this->uploads . '/swh-helpdesk-old' );
+		file_put_contents( $this->uploads . '/swh-helpdesk-old/secret.txt', 'x' );
+		symlink( $this->uploads . '/swh-helpdesk-old/secret.txt', $this->uploads . '/swh-helpdesk/link.txt' );
+		$this->ticket( 1, 'tok', array( '_ticket_attachments' => array( $this->url( 'link.txt' ) ) ) );
+		$this->assertSame( 404, $this->request( 1, 'link.txt' )['status'] );
+		unlink( $this->uploads . '/swh-helpdesk/link.txt' );
+		unlink( $this->uploads . '/swh-helpdesk-old/secret.txt' );
+		rmdir( $this->uploads . '/swh-helpdesk-old' );
+	}
+
+	public function test_served_file_sends_no_store_headers(): void {
+		$headers = swh_file_response_headers( 'a.txt', 'text/plain', 3 );
+		$this->assertSame( 'Cache-Control: no-store, private', $headers[0] );
+		$this->assertSame( 'X-Content-Type-Options: nosniff', $headers[1] );
+		$this->assertSame( 'Content-Type: text/plain', $headers[2], 'both come before Content-Type' );
+		$this->assertContains( 'Content-Length: 3', $headers );
+	}
+
 	public function test_expired_token_is_refused_with_403(): void {
 		$this->file( 'own.pdf' );
 		$this->ticket( 1, 'tok', array( '_ticket_attachments' => array( $this->url( 'own.pdf' ) ), '_ticket_token_created' => time() - 91 * 86400 ) );

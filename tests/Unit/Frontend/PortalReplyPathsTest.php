@@ -212,12 +212,8 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 2, $this->version_bumps( self::TICKET ), 'One for the status change, one for the reply.' );
 		$this->assertSame( 'Open', $this->post_meta[ self::TICKET ]['_ticket_status'], 'A reply re-opens a resolved ticket.' );
 		$this->assertArrayNotHasKey( '_resolved_timestamp', $this->post_meta[ self::TICKET ] );
-		// The v2 reply is saved first and then re-opens the ticket (#50); the classic form still re-opens first.
-		if ( 'v2' === $portal ) {
-			$this->assertGreaterThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
-		} else {
-			$this->assertLessThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
-		}
+		// Both portals save the reply first and then re-open the ticket (#50, #599).
+		$this->assertGreaterThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
 		$this->assertSame( array( 'admin@example.com swh_em_admin_reply_sub' ), $this->mails() );
 		// The classic email links the file; the v2 email never has.
 		$this->assertSame( 'classic' === $portal, str_contains( $this->events_of( 'mail' )[0][3], 'swh_file=' ) );
@@ -277,6 +273,32 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 123, $this->post_meta[ self::TICKET ]['_resolved_timestamp'] );
 		$this->assertSame( 5, $this->post_meta[ self::TICKET ]['_swh_version'] );
 		$this->assertSame( array(), $this->events_of( 'action' ), 'No status, reopened or replied event.' );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function reply_portals(): array {
+		return array( 'classic' => array( 'classic' ), 'v2' => array( 'v2' ) );
+	}
+
+	/**
+	 * Another request closes the ticket after this one read "Resolved": the reply must not reopen it (#599).
+	 *
+	 * @dataProvider reply_portals
+	 */
+	public function test_a_reply_does_not_reopen_a_ticket_that_was_closed_meanwhile( string $portal ): void {
+		$this->on_meta_cache_clear = function ( $id ): void {
+			$this->post_meta[ $id ]['_ticket_status'] = 'Closed';
+		};
+		$this->act( $portal, 'reply', 'Hello' );
+		$this->assertSame( 'Closed', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertSame( 123, $this->post_meta[ self::TICKET ]['_resolved_timestamp'] );
+	}
+
+	/** @dataProvider reply_portals */
+	public function test_a_reply_still_reopens_a_ticket_that_stays_resolved( string $portal ): void {
+		$this->act( $portal, 'reply', 'Hello' );
+		$this->assertNotSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertArrayNotHasKey( '_resolved_timestamp', $this->post_meta[ self::TICKET ] );
 	}
 
 	public function test_v2_reply_failure_without_js_shows_an_error_page(): void {
@@ -489,18 +511,22 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ), 'The v2 email has no file links.' );
 	}
 
-	/**
-	 * @testWith ["reply"]
-	 *           ["reopen"]
-	 */
-	public function test_classic_keeps_unsaved_files_only_when_the_email_links_to_them( string $action ): void {
+	public function test_classic_unsaved_reply_emails_text_without_file_links_and_deletes_the_files(): void {
 		$this->insert_fails = true;
-		$this->act( 'classic', $action, 'Important', true );
-		$this->assertStringContainsString( 'swh_file=My-File.txt', $this->events_of( 'mail' )[0][3] );
-		$this->assertSame( array(), $this->events_of( 'delete_file' ) );
+		$this->act( 'classic', 'reply', 'Important', true );
+		$body = $this->events_of( 'mail' )[0][3];
+		$this->assertStringContainsString( 'message=Important', $body );
+		$this->assertStringNotContainsString( 'swh_file=', $body, 'The files are removed, so no link may point to them.' );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ) );
+	}
 
-		$this->act( 'classic', $action, 'Important', true );
-		$this->assertCount( 1, $this->events_of( 'delete_file' ), 'The second failure sends no email, so nothing links to the file.' );
+	public function test_classic_unsaved_reopen_message_deletes_the_files(): void {
+		$this->insert_fails = true;
+		$this->act( 'classic', 'reopen', 'Important', true );
+		$body = $this->events_of( 'mail' )[0][3];
+		$this->assertStringContainsString( 'message=Important', $body );
+		$this->assertStringNotContainsString( 'swh_file=', $body );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ) );
 	}
 
 	public function test_classic_removes_unsaved_files_when_the_email_fails(): void {
@@ -508,6 +534,18 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->mail_fails   = true;
 		$this->act( 'classic', 'reply', 'Important', true );
 		$this->assertCount( 1, $this->events_of( 'delete_file' ) );
+	}
+
+	public function test_a_file_only_reply_that_cannot_link_its_file_is_an_error_and_files_are_removed(): void {
+		$this->comment_meta_fails = fn( string $key ): bool => '_attachments' === $key;
+		$_SERVER['HTTP_ACCEPT']   = 'application/json';
+		$_FILES                   = array( 'attachments' => $this->one_file() );
+		$end                      = $this->v2( 'reply', '' );
+		$this->assertSame( 'json_error', $end->how );
+		$this->assertSame( 500, $end->status );
+		$this->assertSame( array(), $this->events_of( 'replied' ) );
+		$this->assertCount( 1, $this->events_of( 'delete_comment' ), 'The comment without its file is removed.' );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ) );
 	}
 
 	/** @dataProvider portals */

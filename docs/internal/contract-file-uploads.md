@@ -59,7 +59,7 @@ Same flow, scoped to the authenticated ticket. Reply attachment URLs are stored 
 
 `swh_handle_multiple_uploads()` counts refused files by reason (`size`, `count`, `other`) in its fourth parameter. `swh_upload_rejection_message()` turns the counts into the text shown to the client. A file above PHP's own upload limit counts as `size`.
 
-If the reply cannot be saved, the uploaded files are deleted. The classic form keeps them when the email to staff was sent, because that email links to them.
+If a reply cannot be saved, this request's uploaded files are deleted with `swh_discard_uploads()`. This holds for the classic portal, portal v2, the inbox drawer and the ticket editor. The email to staff carries the text and no file links. A reply whose `_attachments` link cannot be stored is deleted and counts as not saved.
 
 ### Admin ticket editor
 
@@ -79,8 +79,9 @@ Validation sequence:
 4. Confirm caller authority:
    - Logged-in staff with the `edit_posts` capability → allowed.
    - Anonymous → verify `token` against the ticket's `_ticket_token` meta with `hash_equals()`.
-5. `realpath()` the resolved file path; confirm it's under the protected upload directory. Anything outside → 403.
-6. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
+5. `realpath()` the resolved file path and the protected folder; `swh_file_is_inside()` confirms the file is below the folder (path plus directory separator, so a sibling such as `swh-helpdesk-old/` is outside) and is a file. Anything else, or a failed `realpath()` → 404.
+6. Send `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` before `Content-Type` (`swh_file_response_headers()`, 4.2.1).
+7. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
 
 Download URLs use plain query args, not a REST route:
 
@@ -111,7 +112,7 @@ Deletes entire tickets (and their attachments, comments, and files) that have be
 
 ### Which files are deleted
 
-Retention, the per-email delete, the purge, factory reset and uninstall all use `swh_delete_ticket_file()`. The ticket or reply always loses its reference. The file itself:
+Retention, the per-email delete, the purge, factory reset and uninstall all decide with `swh_plan_ticket_file_deletion()` (and `swh_plan_legacy_attachment_deletion()` for pre-1.0 items). Both only read. `swh_delete_ticket_file()` plans, deletes, and returns false when the file is still there afterwards. The ticket or reply always loses its reference. The file itself:
 
 | File | Result |
 |---|---|
@@ -122,7 +123,7 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
-If the check for other users fails with a database error, the tool stops. Files it deleted before the error stay deleted; the file being checked, and those after it, are kept.
+`swh_delete_ticket_and_files()` plans every file and pre-1.0 item of the ticket and its replies before it deletes any. If a check fails with a database error, the tool stops and nothing of that ticket has been deleted. When a file cannot be deleted, the ticket is still deleted, the ticket ID (never the file name) is written to the PHP error log, and the function returns false; the settings page shows "Some files may remain". If `wp_delete_post()` does not return the post, the function throws. If `wp_delete_post()` fails after the files were deleted, the ticket stays listed with references to files that are gone; a retry finishes it. The cron jobs that delete only files keep the reference of a file that stayed and park the row for a day (see `contract-cron.md`).
 
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 

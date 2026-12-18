@@ -93,6 +93,17 @@ final class InternalNoteFlagTest extends TestCase {
 		$this->assertSame( array(), $this->events_of( 'replied' ) );
 	}
 
+	public function test_retention_note_without_its_marker_is_deleted_and_not_announced(): void {
+		$this->boot();
+		$this->comment_meta_fails = fn( string $key ): bool => '_swh_retention_note' === $key;
+
+		swh_add_retention_note( 80, 'Attachments purged' );
+
+		$this->assertCount( 1, $this->events_of( 'delete_comment' ) );
+		$this->assertTrue( $this->events_of( 'delete_comment' )[0][2], 'Deleted for good, not trashed.' );
+		$this->assertSame( array(), $this->events_of( 'replied' ) );
+	}
+
 	public function test_retention_note_fires_once_when_flag_is_stored(): void {
 		$this->boot();
 

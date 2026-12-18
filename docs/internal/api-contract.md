@@ -374,7 +374,7 @@ All `swh/v1` endpoints follow a uniform envelope shape. JS clients (admin-inbox,
 | `403` | `{ error: 'forbidden' }` | capability failures | Returned by `ViewsController` when a non-admin attempts a global-scope mutation. |
 | `404` | `{ error: 'not_found' }` | missing ticket / view | Same shape used by `TicketController` and `ViewsController` update paths. |
 | `409` | `{ error: 'version_conflict', current: <full ticket payload> }` | stale optimistic-lock | The `current` payload lets the React inbox reconcile without an extra round-trip. `current.version` reflects server state; client retries with that value. |
-| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `resolve_failed`, `save_failed`. The drawer reply adds a translated `message` the drawer displays. `resolve_failed` means the configured Resolved label is not a valid status; a reply sent with it is already saved. |
+| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `resolve_failed`, `save_failed`. The drawer reply adds a translated `message` the drawer displays. `comment_insert_failed` also deletes the files that request uploaded. `resolve_failed` means the configured Resolved label is not a valid status; a reply sent with it is already saved. |
 
 Error envelopes have exactly the keys named above — no extras unless documented per-endpoint (`extras` column in the bulk row). The contract test base asserts both presence of required keys AND absence of undocumented ones.
 

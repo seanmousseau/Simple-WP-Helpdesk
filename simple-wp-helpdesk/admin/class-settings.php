@@ -247,7 +247,9 @@ function swh_handle_settings_save() {
 		// Webhook subscriptions hold signing secrets and are not in the defaults list.
 		\SWH\Webhooks\Subscriptions::purge_all();
 		\SWH\Webhooks\Deliveries::delete_all();
-		swh_reset_settings();
+		if ( ! swh_reset_settings() ) {
+			swh_redirect_deletion_failed( new RuntimeException( 'Settings could not be reset.' ) );
+		}
 		wp_safe_redirect(
 			add_query_arg(
 				array(
@@ -408,7 +410,7 @@ function swh_render_settings_notices() {
 	$notice     = sanitize_key( is_string( $_GET['swh_notice'] ) ? $_GET['swh_notice'] : '' );
 	$files_left = isset( $_GET['swh_files_left'] );
 	if ( $files_left ) {
-		echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. The attachment list of at least one deleted ticket was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+		echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. A file of at least one deleted ticket could not be removed, or its attachment list was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
 	}
 	// 'saved' notice is handled by swhToast() in swh-admin.js (#334); no server-side notice needed.
 	if ( 'reset' === $notice ) {

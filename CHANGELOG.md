@@ -10,12 +10,19 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Fixed
+
+- A portal reply no longer reopens a ticket that was closed while the reply was being saved, and the portal v2 message page escapes its link label (#599).
+
 ### Changed
 
 - REST and webhook: a reply's `attachments[].url` now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. A webhook receiver that downloads a reply file needs an API key with `read` scope (#583).
 
 ### Fixed
 
+- Saves that fail leave nothing behind: a reply whose file links cannot be stored is deleted, and the uploaded files of a failed classic portal reply, drawer reply or ticket-editor reply are removed (the classic portal emails staff the text without file links). A merge that cannot save its file grants or link moves nothing, and a retention note without its marker is deleted instead of announced (#588, #599).
+- Deletes: a ticket's files are all checked before any is deleted, so a database error leaves the ticket and its files as they were. A file that cannot be deleted is reported ("Some files may remain") and attachment retention keeps its reference and tries again. Ticket retention re-checks for a new reply just before it deletes. A `wp_delete_post()` that does not return the post, and a factory reset or uninstall that cannot read the setting names, stop and say so (#588).
+- Files: the attachment proxy checks the folder boundary with a directory separator (a sibling folder such as `swh-helpdesk-old/` is no longer inside `swh-helpdesk/`) and sends `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every file it serves (#599).
 - Upgrade: a site that updated straight from an old version now gets the skipped 4.0.2 assignee step once (tickets assigned in the inbox on 4.0.0 or 4.0.1 show their assignee again), without overwriting a later assignee. The settings migration keeps its own `swh_settings_version` instead of advancing `swh_db_version`. `swh_db_version` now advances only after the hourly events were scheduled, so a failure is retried on the next admin request, and a label repair that fails after a change still refreshes cached ticket queries (#580, #589).
 - SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).
 - REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
