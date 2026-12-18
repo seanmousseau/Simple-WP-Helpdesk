@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace SWH\Webhooks;
 
-use function add_option;
 use function delete_option;
 use function get_option;
 use function sanitize_text_field;
@@ -652,8 +651,8 @@ final class Subscriptions {
 	 *
 	 * The decision is made by the database in one statement, never by a value read through the
 	 * options cache. 0 rows means another writer got in between, so the change is computed again
-	 * on a fresh read. A missing option is created with autoload off; losing that race counts as
-	 * a lost try. A database error ends it at once and is never mistaken for a lost race.
+	 * on a fresh read. A missing option is created with INSERT IGNORE and autoload off; 0 rows (another request created it first)
+	 * counts as a lost try. A database error ends it at once and is never mistaken for a lost race.
 	 *
 	 * @param string                                      $name   Option name.
 	 * @param callable(array<mixed>): (array<mixed>|null) $change Computes the new value from the stored one.
@@ -673,8 +672,13 @@ final class Subscriptions {
 				if ( null === $new ) {
 					return array();
 				}
-				self::flush( $name );
-				if ( add_option( $name, $new, '', false ) ) {
+				// Core's add_option() overwrites a row that appears between its check and its INSERT, so it cannot decide this.
+				self::clear_error();
+				$rows = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, serialize( $new ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Plain INSERT IGNORE: 0 rows means another request created it first.
+				if ( false === $rows || self::read_failed() ) {
+					return null;
+				}
+				if ( $rows > 0 ) {
 					self::drop_cached( $name );
 					return $new;
 				}
@@ -715,7 +719,10 @@ final class Subscriptions {
 	/** After a direct write: the cached copy, and the `alloptions` bundle in case the row is autoloaded, are outdated. */
 	private static function drop_cached( string $name ): void {
 		self::flush( $name );
-		wp_cache_delete( 'alloptions', 'options' );
+		$autoloaded = wp_cache_get( 'alloptions', 'options' );
+		if ( is_array( $autoloaded ) && isset( $autoloaded[ $name ] ) ) {
+			wp_cache_delete( 'alloptions', 'options' );
+		}
 	}
 
 	/**

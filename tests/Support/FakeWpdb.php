@@ -124,7 +124,10 @@ final class FakeWpdb {
 		if ( 1 === preg_match( "/^UPDATE {$this->options} SET option_value = '(.*)' WHERE option_name = '([^']*)' AND BINARY option_value = '(.*)'\$/s", $sql, $m ) ) {
 			return $this->update_option_if( $sql, $m[2], $m[1], $m[3] );
 		}
-		if ( str_starts_with( $sql, "UPDATE {$this->options}" ) || str_starts_with( $sql, "SELECT option_value FROM {$this->options}" ) ) {
+		if ( 1 === preg_match( "/^INSERT IGNORE INTO {$this->options} \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '(.*)', 'no'\\)\$/s", $sql, $m ) ) {
+			return $this->insert_option_ignore( $sql, $m[1], $m[2] );
+		}
+		if ( str_starts_with( $sql, "UPDATE {$this->options}" ) || str_starts_with( $sql, "INSERT" ) || str_starts_with( $sql, "SELECT option_value FROM {$this->options}" ) ) {
 			throw new \LogicException( 'FakeWpdb does not know this statement: ' . $sql );
 		}
 		$this->queries[] = $sql;
@@ -154,6 +157,32 @@ final class FakeWpdb {
 	}
 
 	/** UPDATE ... SET option_value = new WHERE option_name = name AND BINARY option_value = old. Leaves the object cache alone, as the database does. */
+	/**
+	 * INSERT IGNORE of a new, non-autoloaded option: 1 row when created, 0 when the name exists. Leaves the object cache alone.
+	 *
+	 * @return int|false
+	 */
+	private function insert_option_ignore( string $sql, string $name, string $value ) {
+		$this->queries[]      = $sql;
+		$this->store->calls[] = array( 'cas_insert', $name, $value );
+		if ( null !== $this->store->before_write ) {
+			( $this->store->before_write )( $name );
+		}
+		if ( $this->failed( $sql ) || $this->store->write_fails( $name ) ) {
+			$this->last_error = 'simulated database error';
+			return false;
+		}
+		if ( array_key_exists( $name, $this->store->options ) ) {
+			return 0;
+		}
+		$this->store->options[ $name ]  = unserialize( $value, array( 'allowed_classes' => false ) );
+		$this->store->autoload[ $name ] = 'no';
+		if ( null !== $this->store->after_update ) {
+			( $this->store->after_update )( $name );
+		}
+		return 1;
+	}
+
 	/** @return int|false */
 	private function update_option_if( string $sql, string $name, string $new, string $old ) {
 		$this->queries[]      = $sql;

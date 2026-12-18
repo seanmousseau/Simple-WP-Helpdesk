@@ -502,7 +502,7 @@ final class SubscriptionsTest extends TestCase {
 		Subscriptions::record_failure( $id );
 
 		$this->assertTrue( $paused );
-		$writes = array_merge( $this->store->calls_to( 'update_option' ), $this->store->calls_to( 'add_option' ), $this->store->calls_to( 'delete_option' ) );
+		$writes = array_merge( $this->store->calls_to( 'update_option' ), $this->store->calls_to( 'cas_update' ), $this->store->calls_to( 'cas_insert' ), $this->store->calls_to( 'add_option' ), $this->store->calls_to( 'delete_option' ) );
 		$this->assertNotEmpty( $writes, 'The state was written, so this loop checks something.' );
 		foreach ( $writes as $call ) {
 			$this->assertSame( 'swh_webhook_state_' . $id, $call[1], 'A delivery may write only its state option.' );
@@ -917,7 +917,40 @@ final class SubscriptionsTest extends TestCase {
 		$this->make( 'Mine' );
 
 		$this->assertSame( array( 'Other', 'Mine' ), $this->stored_labels() );
-		$this->assertSame( 'no', $this->store->autoload['swh_webhook_subscriptions'] ?? 'no', 'Never autoloaded.' );
+		$this->assertSame( array(), $this->store->calls_to( 'add_option' ), 'Core add_option() overwrites a row that appears meanwhile; it is not used.' );
+		$this->assertCount( 1, $this->store->calls_to( 'cas_update' ), 'The lost insert is retried as an UPDATE on the fresh list.' );
+	}
+
+	public function test_two_first_failures_at_once_on_a_missing_state_option_count_two(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->race(
+			'swh_webhook_state_',
+			function () use ( $id ): void {
+				Subscriptions::record_failure( $id );
+			}
+		);
+
+		Subscriptions::record_failure( $id );
+
+		$this->assertSame( 2, Subscriptions::state( $id )['failures'], 'The second creator must not overwrite the first.' );
+		$this->assertSame( 'no', $this->store->autoload[ 'swh_webhook_state_' . $id ] ?? null );
+	}
+
+	public function test_a_database_error_on_the_insert_is_final(): void {
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+		$this->store->calls       = array();
+
+		$this->assertFalse( Subscriptions::mutate( fn( array $raw ): array => array( $this->entry( 'X' ) ) ) );
+
+		$this->assertCount( 1, $this->store->calls_to( 'cas_insert' ), 'An error is not a lost race: no retry.' );
+		$this->assertArrayNotHasKey( 'swh_webhook_subscriptions', $this->store->options );
+	}
+
+	public function test_a_won_insert_drops_alloptions_only_when_it_holds_the_option(): void {
+		Subscriptions::mutate( fn( array $raw ): array => array( $this->entry( 'X' ) ) );
+
+		$this->assertSame( array(), array_filter( $this->store->calls_to( 'wp_cache_delete' ), fn( $c ) => 'alloptions' === $c[1] ), 'Not in alloptions: leave that bundle alone.' );
 	}
 
 	public function test_a_ping_success_does_not_clear_an_auto_pause_written_meanwhile(): void {
@@ -1039,7 +1072,9 @@ final class SubscriptionsTest extends TestCase {
 
 		$this->assertFalse( $called, 'The change is never computed from a value that could not be read.' );
 		$this->assertSame( array(), $this->store->calls_to( 'cas_update' ) );
-		$this->assertNotNull( $id );
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( array( 'Old' ), $this->stored_labels(), 'The stored entry is unchanged.' );
+		$this->assertSame( 'Old', Subscriptions::find( $id, true )['label'] ?? null );
 	}
 
 	public function test_a_change_that_changes_nothing_sends_no_write_and_succeeds(): void {
