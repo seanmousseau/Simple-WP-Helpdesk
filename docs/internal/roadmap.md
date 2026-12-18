@@ -48,6 +48,10 @@ See `release_v4.x.x_roadmap.md` for the issue list.
 
 ## Next
 
+**v4.2.2 — Concurrency and security.** Planned (`plan_v4.2.2.md`, awaiting approval). New uploads never reuse a deleted file's name (#619). The REST ticket version check becomes one atomic step (#590), and webhook writes become compare-and-set so simultaneous changes can't undo each other (#587, #623). The open Dependabot and code-scanning alerts are cleared (#622). No new features.
+
+**v4.2.3 — Polish.** Older UI problems from the 4.2.0 test run (#596), small review follow-ups (#593), and the integration test harness (#597). Not yet planned in detail.
+
 **v4.3.0 — Native integrations.**
 
 Slack, Microsoft Teams and Discord on top of the v4.2 webhook queue. Zapier is parked; see `parked_features.md`. Configured in **Settings → Integrations**, where placeholders stand today.
