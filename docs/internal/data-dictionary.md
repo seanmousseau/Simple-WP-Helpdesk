@@ -81,7 +81,7 @@ Queue, log and failed list in one post type. `SWH\Webhooks\Deliveries` is the on
 
 A delivery is inserted as `swh_sending` and queued once its meta is written, so a half-written one is never sent. One left in `swh_sending` for five minutes returns to the queue with the error `interrupted`. It fails for good when its attempts are used up, or when it is three days old, because a database that cannot store the attempt count would otherwise cycle it forever. A subscription's secret is never stored in a delivery. A test ping stays `swh_sending` while it is sent and is never queued.
 
-**Limits:** from 1,000 queued across the site, a subscription may queue more only up to its equal share, 1,000 divided by the number of stored subscriptions. Beyond both limits, deliveries are stored as failed with `queue_full`. So a receiver that is down cannot cost the others their events, and the total stays at about 2,000 at most. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
+**Limits:** from 1,000 queued across the site, a subscription may queue more only up to its equal share, 1,000 divided by the number of stored subscriptions. Beyond both limits, deliveries are stored as failed with `queue_full`. The share guarantees a subscription only its first share of queued deliveries, not every event: with a large dead backlog and many subscriptions, another subscription can still hit `queue_full` after its share. The total stays at about 2,000 at most. Each subscription keeps the 100 deliveries that finished last. Queued ones are never trimmed.
 
 **Removed by:** permanent deletion of the ticket (by any route), uninstall (when delete-on-uninstall is on) and the factory reset. Moving a ticket to the trash keeps them.
 
@@ -91,7 +91,7 @@ Comments carry these meta when `comment_type='helpdesk_reply'`. **Canonical writ
 
 | Key | Type | Required? | Purpose | Since |
 |---|---|---|---|---|
-| `_is_internal_note` | string (`'1'`) | optional | Staff-only note. **Must be filtered out** of any frontend renderer. Written by `swh_insert_helpdesk_reply()` when `is_internal_note=true`. If the flag cannot be stored, the comment is deleted and the insert fails, so a note never becomes public. If it cannot be deleted either, one line without the note text goes to the error log. | 2.0.0 |
+| `_is_internal_note` | string (`'1'`) | optional | Staff-only note. **Must be filtered out** of any frontend renderer. Written by `swh_insert_helpdesk_reply()` when `is_internal_note=true`. If the flag cannot be stored, the comment is deleted and the insert fails. If it cannot be deleted either, the unmarked comment stays and the portal can show it to the requester; one line without the note text goes to the error log, and you must investigate it. | 2.0.0 |
 | `_is_user_reply` | string (`'1'` or `'0'`) | optional | `'1'` marks a portal-side or inbound-email reply (i.e. came from the client, not staff); `'0'` marks a public staff reply. Absent on internal notes and API-key replies. Used by reporting to attribute first-response time correctly. | 2.0.0 |
 | `_swh_status_marker` | string (`'1'`) | optional | Marks a portal close or empty-reopen line, so webhook listeners can tell a status change from a real reply. | 4.2.0 |
 | `_swh_retention_note` | string (`'1'`) | optional | Marks the internal note that attachment retention adds. Ticket retention does not count it as activity. Written by `swh_add_retention_note()` in `includes/class-cron.php`. | 4.2.0 |
