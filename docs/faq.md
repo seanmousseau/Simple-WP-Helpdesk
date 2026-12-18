@@ -17,7 +17,7 @@ If your question isn't here, check [Troubleshooting](troubleshooting) for issue-
 
 No. Simple WP Helpdesk uses WordPress core data structures exclusively — custom post types, comments, post meta, comment meta, options, and transients. This is a deliberate design decision documented in [ADR-0001](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/adr/0001-no-custom-db-tables.md).
 
-Practical implications: your existing WP backup plugin backs up SWH data. Search-and-replace tools work. Multisite migrators work. WP-CLI works. The plugin does not add itself to WordPress's personal data exporter and eraser (**Tools → Export Personal Data** and **Erase Personal Data**). To remove everything about one client, use **Delete Client Data**; see below. It finds tickets by the requester's email address. An address that appears only in the CC list of someone else's ticket is not found, and neither is a reply the person wrote on someone else's ticket.
+Practical implications: your existing WP backup plugin backs up SWH data. Search-and-replace tools work. Multisite migrators work. WP-CLI works. The plugin does not add itself to WordPress's personal data exporter and eraser (**Tools → Export Personal Data** and **Erase Personal Data**). To remove a client's tickets, use **Delete Client Data**; see below. It finds tickets by the requester's email address. An address that appears only in the CC list of someone else's ticket is not found, and neither is a reply the person wrote on someone else's ticket.
 
 ### Does it work with multisite?
 
