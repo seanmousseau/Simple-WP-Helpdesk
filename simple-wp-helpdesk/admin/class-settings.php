@@ -120,18 +120,20 @@ function swh_register_settings_page() {
  * Logs why a deletion stopped, and returns to the Tools tab with an error notice.
  *
  * @since 4.2.0
- * @param RuntimeException $e What went wrong.
+ * @param RuntimeException      $e          What went wrong.
+ * @param string                $notice     Notice key: `delete_failed`, or `reset_incomplete` once the tickets are gone.
+ * @param array<string, string> $files_left Query args that carry the "files may remain" flag, if set.
  * @return never
  */
-function swh_redirect_deletion_failed( RuntimeException $e ): void {
+function swh_redirect_deletion_failed( RuntimeException $e, string $notice = 'delete_failed', array $files_left = array() ): void {
 	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the notice points to this log.
 	error_log( 'Simple WP Helpdesk: deletion stopped. ' . $e->getMessage() );
 	wp_safe_redirect(
 		add_query_arg(
 			array(
-				'swh_notice' => 'delete_failed',
+				'swh_notice' => $notice,
 				'swh_tab'    => 'tab-tools',
-			),
+			) + $files_left,
 			admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 		)
 	);
@@ -249,10 +251,10 @@ function swh_handle_settings_save() {
 		$webhooks_purged   = \SWH\Webhooks\Subscriptions::purge_all();
 		$deliveries_purged = \SWH\Webhooks\Deliveries::delete_all();
 		if ( ! ( $webhooks_purged && $deliveries_purged ) ) {
-			swh_redirect_deletion_failed( new RuntimeException( 'Webhook data could not be fully deleted.' ) );
+			swh_redirect_deletion_failed( new RuntimeException( 'Webhook data could not be fully deleted.' ), 'reset_incomplete', $files_left );
 		}
 		if ( ! swh_reset_settings() ) {
-			swh_redirect_deletion_failed( new RuntimeException( 'Settings could not be reset.' ) );
+			swh_redirect_deletion_failed( new RuntimeException( 'Settings could not be reset.' ), 'reset_incomplete', $files_left );
 		}
 		wp_safe_redirect(
 			add_query_arg(
@@ -485,6 +487,8 @@ function swh_render_settings_notices() {
 		echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html( $text ) . '</strong></p></div>';
 	} elseif ( 'delete_failed' === $notice ) {
 		echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'A database error stopped the deletion. Some tickets or files may be left, and your settings were not changed. Please try again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+	} elseif ( 'reset_incomplete' === $notice ) {
+		echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'All tickets were deleted, but the factory reset stopped before it finished. Some settings or webhook data may already be deleted. Run Factory Reset again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
 	} elseif ( 'label_collision' === $notice ) {
 		$kind = isset( $_GET['swh_label_list'] ) && 'priorities' === $_GET['swh_label_list'] ? 'priorities' : 'statuses';
 		$a    = isset( $_GET['swh_label_a'] ) && is_string( $_GET['swh_label_a'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['swh_label_a'] ) ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized

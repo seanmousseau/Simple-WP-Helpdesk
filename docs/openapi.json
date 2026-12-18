@@ -1345,7 +1345,8 @@
                 "url": {
                   "type": "string",
                   "format": "uri",
-                  "description": "Address of the download route for this file. Needs the same API key."
+                  "description": "Address of the download route for a file in the plugin's folder (needs the same API key). A Media Library file has no route",
+                  "and keeps its own upload address.": null
                 },
                 "filename": {
                   "type": [

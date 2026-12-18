@@ -430,9 +430,12 @@ function swh_uninstall() {
 		return;
 	}
 	// Delete all tickets and their files.
+	$files_left = false;
 	try {
 		foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
-			swh_delete_ticket_and_files( $ticket_id );
+			if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+				$files_left = true;
+			}
 		}
 	} catch ( RuntimeException $e ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
@@ -454,7 +457,11 @@ function swh_uninstall() {
 	$upload_dir   = wp_get_upload_dir();
 	$swh_dir      = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk';
 	$real_swh_dir = realpath( $swh_dir );
-	if ( $real_swh_dir ) {
+	if ( $real_swh_dir && $files_left ) {
+		// A file could not be deleted. Without these two files the folder would be open to the web.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
+		error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
+	} elseif ( $real_swh_dir ) {
 		$htaccess = $real_swh_dir . DIRECTORY_SEPARATOR . '.htaccess';
 		$index    = $real_swh_dir . DIRECTORY_SEPARATOR . 'index.php';
 		// Confirm files are within the expected directory before removing.
@@ -481,7 +488,11 @@ function swh_uninstall() {
 	if ( ! ( $webhooks_purged && $deliveries_purged ) ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
 		error_log( 'Simple WP Helpdesk: uninstall stopped. The webhook data could not be deleted.' );
-		wp_die( esc_html__( 'A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
+		wp_die(
+			$files_left
+				? esc_html__( 'A database error stopped the deletion of the webhook data. The tickets are deleted, but some files are left in the uploads folder, and some webhook settings or delivery records are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+				: esc_html__( 'A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+		);
 	}
 	// Delete migration flags.
 	delete_option( 'swh_tech_caps_v2' );
@@ -496,7 +507,11 @@ function swh_uninstall() {
 	if ( ! swh_delete_all_settings() ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
 		error_log( 'Simple WP Helpdesk: uninstall stopped. The settings could not be deleted.' );
-		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
+		wp_die(
+			$files_left
+				? esc_html__( 'A database error stopped the deletion of the helpdesk settings. The tickets are deleted, but some files are left in the uploads folder, and some settings are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+				: esc_html__( 'A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+		);
 	}
 }
 

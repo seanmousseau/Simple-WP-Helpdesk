@@ -127,7 +127,7 @@ The v4.1.0 REST surface introduces operator-issued API keys as a second-class au
 4. **Bearer token that does not start with `swhk_`** → `swh_rest_auth_invalid` (401). The prefix is public — a wrong prefix is a malformed token, not a credential leak.
 5. **Bearer token that does not resolve to an active entry** → `swh_rest_auth_invalid` (401). Revoked keys collapse into this code path because `ApiKeys::find_by_plaintext()` returns `null` for them.
 6. **Scope mismatch** (`read` key on a `write` route) → `swh_rest_scope_insufficient` (403). `write` keys satisfy both `read` and `write` routes.
-7. On success: `ApiKeys::touch_last_used()` runs (write-rate-limited inside ApiKeys), the full key entry is stashed on the request via `WP_REST_Request::set_param( '_swh_api_key', $entry )` for Phase 9 audit-log attribution, and the helper returns `true`.
+7. On success: `ApiKeys::touch_last_used()` runs (write-rate-limited inside ApiKeys), the full key entry is stored in `RequestState` (never in a request parameter) for Phase 9 audit-log attribution, and the helper returns `true`.
 
 The helper never logs the bearer token. The plaintext exists only in the in-memory request scope.
 

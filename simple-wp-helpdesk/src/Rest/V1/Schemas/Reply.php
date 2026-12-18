@@ -8,6 +8,7 @@ use WP_Comment;
 use function get_comment_meta;
 use function get_userdata;
 use function rest_url;
+use function swh_resolve_upload_url;
 use function wp_attachment_is;
 
 /**
@@ -174,9 +175,15 @@ final class Reply {
 				if ( ! is_string( $url ) || '' === $url ) {
 					continue;
 				}
+				// Only a file in the plugin's own folder has a route; swh_resolve_upload_url() is the
+				// test the route applies, so the two agree. A Media Library file keeps its own address.
+				$file          = swh_resolve_upload_url( $url );
+				$link          = null !== $file && str_starts_with( $file['name'], 'swh-helpdesk/' )
+					? rest_url( self::REST_NAMESPACE . '/tickets/' . $ticket_id . '/replies/' . $id . '/attachments/' . $index )
+					: $url;
 				$attachments[] = array(
 					'id'       => null,
-					'url'      => rest_url( self::REST_NAMESPACE . '/tickets/' . $ticket_id . '/replies/' . $id . '/attachments/' . $index ),
+					'url'      => $link,
 					'filename' => isset( $name_map[ $url ] ) && is_string( $name_map[ $url ] ) ? $name_map[ $url ] : null,
 					'mime'     => null,
 					'size'     => null,
