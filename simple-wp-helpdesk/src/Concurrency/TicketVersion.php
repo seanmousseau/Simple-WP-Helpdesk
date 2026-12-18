@@ -51,13 +51,14 @@ final class TicketVersion {
 	 * @throws \RuntimeException When the INSERT fails: add_post_meta() returns false both for "row exists" and for a database error, so the error is read from $wpdb.
 	 */
 	public static function ensure_row( int $ticket_id ): void {
-		global $wpdb;
+		// A leftover error from an earlier query must not read as a failed INSERT.
+		self::clear_db_error();
 		// Unique add: a row that exists (even one this request's cache cannot see) is kept.
 		if ( add_post_meta( $ticket_id, self::META_KEY, 1, true ) ) {
 			wp_cache_delete( $ticket_id, 'post_meta' );
 			return;
 		}
-		if ( is_object( $wpdb ) && '' !== (string) ( $wpdb->last_error ?? '' ) ) {
+		if ( self::db_failed() ) {
 			self::log( 'seed', $ticket_id );
 			throw new \RuntimeException( 'Ticket version seed failed.' );
 		}
@@ -67,10 +68,9 @@ final class TicketVersion {
 	 * Moves the version from $expected to $expected + 1 in one statement.
 	 *
 	 * The WHERE clause holds the expected value, so the decision is the
-	 * database's, never a cached read. True when at least one row changed:
-	 * wp_postmeta has no unique key, so a duplicate version row (two first
-	 * readers can both seed) changes two rows in one winning statement, and
-	 * requiring exactly one would make that ticket unclaimable for good.
+	 * database's, never a cached read. True when at least one row changed.
+	 * Only the canonical (lowest meta_id) row is updated, so at most one does;
+	 * the >= 1 test is kept so a ticket can never become unclaimable.
 	 * A caller that loses (false) answers 409 and writes nothing.
 	 *
 	 * @param int $ticket_id Ticket post ID.
@@ -109,6 +109,19 @@ final class TicketVersion {
 		return self::current( $ticket_id ) === $expected;
 	}
 
+	private static function clear_db_error(): void {
+		global $wpdb;
+		if ( isset( $wpdb ) ) {
+			$wpdb->last_error = '';
+		}
+	}
+
+	/** True when the last database statement left an error. */
+	private static function db_failed(): bool {
+		global $wpdb;
+		return isset( $wpdb ) && '' !== (string) $wpdb->last_error;
+	}
+
 	private static function log( string $operation, int $ticket_id ): void {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a failed version change. ID only.
 		error_log( 'Simple WP Helpdesk: ticket version ' . $operation . ' failed with a database error (ticket ' . $ticket_id . ').' );
@@ -121,22 +134,25 @@ final class TicketVersion {
 	 */
 	private static function update( int $ticket_id, bool $only_if_expected, int $expected ) {
 		global $wpdb;
+		// One canonical row: the lowest meta_id for the ticket. wp_postmeta has no unique key, so a
+		// seed race can leave a second row; updating only the first keeps one counter that cannot
+		// drift. The derived table lets MySQL read the table it updates.
 		if ( $only_if_expected ) {
 			$sql = $wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE meta_id = ( SELECT m FROM ( SELECT MIN( meta_id ) AS m FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ) AS t ) AND meta_value = %s",
 				$ticket_id,
 				self::META_KEY,
 				(string) $expected
 			);
 		} else {
 			$sql = $wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE post_id = %d AND meta_key = %s",
+				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE meta_id = ( SELECT m FROM ( SELECT MIN( meta_id ) AS m FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ) AS t )",
 				$ticket_id,
 				self::META_KEY
 			);
 		}
 		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
-		$failed  = false === $changed || '' !== (string) $wpdb->last_error;
+		$failed  = false === $changed || self::db_failed();
 		wp_cache_delete( $ticket_id, 'post_meta' );
 		return $failed ? false : (int) $changed;
 	}

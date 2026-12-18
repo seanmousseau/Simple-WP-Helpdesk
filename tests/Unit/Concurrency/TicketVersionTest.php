@@ -183,4 +183,33 @@ final class TicketVersionTest extends TestCase {
 		$this->assertSame( 1, TicketVersion::bump( 42 ), 'bump logs and returns the unchanged version' );
 		$this->assertNull( $this->stored() );
 	}
+
+	public function test_a_late_seed_by_another_request_cannot_win_a_second_claim(): void {
+		$this->add_ticket( 42 );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
+		// Request B checked for the row before A seeded it, and inserts its own just before A's claim.
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, 'UPDATE wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->db->seed( 'wp_postmeta', array( 'post_id' => 42, 'meta_key' => '_swh_version', 'meta_value' => '1' ) );
+			}
+		};
+		$this->assertTrue( TicketVersion::claim( 42, 1 ), 'A wins' );
+		$this->assertFalse( TicketVersion::claim( 42, 1 ), 'B holds the same version and loses' );
+		$this->assertSame( 2, TicketVersion::current( 42 ) );
+	}
+
+	public function test_rows_that_drifted_apart_follow_the_first_row_only(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '2' ) );
+		$this->db->seed( 'wp_postmeta', array( 'post_id' => 42, 'meta_key' => '_swh_version', 'meta_value' => '1' ) );
+		$this->assertFalse( TicketVersion::claim( 42, 1 ), 'the second row at 1 does not count' );
+		$this->assertTrue( TicketVersion::claim( 42, 2 ) );
+		$this->assertSame( 3, TicketVersion::current( 42 ) );
+	}
+
+	public function test_a_stale_database_error_does_not_fail_the_seed_check(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->last_error = 'left over from an earlier query';
+		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
+	}
 }

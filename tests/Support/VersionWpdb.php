@@ -43,7 +43,7 @@ final class VersionWpdb {
 	public function query( string $sql ) {
 		$this->queries[]  = $sql;
 		$this->last_error = '';
-		if ( 1 !== preg_match( "/^UPDATE \S+ SET meta_value = meta_value \+ 1 WHERE post_id = (\d+) AND meta_key = '_swh_version'(?: AND meta_value = '(.*)')?\$/", $sql, $m ) ) {
+		if ( 1 !== preg_match( "/^UPDATE \S+ SET meta_value = meta_value \+ 1 WHERE meta_id = \( SELECT m FROM \( SELECT MIN\( meta_id \) AS m FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version' \) AS t \)(?: AND meta_value = '(.*)')?\$/", $sql, $m ) ) {
 			$this->last_error = 'unexpected statement';
 			return false;
 		}
