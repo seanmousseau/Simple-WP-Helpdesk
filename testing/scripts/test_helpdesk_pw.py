@@ -4496,31 +4496,53 @@ def _drawer_resolve_failure_reconciles(page: Page, ticket_id):
         wpcli(f"option update swh_resolved_status '{original or 'Resolved'}'")
 
 
+def _other_option(select):
+    """Value of an option of the select that is not the selected one."""
+    current = select.input_value()
+    values = select.locator("option").evaluate_all("els => els.map(e => e.value)")
+    return next((v for v in values if v != current), None)
+
+
 def _drawer_overlapping_patch_keeps_error(page: Page, ticket_id):
-    """v4.2.1 (#599) — with two meta saves in flight, a later success keeps the earlier failure's banner."""
-    route = re.compile(r"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+$|swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+\?")
-    calls = {"n": 0}
+    """v4.2.1 (#599) — two meta saves in flight: the first fails, the second succeeds, the error stays.
+
+    Both PATCH requests are held until both have started. The first is then failed, and the
+    second is let through only after the error is visible, so the order is fixed.
+    """
+    route = re.compile(r"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+(\?.*)?$")
+    held = []
 
     def handler(r):
         if r.request.method != "PATCH":
             r.continue_()
             return
-        calls["n"] += 1
-        if calls["n"] == 1:
-            page.wait_for_timeout(600)  # let the second save start first
-            r.fulfill(status=500, content_type="application/json",
-                      body='{"code":"save_failed","message":"Simulated first failure."}')
-        else:
-            r.continue_()
+        held.append(r)
+
+    selects = page.locator(".swh-drawer-meta-row select")
+    priority_value = _other_option(selects.nth(1))
+    status_value = _other_option(selects.nth(0))
+    if priority_value is None or status_value is None:
+        skip("drawer #599: overlapping saves", "selects have no second option")
+        return
 
     page.route(route, handler)
     try:
-        selects = page.locator(".swh-drawer-meta-row select")
-        selects.nth(1).select_option(index=0)
-        selects.nth(0).select_option(value="in_progress")
+        selects.nth(1).select_option(value=priority_value)
+        selects.nth(0).select_option(value=status_value)
+        for _ in range(50):
+            if len(held) >= 2:
+                break
+            page.wait_for_timeout(100)
+        check("drawer #599: both saves were in flight", len(held) == 2, f"held={len(held)}")
+        if len(held) != 2:
+            return
+        held[0].fulfill(status=500, content_type="application/json",
+                        body='{"code":"save_failed","message":"Simulated first failure."}')
         alert = drawer(page).get_by_role("alert").filter(has_text="Simulated first failure.")
         with suppress(PlaywrightTimeoutError):
             alert.wait_for(timeout=10000)
+        check("drawer #599: first failure is shown", alert.count() == 1)
+        held[1].continue_()
         page.wait_for_timeout(1500)
         check("drawer #599: earlier failure's banner kept after a later success", alert.count() == 1)
     finally:
