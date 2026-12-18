@@ -8,6 +8,12 @@ starting from the next release after 1.8.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
+
 ## [4.2.0] — 2026-12-17 — Outbound Webhooks & Signing
 
 ### Added

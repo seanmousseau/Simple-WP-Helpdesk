@@ -5323,6 +5323,7 @@ def test_75_integrations_tab(page: Page):
     wp_logout(page)
 
 
+@pytest.mark.security
 def test_76_rest_auth(page: Page):
     """v4.1.0 #366 — REST auth: bearer parsing, 401 missing/invalid, WP App Password.
 
@@ -5585,6 +5586,7 @@ def test_78_rest_replies(page: Page):
     screenshot(page, "78_rest_replies")
 
 
+@pytest.mark.security
 def test_79_rest_ancillary(page: Page):
     """v4.1.0 #364 — REST ancillary: technicians, categories, settings/public allowlist."""
     print("\n[79] REST ancillary endpoints + public allowlist drift")
@@ -5642,6 +5644,7 @@ def test_79_rest_ancillary(page: Page):
     screenshot(page, "79_rest_ancillary")
 
 
+@pytest.mark.security
 def test_80_rest_rate_limit(page: Page):
     """v4.1.0 #367 — rate limit: per-key override, default 60/min, 429 headers."""
     print("\n[80] REST rate limit + 429 headers")
@@ -5695,6 +5698,7 @@ def test_80_rest_rate_limit(page: Page):
     screenshot(page, "80_rest_rate_limit")
 
 
+@pytest.mark.security
 def test_81_rest_capability(page: Page):
     """v4.1.0 #366 — capability matrix + scope rejection.
 
@@ -6170,6 +6174,7 @@ def _wh_check_delivery(tag: str, req: dict, secret: str, sub_id: str, event: str
     return body
 
 
+@pytest.mark.security
 def test_84_webhooks_signing(page: Page):
     """v4.2.0 #372/#378 — signature recomputed in Python; headers; payload for form, REST and admin tickets; no internal notes."""
     print("\n[84] Outbound webhooks — signing and payload")
@@ -6467,6 +6472,7 @@ def test_85_webhooks_retry(page: Page):
             wh.reset_receiver()
 
 
+@pytest.mark.security
 def test_86_webhooks_ssrf(page: Page):
     """v4.2.0 #374/#378 — private and metadata addresses are refused with an explicit error; a 302 is not followed."""
     print("\n[86] Outbound webhooks — network safety")
@@ -6562,6 +6568,7 @@ def test_86_webhooks_ssrf(page: Page):
             wh.reset_receiver()
 
 
+@pytest.mark.security
 def test_87_restrict_assigned_everywhere(page: Page):
     """v4.2.0 — "Restrict technicians to assigned tickets" covers the inbox, drawer and REST API.
 
