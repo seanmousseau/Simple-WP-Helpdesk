@@ -2,7 +2,7 @@
 
 Major lane. **Breaking changes allowed.** Raises minimums (PHP 8.0, WP 6.0), introduces a new admin paradigm, and lays the integration foundation for everything downstream.
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
 ---
 
@@ -136,6 +136,12 @@ Theme: HMAC-SHA256 signed outbound webhooks consuming the v3.7 lifecycle action 
 - [x] [#376](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/376) — Per-subscription test event + ping endpoint validation
 - [x] [#377](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/377) — Receiver guide `docs/developer/webhooks.md`, with PHP, Node.js and Python examples that CI runs against one signed fixture
 - [x] [#378](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/378) — Playwright: 4 new sections (UI, signing, retry, SSRF), sections 83–86, with a receiver container in the Docker stack
+
+---
+
+## v4.2.1 — Correctness Patch
+
+Shipped 2026-12-18. Fixes only; no new features and no data-shape changes beyond the `_swh_retention_retry_after` and `swh_settings_version` keys. Plan: `plan_v4.2.1.md`. Issues: #580, #581, #582, #583, #586, #588, #589, #599. Issues for 4.2.2 are unchanged.
 
 ---
 

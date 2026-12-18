@@ -102,6 +102,8 @@ Error messages that appear without a page load use `role="alert"` on an element 
 
 - [x] A failed reply is announced through `role="alert"`, in words.
 - [x] While a reply is being sent, the text box is read-only and the form has `aria-busy="true"`. Nothing is disabled that has the focus, so the focus stays in place.
+- [x] While a reply is being sent, the Remove buttons of the chosen files are disabled (with the `disabled` attribute), so a file cannot be dropped from a request that is already running. They work again when the request ends.
+- [x] A reply with no answer after 120 seconds ends the wait. The same `role="alert"` box says the reply may already be sent and asks the client to check the conversation first. The text and files stay, and nothing is sent again by the page.
 - [x] The text and the chosen files stay after a failure.
 
 #### Inbox drawer (`.swh-drawer`)

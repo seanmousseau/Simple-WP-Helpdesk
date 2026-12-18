@@ -26,17 +26,25 @@ const readLocalizedLabels = ( key, fallback ) => {
 const tokenize = ( label ) =>
 	String( label || '' ).toLowerCase().replace( /[\s_-]+/g, '_' );
 
+// Two labels that tokenize alike would give two options with one value; keep
+// the first (#599). Settings refuse such lists, so this only guards stored ones.
+const toOptions = ( labels ) => {
+	const seen = new Set();
+	return labels.reduce( ( options, label ) => {
+		const value = tokenize( label );
+		if ( ! seen.has( value ) ) {
+			seen.add( value );
+			options.push( { value, label } );
+		}
+		return options;
+	}, [] );
+};
+
 const getStatusOptions = () =>
-	readLocalizedLabels( 'statusLabels', DEFAULT_STATUS_LABELS ).map( ( label ) => ( {
-		value: tokenize( label ),
-		label,
-	} ) );
+	toOptions( readLocalizedLabels( 'statusLabels', DEFAULT_STATUS_LABELS ) );
 
 const getPriorityOptions = () =>
-	readLocalizedLabels( 'priorityLabels', DEFAULT_PRIORITY_LABELS ).map( ( label ) => ( {
-		value: tokenize( label ),
-		label,
-	} ) );
+	toOptions( readLocalizedLabels( 'priorityLabels', DEFAULT_PRIORITY_LABELS ) );
 
 // Module-level cache so opening different tickets in the same session
 // reuses one fetch.

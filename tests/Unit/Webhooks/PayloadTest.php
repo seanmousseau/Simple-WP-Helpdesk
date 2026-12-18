@@ -44,15 +44,28 @@ final class PayloadTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 
-		$this->post_meta    = array( 42 => array( '_ticket_status' => 'Open', '_ticket_email' => 'c@example.com' ) );
+		$this->post_meta    = array(
+			42 => array(
+				'_ticket_status' => 'Open',
+				'_ticket_email'  => 'c@example.com',
+			),
+		);
 		$this->comment_meta = array();
 
 		$this->db               = new SqliteWpdb( new OptionStore() );
 		$this->db->comment_meta = fn() => $this->comment_meta;
 		$this->previous_wpdb    = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wpdb']        = $this->db;
-		$this->posts        = array( 42 => new \WP_Post( array( 'ID' => 42, 'post_type' => 'helpdesk_ticket', 'post_title' => 'Subject' ) ) );
-		$this->comments     = array();
+		$this->posts            = array(
+			42 => new \WP_Post(
+				array(
+					'ID'         => 42,
+					'post_type'  => 'helpdesk_ticket',
+					'post_title' => 'Subject',
+				)
+			),
+		);
+		$this->comments         = array();
 
 		// Like core, get_post( 0 ) and get_post( -1 ) fall back to the current post, here a ticket.
 		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id = 0 ) => $id > 0 ? ( $this->posts[ $id ] ?? null ) : $this->posts[42] ) );
@@ -71,13 +84,13 @@ final class PayloadTest extends TestCase {
 	}
 
 	private function add_comment( int $id, int $ticket, string $type = 'helpdesk_reply', string $internal = '' ): void {
-		$comment                    = new \WP_Comment();
-		$comment->comment_ID        = (string) $id;
-		$comment->comment_post_ID   = (string) $ticket;
-		$comment->comment_type      = $type;
-		$comment->comment_content   = 'Hello';
-		$this->comments[ $id ]      = $comment;
-		$this->comment_meta[ $id ]  = '' === $internal ? array() : array( '_is_internal_note' => $internal );
+		$comment                   = new \WP_Comment();
+		$comment->comment_ID       = (string) $id;
+		$comment->comment_post_ID  = (string) $ticket;
+		$comment->comment_type     = $type;
+		$comment->comment_content  = 'Hello';
+		$this->comments[ $id ]     = $comment;
+		$this->comment_meta[ $id ] = '' === $internal ? array() : array( '_is_internal_note' => $internal );
 	}
 
 	// ---- build() -----------------------------------------------------------
@@ -102,12 +115,29 @@ final class PayloadTest extends TestCase {
 			$body
 		);
 
-		$with = Payload::build( 'ticket.status_changed', self::DELIVERY, 1, array( 'id' => 42 ), array( 'status' => array( 'from' => 'Open', 'to' => 'Closed' ) ) );
+		$with = Payload::build(
+			'ticket.status_changed',
+			self::DELIVERY,
+			1,
+			array( 'id' => 42 ),
+			array(
+				'status' => array(
+					'from' => 'Open',
+					'to'   => 'Closed',
+				),
+			)
+		);
 		$this->assertSame( array( 'version', 'event', 'delivery_id', 'timestamp', 'data', 'changes' ), array_keys( json_decode( $with, true ) ) );
 	}
 
 	public function test_body_is_deterministic(): void {
-		$data = array( 'b' => array( 'x' => 1.5, 'y' => null ), 'a' => '<é>' );
+		$data = array(
+			'b' => array(
+				'x' => 1.5,
+				'y' => null,
+			),
+			'a' => '<é>',
+		);
 
 		$this->assertSame(
 			Payload::build( 'ticket.created', self::DELIVERY, 5, $data ),
@@ -185,24 +215,43 @@ final class PayloadTest extends TestCase {
 	}
 
 	public function test_webhook_reply_payload_carries_the_rest_url(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		$base = sys_get_temp_dir() . '/swh-payload-' . bin2hex( random_bytes( 6 ) );
+		mkdir( $base . '/swh-helpdesk', 0777, true );
+		touch( $base . '/swh-helpdesk/a.txt' );
+		touch( $base . '/library.txt' );
+		WP_Mock::userFunction(
+			'wp_get_upload_dir',
+			array(
+				'return' => array(
+					'basedir' => $base,
+					'baseurl' => 'https://example.com/wp-content/uploads',
+				),
+			)
+		);
+		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $s ) => rtrim( (string) $s, '/' ) . '/' ) );
 		$this->add_comment( 900, 42 );
-		$this->comment_meta[900]['_attachments'] = array( 'https://example.com/wp-content/uploads/swh-helpdesk/a.txt' );
+		$this->comment_meta[900]['_attachments'] = array( 'https://example.com/wp-content/uploads/swh-helpdesk/a.txt', 'https://example.com/wp-content/uploads/library.txt' );
 
 		$data = Payload::ticket_data( 42, 900 );
 
+		unlink( $base . '/swh-helpdesk/a.txt' );
+		unlink( $base . '/library.txt' );
+		rmdir( $base . '/swh-helpdesk' );
+		rmdir( $base );
 		$this->assertSame( 'https://example.com/wp-json/swh/v1/tickets/42/replies/900/attachments/0', $data['reply']['attachments'][0]['url'] );
-		$this->assertStringNotContainsString( 'swh-helpdesk', (string) json_encode( $data['reply']['attachments'] ) );
+		$this->assertSame( 'https://example.com/wp-content/uploads/library.txt', $data['reply']['attachments'][1]['url'], 'A Media Library file has no route; its own address stays.' );
 	}
 
 	/** @return array<string, array<int, mixed>> */
 	public static function internal_flags(): array {
 		return array(
-			'1'      => array( '1' ),
-			'int 1'  => array( 1 ),
-			'true'   => array( true ),
-			'yes'    => array( 'yes' ),
-			'on'     => array( 'on' ),
-			'2'      => array( '2' ),
+			'1'     => array( '1' ),
+			'int 1' => array( 1 ),
+			'true'  => array( true ),
+			'yes'   => array( 'yes' ),
+			'on'    => array( 'on' ),
+			'2'     => array( '2' ),
 		);
 	}
 
@@ -232,11 +281,11 @@ final class PayloadTest extends TestCase {
 	/** @return array<string, array<int, mixed>> */
 	public static function public_flags(): array {
 		return array(
-			'missing'   => array( null ),
-			'empty'     => array( '' ),
-			'zero'      => array( '0' ),
-			'int zero'  => array( 0 ),
-			'false'     => array( false ),
+			'missing'  => array( null ),
+			'empty'    => array( '' ),
+			'zero'     => array( '0' ),
+			'int zero' => array( 0 ),
+			'false'    => array( false ),
 		);
 	}
 
@@ -252,7 +301,12 @@ final class PayloadTest extends TestCase {
 	}
 
 	public function test_ticket_data_rejects_a_bad_ticket(): void {
-		$this->posts[43] = new \WP_Post( array( 'ID' => 43, 'post_type' => 'post' ) );
+		$this->posts[43] = new \WP_Post(
+			array(
+				'ID'        => 43,
+				'post_type' => 'post',
+			)
+		);
 
 		foreach ( array( 0, -1, 999, 43 ) as $id ) {
 			try {
@@ -267,9 +321,19 @@ final class PayloadTest extends TestCase {
 	public function test_ticket_data_rejects_a_bad_comment(): void {
 		$this->add_comment( 901, 42, 'comment' );
 		$this->add_comment( 902, 99 );
-		$this->posts[99] = new \WP_Post( array( 'ID' => 99, 'post_type' => 'helpdesk_ticket' ) );
+		$this->posts[99] = new \WP_Post(
+			array(
+				'ID'        => 99,
+				'post_type' => 'helpdesk_ticket',
+			)
+		);
 
-		foreach ( array( 'missing' => 777, 'wrong type' => 901, 'other ticket' => 902, 'negative' => -4 ) as $why => $comment_id ) {
+		foreach ( array(
+			'missing'      => 777,
+			'wrong type'   => 901,
+			'other ticket' => 902,
+			'negative'     => -4,
+		) as $why => $comment_id ) {
 			try {
 				Payload::ticket_data( 42, $comment_id );
 				$this->fail( "Comment accepted: $why" );

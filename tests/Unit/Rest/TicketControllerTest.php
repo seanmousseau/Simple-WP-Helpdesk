@@ -235,24 +235,29 @@ final class TicketControllerTest extends TestCase {
 		$this->assertSame( array(), $this->events_of( 'replied' ) );
 	}
 
-	public function test_drawer_rejected_resolved_status_never_emails_resolved(): void {
+	public function test_reply_saved_but_resolve_failed_answers_200_with_the_ticket_and_resolve_error(): void {
 		$this->fake_ticket();
 		$this->options['swh_resolved_status'] = 'Not a status';
-		$response                             = $this->send_reply( array( 'body' => 'Fixed', 'mark_resolved' => true ) );
+		$response                             = $this->send_reply( array( 'body' => 'Fixed', 'mark_resolved' => true ), array( 'attachments' => $this->one_file() ) );
 
-		$this->assertSame( 500, $response->get_status() );
-		$this->assertSame( 'resolve_failed', $response->get_data()['error'] );
+		$this->assertSame( 200, $response->get_status() );
+		$data = $response->get_data();
+		$this->assertSame( 'resolve_failed', $data['resolve_error']['code'] );
+		$this->assertNotSame( '', $data['resolve_error']['message'] );
+		$this->assertArrayHasKey( 'id', $data, 'The normal ticket body is still returned.' );
 		$this->assertSame( 'Open', $this->post_meta[42]['_ticket_status'] );
-		// The reply is saved and public, so the client still hears about it.
+		$this->assertSame( array(), $this->events_of( 'delete_file' ), 'A saved reply keeps its uploads.' );
+		// The reply is saved and public, so the client still hears about it and never gets the resolved mail.
 		$this->assertSame( array( 'client@example.com swh_em_user_reply_sub' ), $this->mails() );
 	}
 
-	public function test_drawer_rejected_resolved_status_without_reply_sends_nothing(): void {
+	public function test_resolve_only_failure_without_a_reply_still_answers_500(): void {
 		$this->fake_ticket();
 		$this->options['swh_resolved_status'] = 'Not a status';
 		$response                             = $this->send_reply( array( 'mark_resolved' => true ) );
 
 		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'resolve_failed', $response->get_data()['error'] );
 		$this->assertSame( array(), $this->events );
 	}
 }

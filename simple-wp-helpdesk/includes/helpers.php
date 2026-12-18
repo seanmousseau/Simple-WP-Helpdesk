@@ -1365,7 +1365,7 @@ if ( ! function_exists( 'swh_rest_require' ) ) {
 	 * This is the canonical permission_callback for every v4.1.0 `swh/v1`
 	 * controller. Routes MUST go through this helper — no inline
 	 * `current_user_can` checks in controllers (Phase 2 of the v4.1.0 plan,
-	 * see docs/internal/plan_v4.1.0.md).
+	 * see docs/internal/archive/plan_v4.1.0.md).
 	 *
 	 * Implementation lives in {@see \SWH\Rest\Auth::require_scope()}. This
 	 * thin global wrapper exists so route definitions stay readable

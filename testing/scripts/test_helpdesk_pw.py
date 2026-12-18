@@ -4396,6 +4396,7 @@ def test_66_drawer_opens_and_edits_status(page: Page):
 
         _drawer_error_clears_after_success(page, ticket_id)
         _drawer_resolve_then_autoclose(page, ticket_id)
+        _drawer_resolve_failure_reconciles(page, ticket_id)
 
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
@@ -4467,6 +4468,94 @@ def _drawer_error_clears_after_success(page: Page, ticket_id):
         sent.wait_for(timeout=10000)
     check("drawer error: resend succeeds", sent.count() == 1)
     check("drawer error: old message gone after a success", alert.count() == 0)
+
+
+def _drawer_resolve_failure_reconciles(page: Page, ticket_id):
+    """v4.2.1 (#599) — a saved reply whose 'mark resolved' fails clears the draft, shows the message, and the next send does not conflict."""
+    original = wpcli("option get swh_resolved_status").strip()
+    wpcli(f"post meta update {ticket_id} _ticket_status Open")
+    wpcli("option update swh_resolved_status 'No such status'")
+    try:
+        _reload_and_open_drawer(page, ticket_id)
+        drawer_reply_box(page).fill("Saved but not resolved.")
+        drawer(page).get_by_label("Mark resolved on send").check()
+        drawer_send_button(page).click()
+        alert = drawer(page).get_by_role("alert").filter(has_text="could not be marked resolved")
+        with suppress(PlaywrightTimeoutError):
+            alert.wait_for(timeout=10000)
+        check("drawer resolve failure: message shown as an alert", alert.count() == 1)
+        check("drawer resolve failure: draft cleared", drawer_reply_box(page).input_value() == "")
+
+        drawer_reply_box(page).fill("Follow-up after the failure.")
+        drawer_send_button(page).click()
+        sent = drawer(page).get_by_role("paragraph").filter(has_text="Follow-up after the failure.")
+        with suppress(PlaywrightTimeoutError):
+            sent.wait_for(timeout=10000)
+        check("drawer resolve failure: next send does not conflict", sent.count() == 1)
+    finally:
+        wpcli(f"option update swh_resolved_status '{original or 'Resolved'}'")
+
+
+def _other_option(select):
+    """Value of an option of the select that is not the selected one."""
+    current = select.input_value()
+    values = select.locator("option").evaluate_all("els => els.map(e => e.value)")
+    return next((v for v in values if v != current), None)
+
+
+def _drawer_overlapping_patch_keeps_error(page: Page, ticket_id):
+    """v4.2.1 (#599) — two meta saves in flight: the first fails, the second succeeds, the error stays.
+
+    Both PATCH requests are held until both have started. The first is then failed, and the
+    second is let through only after the error is visible, so the order is fixed.
+    """
+    # This ticket's URL, in the pretty form (.../tickets/N?_locale=user) and the
+    # rest_route form (...tickets%2FN&_locale=user); never the /reply route.
+    route = re.compile(rf"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F){ticket_id}(?=$|[?&])")
+    held = []
+
+    def is_save(request):
+        # apiFetch sends PATCH as POST with an X-HTTP-Method-Override header.
+        if request.method == "PATCH":
+            return True
+        override = {k.lower(): v for k, v in request.headers.items()}.get("x-http-method-override", "")
+        return request.method == "POST" and override.upper() == "PATCH"
+
+    def handler(r):
+        if not is_save(r.request):
+            r.continue_()
+            return
+        held.append(r)
+
+    selects = page.locator(".swh-drawer-meta-row select")
+    priority_value = _other_option(selects.nth(1))
+    status_value = _other_option(selects.nth(0))
+    if priority_value is None or status_value is None:
+        skip("drawer #599: overlapping saves", "selects have no second option")
+        return
+
+    page.route(route, handler)
+    try:
+        selects.nth(1).select_option(value=priority_value)
+        selects.nth(0).select_option(value=status_value)
+        for _ in range(50):
+            if len(held) >= 2:
+                break
+            page.wait_for_timeout(100)
+        check("drawer #599: both saves were in flight", len(held) == 2, f"held={len(held)}")
+        if len(held) != 2:
+            return
+        held[0].fulfill(status=500, content_type="application/json",
+                        body='{"code":"save_failed","message":"Simulated first failure."}')
+        alert = drawer(page).get_by_role("alert").filter(has_text="Simulated first failure.")
+        with suppress(PlaywrightTimeoutError):
+            alert.wait_for(timeout=10000)
+        check("drawer #599: first failure is shown", alert.count() == 1)
+        held[1].continue_()
+        page.wait_for_timeout(1500)
+        check("drawer #599: earlier failure's banner kept after a later success", alert.count() == 1)
+    finally:
+        page.unroute(route)
 
 
 def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
@@ -4545,6 +4634,10 @@ def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
                   f"text={banner_text[:80]!r}")
     else:
         skip("conflict #350: status select", "no select found in meta row")
+
+    # Reopen on the current version, then check that two overlapping saves keep an earlier error.
+    _reload_and_open_drawer(page, ticket_id)
+    _drawer_overlapping_patch_keeps_error(page, ticket_id)
 
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
@@ -4979,6 +5072,7 @@ def test_72_portal_v2_renders_conversation(page):
           "My reply via portal v2." in last_bubble_text)
 
     _portal_v2_unsaved_reply_is_an_error(page, pid)
+    _portal_v2_stalled_reply_gives_a_way_out(page)
 
     # ⋮ menu opens. The menu element itself uses [hidden] for visibility (no
     # role-based hook); scope via portal_root to keep the assertion semantic-ish.
@@ -5104,6 +5198,57 @@ def _portal_v2_unsaved_reply_is_an_error(page: Page, pid: str):
     files = wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {pid}, "
                   "\"meta_key\" => \"_attachments\" ) ) );'")
     check("portal v2 file only: both files stored with their replies", files == "2", f"got {files!r}")
+
+
+def _portal_v2_stalled_reply_gives_a_way_out(session_page: Page):
+    """v4.2.1 #599 — Remove is disabled while sending; a reply with no answer for 120 s ends with a message."""
+    # Own context: the fake clock must not leak into the session-scoped page.
+    ctx = session_page.context.browser.new_context()
+    page = ctx.new_page()
+    try:
+        page.goto(session_page.url)
+        portal_root(page).wait_for(timeout=10000)
+        _portal_v2_stalled_checks(page)
+    finally:
+        ctx.close()
+
+
+def _portal_v2_stalled_checks(page: Page):
+    error = portal_root(page).get_by_role("alert")
+    remove = portal_root(page).locator(".swh-portal-v2-attachment-remove")
+    note = {"name": "stall.txt", "mimeType": "text/plain", "buffer": b"A stalled note.\n"}
+    bubbles = portal_message(page, "customer").count()
+    held = []
+
+    page.clock.install()
+    # The request is held open: the route handler never answers it.
+    page.route("**/admin-post.php", lambda route, _request: held.append(route))
+    portal_reply_box(page).fill("Stalled reply text.")
+    portal_root(page).locator('input[name="attachments[]"]').set_input_files(note)
+    check("portal v2 stalled: Remove is enabled before sending", remove.count() == 1 and remove.is_enabled())
+    portal_send_button(page).click()
+    with suppress(PlaywrightTimeoutError):
+        page.wait_for_function("document.querySelector('.swh-portal-v2-composer').getAttribute('aria-busy') === 'true'",
+                               timeout=5000)
+    check("portal v2 stalled: Remove is disabled while sending", remove.is_disabled())
+
+    page.clock.fast_forward(121000)
+    with suppress(PlaywrightTimeoutError):
+        error.filter(has_text="Your reply may already be sent").wait_for(timeout=5000)
+    shown = error.inner_text() if error.count() else ""
+    check("portal v2 stalled: the outcome is said to be unknown",
+          "We did not get an answer. Your reply may already be sent." in shown, f"got {shown!r}")
+    check("portal v2 stalled: the text is kept", portal_reply_box(page).input_value() == "Stalled reply text.")
+    check("portal v2 stalled: the file is kept and Remove works again", remove.count() == 1 and remove.is_enabled())
+    check("portal v2 stalled: no bubble is added", portal_message(page, "customer").count() == bubbles)
+    check("portal v2 stalled: only one request was made", len(held) == 1, f"got {len(held)}")
+    check("portal v2 stalled: the text box can be written to again",
+          portal_reply_box(page).evaluate("el => !el.readOnly"))
+    screenshot(page, "72_portal_send_timeout")
+
+    page.unroute("**/admin-post.php")
+    remove.click()
+    portal_reply_box(page).fill("")
 
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────

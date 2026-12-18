@@ -66,10 +66,36 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$this->roles       = array();
 
 		WP_Mock::userFunction( 'rest_url', array( 'return' => fn( string $p = '' ) => 'https://example.com/wp-json/' . ltrim( $p, '/' ) ) );
-		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => fn() => array( 'basedir' => $this->base, 'baseurl' => 'https://example.com/wp-content/uploads' ) ) );
+		WP_Mock::userFunction(
+			'wp_get_upload_dir',
+			array(
+				'return' => fn() => array(
+					'basedir' => $this->base,
+					'baseurl' => 'https://example.com/wp-content/uploads',
+				),
+			)
+		);
 		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $s ) => rtrim( (string) $s, '/' ) . '/' ) );
-		WP_Mock::userFunction( 'wp_check_filetype', array( 'return' => fn( $f ) => array( 'ext' => 'txt', 'type' => 'text/plain' ) ) );
-		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => 42 === $id ? new \WP_Post( array( 'ID' => 42, 'post_type' => 'helpdesk_ticket' ) ) : null ) );
+		WP_Mock::userFunction(
+			'wp_check_filetype',
+			array(
+				'return' => fn( $f ) => array(
+					'ext'  => 'txt',
+					'type' => 'text/plain',
+				),
+			)
+		);
+		WP_Mock::userFunction(
+			'get_post',
+			array(
+				'return' => fn( $id ) => 42 === $id ? new \WP_Post(
+					array(
+						'ID'        => 42,
+						'post_type' => 'helpdesk_ticket',
+					)
+				) : null,
+			)
+		);
 		WP_Mock::userFunction( 'get_post_type', array( 'return' => fn( $id ) => 42 === $id ? 'helpdesk_ticket' : false ) );
 		WP_Mock::userFunction( 'get_post_status', array( 'return' => 'publish' ) );
 		WP_Mock::userFunction( 'get_post_field', array( 'return' => 0 ) );
@@ -78,7 +104,15 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => fn() => $this->user_id ) );
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => fn() => $this->user_id > 0 ) );
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => fn() => in_array( 'technician', $this->roles, true ) || in_array( 'administrator', $this->roles, true ) ) );
-		WP_Mock::userFunction( 'get_userdata', array( 'return' => fn( $id ) => (object) array( 'roles' => $this->roles, 'display_name' => 'T' ) ) );
+		WP_Mock::userFunction(
+			'get_userdata',
+			array(
+				'return' => fn( $id ) => (object) array(
+					'roles'        => $this->roles,
+					'display_name' => 'T',
+				),
+			)
+		);
 		WP_Mock::userFunction( 'get_comment', array( 'return' => fn( $id ) => $this->comments[ (int) $id ] ?? null ) );
 		WP_Mock::userFunction( 'get_comment_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->meta[ (int) $id ][ $key ] ?? '' ) );
 		WP_Mock::userFunction( 'apply_filters', array( 'return' => fn( $tag, $value ) => $value ) );
@@ -98,15 +132,20 @@ final class RepliesAttachmentRouteTest extends TestCase {
 
 	/** @param string[] $urls */
 	private function add_reply( int $cid, array $urls, bool $internal = false, int $ticket = 42, string $approved = '1' ): void {
-		$c                       = new \WP_Comment( array(
-			'comment_ID'       => (string) $cid,
-			'comment_post_ID'  => (string) $ticket,
-			'comment_type'     => 'helpdesk_reply',
-			'comment_approved' => $approved,
-			'comment_date_gmt' => '2026-05-27 09:00:00',
-		) );
-		$this->comments[ $cid ]  = $c;
-		$this->meta[ $cid ]      = array( '_attachments' => $urls, '_is_internal_note' => $internal ? '1' : '' );
+		$c                      = new \WP_Comment(
+			array(
+				'comment_ID'       => (string) $cid,
+				'comment_post_ID'  => (string) $ticket,
+				'comment_type'     => 'helpdesk_reply',
+				'comment_approved' => $approved,
+				'comment_date_gmt' => '2026-05-27 09:00:00',
+			)
+		);
+		$this->comments[ $cid ] = $c;
+		$this->meta[ $cid ]     = array(
+			'_attachments'      => $urls,
+			'_is_internal_note' => $internal ? '1' : '',
+		);
 	}
 
 	private function url( string $name ): string {
@@ -118,7 +157,15 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$req->set_param( 'id', $ticket );
 		$req->set_param( 'reply_id', $reply );
 		$req->set_param( 'index', $index );
-		RequestState::set( $req, 'api_key', array( 'id' => 'k1', 'scope' => $scope, 'label' => 'k' ) );
+		RequestState::set(
+			$req,
+			'api_key',
+			array(
+				'id'    => 'k1',
+				'scope' => $scope,
+				'label' => 'k',
+			)
+		);
 		return $req;
 	}
 
@@ -151,9 +198,37 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$this->assertStringNotContainsString( 'swh-helpdesk', $items[0]['url'] . $items[1]['url'] );
 	}
 
+	public function test_a_media_library_attachment_keeps_its_public_url_and_the_index_stays(): void {
+		$library = 'https://example.com/wp-content/uploads/library.txt';
+		$this->add_reply( 7, array( $library, '', $this->url( 'b.txt' ), 'https://example.com/wp-content/uploads/gone.txt' ) );
+
+		$items = Reply::from_comment( $this->comments[7] )['attachments'];
+
+		$this->assertCount( 3, $items );
+		$this->assertSame( $library, $items[0]['url'], 'A Media Library file is not served by the route, so its own address stays.' );
+		$this->assertSame( 'https://example.com/wp-json/swh/v1/tickets/42/replies/7/attachments/2', $items[1]['url'], 'The skipped empty entry keeps its number.' );
+		$this->assertSame( 'https://example.com/wp-content/uploads/gone.txt', $items[2]['url'] );
+	}
+
+	public function test_a_plugin_folder_url_whose_file_is_missing_still_gets_the_route_url(): void {
+		$this->add_reply( 7, array( $this->url( 'missing.txt' ) ) );
+
+		$items = Reply::from_comment( $this->comments[7] )['attachments'];
+
+		$this->assertSame( 'https://example.com/wp-json/swh/v1/tickets/42/replies/7/attachments/0', $items[0]['url'], 'The raw address of a protected folder is never given out.' );
+	}
+
 	public function test_the_route_is_registered_with_the_read_scope_callback(): void {
 		$registered = array();
-		WP_Mock::userFunction( 'register_rest_route', array( 'return' => function ( $ns, $route, $args ) use ( &$registered ) { $registered[ $route ] = $args; return true; } ) );
+		WP_Mock::userFunction(
+			'register_rest_route',
+			array(
+				'return' => function ( $ns, $route, $args ) use ( &$registered ) {
+					$registered[ $route ] = $args;
+					return true;
+				},
+			)
+		);
 
 		( new RepliesController() )->register_routes();
 
@@ -257,11 +332,14 @@ final class RepliesAttachmentRouteTest extends TestCase {
 	}
 
 	public function test_attachment_route_refuses_a_file_outside_the_plugin_folder(): void {
-		$this->add_reply( 7, array(
-			'https://example.com/wp-content/uploads/library.txt',
-			'https://example.com/wp-content/uploads/swh-helpdesk/../secret.txt',
-			'https://example.com/wp-content/uploads/swh-helpdesk/missing.txt',
-		) );
+		$this->add_reply(
+			7,
+			array(
+				'https://example.com/wp-content/uploads/library.txt',
+				'https://example.com/wp-content/uploads/swh-helpdesk/../secret.txt',
+				'https://example.com/wp-content/uploads/swh-helpdesk/missing.txt',
+			)
+		);
 
 		foreach ( array( 0, 1, 2 ) as $i ) {
 			$this->assert_not_found( ( new RepliesController() )->get_attachment( $this->request( 7, $i ) ) );

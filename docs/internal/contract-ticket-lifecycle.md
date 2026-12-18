@@ -85,7 +85,7 @@ The version rises once for an admin edit (editor save, Quick Edit or Bulk Edit),
 
 **Assignee key repair (4.0.2 step, run once more in 4.2.1).** Versions 4.0.0 and 4.0.1 stored the assignee under `_ticket_assigned`; everything else reads `_ticket_assigned_to`. `swh_merge_orphan_assignees()` (called from `swh_run_upgrade_routine()`) copies each old value to `_ticket_assigned_to` only when that key is empty, then deletes the old rows. Because `swh_db_version` used to be advanced early by the settings migration, sites that updated straight from an old version skipped it (#580). The flag `swh_assignee_merge_v1` makes it run once for them. An assignee set later is never overwritten.
 
-**Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email.
+**Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email. When a reply was saved, the answer is `200` with the ticket and a `resolve_error` (4.2.1); with no reply it stays `500`.
 
 ---
 

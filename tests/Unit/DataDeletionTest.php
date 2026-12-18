@@ -97,7 +97,11 @@ final class DataDeletionTest extends TestCase {
 			},
 			'get_post'                => function ( $id ) {
 				$row = $this->db->get_col( "SELECT post_type FROM wp_posts WHERE ID = $id" );
-				return array() === $row ? null : (object) array( 'ID' => $id, 'post_type' => $row[0], 'post_parent' => $this->meta( 'post', $id, 'parent' ) );
+				return array() === $row ? null : (object) array(
+					'ID'          => $id,
+					'post_type'   => $row[0],
+					'post_parent' => $this->meta( 'post', $id, 'parent' ),
+				);
 			},
 			'wp_get_attachment_url'   => fn( $id ) => self::URL . $this->meta( 'post', $id, '_wp_attached_file' ),
 			'wp_delete_attachment'    => function ( $id ) {
@@ -142,7 +146,10 @@ final class DataDeletionTest extends TestCase {
 					$this->on_first_upload_dir = null;
 					$run();
 				}
-				return array( 'basedir' => $this->uploads, 'baseurl' => $this->base_url );
+				return array(
+					'basedir' => $this->uploads,
+					'baseurl' => $this->base_url,
+				);
 			},
 			'get_option'              => function ( $key, $fallback = false ) {
 				$rows = $this->db->get_col( $this->db->prepare( 'SELECT option_value FROM wp_options WHERE option_name = %s', $key ) );
@@ -293,7 +300,10 @@ final class DataDeletionTest extends TestCase {
 
 	/** Add a post with one file of its own and one reply with a file, both on disk. */
 	private function add( int $id, string $status, string $email = 'client@example.com', string $type = 'helpdesk_ticket', string $modified = self::OLD ): void {
-		$meta = array( '_ticket_email' => $email, '_ticket_attachments' => array( $this->file( "swh-helpdesk/root$id.txt" ) ) );
+		$meta = array(
+			'_ticket_email'       => $email,
+			'_ticket_attachments' => array( $this->file( "swh-helpdesk/root$id.txt" ) ),
+		);
 		$this->add_post( $id, $modified, $meta, '', $type, $status );
 		$this->add_reply( $id, $modified, array( $this->file( "swh-helpdesk/reply$id.txt" ) ), array( 'status' => 'trash' === $status ? 'post-trashed' : '1' ) );
 	}
@@ -326,7 +336,10 @@ final class DataDeletionTest extends TestCase {
 
 	/** @param array<string, string> $fields */
 	private function press( string $button, array $fields = array() ): string {
-		$_POST = array( $button => '1', 'swh_danger_nonce' => 'n' ) + $fields;
+		$_POST = array(
+			$button            => '1',
+			'swh_danger_nonce' => 'n',
+		) + $fields;
 		try {
 			swh_handle_settings_save();
 		} catch ( RequestEnded $e ) {
@@ -358,7 +371,15 @@ final class DataDeletionTest extends TestCase {
 		$this->assert_only_files_left( $survivors );
 
 		// The query alone is exact too, without the second comparison in PHP.
-		$this->assertSame( array( 15 ), swh_find_ticket_ids_in_any_status( array( 'meta_key' => '_ticket_email', 'meta_value' => 'cl%@example.com' ) ) );
+		$this->assertSame(
+			array( 15 ),
+			swh_find_ticket_ids_in_any_status(
+				array(
+					'meta_key'   => '_ticket_email',
+					'meta_value' => 'cl%@example.com',
+				)
+			)
+		);
 		$this->press( 'swh_gdpr_delete', array( 'swh_gdpr_email' => 'cl_ent@example.com' ) );
 		$this->press( 'swh_gdpr_delete', array( 'swh_gdpr_email' => '%' ) );
 		$this->assertSame( array( 10, 11, 12, 13, 15, 16 ), $this->remaining(), 'Wildcards are ordinary characters.' );
@@ -383,8 +404,20 @@ final class DataDeletionTest extends TestCase {
 		update_option( 'swh_db_version', '4.1.1' );
 		update_option( 'swh_closed_status', 'Done' );
 		update_option( 'swh_settings_general', array( 'closed_status' => 'Done' ) );
-		update_option( 'swh_settings_tools', array( 'spam_method' => 'turnstile', 'delete_on_uninstall' => 'yes' ) );
-		update_option( 'swh_settings_integrations', array( 'inbound_secret' => 'SECRET', 'api_keys' => array( array( 'hash' => 'HASH' ) ) ) );
+		update_option(
+			'swh_settings_tools',
+			array(
+				'spam_method'         => 'turnstile',
+				'delete_on_uninstall' => 'yes',
+			)
+		);
+		update_option(
+			'swh_settings_integrations',
+			array(
+				'inbound_secret' => 'SECRET',
+				'api_keys'       => array( array( 'hash' => 'HASH' ) ),
+			)
+		);
 		update_option( 'swh_settings_added_later', array( 'x' => 1 ) );
 		update_option( 'swh_global_views', array( array( 'id' => 'v' ) ) );
 		update_option( 'swh_rl_abc', 1 );
@@ -444,6 +477,72 @@ final class DataDeletionTest extends TestCase {
 		$this->assertContains( 'swh_sla_check_event', $this->cleared_hooks );
 	}
 
+	/** Puts the two folder-protection files in place and returns their paths. */
+	private function protect_folder(): array {
+		$paths = array( $this->uploads . '/swh-helpdesk/.htaccess', $this->uploads . '/swh-helpdesk/index.php' );
+		foreach ( $paths as $path ) {
+			touch( $path );
+		}
+		return $paths;
+	}
+
+	public function test_uninstall_removes_the_folder_protection_when_every_file_is_gone(): void {
+		$this->add( 1, 'publish' );
+		$this->seed_settings();
+		$paths = $this->protect_folder();
+
+		swh_uninstall();
+
+		foreach ( $paths as $path ) {
+			$this->assertFileDoesNotExist( $path );
+		}
+		$this->assertFileDoesNotExist( $this->uploads . '/swh-helpdesk', 'The empty folder goes too.' );
+	}
+
+	public function test_uninstall_keeps_the_folder_protection_when_a_file_is_left(): void {
+		$this->add( 1, 'publish' );
+		$this->seed_settings();
+		$paths             = $this->protect_folder();
+		$this->stuck_files = array( 'swh-helpdesk/root1.txt' );
+
+		swh_uninstall();
+
+		foreach ( $paths as $path ) {
+			$this->assertFileExists( $path, 'A private file is still in the folder, so it stays protected.' );
+		}
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'folder protection kept', $log );
+		$line = array_values( array_filter( explode( "\n", $log ), fn( $l ) => str_contains( $l, 'folder protection kept' ) ) )[0];
+		$this->assertDoesNotMatchRegularExpression( '/\d|\.txt/', substr( $line, (int) strpos( $line, 'Simple WP Helpdesk' ) ), 'No ticket ID or file name.' );
+	}
+
+	public function test_uninstall_does_not_say_files_are_deleted_when_one_is_left(): void {
+		$this->add( 1, 'publish' );
+		$this->seed_settings();
+		$this->stuck_files   = array( 'swh-helpdesk/root1.txt' );
+		$this->stuck_options = array( 'swh_global_views' );
+		try {
+			swh_uninstall();
+			$this->fail( 'Uninstall must stop.' );
+		} catch ( RequestEnded $e ) {
+			$this->assertStringContainsString( 'helpdesk settings', (string) $e->payload );
+			$this->assertStringNotContainsString( 'and files are deleted', (string) $e->payload );
+			$this->assertStringContainsString( 'files are left', (string) $e->payload );
+		}
+	}
+
+	public function test_factory_reset_that_stops_in_the_settings_step_says_so_and_keeps_the_files_notice(): void {
+		$this->reset_tickets();
+		$this->seed_settings();
+		$this->stuck_files   = array( 'swh-helpdesk/root1.txt' );
+		$this->stuck_options = array( 'swh_global_views' );
+		$url                 = $this->press( 'swh_factory_reset' );
+		$this->assertStringContainsString( 'swh_notice=reset_incomplete', $url );
+		$this->assertStringContainsString( 'swh_files_left=1', $url );
+		$this->assertStringNotContainsString( 'swh_notice=delete_failed', $url );
+		$this->assertSame( array(), $this->remaining(), 'The tickets were deleted before the step stopped.' );
+	}
+
 	public function test_uninstall_keeps_everything_when_not_asked_to_delete(): void {
 		$this->seed();
 		$this->seed_settings();
@@ -480,10 +579,27 @@ final class DataDeletionTest extends TestCase {
 	public function test_a_shared_file_stays_until_nothing_refers_to_it(): void {
 		$shared = $this->file( 'swh-helpdesk/shared.txt' );
 		$quoted = $this->file( 'swh-helpdesk/quoted.txt' );
-		$this->add_post( 1, self::OLD, array( '_ticket_email' => 'a@example.com', '_ticket_attachments' => array( $shared ) ) );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_email'       => 'a@example.com',
+				'_ticket_attachments' => array( $shared ),
+			)
+		);
 		$this->add_reply( 1, self::OLD, array( $quoted ) );
 		// The site has moved to https since the second ticket was made.
-		$this->add_post( 2, self::OLD, array( '_ticket_email' => 'b@example.com', '_ticket_attachments' => array( str_replace( 'https:', 'http:', $shared ) ) ), '', 'helpdesk_ticket', 'trash' );
+		$this->add_post(
+			2,
+			self::OLD,
+			array(
+				'_ticket_email'       => 'b@example.com',
+				'_ticket_attachments' => array( str_replace( 'https:', 'http:', $shared ) ),
+			),
+			'',
+			'helpdesk_ticket',
+			'trash'
+		);
 		$this->add_reply( 2, self::OLD, array( $quoted ), array( 'status' => 'post-trashed' ) );
 
 		$this->press( 'swh_gdpr_delete', array( 'swh_gdpr_email' => 'a@example.com' ) );
@@ -535,7 +651,17 @@ final class DataDeletionTest extends TestCase {
 		$outside = $this->uploads . '-outside.txt';
 		touch( $outside );
 		$this->add_post( 900, self::OLD, array( '_wp_attached_file' => '2026/01/logo.png' ), '', 'attachment', 'inherit' );
-		$this->add_post( 901, self::OLD, array( '_wp_attached_file' => '2026/01/photo-e17.jpg', '_wp_attachment_backup_sizes' => array( 'full-orig' => array( 'file' => 'photo.jpg' ) ) ), '', 'attachment', 'inherit' );
+		$this->add_post(
+			901,
+			self::OLD,
+			array(
+				'_wp_attached_file'           => '2026/01/photo-e17.jpg',
+				'_wp_attachment_backup_sizes' => array( 'full-orig' => array( 'file' => 'photo.jpg' ) ),
+			),
+			'',
+			'attachment',
+			'inherit'
+		);
 		$this->add_post( 1 );
 		$reply = $this->add_reply( 1, self::OLD, array( $logo, $photo, $legacy, $this->file( 'swh-helpdesk/own.txt' ), self::URL . 'swh-helpdesk/../../' . basename( $outside ) ) );
 		swh_delete_file_by_url( $legacy );
@@ -550,21 +676,48 @@ final class DataDeletionTest extends TestCase {
 
 	/** @return array<string, array{string}> */
 	public static function ways_to_delete_files(): array {
-		return array( 'ticket delete' => array( 'delete' ), 'attachment retention' => array( 'retention' ) );
+		return array(
+			'ticket delete'        => array( 'delete' ),
+			'attachment retention' => array( 'retention' ),
+		);
 	}
 
 	/** A library file is recognised by its folder and its exact name, not by a similar name. */
 	public function test_library_items_are_matched_exactly(): void {
 		$items = array(
 			array( '_wp_attached_file' => '2026/01/2026-passport-scan.pdf' ),
-			array( '_wp_attached_file' => '2018/05/scan.pdf', '_wp_attachment_metadata' => array( 'file' => '2018/05/scan.pdf' ) ),
-			array( '_wp_attached_file' => '2019/05/my-scan.pdf', '_wp_attachment_metadata' => array( 'sizes' => array( 'full' => array( 'file' => 'my-scan.pdf' ) ) ) ),
-			array( '_wp_attached_file' => '2019/05/deeper/other.pdf', '_wp_attachment_metadata' => array( 'original_image' => 'scan.pdf' ) ),
-			array( '_wp_attached_file' => 'x2019/05/other.pdf', '_wp_attachment_metadata' => array( 'original_image' => 'scan.pdf' ) ),
-			array( '_wp_attached_file' => '2019/05/big-scaled.jpg', '_wp_attachment_metadata' => array( 'original_image' => 'big.jpg', 'sizes' => array( 'thumbnail' => array( 'file' => 'big-150x150.jpg' ) ) ) ),
-			array( '_wp_attached_file' => '2019/05/torn.jpg', '_wp_attachment_metadata' => 'a:1:{s:14:"original_image";s:99:"torn-original.jpg";}' ),
+			array(
+				'_wp_attached_file'       => '2018/05/scan.pdf',
+				'_wp_attachment_metadata' => array( 'file' => '2018/05/scan.pdf' ),
+			),
+			array(
+				'_wp_attached_file'       => '2019/05/my-scan.pdf',
+				'_wp_attachment_metadata' => array( 'sizes' => array( 'full' => array( 'file' => 'my-scan.pdf' ) ) ),
+			),
+			array(
+				'_wp_attached_file'       => '2019/05/deeper/other.pdf',
+				'_wp_attachment_metadata' => array( 'original_image' => 'scan.pdf' ),
+			),
+			array(
+				'_wp_attached_file'       => 'x2019/05/other.pdf',
+				'_wp_attachment_metadata' => array( 'original_image' => 'scan.pdf' ),
+			),
+			array(
+				'_wp_attached_file'       => '2019/05/big-scaled.jpg',
+				'_wp_attachment_metadata' => array(
+					'original_image' => 'big.jpg',
+					'sizes'          => array( 'thumbnail' => array( 'file' => 'big-150x150.jpg' ) ),
+				),
+			),
+			array(
+				'_wp_attached_file'       => '2019/05/torn.jpg',
+				'_wp_attachment_metadata' => 'a:1:{s:14:"original_image";s:99:"torn-original.jpg";}',
+			),
 			array( '_wp_attached_file' => $this->uploads . '/2017/01/full-path.jpg' ),
-			array( '_wp_attached_file' => 'root-scaled.jpg', '_wp_attachment_metadata' => array( 'original_image' => 'root.jpg' ) ),
+			array(
+				'_wp_attached_file'       => 'root-scaled.jpg',
+				'_wp_attachment_metadata' => array( 'original_image' => 'root.jpg' ),
+			),
 		);
 		foreach ( $items as $i => $meta ) {
 			$this->add_post( 900 + $i, self::OLD, $meta, '', 'attachment', 'inherit' );
@@ -650,7 +803,10 @@ final class DataDeletionTest extends TestCase {
 
 	/** @return array<string, array{string}> */
 	public static function damaged_places(): array {
-		return array( 'ticket' => array( 'post' ), 'reply' => array( 'comment' ) );
+		return array(
+			'ticket' => array( 'post' ),
+			'reply'  => array( 'comment' ),
+		);
 	}
 
 	public function test_readable_lists_give_no_warning(): void {
@@ -660,11 +816,48 @@ final class DataDeletionTest extends TestCase {
 
 	/** Before 1.0 a file was stored as a Media Library item or as one URL. */
 	public function test_attachments_in_the_oldest_formats(): void {
-		$this->add_post( 910, self::OLD, array( '_wp_attached_file' => '2023/01/a.txt', 'parent' => 1 ), '', 'attachment', 'inherit' );
-		$this->add_post( 911, self::OLD, array( '_wp_attached_file' => '2023/01/b.txt', 'parent' => 50 ), '', 'attachment', 'inherit' );
-		$this->add_post( 912, self::OLD, array( '_wp_attached_file' => '2023/01/c.txt', 'parent' => 0 ), '', 'attachment', 'inherit' );
+		$this->add_post(
+			910,
+			self::OLD,
+			array(
+				'_wp_attached_file' => '2023/01/a.txt',
+				'parent'            => 1,
+			),
+			'',
+			'attachment',
+			'inherit'
+		);
+		$this->add_post(
+			911,
+			self::OLD,
+			array(
+				'_wp_attached_file' => '2023/01/b.txt',
+				'parent'            => 50,
+			),
+			'',
+			'attachment',
+			'inherit'
+		);
+		$this->add_post(
+			912,
+			self::OLD,
+			array(
+				'_wp_attached_file' => '2023/01/c.txt',
+				'parent'            => 0,
+			),
+			'',
+			'attachment',
+			'inherit'
+		);
 		$this->file( '2023/01/c.txt' );
-		$this->add_post( 1, self::OLD, array( '_ticket_attachment_id' => '910', '_ticket_attachment_url' => $this->file( 'swh-helpdesk/one.txt' ) ) );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_attachment_id'  => '910',
+				'_ticket_attachment_url' => $this->file( 'swh-helpdesk/one.txt' ),
+			)
+		);
 		$this->add_post( 2, self::OLD, array( '_ticket_attachment_id' => '911' ) );
 		$this->add_post( 3, self::OLD, array( '_ticket_attachment_id' => '912' ) );
 		$this->add_post( 4 );
@@ -805,7 +998,17 @@ final class DataDeletionTest extends TestCase {
 
 	/** Tickets and replies that keep only the oldest keys are cleaned up too, once, and never picked again (#51). */
 	public function test_attachment_retention_cleans_legacy_only_tickets_and_replies(): void {
-		$this->add_post( 910, self::OLD, array( '_wp_attached_file' => '2023/01/a.txt', 'parent' => 2 ), '', 'attachment', 'inherit' );
+		$this->add_post(
+			910,
+			self::OLD,
+			array(
+				'_wp_attached_file' => '2023/01/a.txt',
+				'parent'            => 2,
+			),
+			'',
+			'attachment',
+			'inherit'
+		);
 		$this->file( '2023/01/a.txt' );
 		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $this->file( 'swh-helpdesk/url-only.txt' ) ) );
 		$this->add_post( 2, self::OLD, array( '_ticket_attachment_id' => '910' ) );
@@ -819,7 +1022,10 @@ final class DataDeletionTest extends TestCase {
 
 		$this->assertSame( array( 'swh-helpdesk/recent.txt' ), array_values( array_diff( $this->files_left(), array( '2023/01/a.txt' ) ) ) );
 		$this->assertSame( array( 910 ), $this->deleted_items );
-		foreach ( array( 1 => '_ticket_attachment_url', 2 => '_ticket_attachment_id' ) as $id => $key ) {
+		foreach ( array(
+			1 => '_ticket_attachment_url',
+			2 => '_ticket_attachment_id',
+		) as $id => $key ) {
 			$this->assertFalse( metadata_exists( 'post', $id, $key ), "Ticket $id keeps $key." );
 			$this->assertCount( 1, $this->texts( $id ), "Ticket $id gets one note." );
 		}
@@ -836,7 +1042,10 @@ final class DataDeletionTest extends TestCase {
 		$this->add_post( 2, self::OLD );
 		$reply = $this->add_reply( 2 );
 		$this->set_meta( 'comment', $reply, '_attachment_url', $this->file( 'swh-helpdesk/stale-reply.txt' ) );
-		$this->stale_meta = array( 'post_meta:1' => true, 'comment_meta:' . $reply => true );
+		$this->stale_meta = array(
+			'post_meta:1'            => true,
+			'comment_meta:' . $reply => true,
+		);
 
 		$this->run_retention( 'attachments' );
 
@@ -1005,8 +1214,8 @@ final class DataDeletionTest extends TestCase {
 		$this->db->fail_on = 'option_name LIKE';
 		$url               = $this->press( 'swh_factory_reset' );
 		$this->db->fail_on = '';
-		$this->assertStringContainsString( 'swh_notice=delete_failed', $url );
-		$this->assertStringNotContainsString( 'swh_notice=reset', $url );
+		$this->assertStringContainsString( 'swh_notice=reset_incomplete', $url );
+		$this->assertStringNotContainsString( 'swh_notice=reset&', $url );
 		$this->assertSame( 'SECRET', swh_get_option( 'integrations', 'inbound_secret' ), 'Nothing was deleted from the settings.' );
 	}
 
@@ -1042,5 +1251,4 @@ final class DataDeletionTest extends TestCase {
 		}
 		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ) );
 	}
-
 }

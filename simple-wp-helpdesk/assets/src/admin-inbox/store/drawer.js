@@ -148,9 +148,19 @@ const actions = {
 				if ( select.getTicketId() !== repliedForId ) {
 					return;
 				}
-				dispatch( { type: 'SAVE_SUCCESS', ticket: data } );
+				// A saved reply whose "mark resolved" failed comes back as a normal
+				// ticket plus `resolve_error`. Take the new ticket and version (so the
+				// next send does not conflict), clear the draft, then show the message.
+				const { resolve_error: resolveError, ...saved } = data || {};
+				dispatch( { type: 'SAVE_SUCCESS', ticket: saved } );
 				dispatch( { type: 'CLEAR_DRAFT' } );
 				clearDraft( ticket.id );
+				if ( resolveError ) {
+					dispatch( {
+						type: 'SAVE_ERROR',
+						error: resolveError.message || 'The ticket could not be marked resolved.',
+					} );
+				}
 			} catch ( err ) {
 				if ( select.getTicketId() !== repliedForId ) {
 					return;
@@ -197,10 +207,11 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 			// Clearing the error here as well makes a repeated failure announce again.
 			return { ...state, saving: true, error: null, conflict: null };
 		case 'SAVE_SUCCESS':
+			// The error is left alone: with two saves in flight, a later success
+			// must not hide the earlier failure. SAVE_START clears it.
 			return {
 				...state,
 				saving: false,
-				error: null,
 				ticket: action.ticket,
 			};
 		// SAVE_ERROR clears `saving` so the Composer isn't stuck in a saving state
