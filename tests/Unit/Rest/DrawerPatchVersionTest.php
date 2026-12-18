@@ -106,6 +106,21 @@ final class DrawerPatchVersionTest extends TestCase {
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
 	}
 
+	public function test_a_refused_drawer_patch_never_moves_the_version(): void {
+		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'priority' => 'Nope' ) );
+
+		$response = ( new TicketController() )->update_item( $req );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( array(), $GLOBALS['wpdb']->queries );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+		$this->patch( array( 'priority' => 'High' ) ); // The next, valid writer still wins version 5.
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+	}
+
 	public function test_a_database_error_while_claiming_is_a_500_not_a_409(): void {
 		$GLOBALS['wpdb']->fails = true;
 		$req                    = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );

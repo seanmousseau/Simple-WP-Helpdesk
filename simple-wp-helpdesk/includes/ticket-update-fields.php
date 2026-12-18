@@ -264,6 +264,68 @@ if ( ! function_exists( 'swh_update_ticket_fields' ) ) {
 	}
 }
 
+if ( ! function_exists( 'swh_validate_ticket_fields' ) ) {
+	/**
+	 * Find the fields `swh_update_ticket_fields()` would refuse, without writing anything.
+	 *
+	 * A caller that takes the ticket version before it writes (#590) runs this first, so a
+	 * request refused for bad input never moves the version. The rules are the helper's own:
+	 * `UpdateTicketFieldsTest` checks both report the same fields.
+	 *
+	 * @since 4.2.2
+	 *
+	 * @param array<string,mixed> $fields Same shape as `swh_update_ticket_fields()` takes.
+	 * @return array<string,string> Rejected field key => reason; empty when every field is valid.
+	 */
+	function swh_validate_ticket_fields( array $fields ): array {
+		$errors = array();
+		if ( array_key_exists( 'status', $fields ) ) {
+			$allowed = swh_get_statuses();
+			if ( '' === swh_resolve_label( is_string( $fields['status'] ) ? $fields['status'] : '', is_array( $allowed ) ? $allowed : array() ) ) {
+				$errors['status'] = __( 'Status is not one of the configured values.', 'simple-wp-helpdesk' );
+			}
+		}
+		if ( array_key_exists( 'priority', $fields ) ) {
+			$allowed = swh_get_priorities();
+			if ( '' === swh_resolve_label( is_string( $fields['priority'] ) ? $fields['priority'] : '', is_array( $allowed ) ? $allowed : array() ) ) {
+				$errors['priority'] = __( 'Priority is not one of the configured values.', 'simple-wp-helpdesk' );
+			}
+		}
+		if ( array_key_exists( 'assignee', $fields ) ) {
+			$candidate = is_numeric( $fields['assignee'] ) ? (int) $fields['assignee'] : -1;
+			if ( $candidate < 0 ) {
+				$errors['assignee'] = __( 'Assignee must be a user ID or 0 to unassign.', 'simple-wp-helpdesk' );
+			} elseif ( $candidate > 0 ) {
+				$user = get_userdata( $candidate );
+				if ( ! $user || empty( array_intersect( array( 'administrator', 'technician' ), (array) $user->roles ) ) ) {
+					$errors['assignee'] = __( 'Assignee must be an administrator or technician.', 'simple-wp-helpdesk' );
+				}
+			}
+		}
+		if ( array_key_exists( 'category', $fields ) ) {
+			$candidate = is_numeric( $fields['category'] ) ? (int) $fields['category'] : -1;
+			if ( $candidate < 0 ) {
+				$errors['category'] = __( 'Category must be a term ID or 0 to clear.', 'simple-wp-helpdesk' );
+			} elseif ( $candidate > 0 ) {
+				$term = get_term( $candidate, 'helpdesk_category' );
+				if ( ! $term || is_wp_error( $term ) ) {
+					$errors['category'] = __( 'Category term not found.', 'simple-wp-helpdesk' );
+				}
+			}
+		}
+		if ( array_key_exists( 'subject', $fields ) && '' === ( is_string( $fields['subject'] ) ? trim( $fields['subject'] ) : '' ) ) {
+			$errors['subject'] = __( 'Subject cannot be empty.', 'simple-wp-helpdesk' );
+		}
+		if ( array_key_exists( 'requester_email', $fields ) ) {
+			$candidate = is_string( $fields['requester_email'] ) ? sanitize_email( $fields['requester_email'] ) : '';
+			if ( '' === $candidate || ! is_email( $candidate ) ) {
+				$errors['requester_email'] = __( 'Requester email must be a valid email address.', 'simple-wp-helpdesk' );
+			}
+		}
+		return $errors;
+	}
+}
+
 if ( ! function_exists( 'swh_ticket_fields_snapshot' ) ) {
 	/**
 	 * Read the stored values that `swh_update_ticket_fields()` can change.

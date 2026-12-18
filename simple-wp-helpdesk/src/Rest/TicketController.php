@@ -32,6 +32,7 @@ use function swh_send_email;
 use function swh_bump_version_if_fields_changed;
 use function swh_ticket_fields_snapshot;
 use function swh_update_ticket_fields;
+use function swh_validate_ticket_fields;
 use function wp_get_post_terms;
 use function wp_get_current_user;
 use function wp_set_post_terms;
@@ -307,7 +308,11 @@ class TicketController extends WP_REST_Controller {
 		// A patch that changes something takes the version in one compare-and-set before any write
 		// (#590). One that changes nothing (only mark_read, or nothing) just reads it, as before.
 		$changes = ! empty( $_field_patch ) || null !== $tags;
-		$taken   = $changes ? $this->claim_version( $id, $expected_version ) : TicketVersion::check( $id, $expected_version );
+		// A request refused for bad input never moves the version: validate before claiming.
+		if ( ! empty( $_field_patch ) && ! empty( swh_validate_ticket_fields( $_field_patch ) ) ) {
+			return new WP_REST_Response( array( 'error' => 'validation_failed' ), 400 );
+		}
+		$taken = $changes ? $this->claim_version( $id, $expected_version ) : TicketVersion::check( $id, $expected_version );
 		if ( $taken instanceof WP_REST_Response ) {
 			return $taken;
 		}

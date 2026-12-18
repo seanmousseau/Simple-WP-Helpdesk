@@ -326,6 +326,19 @@ final class UpdateTicketFieldsTest extends TestCase {
 		$this->assertCount( $claim_queries, $GLOBALS['wpdb']->queries, 'The claim was the only version change.' );
 	}
 
+	/** The pre-claim validator rejects exactly the fields the helper rejects. */
+	public function test_validator_and_helper_reject_the_same_fields(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		$fields = array( 'status' => 'Bogus', 'priority' => 'Nope', 'assignee' => -3, 'subject' => '  ' );
+
+		$this->assertSame(
+			array_keys( swh_update_ticket_fields( 42, $fields )['errors'] ),
+			array_keys( swh_validate_ticket_fields( $fields ) )
+		);
+		$this->assertSame( array(), swh_validate_ticket_fields( array( 'status' => 'resolved', 'priority' => 'high', 'assignee' => 0 ) ) );
+	}
+
 	public function test_status_change_bumps_when_nothing_claimed(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );

@@ -24,6 +24,7 @@ use function sanitize_email;
 use function sanitize_text_field;
 use function swh_bootstrap_ticket_identity;
 use function swh_bump_version_if_fields_changed;
+use function swh_validate_ticket_fields;
 use function swh_fire_ticket_created;
 use function swh_get_defaults;
 use function swh_get_string_meta;
@@ -462,6 +463,11 @@ final class TicketsController extends WP_REST_Controller {
 					return $this->version_conflict( $id );
 				}
 			} else {
+				// A request refused for bad input never moves the version: validate before claiming.
+				$invalid = swh_validate_ticket_fields( $fields );
+				if ( ! empty( $invalid ) ) {
+					return $this->validation_error( $invalid );
+				}
 				// One compare-and-set before any field is written: of two requests holding the
 				// same version exactly one wins, the other gets the 409 and writes nothing (#590).
 				try {

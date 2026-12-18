@@ -119,6 +119,10 @@ final class TicketControllerTest extends TestCase {
 		\SWH\Concurrency\TicketVersion::forget_claims();
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
+		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
+		// The patch is validated against the configured statuses before the version is claimed.
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $default = false ) => 'swh_ticket_statuses' === $key ? 'Open, Resolved, Closed' : $default ) );
 	}
 
 	// ── POST /tickets/{id}/reply ─────────────────────────────────────────────

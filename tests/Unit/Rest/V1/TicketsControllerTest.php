@@ -750,6 +750,33 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ) );
 	}
 
+	/** A request refused for bad input never claims: 400, the version stays, no version statement ran. */
+	public function test_an_invalid_patch_with_expected_version_is_400_and_never_claims(): void {
+		$this->boot_rest_update();
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'Urgent-ish', 'status' => 'Resolved' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VALIDATION_FAILED, $err->get_error_code() );
+		$this->assertArrayHasKey( 'priority', $err->get_error_data()['errors'] );
+		$this->assertSame( array(), $GLOBALS['wpdb']->queries, 'The claim never ran.' );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+		$this->assertSame( 'Open', $this->post_meta[42]['_ticket_status'], 'The valid field was not written either.' );
+	}
+
+	/** Two writers, the first invalid: it fails without taking the version, so the valid one wins. */
+	public function test_an_invalid_first_writer_does_not_stop_the_valid_second_one(): void {
+		$this->boot_rest_update();
+		$first = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'Nope' ) ) );
+		$this->assertInstanceOf( \WP_Error::class, $first );
+
+		$second = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'High' ) ) );
+
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertSame( 'High', $this->post_meta[42]['_ticket_priority'] );
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+	}
+
 	/** A claim ends with its operation: a later unversioned write to the same ticket in this process still bumps. */
 	public function test_a_claim_does_not_outlive_its_patch(): void {
 		$this->boot_rest_update();

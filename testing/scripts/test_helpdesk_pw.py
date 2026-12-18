@@ -5767,7 +5767,7 @@ def test_77_rest_tickets_crud(page: Page):
                 outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))
 
         threads = [threading.Thread(target=_patch, args=("a", "Low")),
-                   threading.Thread(target=_patch, args=("b", "Urgent"))]
+                   threading.Thread(target=_patch, args=("b", "High"))]
         for t in threads:
             t.start()
         for t in threads:
@@ -5776,7 +5776,7 @@ def test_77_rest_tickets_crud(page: Page):
         check("77 rest crud: two parallel PATCHes with one expected_version → one 200, one 409",
               statuses == [200, 409], f"got {statuses!r}: {outcome!r}")
         winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
-        won_priority = {"a": "Low", "b": "Urgent"}.get(winner or "")
+        won_priority = {"a": "Low", "b": "High"}.get(winner or "")
         r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
         final = r.json() if r.status == 200 else {}
         check("77 rest crud: the final ticket is the 200 request's, and the version rose once",
