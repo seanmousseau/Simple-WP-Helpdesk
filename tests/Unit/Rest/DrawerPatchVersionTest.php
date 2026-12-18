@@ -115,6 +115,7 @@ final class DrawerPatchVersionTest extends TestCase {
 		$response = ( new TicketController() )->update_item( $req );
 
 		$this->assertSame( 400, $response->get_status() );
+		$this->assertNotSame( '', (string) ( $response->get_data()['message'] ?? '' ), 'The inbox shows this message.' );
 		$this->assertSame( array(), $GLOBALS['wpdb']->queries );
 		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
 		$this->patch( array( 'priority' => 'High' ) ); // The next, valid writer still wins version 5.

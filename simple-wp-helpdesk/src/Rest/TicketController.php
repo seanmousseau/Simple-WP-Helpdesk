@@ -310,7 +310,13 @@ class TicketController extends WP_REST_Controller {
 		$changes = ! empty( $_field_patch ) || null !== $tags;
 		// A request refused for bad input never moves the version: validate before claiming.
 		if ( ! empty( $_field_patch ) && ! empty( swh_validate_ticket_fields( $_field_patch ) ) ) {
-			return new WP_REST_Response( array( 'error' => 'validation_failed' ), 400 );
+			return new WP_REST_Response(
+				array(
+					'error'   => 'validation_failed',
+					'message' => __( 'One of the changes is not allowed, so nothing was saved.', 'simple-wp-helpdesk' ),
+				),
+				400
+			);
 		}
 		$taken = $changes ? $this->claim_version( $id, $expected_version ) : TicketVersion::check( $id, $expected_version );
 		if ( $taken instanceof WP_REST_Response ) {

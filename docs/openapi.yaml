@@ -195,8 +195,10 @@ paths:
         requests holding the same version exactly one is applied and the rest get
         `409`. A patch with nothing to change only compares the version. Omit
         `expected_version` to skip the check. Every applied change raises
-        `version` by one, including the valid fields of a patch that is then
-        rejected with `400`. A database failure while taking the version is a
+        `version` by one. Without `expected_version`, the valid fields of a patch that
+        is then rejected with `400` are still stored and raise `version`; with it,
+        a patch holding an invalid value is refused whole before anything is
+        written and the version is untouched. A database failure while taking the version is a
         `500`, never a `409`; retry it.
       operationId: updateTicket
       requestBody:

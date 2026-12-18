@@ -449,7 +449,8 @@ final class TicketsController extends WP_REST_Controller {
 		}
 
 		// Optional optimistic lock. It runs before anything is written, and before the
-		// empty-patch shortcut so a stale client always learns it is stale.
+		// empty-patch shortcut, so a stale client learns it is stale even when it sent no
+		// fields. A patch with an invalid value is refused (400) before the version is taken.
 		$expected = $this->parse_expected_version( $request );
 		if ( $expected instanceof \WP_Error ) {
 			return $expected;
