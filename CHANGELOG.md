@@ -10,8 +10,13 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Security
+
+- Uploads: a client link to a file on a merged reply is refused when the ticket the reply now belongs to is marked by retention, so a freed file name cannot open another ticket's file through the old link (#619).
+
 ### Fixed
 
+- Retention: when a file list cannot be cut down to the files left, or the day-ahead marker cannot be written, the row keeps its marker (so its files stay hidden from clients) and the ticket or reply ID is logged. The sweep that removes leftover markers works in order of `meta_id` and starts after the last row it saw, so ten markers that cannot be deleted no longer keep every later one from being cleared (#619).
 - File names: a new upload is stored as `<name>-<16 random hex characters>.<ext>`, so a name that retention deleted is never issued again and an old link can never open another ticket's file with the same name. The original name is still shown in the portal, the admin and in emails; files uploaded before this version keep their names (#619).
 
 ## [4.2.1] — 2026-12-18 — Correctness patch
