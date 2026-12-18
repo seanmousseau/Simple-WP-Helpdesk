@@ -389,6 +389,18 @@ final class LabelRepairTest extends TestCase {
 		$this->assertSame( 1, $this->cache_marks );
 	}
 
+	public function test_a_repair_that_fails_after_a_change_still_invalidates_cached_queries(): void {
+		$this->ticket( 1, 'closed' );
+		$this->ticket( 2, 'high', 'medium' );
+		$this->options->seed( 'swh_ticket_priorities', 'Low, Medium, High' );
+		// The status UPDATE succeeds and changes a row; the priority UPDATE fails.
+		$this->fail_on = "SET m.meta_value = 'Medium'";
+		$result        = swh_repair_stored_ticket_labels();
+		$this->assertFalse( $result );
+		$this->assertSame( 'Closed', $this->value( 1 ), 'The first change was kept.' );
+		$this->assertSame( 1, $this->cache_marks );
+	}
+
 	public function test_a_failed_repair_is_logged_once_an_hour_without_ticket_data(): void {
 		$log = tempnam( sys_get_temp_dir(), 'swhlog' );
 		$old = ini_set( 'error_log', (string) $log );

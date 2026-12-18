@@ -73,6 +73,11 @@ final class TicketTablesWpdb {
 		return $this->last_result;
 	}
 
+	/** @return array<int, object> No rows: the upgrade routine's assignee step finds nothing to move. */
+	public function get_results( string $sql ): array {
+		return array();
+	}
+
 	/** @return int|bool Number of rows, or false on an error. */
 	public function query( string $sql ) {
 		$this->last_result = array();

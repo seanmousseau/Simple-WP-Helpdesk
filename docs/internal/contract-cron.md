@@ -8,7 +8,7 @@ Every recurring job the plugin runs, what it does, what it touches, and how it's
 
 ## Job inventory
 
-Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
+Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. It returns true only when every event is scheduled afterwards; if one cannot be scheduled, the upgrade routine leaves `swh_db_version` unchanged and the next admin request tries again (4.2.1). They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
 
 | Hook | First-fire offset | Handler | Purpose |
 |---|---|---|---|

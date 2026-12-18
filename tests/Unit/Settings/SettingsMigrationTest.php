@@ -22,13 +22,13 @@ class SettingsMigrationTest extends TestCase {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * When swh_db_version is already '4.0.0', run() must be a no-op.
+	 * When swh_settings_version is already '4.0.0', run() must be a no-op.
 	 * No update_option calls should fire at all.
 	 */
 	public function test_skip_when_already_migrated(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '4.1.0' );
 
 		// If update_option fires, WP_Mock will throw (unexpected call).
@@ -40,12 +40,12 @@ class SettingsMigrationTest extends TestCase {
 	}
 
 	/**
-	 * When swh_db_version is a higher version (e.g. 5.0.0), run() must also skip.
+	 * When swh_settings_version is a higher version (e.g. 5.0.0), run() must also skip.
 	 */
 	public function test_skip_when_higher_version_already_migrated(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '5.0.0' );
 
 		WP_Mock::userFunction( 'update_option' )->never();
@@ -65,7 +65,7 @@ class SettingsMigrationTest extends TestCase {
 	public function test_migrates_general_group_keys(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '0' );
 
 		// Flat keys for the general group.
@@ -121,7 +121,7 @@ class SettingsMigrationTest extends TestCase {
 
 		// db_version write.
 		WP_Mock::userFunction( 'update_option' )
-			->with( 'swh_db_version', '4.1.0' )
+			->with( 'swh_settings_version', '4.1.0' )
 			->andReturn( true );
 
 		// Allow any other group bag writes (email, portal, routing, tools, integrations).
@@ -144,7 +144,7 @@ class SettingsMigrationTest extends TestCase {
 	public function test_migrates_routing_group_keys(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '0' );
 
 		WP_Mock::userFunction( 'get_option' )
@@ -185,7 +185,7 @@ class SettingsMigrationTest extends TestCase {
 			->andReturn( true );
 
 		WP_Mock::userFunction( 'update_option' )
-			->with( 'swh_db_version', '4.1.0' )
+			->with( 'swh_settings_version', '4.1.0' )
 			->andReturn( true );
 
 		WP_Mock::userFunction( 'update_option' )
@@ -208,7 +208,7 @@ class SettingsMigrationTest extends TestCase {
 	public function test_migrates_portal_group_when_flat_option_present(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '0' );
 
 		WP_Mock::userFunction( 'get_option' )
@@ -229,7 +229,7 @@ class SettingsMigrationTest extends TestCase {
 			->andReturn( true );
 
 		WP_Mock::userFunction( 'update_option' )
-			->with( 'swh_db_version', '4.1.0' )
+			->with( 'swh_settings_version', '4.1.0' )
 			->andReturn( true );
 
 		WP_Mock::userFunction( 'update_option' )
@@ -252,7 +252,7 @@ class SettingsMigrationTest extends TestCase {
 	public function test_migrates_integrations_group_when_flat_option_present(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '0' );
 
 		WP_Mock::userFunction( 'get_option' )
@@ -273,7 +273,7 @@ class SettingsMigrationTest extends TestCase {
 			->andReturn( true );
 
 		WP_Mock::userFunction( 'update_option' )
-			->with( 'swh_db_version', '4.1.0' )
+			->with( 'swh_settings_version', '4.1.0' )
 			->andReturn( true );
 
 		WP_Mock::userFunction( 'update_option' )
@@ -296,7 +296,7 @@ class SettingsMigrationTest extends TestCase {
 	public function test_skips_null_flat_options(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '0' );
 
 		// All flat keys return null (option not set).
@@ -321,7 +321,7 @@ class SettingsMigrationTest extends TestCase {
 
 		WP_Mock::userFunction( 'update_option' )
 			->once()
-			->with( 'swh_db_version', '4.1.0' )
+			->with( 'swh_settings_version', '4.1.0' )
 			->andReturn( true );
 
 		( new Migration() )->run();
@@ -334,13 +334,13 @@ class SettingsMigrationTest extends TestCase {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * run() always writes swh_db_version = '4.0.0' on a successful migration,
+	 * run() always writes swh_settings_version = '4.1.0' on a successful migration,
 	 * even when there are no flat options to migrate.
 	 */
 	public function test_bumps_db_version_after_migration(): void {
 		WP_Mock::userFunction( 'get_option' )
 			->once()
-			->with( 'swh_db_version', '0' )
+			->with( 'swh_settings_version', '0' )
 			->andReturn( '3.7.0' );
 
 		WP_Mock::userFunction( 'get_option' )
@@ -360,11 +360,82 @@ class SettingsMigrationTest extends TestCase {
 
 		WP_Mock::userFunction( 'update_option' )
 			->once()
-			->with( 'swh_db_version', '4.1.0' )
+			->with( 'swh_settings_version', '4.1.0' )
 			->andReturn( true );
 
 		( new Migration() )->run();
 
 		$this->assertConditionsMet();
+	}
+
+	// -------------------------------------------------------------------------
+	// Own version marker (#580)
+	// -------------------------------------------------------------------------
+
+	/**
+	 * The migration never writes swh_db_version: the installer owns it.
+	 */
+	public function test_run_does_not_touch_swh_db_version(): void {
+		WP_Mock::userFunction( 'get_option' )->with( 'swh_settings_version', '0' )->andReturn( '0' );
+		WP_Mock::userFunction( 'get_option' )->zeroOrMoreTimes()->andReturn( null );
+
+		$written = array();
+		WP_Mock::userFunction( 'update_option' )->andReturnUsing(
+			function ( $name ) use ( &$written ) {
+				$written[] = $name;
+				return true;
+			}
+		);
+
+		( new Migration() )->run();
+
+		$this->assertNotContains( 'swh_db_version', $written );
+		$this->assertContains( 'swh_settings_version', $written );
+	}
+
+	/**
+	 * A site whose db version is already 4.1.0 was migrated before this marker existed:
+	 * it is marked and its grouped settings are not rebuilt from the flat options.
+	 */
+	public function test_site_already_at_db_version_4_1_0_is_marked_migrated_without_rerunning(): void {
+		WP_Mock::userFunction( 'get_option' )->with( 'swh_settings_version', '0' )->andReturn( '0' );
+		WP_Mock::userFunction( 'get_option' )->with( 'swh_db_version', '0' )->andReturn( '4.2.0' );
+		// The flat option differs from the stored bag; it must not be read at all.
+		WP_Mock::userFunction( 'get_option' )->with( 'swh_default_status', null )->never();
+
+		$written = array();
+		WP_Mock::userFunction( 'update_option' )->andReturnUsing(
+			function ( $name, $value ) use ( &$written ) {
+				$written[ $name ] = $value;
+				return true;
+			}
+		);
+
+		( new Migration() )->run();
+
+		$this->assertSame( array( 'swh_settings_version' => '4.1.0' ), $written );
+	}
+
+	/**
+	 * A fresh site (no markers) is migrated once and stores the marker.
+	 */
+	public function test_fresh_site_is_migrated_once(): void {
+		WP_Mock::userFunction( 'get_option' )->with( 'swh_settings_version', '0' )->andReturn( '0' );
+		WP_Mock::userFunction( 'get_option' )->with( 'swh_db_version', '0' )->andReturn( '0' );
+		WP_Mock::userFunction( 'get_option' )->zeroOrMoreTimes()->andReturn( null );
+
+		$written = array();
+		WP_Mock::userFunction( 'update_option' )->andReturnUsing(
+			function ( $name, $value ) use ( &$written ) {
+				$written[ $name ] = $value;
+				return true;
+			}
+		);
+
+		( new Migration() )->run();
+
+		$this->assertSame( '4.1.0', $written['swh_settings_version'] ?? null );
+		$this->assertArrayHasKey( 'swh_settings_integrations', $written );
+		$this->assertArrayNotHasKey( 'swh_db_version', $written );
 	}
 }

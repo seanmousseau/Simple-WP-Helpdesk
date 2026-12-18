@@ -16,6 +16,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- Upgrade: a site that updated straight from an old version now gets the skipped 4.0.2 assignee step once (tickets assigned in the inbox on 4.0.0 or 4.0.1 show their assignee again), without overwriting a later assignee. The settings migration keeps its own `swh_settings_version` instead of advancing `swh_db_version`. `swh_db_version` now advances only after the hourly events were scheduled, so a failure is retried on the next admin request, and a label repair that fails after a change still refreshes cached ticket queries (#580, #589).
 - SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).
 - REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
 - REST: reply attachment links no longer lead to an address that answers `403`; the new download route has the same access rules as reading the reply (internal notes need `write` scope, restricted technicians see only their tickets) (#583).
