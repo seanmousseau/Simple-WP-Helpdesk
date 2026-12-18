@@ -108,7 +108,7 @@ Yes. Open the source ticket → scroll to the **Merge Ticket** section → enter
 
 ### How do I do GDPR data purges?
 
-**Settings → Tools → Danger Zone → Delete Client Data** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash. A ticket is matched by its requester's email address. If the address is only a CC on another person's ticket, that ticket is kept; remove the address from its CC list yourself. Replies the person wrote on other people's tickets also stay, with their name and text, so review those tickets yourself. The webhook deliveries stored for those tickets are deleted with them. WordPress's own privacy tools do not cover tickets.
+**Settings → Tools → Danger Zone → Delete Client Data** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash. A ticket is matched by its requester's email address. If the address is only a CC on another person's ticket, that ticket is kept; remove the address from its CC list yourself. Replies the person wrote on other people's tickets also stay, with their name and text, so review those tickets yourself. The webhook deliveries stored for the deleted tickets are deleted with them. Deliveries for tickets that stay are kept, and a reply delivery can hold the reply author's name and email, so review those with the tickets. WordPress's own privacy tools do not cover tickets.
 
 For broader retention: **Settings → Tools** also exposes **Ticket Retention Days** and **Attachment Retention Days** for automated cleanup. A ticket with a recent reply is kept.
 

@@ -178,7 +178,7 @@ Yes. The shortcodes are scoped under `.swh-helpdesk-wrapper` for compatibility w
 Yes. Use the [`swh_allowed_file_types`](hooks#swh_allowed_file_types) filter to add extensions. MIME validation is handled by WordPress's `wp_handle_upload()`.
 
 **Can technicians be restricted to only their assigned tickets?**
-Yes. Enable **Restrict Technicians** in **Settings → Assignment & Routing**. Technicians will only see and open tickets assigned to them, everywhere in the helpdesk and in the REST API. The client portal is separate: a technician who is also a ticket's requester still sees that ticket under **My Tickets**. Admins always see all tickets.
+Yes. Enable **Restrict Technicians** in **Settings → Assignment & Routing**. Technicians will only see and open tickets assigned to them, everywhere in the helpdesk and in the REST API. The client portal is separate: a technician who is also a ticket's requester still sees that ticket under **My Tickets** while it is open. Admins always see all tickets.
 
 **How do I report a security vulnerability?**
 Use [GitHub Security Advisories](https://github.com/seanmousseau/Simple-WP-Helpdesk/security/advisories/new) to report privately. Do not open a public issue for security concerns.

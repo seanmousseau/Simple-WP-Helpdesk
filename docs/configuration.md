@@ -295,7 +295,7 @@ When templates are configured, the submission form displays a **Request Type** d
 
 Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
 
-No tool deletes files that you added to your Media Library, or files that another ticket still uses. One exception: a ticket from before v1.0 can point at a Media Library item (`_ticket_attachment_id`). Retention and ticket deletion delete that item unless it is attached to another post or another ticket or reply uses its file. That also applies to the Danger Zone and to uninstalling.
+No tool deletes files that you added to your Media Library, or files that another ticket still uses. One exception: a ticket from before v1.0 can point at a Media Library item (`_ticket_attachment_id`). Retention and ticket deletion delete that item unless it is attached to another post or another ticket or reply links to its file. The check does not see other pre-1.0 tickets that point at the same item, so deleting one of them can remove an item the other still uses. That also applies to the Danger Zone and to uninstalling.
 
 ### Uninstallation
 

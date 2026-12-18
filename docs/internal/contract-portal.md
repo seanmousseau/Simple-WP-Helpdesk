@@ -77,7 +77,7 @@ Each successful action locks its key for 30 seconds per client IP. The lock is t
 | Reply or reopen message could not be saved | Released, but `<key>_unsaved` limits the email to staff to one per 30 seconds |
 | Request refused because the key was locked | Unchanged; a request can release only its own lock |
 
-A client therefore normally has at most one attempt per action in progress. This is best-effort, not exclusive: two simultaneous requests can both read an expired key before either writes it, and both then run. A client still cannot flood staff with email by making saves fail.
+A client therefore normally has at most one attempt per action in progress. This is best-effort, not exclusive: two simultaneous requests can both read an expired key before either writes it, and both then run. The staff email for an unsaved message uses the same read-then-write limit, so it too is best-effort: a client cannot flood staff by making saves fail, but two failures at the same moment can each send one.
 
 The presence of distinct per-action rate-limit keys is a hard invariant — see `contract-ticket-lifecycle.md`. Sharing a key breaks the close-then-reopen flow.
 
@@ -177,7 +177,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
 | Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
 | Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
-| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, at most once per 30 seconds; the send is attempted and its result is not checked, so it is not guaranteed. Uploaded files are deleted, unless that email was sent and links to them (classic form only) |
+| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); the send is attempted and its result is not checked, so it is not guaranteed. Uploaded files are deleted, unless that email was sent and links to them (classic form only) |
 | Some files refused (size, count or type) | The reply is saved with the accepted files. The client is told how many files were refused and which limit applied |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |
 
