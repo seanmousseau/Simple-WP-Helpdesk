@@ -75,7 +75,15 @@ final class SqliteWpdb {
 	public function query( string $sql ) {
 		$this->last_result = array();
 		if ( str_contains( $sql, $this->options ) ) {
-			return $this->option_queries->query( $sql );
+			$this->queries[]  = $sql;
+			$this->last_error = '';
+			if ( null !== $this->fails && ( $this->fails )( $sql ) ) {
+				$this->last_error = 'simulated database error';
+				return false;
+			}
+			$rows             = $this->option_queries->query( $sql );
+			$this->last_error = $this->option_queries->last_error;
+			return $rows;
 		}
 		if ( str_starts_with( $sql, "UPDATE {$this->comments} " ) ) {
 			return 0; // The upgrade routine's multi-table UPDATE is MySQL only.
@@ -157,7 +165,9 @@ final class SqliteWpdb {
 			$this->last_error = 'simulated database error';
 			return $on_error;
 		}
-		return $read( $this->option_queries );
+		$result           = $read( $this->option_queries );
+		$this->last_error = $this->option_queries->last_error;
+		return $result;
 	}
 
 	/** Null stands for a database error. */

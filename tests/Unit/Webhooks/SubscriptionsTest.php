@@ -343,6 +343,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertFalse( $paused );
 		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
 		$this->assertSame( array(), $this->store->calls_to( 'update_option' ), 'No write at all for a deleted subscription.' );
+		$this->assertSame( array(), $this->store->calls_to( 'cas_update' ) );
 		$this->assertSame( array(), $this->store->calls_to( 'add_option' ) );
 	}
 
@@ -832,6 +833,250 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( $secret, $stored['secret'] );
 		$this->assertSame( 'Edited elsewhere', $stored['label'] );
 		$this->assertFalse( $stored['enabled'] );
+	}
+
+	// ---- Compare-and-set: a write never undoes a concurrent one (#587, #623) ---
+
+	/**
+	 * Run `$writer` once, inside the next write to an option whose name starts with `$prefix`:
+	 * after this process's last read, before its change reaches the database.
+	 */
+	private function race( string $prefix, callable $writer ): void {
+		$fired                     = false;
+		$this->store->before_write = function ( string $key ) use ( &$fired, $prefix, $writer ): void {
+			if ( ! $fired && 0 === strpos( $key, $prefix ) ) {
+				$fired = true;
+				$writer();
+			}
+		};
+	}
+
+	/** @return array<string, mixed> A well-formed stored entry, as another request would have saved it. */
+	private function entry( string $label ): array {
+		return array(
+			'id'         => Subscriptions::new_uuid(),
+			'label'      => $label,
+			'target_url' => self::URL,
+			'secret'     => 'swhs_' . str_repeat( 'b', 40 ),
+			'events'     => array( 'ticket.created' ),
+			'enabled'    => true,
+			'created_at' => 1700000000,
+		);
+	}
+
+	/** @return list<string> Labels of the stored subscriptions. */
+	private function stored_labels(): array {
+		return array_column( Subscriptions::all( true ), 'label' );
+	}
+
+	public function test_a_secret_regenerated_during_a_label_save_survives(): void {
+		$id = $this->make( 'Old' )['subscription']['id'];
+		$new_secret = 'swhs_' . str_repeat( 'c', 40 );
+		$this->race(
+			'swh_webhook_subscriptions',
+			function () use ( $new_secret ): void {
+				$all                = $this->store->options['swh_webhook_subscriptions'];
+				$all[0]['secret']   = $new_secret;
+				$this->store->external_write( 'swh_webhook_subscriptions', $all );
+			}
+		);
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'label' => 'Renamed' ) ) );
+
+		$stored = Subscriptions::find( $id, true );
+		$this->assertSame( 'Renamed', $stored['label'] ?? null );
+		$this->assertSame( $new_secret, $stored['secret'] ?? null, 'The label save must not put the old secret back.' );
+	}
+
+	public function test_two_creates_at_once_keep_both(): void {
+		$this->make( 'First' );
+		$other = $this->entry( 'Other' );
+		$this->race(
+			'swh_webhook_subscriptions',
+			function () use ( $other ): void {
+				$all   = $this->store->options['swh_webhook_subscriptions'];
+				$all[] = $other;
+				$this->store->external_write( 'swh_webhook_subscriptions', $all );
+			}
+		);
+
+		$this->make( 'Mine' );
+
+		$this->assertSame( array( 'First', 'Other', 'Mine' ), $this->stored_labels() );
+	}
+
+	public function test_two_creates_at_once_on_a_missing_list_keep_both(): void {
+		$other = $this->entry( 'Other' );
+		$this->race(
+			'swh_webhook_subscriptions',
+			function () use ( $other ): void {
+				$this->store->external_write( 'swh_webhook_subscriptions', array( $other ) );
+			}
+		);
+
+		$this->make( 'Mine' );
+
+		$this->assertSame( array( 'Other', 'Mine' ), $this->stored_labels() );
+		$this->assertSame( 'no', $this->store->autoload['swh_webhook_subscriptions'] ?? 'no', 'Never autoloaded.' );
+	}
+
+	public function test_a_ping_success_does_not_clear_an_auto_pause_written_meanwhile(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'failures' => 5, 'last_delivery_at' => 0, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->race(
+			'swh_webhook_state_',
+			function () use ( $id ): void {
+				$this->store->external_write( 'swh_webhook_state_' . $id, array( 'failures' => 20, 'auto_paused' => true, 'ever_delivered' => false, 'last_delivery_at' => 0 ) );
+			}
+		);
+
+		Subscriptions::record_success( $id, true );
+
+		$state = Subscriptions::state( $id );
+		$this->assertTrue( $state['auto_paused'], 'A ping only proves the receiver answers; it must not undo the pause.' );
+		$this->assertSame( 20, $state['failures'] );
+		$this->assertTrue( $state['ever_delivered'] );
+	}
+
+	public function test_two_failures_at_once_count_two(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'failures' => 3, 'last_delivery_at' => 0, 'auto_paused' => false, 'ever_delivered' => false ) );
+		$this->race(
+			'swh_webhook_state_',
+			function () use ( $id ): void {
+				Subscriptions::record_failure( $id );
+			}
+		);
+
+		Subscriptions::record_failure( $id );
+
+		$this->assertSame( 5, Subscriptions::state( $id )['failures'] );
+	}
+
+	public function test_a_resume_and_a_failure_at_once_keep_both_effects(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'failures' => 19, 'last_delivery_at' => 0, 'auto_paused' => false, 'ever_delivered' => false ) );
+		// An admin resumes, which clears the count, while a failure is being recorded.
+		$this->race(
+			'swh_webhook_state_',
+			function () use ( $id ): void {
+				$this->store->external_write( 'swh_webhook_state_' . $id, array( 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false, 'last_delivery_at' => 0 ) );
+			}
+		);
+
+		$paused = Subscriptions::record_failure( $id );
+
+		$state = Subscriptions::state( $id );
+		$this->assertSame( 1, $state['failures'], 'The failure counts on top of the resume, not on the stale 19.' );
+		$this->assertFalse( $state['auto_paused'] );
+		$this->assertFalse( $paused, 'No pause: the count of 20 was never reached.' );
+	}
+
+	public function test_five_lost_tries_report_failure_without_writing(): void {
+		$id    = $this->make( 'Old' )['subscription']['id'];
+		$round = 0;
+		$this->store->before_write = function ( string $key ) use ( &$round ): void {
+			if ( 'swh_webhook_subscriptions' === $key ) {
+				$all              = $this->store->options[ $key ];
+				$all[0]['label']  = 'Theirs' . ( ++$round );
+				$this->store->external_write( $key, $all );
+			}
+		};
+		$this->store->calls = array();
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'label' => 'Mine' ) ), 'Never reported as saved.' );
+
+		$this->assertCount( 5, $this->store->calls_to( 'cas_update' ), 'Five tries, no more.' );
+		$this->assertSame( array( 'Theirs5' ), $this->stored_labels(), 'Nothing of ours was written.' );
+	}
+
+	public function test_a_create_that_loses_every_try_throws_save_failed(): void {
+		$this->make( 'First' );
+		$round                     = 0;
+		$this->store->before_write = function ( string $key ) use ( &$round ): void {
+			if ( 'swh_webhook_subscriptions' === $key ) {
+				$all              = $this->store->options[ $key ];
+				$all[0]['label']  = 'Theirs' . ( ++$round );
+				$this->store->external_write( $key, $all );
+			}
+		};
+
+		try {
+			$this->make( 'Mine' );
+			$this->fail( 'A create that was never stored must not look like success.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'save_failed', $e->getMessage() );
+		}
+		$this->assertSame( array( 'Theirs5' ), $this->stored_labels() );
+	}
+
+	public function test_a_database_error_on_the_write_is_not_retried_as_a_lost_race(): void {
+		$id                       = $this->make( 'Old' )['subscription']['id'];
+		$this->store->writes_fail = true;
+		$this->store->fail_prefix = 'swh_webhook_subscriptions';
+		$this->store->calls       = array();
+
+		$this->assertFalse( Subscriptions::update( $id, array( 'label' => 'New' ) ) );
+
+		$this->assertCount( 1, $this->store->calls_to( 'cas_update' ), 'An error is final; a lost race is retried.' );
+		$this->assertSame( array( 'Old' ), $this->stored_labels() );
+	}
+
+	public function test_a_database_error_on_the_read_writes_nothing(): void {
+		$id                              = $this->make( 'Old' )['subscription']['id'];
+		$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+		$this->store->calls              = array();
+
+		$called = false;
+		$this->assertFalse(
+			Subscriptions::mutate(
+				function ( array $raw ) use ( &$called ): array {
+					$called = true;
+					return $raw;
+				}
+			)
+		);
+
+		$this->assertFalse( $called, 'The change is never computed from a value that could not be read.' );
+		$this->assertSame( array(), $this->store->calls_to( 'cas_update' ) );
+		$this->assertNotNull( $id );
+	}
+
+	public function test_a_change_that_changes_nothing_sends_no_write_and_succeeds(): void {
+		$this->make( 'Old' );
+		$this->store->calls = array();
+
+		$this->assertTrue( Subscriptions::mutate( fn( array $raw ): array => $raw ), 'MySQL reports 0 rows for it; that is not a lost race.' );
+		$this->assertTrue( Subscriptions::mutate( fn( array $raw ): ?array => null ) );
+
+		$this->assertSame( array(), $this->store->calls_to( 'cas_update' ) );
+	}
+
+	public function test_a_write_drops_the_cached_copy_so_the_next_read_sees_it(): void {
+		$id = $this->make( 'Old' )['subscription']['id'];
+		Subscriptions::all(); // Fills the cache.
+		$this->assertArrayHasKey( 'swh_webhook_subscriptions', $this->store->cache );
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'label' => 'New' ) ) );
+
+		$this->assertArrayNotHasKey( 'swh_webhook_subscriptions', $this->store->cache );
+		$this->assertSame( 'New', Subscriptions::all()[0]['label'] );
+	}
+
+	public function test_mutate_state_returns_the_stored_state_and_refuses_a_bad_id(): void {
+		$id = $this->make()['subscription']['id'];
+
+		$stored = Subscriptions::mutate_state( $id, fn( array $raw ): array => array_merge( $raw, array( 'failures' => 2 ) ) );
+
+		$this->assertSame( 2, $stored['failures'] ?? null );
+		$this->assertSame( 2, Subscriptions::state( $id )['failures'] );
+		$this->assertNull( Subscriptions::mutate_state( 'not-a-uuid', fn( array $raw ): array => $raw ) );
+	}
+
+	public function test_compare_and_set_only_accepts_the_fake_statement_shape_it_models(): void {
+		$this->expectException( \LogicException::class );
+
+		$GLOBALS['wpdb']->query( 'UPDATE wp_options SET option_value = 1' );
 	}
 
 	// ---- Pattern anchors, notoptions, purge -------------------------------

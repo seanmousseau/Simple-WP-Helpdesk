@@ -65,6 +65,9 @@ final class FakeWpdb {
 	 * @return string|null The count, or null after a failed query.
 	 */
 	public function get_var( string $query ) {
+		if ( 1 === preg_match( "/^SELECT option_value FROM {$this->options} WHERE option_name = '([^']*)'\$/", $query, $m ) ) {
+			return $this->read_option( $query, $m[1] );
+		}
 		$this->queries[] = $query;
 		if ( $this->failed( $query ) ) {
 			return null;
@@ -112,8 +115,63 @@ final class FakeWpdb {
 		return array_values( array_filter( array_map( 'strval', array_keys( $this->store->options ) ), fn( $k ) => 1 === preg_match( '/^' . $regex . '/s', $k ) ) );
 	}
 
-	public function query( string $sql ): int {
+	/**
+	 * Only the statement shapes the plugin issues are accepted; anything else is a test bug.
+	 *
+	 * @return int|false Rows changed, as MySQL counts them (a value set to itself is 0), or false after an error.
+	 */
+	public function query( string $sql ) {
+		if ( 1 === preg_match( "/^UPDATE {$this->options} SET option_value = '(.*)' WHERE option_name = '([^']*)' AND BINARY option_value = '(.*)'\$/s", $sql, $m ) ) {
+			return $this->update_option_if( $sql, $m[2], $m[1], $m[3] );
+		}
+		if ( str_starts_with( $sql, "UPDATE {$this->options}" ) || str_starts_with( $sql, "SELECT option_value FROM {$this->options}" ) ) {
+			throw new \LogicException( 'FakeWpdb does not know this statement: ' . $sql );
+		}
 		$this->queries[] = $sql;
 		return 0;
+	}
+
+	/**
+	 * The serialized value as the options table holds it: arrays and objects serialized, anything else as it is.
+	 *
+	 * @param mixed $value Option value.
+	 */
+	private function stored( $value ): string {
+		return is_array( $value ) || is_object( $value ) ? serialize( $value ) : (string) $value;
+	}
+
+	/** One option's stored value, or null when it does not exist or the read fails. */
+	private function read_option( string $query, string $name ): ?string {
+		$this->queries[] = $query;
+		if ( null !== $this->store->before_get ) {
+			( $this->store->before_get )( $name );
+		}
+		if ( $this->failed( $query ) || $this->store->read_fails( $name ) ) {
+			$this->last_error = 'simulated database error';
+			return null;
+		}
+		return array_key_exists( $name, $this->store->options ) ? $this->stored( $this->store->options[ $name ] ) : null;
+	}
+
+	/** UPDATE ... SET option_value = new WHERE option_name = name AND BINARY option_value = old. Leaves the object cache alone, as the database does. */
+	/** @return int|false */
+	private function update_option_if( string $sql, string $name, string $new, string $old ) {
+		$this->queries[]      = $sql;
+		$this->store->calls[] = array( 'cas_update', $name, $new );
+		if ( null !== $this->store->before_write ) {
+			( $this->store->before_write )( $name );
+		}
+		if ( $this->failed( $sql ) || $this->store->write_fails( $name ) ) {
+			$this->last_error = 'simulated database error';
+			return false;
+		}
+		if ( ! array_key_exists( $name, $this->store->options ) || $this->stored( $this->store->options[ $name ] ) !== $old || $new === $old ) {
+			return 0;
+		}
+		$this->store->options[ $name ] = unserialize( $new, array( 'allowed_classes' => false ) );
+		if ( null !== $this->store->after_update ) {
+			( $this->store->after_update )( $name );
+		}
+		return 1;
 	}
 }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SWH\Webhooks;
 
+use function add_option;
 use function delete_option;
 use function get_option;
 use function sanitize_text_field;
@@ -31,15 +32,19 @@ use function wp_cache_set;
  * {@see record_failure()} write only the state option, so a delivery that runs for
  * minutes cannot undo an admin's edit. An auto-pause is the `auto_paused` flag
  * there; the stored `enabled` stays true, so the queue must ask {@see is_active()},
- * not read `enabled`. Both methods read past the options cache. A small window
- * remains between their check and their write; the worst it can leave is one
- * stray state update, never an overwrite of settings.
+ * not read `enabled`.
  *
- * **Saves.** `update_option()` returns false both on failure and for an unchanged
- * value. So when it returns false, the option is read back, and the write counts only
- * if the stored value is the intended one; a true result is trusted. A failed save is
- * reported as failure (create throws `save_failed`; update, delete and
- * regenerate_secret return false or ''), never as success.
+ * **Saves are compare-and-set.** Every write to the list or to a state option goes
+ * through {@see mutate()} or {@see mutate_state()}: read the stored value from the
+ * database (never the cache), compute the change from it, then store it only if
+ * the value is still the one that was read, in a single `UPDATE ... AND BINARY
+ * option_value = old` statement. A write that lost the race to another request is
+ * redone on the fresh value, up to 5 tries, so two requests never overwrite each
+ * other's change: a secret regenerated during a label save survives, two creates at
+ * once keep both, two failures at once count two, and a pause and its count are one
+ * write. A database error, or 5 lost tries, is reported as a failed save (never
+ * as success) and writes nothing. A failed save is reported as failure (create throws
+ * `save_failed`; update, delete and regenerate_secret return false or '').
  *
  * **Damaged data.** Options may be missing, corrupt or the wrong type. Reads
  * return only well-formed entries and never throw. Writes touch only the entry
@@ -73,6 +78,7 @@ final class Subscriptions {
 	public const MIN_THRESHOLD     = 1;
 	public const MAX_THRESHOLD     = 1000;
 
+	private const CAS_TRIES = 5;
 	private const LABEL_MAX = 60;
 	private const URL_MAX   = 2048;
 	private const SECRET_RE = '/\Aswhs_[A-Za-z0-9]{40}\z/';
@@ -207,9 +213,13 @@ final class Subscriptions {
 			'created_at' => time(),
 		);
 
-		$raw   = self::raw( true );
-		$raw[] = $sub;
-		if ( ! self::store( self::OPTION, $raw ) ) {
+		$added = self::mutate(
+			static function ( array $raw ) use ( $sub ): array {
+				$raw[] = $sub;
+				return $raw;
+			}
+		);
+		if ( ! $added ) {
 			throw new \RuntimeException( 'save_failed' );
 		}
 
@@ -307,21 +317,23 @@ final class Subscriptions {
 	 * Delete a subscription and its running state.
 	 */
 	public static function delete( string $id ): bool {
-		$raw   = self::raw( true );
 		$found = false;
-		foreach ( $raw as $key => $entry ) {
-			$sub = self::normalise( $entry );
-			if ( null !== $sub && $sub['id'] === $id ) {
-				unset( $raw[ $key ] );
-				$found = true;
-				break;
+		$saved = self::mutate(
+			static function ( array $raw ) use ( $id, &$found ): ?array {
+				$found = false;
+				foreach ( $raw as $key => $entry ) {
+					$sub = self::normalise( $entry );
+					if ( null !== $sub && $sub['id'] === $id ) {
+						unset( $raw[ $key ] );
+						$found = true;
+						return array_values( $raw );
+					}
+				}
+				return null;
 			}
-		}
-		if ( ! $found ) {
-			return false;
-		}
+		);
 		// Keep the state when the list could not be saved: the subscription still exists.
-		if ( ! self::store( self::OPTION, array_values( $raw ) ) ) {
+		if ( ! $saved || ! $found ) {
 			return false;
 		}
 		delete_option( self::STATE_PREFIX . $id );
@@ -377,22 +389,29 @@ final class Subscriptions {
 	 * @return State
 	 */
 	private static function read_state( string $id, bool $fresh ): array {
+		if ( ! self::is_uuid( $id ) ) {
+			return self::normalise_state( array() );
+		}
+		if ( $fresh ) {
+			self::flush( self::STATE_PREFIX . $id );
+		}
+		$raw = get_option( self::STATE_PREFIX . $id, array() );
+		return self::normalise_state( is_array( $raw ) ? $raw : array() );
+	}
+
+	/**
+	 * Running state from a stored value: well-formed fields are kept, the rest take their defaults.
+	 *
+	 * @param array<mixed> $raw Stored value.
+	 * @return State
+	 */
+	private static function normalise_state( array $raw ): array {
 		$state = array(
 			'last_delivery_at' => 0,
 			'failures'         => 0,
 			'auto_paused'      => false,
 			'ever_delivered'   => false,
 		);
-		if ( ! self::is_uuid( $id ) ) {
-			return $state;
-		}
-		if ( $fresh ) {
-			self::flush( self::STATE_PREFIX . $id );
-		}
-		$raw = get_option( self::STATE_PREFIX . $id, array() );
-		if ( ! is_array( $raw ) ) {
-			return $state;
-		}
 		if ( isset( $raw['last_delivery_at'] ) && is_int( $raw['last_delivery_at'] ) && $raw['last_delivery_at'] > 0 ) {
 			$state['last_delivery_at'] = $raw['last_delivery_at'];
 		}
@@ -414,13 +433,18 @@ final class Subscriptions {
 		if ( null === self::locate( $id, true ) ) {
 			return;
 		}
-		$state                     = self::read_state( $id, true );
-		$state['last_delivery_at'] = time();
-		$state['ever_delivered']   = true;
-		if ( ! $is_ping ) {
-			$state['failures'] = 0;
-		}
-		self::write_state( $id, $state );
+		self::write_state(
+			$id,
+			static function ( array $stored ) use ( $is_ping ): array {
+				$state                     = self::normalise_state( $stored );
+				$state['last_delivery_at'] = time();
+				$state['ever_delivered']   = true;
+				if ( ! $is_ping ) {
+					$state['failures'] = 0;
+				}
+				return $state;
+			}
+		);
 	}
 
 	/**
@@ -436,15 +460,23 @@ final class Subscriptions {
 		if ( null === $sub ) {
 			return false;
 		}
-		$state = self::read_state( $id, true );
-		++$state['failures'];
-
-		$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= self::pause_threshold();
-		if ( $pause ) {
-			$state['auto_paused'] = true;
-		}
+		$threshold = self::pause_threshold();
+		$pause     = false;
+		// The count and the pause are one write, decided on the state as stored at that moment.
+		$stored = self::write_state(
+			$id,
+			static function ( array $raw ) use ( $sub, $threshold, &$pause ): array {
+				$state = self::normalise_state( $raw );
+				++$state['failures'];
+				$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= $threshold;
+				if ( $pause ) {
+					$state['auto_paused'] = true;
+				}
+				return $state;
+			}
+		);
 		// Report a pause only when it was really stored.
-		return self::write_state( $id, $state ) && $pause;
+		return $stored && $pause;
 	}
 
 	/**
@@ -566,27 +598,135 @@ final class Subscriptions {
 	 * @return array<string, mixed>|null The saved entry, or null when it is gone or not saved.
 	 */
 	private static function apply( string $id, array $fields ): ?array {
-		$raw = self::raw( true );
-		foreach ( $raw as $key => $entry ) {
-			$sub = self::normalise( $entry );
-			if ( null !== $sub && $sub['id'] === $id ) {
-				$raw[ $key ] = array_merge( $sub, $fields );
-				return self::store( self::OPTION, $raw ) ? $raw[ $key ] : null;
+		$entry = null;
+		$saved = self::mutate(
+			static function ( array $raw ) use ( $id, $fields, &$entry ): ?array {
+				$entry = null;
+				foreach ( $raw as $key => $item ) {
+					$sub = self::normalise( $item );
+					if ( null !== $sub && $sub['id'] === $id ) {
+						$raw[ $key ] = array_merge( $sub, $fields );
+						$entry       = $raw[ $key ];
+						return $raw;
+					}
+				}
+				return null;
+			}
+		);
+		return $saved ? $entry : null;
+	}
+
+	/**
+	 * Change the stored subscription list as a compare-and-set.
+	 *
+	 * `$change` gets the list as stored right now (every entry as it is, well-formed or not)
+	 * and returns the list to store, or null for no change. It runs again on a fresh read
+	 * when another request changed the list first, so it must not keep state between calls.
+	 *
+	 * @param callable(array<mixed>): (array<mixed>|null) $change Computes the new list.
+	 * @return bool True when the change is stored or none was needed; false after a database error or 5 lost tries.
+	 */
+	public static function mutate( callable $change ): bool {
+		return null !== self::compare_and_set( self::OPTION, $change );
+	}
+
+	/**
+	 * Change one subscription's running state as a compare-and-set. See {@see mutate()}.
+	 *
+	 * `$change` gets the state option as stored right now (an empty array when none) and
+	 * returns the state to store, or null for no change.
+	 *
+	 * @param string                                      $id     Subscription ID.
+	 * @param callable(array<mixed>): (array<mixed>|null) $change Computes the new state.
+	 * @return array<mixed>|null The stored state; null after a database error or 5 lost tries.
+	 */
+	public static function mutate_state( string $id, callable $change ): ?array {
+		if ( ! self::is_uuid( $id ) ) {
+			return null;
+		}
+		return self::compare_and_set( self::STATE_PREFIX . $id, $change );
+	}
+
+	/**
+	 * Read an option's serialized value from the database, compute a change, store it only if the value is unchanged.
+	 *
+	 * The decision is made by the database in one statement, never by a value read through the
+	 * options cache. 0 rows means another writer got in between, so the change is computed again
+	 * on a fresh read. A missing option is created with autoload off; losing that race counts as
+	 * a lost try. A database error ends it at once and is never mistaken for a lost race.
+	 *
+	 * @param string                                      $name   Option name.
+	 * @param callable(array<mixed>): (array<mixed>|null) $change Computes the new value from the stored one.
+	 * @return array<mixed>|null The value now stored; null after a database error or 5 lost tries.
+	 */
+	private static function compare_and_set( string $name, callable $change ): ?array {
+		global $wpdb;
+		for ( $try = 0; $try < self::CAS_TRIES; $try++ ) {
+			self::clear_error();
+			$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( self::read_failed() ) {
+				return null;
+			}
+			if ( ! is_string( $raw ) ) {
+				// Missing: create it, unless another request does first.
+				$new = $change( array() );
+				if ( null === $new ) {
+					return array();
+				}
+				self::flush( $name );
+				if ( add_option( $name, $new, '', false ) ) {
+					self::drop_cached( $name );
+					return $new;
+				}
+				continue;
+			}
+			$current = self::decode( $raw );
+			$new     = $change( $current );
+			if ( null === $new ) {
+				return $current;
+			}
+			$serialized = serialize( $new ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- The exact bytes core's maybe_serialize() stores for an array; the compare needs them.
+			if ( $serialized === $raw ) {
+				return $new; // MySQL reports 0 rows for an UPDATE that changes nothing; that is not a lost race.
+			}
+			self::clear_error();
+			$rows = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s", $serialized, $name, $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( false === $rows || self::read_failed() ) {
+				return null;
+			}
+			if ( $rows > 0 ) {
+				self::drop_cached( $name );
+				return $new;
 			}
 		}
 		return null;
 	}
 
 	/**
+	 * A stored option value as an array; empty when it is not one.
+	 *
+	 * @return array<mixed>
+	 */
+	private static function decode( string $raw ): array {
+		$value = @unserialize( $raw, array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Options hold arrays only; objects are refused, and a damaged value reads as empty. nosemgrep: php.lang.security.unserialize-use.unserialize-use
+		return is_array( $value ) ? $value : array();
+	}
+
+	/** After a direct write: the cached copy, and the `alloptions` bundle in case the row is autoloaded, are outdated. */
+	private static function drop_cached( string $name ): void {
+		self::flush( $name );
+		wp_cache_delete( 'alloptions', 'options' );
+	}
+
+	/**
 	 * Store running state, then drop it again if the subscription vanished meanwhile.
 	 *
-	 * @param string               $id    Subscription ID.
-	 * @param array<string, mixed> $state New state.
-	 * @phpstan-param State $state
+	 * @param string                                      $id     Subscription ID.
+	 * @param callable(array<mixed>): (array<mixed>|null) $change Computes the new state from the stored one.
 	 * @return bool Whether the state was stored and the subscription still exists.
 	 */
-	private static function write_state( string $id, array $state ): bool {
-		$stored = self::store( self::STATE_PREFIX . $id, $state );
+	private static function write_state( string $id, callable $change ): bool {
+		$stored = null !== self::mutate_state( $id, $change );
 		// A delete can land between the existence check and this write. Never
 		// leave state behind for a subscription that is gone.
 		if ( null === self::locate( $id, true ) ) {
@@ -611,6 +751,12 @@ final class Subscriptions {
 		}
 	}
 
+	/** Forget the last database error, so the next one is certainly from the next statement. */
+	private static function clear_error(): void {
+		global $wpdb;
+		$wpdb->last_error = '';
+	}
+
 	/** Whether the last database read failed. WordPress clears the error before each query. */
 	public static function read_failed(): bool {
 		global $wpdb;
@@ -619,16 +765,18 @@ final class Subscriptions {
 
 	/** Clear the failure count and auto-pause. False when that could not be read or stored. */
 	private static function reset_failures( string $id ): bool {
-		$state = self::read_state( $id, true );
-		if ( self::read_failed() ) {
-			return false; // It may be auto-paused.
-		}
-		if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
-			return true;
-		}
-		$state['failures']    = 0;
-		$state['auto_paused'] = false;
-		return self::write_state( $id, $state );
+		return self::write_state(
+			$id,
+			static function ( array $raw ): ?array {
+				$state = self::normalise_state( $raw );
+				if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
+					return null;
+				}
+				$state['failures']    = 0;
+				$state['auto_paused'] = false;
+				return $state;
+			}
+		);
 	}
 
 	/**

@@ -997,6 +997,24 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array(), $this->cron );
 	}
 
+	public function test_a_failure_recorded_while_another_run_records_one_is_counted_twice(): void {
+		$id = $this->sub['id'];
+		$this->store->external_write( 'swh_webhook_state_' . $id, array( 'failures' => 3 ) );
+		$fired = false;
+		// A second sender run records its own failure inside this run's write.
+		$this->store->before_write = function ( string $key ) use ( &$fired, $id ): void {
+			if ( ! $fired && 'swh_webhook_state_' . $id === $key ) {
+				$fired = true;
+				Subscriptions::record_failure( $id );
+			}
+		};
+
+		Subscriptions::record_failure( $id );
+
+		$this->assertTrue( $fired );
+		$this->assertSame( 5, $this->failures(), 'Both failures count: 3 + 1 + 1.' );
+	}
+
 	public function test_delivery_marked_as_left_behind_is_not_sent_even_if_queued(): void {
 		$id = $this->enqueue();
 		$this->write_meta( $id, '_swh_webhook_error', 'subscription_paused' ); // It was still being stored when it was marked.
