@@ -107,6 +107,8 @@ The script sends `Accept: application/json`. A saved reply returns `{ success: t
 
 The script treats anything but a JSON success as a failure, including a followed redirect and an HTML page. It adds the message to the thread only after a success. After a failure it shows the server's message in `.swh-portal-v2-composer-error` and keeps the text and the chosen files.
 
+While the request runs, the Remove buttons of the chosen files are disabled. The request has a deadline of 120 seconds (`SEND_DEADLINE_MS`, covering the answer body too). When it passes, the script cancels the request, makes the composer writable again, keeps the text and files, and shows the `data-error-timeout` message: the reply may already be sent, so check the conversation before sending again. The script never sends again by itself.
+
 Without JavaScript, a fully saved reply redirects to the portal. Everything else ends on a message page with the same status and a link back to the ticket.
 
 ### Close

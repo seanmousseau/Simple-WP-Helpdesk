@@ -12,6 +12,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- Portal v2 composer: the Remove buttons of the chosen files are disabled while a reply is sending, and a reply that gets no answer in 120 seconds ends with a message that it may already be sent, keeping the text and files, so the composer is not stuck (#599).
 - Inbox drawer: a reply that is saved while "Mark resolved" fails now answers `200` with the ticket and a `resolve_error` (it was `500` with no ticket), so the draft clears, the next send does not conflict, and the message shows. A later successful save no longer hides an earlier error. The Settings page refuses a statuses or priorities list in which two labels mean the same thing (for example `In Progress` and `in_progress`), keeps the earlier list and names the pair; the drawer lists such a label once (#599).
 - A portal reply no longer reopens a ticket that was closed while the reply was being saved, and the portal v2 message page escapes its link label (#599).
 - Webhook screen: a failed log reload moves focus to Try again; a resend with no answer says the copy may be queued, reloads the log and never resends by itself; an edit sends only the fields you changed, so a URL changed elsewhere is not overwritten; a failed clipboard copy is announced to screen readers; delete and pause warnings are shown (#599).

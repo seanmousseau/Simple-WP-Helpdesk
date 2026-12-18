@@ -5063,6 +5063,7 @@ def test_72_portal_v2_renders_conversation(page):
           "My reply via portal v2." in last_bubble_text)
 
     _portal_v2_unsaved_reply_is_an_error(page, pid)
+    _portal_v2_stalled_reply_gives_a_way_out(page)
 
     # ⋮ menu opens. The menu element itself uses [hidden] for visibility (no
     # role-based hook); scope via portal_root to keep the assertion semantic-ish.
@@ -5188,6 +5189,45 @@ def _portal_v2_unsaved_reply_is_an_error(page: Page, pid: str):
     files = wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {pid}, "
                   "\"meta_key\" => \"_attachments\" ) ) );'")
     check("portal v2 file only: both files stored with their replies", files == "2", f"got {files!r}")
+
+
+def _portal_v2_stalled_reply_gives_a_way_out(page: Page):
+    """v4.2.1 #599 — Remove is disabled while sending; a reply with no answer for 120 s ends with a message."""
+    error = portal_root(page).get_by_role("alert")
+    remove = portal_root(page).locator(".swh-portal-v2-attachment-remove")
+    note = {"name": "stall.txt", "mimeType": "text/plain", "buffer": b"A stalled note.\n"}
+    bubbles = portal_message(page, "customer").count()
+    held = []
+
+    page.clock.install()
+    # The request is held open: the route handler never answers it.
+    page.route("**/admin-post.php", lambda route, _request: held.append(route))
+    portal_reply_box(page).fill("Stalled reply text.")
+    portal_root(page).locator('input[name="attachments[]"]').set_input_files(note)
+    check("portal v2 stalled: Remove is enabled before sending", remove.count() == 1 and remove.is_enabled())
+    portal_send_button(page).click()
+    with suppress(PlaywrightTimeoutError):
+        page.wait_for_function("document.querySelector('.swh-portal-v2-composer').getAttribute('aria-busy') === 'true'",
+                               timeout=5000)
+    check("portal v2 stalled: Remove is disabled while sending", remove.is_disabled())
+
+    page.clock.fast_forward(121000)
+    with suppress(PlaywrightTimeoutError):
+        error.filter(has_text="Your reply may already be sent").wait_for(timeout=5000)
+    shown = error.inner_text() if error.count() else ""
+    check("portal v2 stalled: the outcome is said to be unknown",
+          "We did not get an answer. Your reply may already be sent." in shown, f"got {shown!r}")
+    check("portal v2 stalled: the text is kept", portal_reply_box(page).input_value() == "Stalled reply text.")
+    check("portal v2 stalled: the file is kept and Remove works again", remove.count() == 1 and remove.is_enabled())
+    check("portal v2 stalled: no bubble is added", portal_message(page, "customer").count() == bubbles)
+    check("portal v2 stalled: only one request was made", len(held) == 1, f"got {len(held)}")
+    check("portal v2 stalled: the text box can be written to again",
+          portal_reply_box(page).evaluate("el => !el.readOnly"))
+    screenshot(page, "72_portal_send_timeout")
+
+    page.unroute("**/admin-post.php")
+    remove.click()
+    portal_reply_box(page).fill("")
 
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
