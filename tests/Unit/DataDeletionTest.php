@@ -55,7 +55,13 @@ final class DataDeletionTest extends TestCase {
 	/** @var callable|null Runs once, the first time the uploads folder is asked for. */
 	private $on_first_upload_dir = null;
 
-	/** When true, `update_post_meta()` fails. */
+	/** When true, every `update_post_meta()` and `update_comment_meta()` fails. */
+	private bool $all_meta_writes_fail = false;
+
+	/** When true, `update_comment_meta()` fails for attachment lists. */
+	private bool $comment_write_fails = false;
+
+	/** When true, `update_post_meta()` fails for attachment lists. */
 	private bool $post_meta_write_fails = false;
 
 	/** @var string[] Options that `delete_option()` leaves in place. */
@@ -81,7 +87,7 @@ final class DataDeletionTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
-			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->post_meta_write_fails && $this->set_meta( 'post', $id, $key, $value ),
+			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, $value ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
 				unset( $this->stale_meta[ $group . ':' . $id ] );
@@ -90,7 +96,7 @@ final class DataDeletionTest extends TestCase {
 			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . '_meta:' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
 			'delete_post_meta'        => fn( $id, $key ) => $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
-			'update_comment_meta'     => fn( $id, $key, $value ) => $this->set_meta( 'comment', $id, $key, $value ),
+			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, $value ),
 			'delete_comment_meta'     => fn( $id, $key ) => $this->delete_meta( 'comment', $id, $key ),
 			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			// No clean-up may rewrite a reply.
@@ -1213,8 +1219,9 @@ final class DataDeletionTest extends TestCase {
 		$this->run_retention( 'attachments' );
 		$this->assertSame( array( $stuck ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The deleted file is no longer listed.' );
 		$this->assertSame( array( $stuck => 'Stuck.txt' ), $this->meta( 'post', 1, '_swh_attachment_orignames' ) );
-		$this->assertTrue( swh_ticket_has_file( 1, 'stuck.txt' ) );
-		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ) );
+		$this->assertTrue( swh_ticket_has_file( 1, 'stuck.txt', true ), 'Staff still see the file that is left.' );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt', true ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'stuck.txt' ), 'A parked ticket serves nothing to its token.' );
 	}
 
 	public function test_a_token_cannot_open_a_file_that_took_the_name_of_a_deleted_one(): void {
@@ -1263,12 +1270,108 @@ final class DataDeletionTest extends TestCase {
 		$gone    = $this->file( 'swh-helpdesk/gone.txt' );
 		$stuck   = $this->file( 'swh-helpdesk/stuck.txt' );
 		$damaged = 'a:1:{i:0;s:99:"' . self::URL . 'swh-helpdesk/cut-off.txt';
-		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $gone, $stuck ), '_ticket_attachment_url' => $damaged ) );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_attachments'    => array( $gone, $stuck ),
+				'_ticket_attachment_url' => $damaged,
+			)
+		);
 		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
 		$this->run_retention( 'attachments' );
 		$this->assertSame( array( $stuck ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The deleted name is gone from the readable list.' );
 		$this->assertSame( $damaged, $this->meta( 'post', 1, '_ticket_attachment_url' ), 'The damaged value is not touched.' );
 		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ) );
+	}
+
+	public function test_a_parked_ticket_whose_list_could_not_be_cut_serves_no_file_to_its_token(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $gone, $stuck ) ) );
+		$this->stuck_files           = array( 'swh-helpdesk/stuck.txt' );
+		$this->post_meta_write_fails = true;
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( $gone, $stuck ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The list write failed, so the old list stays.' );
+		$this->post_meta_write_fails = false;
+		$this->add_post( 2, gmdate( 'Y-m-d H:i:s' ), array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/gone.txt' ) ) ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ), 'The old token cannot fetch the new file.' );
+		$this->assertTrue( swh_ticket_has_file( 1, 'gone.txt', true ), 'Staff access is unchanged.' );
+		$this->assertTrue( swh_ticket_has_file( 2, 'gone.txt' ) );
+	}
+
+	public function test_a_parked_reply_whose_list_could_not_be_cut_serves_no_file_to_its_token(): void {
+		$this->add_post( 1 );
+		$gone                      = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck                     = $this->file( 'swh-helpdesk/stuck.txt' );
+		$reply                     = $this->add_reply( 1, self::OLD, array( $gone, $stuck ) );
+		$this->stuck_files         = array( 'swh-helpdesk/stuck.txt' );
+		$this->comment_write_fails = true;
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( $gone, $stuck ), $this->meta( 'comment', $reply, '_attachments' ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ), 'A parked reply is not trusted on the client path.' );
+		$this->assertTrue( swh_ticket_has_file( 1, 'gone.txt', true ) );
+	}
+
+	public function test_an_unparked_ticket_still_serves_its_own_file(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/own.txt' ) ) ) );
+		$this->assertTrue( swh_ticket_has_file( 1, 'own.txt' ) );
+		$reply = $this->add_reply( 1, self::OLD, array( $this->file( 'swh-helpdesk/reply.txt' ) ) );
+		$this->assertTrue( swh_ticket_has_file( 1, 'reply.txt' ) );
+		$this->assertGreaterThan( 0, $reply );
+	}
+
+	public function test_when_no_marker_can_be_written_no_file_is_deleted(): void {
+		$one = $this->file( 'swh-helpdesk/one.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $one ) ) );
+		$this->add_post( 2 );
+		$reply                      = $this->add_reply( 2, self::OLD, array( $this->file( 'swh-helpdesk/two.txt' ) ) );
+		$this->all_meta_writes_fail = true;
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( 'swh-helpdesk/one.txt', 'swh-helpdesk/two.txt' ), $this->files_left() );
+		$this->assertSame( array( $one ), $this->meta( 'post', 1, '_ticket_attachments' ) );
+		$this->assertFalse( metadata_exists( 'post', 1, '_swh_retention_retry_after' ) );
+		$this->assertTrue( metadata_exists( 'comment', $reply, '_attachments' ) );
+		$this->assertFalse( metadata_exists( 'comment', $reply, '_swh_retention_retry_after' ) );
+		$this->assertStringContainsString( 'could not be marked; no file was deleted', (string) file_get_contents( $this->log ) );
+	}
+
+	public function test_a_database_error_after_a_deleted_file_hides_the_ticket_even_when_the_list_cannot_be_cut(): void {
+		$one = $this->file( 'swh-helpdesk/one.txt' );
+		$two = $this->file( 'swh-helpdesk/two.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $one, $two ) ) );
+		$this->post_meta_write_fails = true;
+		$this->db->fail_on           = 'two.txt';
+		try {
+			swh_purge_ticket_attachments( 1, 30 );
+			$this->fail( 'The database error must stop the purge.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'Database error', $e->getMessage() );
+		}
+		$this->db->fail_on = '';
+		$this->assertSame( array( $one, $two ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The list could not be cut.' );
+		$this->add_post( 2, gmdate( 'Y-m-d H:i:s' ), array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/one.txt' ) ) ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'one.txt' ), 'The old token cannot fetch the new file.' );
+		$this->assertTrue( swh_ticket_has_file( 2, 'one.txt' ) );
+	}
+
+	public function test_a_database_error_after_a_deleted_file_hides_the_reply_even_when_the_list_cannot_be_cut(): void {
+		$this->add_post( 1 );
+		$one                       = $this->file( 'swh-helpdesk/one.txt' );
+		$two                       = $this->file( 'swh-helpdesk/two.txt' );
+		$reply                     = $this->add_reply( 1, self::OLD, array( $one, $two ) );
+		$this->comment_write_fails = true;
+		$this->db->fail_on         = 'two.txt';
+		try {
+			update_option( 'swh_retention_attachments_days', 30 );
+			swh_process_retention_attachments();
+		} catch ( \Throwable $e ) {
+			$this->fail( 'The job catches the database error.' );
+		}
+		$this->db->fail_on = '';
+		$this->assertSame( array( $one, $two ), $this->meta( 'comment', $reply, '_attachments' ) );
+		$this->add_post( 2, gmdate( 'Y-m-d H:i:s' ), array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/one.txt' ) ) ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'one.txt' ), 'The old token cannot fetch the new file.' );
 	}
 
 	public function test_a_parked_reply_keeps_only_the_files_that_are_still_there(): void {

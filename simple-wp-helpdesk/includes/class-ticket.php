@@ -221,7 +221,7 @@ function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
 			$urls = swh_query_file_urls(
 				(string) $wpdb->prepare(
 					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $ids is a list of integers; the visibility condition is built from literals.
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ),
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ' AND ' . swh_not_parked_reply_sql( 'c' ),
 					$comment
 				),
 				$ticket_id,
@@ -229,13 +229,29 @@ function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
 			);
 		} else {
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids is a list of integers.
-			$urls = swh_query_file_urls( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id IN ($ids) AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id, $damaged );
+			$urls = swh_query_file_urls( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id IN ($ids) AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} parked WHERE parked.post_id = {$wpdb->postmeta}.post_id AND parked.meta_key = '_swh_retention_retry_after' )", $ticket_id, $damaged );
 		}
 		if ( swh_file_urls_name( $urls, $name ) ) {
 			return true;
 		}
 	}
 	return false;
+}
+
+/**
+ * SQL condition for a reply that retention has not parked.
+ *
+ * A row is parked (`_swh_retention_retry_after`) only after its retention date, when its files
+ * are meant to be gone. If cutting its list failed, the list may still name a deleted file whose
+ * name another ticket's upload has taken, so the client path does not trust a parked row.
+ *
+ * @since 4.2.1
+ * @param string $alias Alias of the comments table. Must be a literal, never input.
+ * @return string SQL condition.
+ */
+function swh_not_parked_reply_sql( string $alias ): string {
+	global $wpdb;
+	return "NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} parked WHERE parked.comment_id = {$alias}.comment_ID AND parked.meta_key = '_swh_retention_retry_after' )";
 }
 
 /**
@@ -266,12 +282,16 @@ function swh_ticket_has_file( int $ticket_id, string $name, bool $include_intern
 	}
 	$damaged = false;
 	try {
+		// Fail closed for the client path: a parked ticket's files are meant to be gone (staff are not affected).
+		if ( ! $include_internal && array() !== swh_deletion_query( (string) $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_swh_retention_retry_after' LIMIT 1", $ticket_id ) ) ) {
+			return false;
+		}
 		$urls = array_merge(
 			swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged ),
 			swh_query_file_urls(
 				(string) $wpdb->prepare(
 					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- The condition is built from literals.
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url') AND " . ( $include_internal ? "c.comment_type = 'helpdesk_reply'" : swh_client_visible_reply_sql( 'c' ) ),
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url') AND " . ( $include_internal ? "c.comment_type = 'helpdesk_reply'" : swh_client_visible_reply_sql( 'c' ) . ' AND ' . swh_not_parked_reply_sql( 'c' ) ),
 					$ticket_id
 				),
 				$ticket_id,

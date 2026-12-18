@@ -113,6 +113,7 @@ final class RepliesAttachmentRouteTest extends TestCase {
 				),
 			)
 		);
+		WP_Mock::userFunction( 'metadata_exists', array( 'return' => fn( $type, $id, $key ) => 'post' === $type ? isset( $this->ticket_meta[ $id ][ $key ] ) : isset( $this->meta[ (int) $id ][ $key ] ) ) );
 		WP_Mock::userFunction( 'get_comment', array( 'return' => fn( $id ) => $this->comments[ (int) $id ] ?? null ) );
 		WP_Mock::userFunction( 'get_comment_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->meta[ (int) $id ][ $key ] ?? '' ) );
 		WP_Mock::userFunction( 'apply_filters', array( 'return' => fn( $tag, $value ) => $value ) );
@@ -185,6 +186,20 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$out    = (string) ob_get_clean();
 		$this->assertTrue( $served );
 		return $out;
+	}
+
+	public function test_a_parked_ticket_or_reply_serves_no_file_except_to_staff(): void {
+		$this->add_reply( 7, array( $this->url( 'a.txt' ) ) );
+		$this->meta[7]['_swh_retention_retry_after'] = 0;
+		$this->assert_not_found( ( new RepliesController() )->get_attachment( $this->request() ) );
+
+		unset( $this->meta[7]['_swh_retention_retry_after'] );
+		$this->ticket_meta[42]['_swh_retention_retry_after'] = 0;
+		$this->assert_not_found( ( new RepliesController() )->get_attachment( $this->request() ) );
+
+		$this->user_id = 5;
+		$this->roles   = array( 'technician' );
+		$this->assertInstanceOf( \WP_REST_Response::class, ( new RepliesController() )->get_attachment( $this->request() ) );
 	}
 
 	public function test_reply_attachment_url_is_the_rest_route_not_the_upload_url(): void {

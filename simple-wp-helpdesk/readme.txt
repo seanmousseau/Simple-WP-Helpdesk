@@ -418,7 +418,7 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 == Upgrade Notice ==
 
 = 4.2.1 =
-Correctness patch. A reply's attachment link in REST and webhooks now needs an API key with read scope to download (files in the helpdesk folder only; Media Library files stay public). REST clients that send `"expected_version": null` in a ticket PATCH now get a 400 and must leave the key out. No data-shape changes otherwise; safe drop-in upgrade.
+Correctness patch. A reply's attachment link in REST and webhooks now needs an API key with read scope to download, or a logged-in WordPress user with the right capability (files in the helpdesk folder only; Media Library files stay public). REST clients that send `"expected_version": null` in a ticket PATCH now get a 400 and must leave the key out. No data-shape changes otherwise; safe drop-in upgrade.
 
 = 4.2.0 =
 Attachment Retention Days, if on, now deletes files of old replies. A ticket link opens only its own files; links of tickets merged earlier lose their files. Wrongly stored statuses are repaired once. Back up first.
