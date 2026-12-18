@@ -4,7 +4,10 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\VersionWpdb;
 use WP_Mock;
+
+require_once dirname( __DIR__ ) . '/Support/VersionWpdb.php';
 
 /**
  * Baseline regression coverage for {@see swh_insert_helpdesk_reply()} — the
@@ -27,8 +30,27 @@ use WP_Mock;
  */
 final class InsertHelpdeskReplyTest extends TestCase {
 
+	/** @var array<int, string>|null Meta keys written; a version change appends the version key, as the old update_post_meta() did. */
+	private $bump_sink = null;
+
+	/** @var mixed */
+	private $previous_wpdb;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->bump_sink     = null;
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		// The version changes in one SQL statement; record it where the writes are recorded.
+		$GLOBALS['wpdb'] = new VersionWpdb(
+			function (): int {
+				if ( is_array( $this->bump_sink ) ) {
+					$this->bump_sink[] = \SWH\Concurrency\TicketVersion::META_KEY;
+				}
+				return 1;
+			}
+		);
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
@@ -74,6 +96,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->previous_wpdb;
 		WP_Mock::tearDown();
 	}
 
@@ -113,6 +136,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$rec->post        = array();
 		$rec->comment     = array();
 		$rec->transients  = array();
+		$this->bump_sink  = &$rec->post;
 		WP_Mock::userFunction( 'update_post_meta', array(
 			'return' => function ( $id, $key ) use ( $rec ) {
 				$rec->post[] = $key;
@@ -339,6 +363,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		// `times => 0` expectation is skipped once "exhausted", so a later
 		// permissive stub would swallow the call and the test would pass hollow.
 		$post_writes    = array();
+		$this->bump_sink = &$post_writes;
 		$comment_writes = array();
 		$transients     = array();
 		WP_Mock::userFunction( 'update_post_meta', array(
@@ -394,7 +419,8 @@ final class InsertHelpdeskReplyTest extends TestCase {
 	public function test_version_is_bumped_before_replied_hook_fires(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5012 ) );
-		$written = array();
+		$written         = array();
+		$this->bump_sink = &$written;
 		WP_Mock::userFunction( 'update_post_meta', array(
 			'return' => function ( $id, $key ) use ( &$written ) {
 				$written[] = $key;

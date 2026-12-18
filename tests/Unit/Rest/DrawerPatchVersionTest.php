@@ -57,17 +57,15 @@ final class DrawerPatchVersionTest extends TestCase {
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
 	}
 
-	public function test_same_priority_does_not_bump(): void {
+	/** The drawer always sends a version, so the patch is a claim: one raise, even for the value already stored. */
+	public function test_same_priority_with_a_version_still_claims_once(): void {
 		$this->patch( array( 'priority' => 'Medium' ) );
-		$this->assertSame( 0, $this->version_bumps( 42 ) );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
 	}
 
-	public function test_tags_change_bumps_once_and_same_tags_do_not(): void {
+	public function test_tags_change_bumps_once(): void {
 		$this->patch( array( 'tags' => array( 'Billing' ) ) );
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
-
-		$this->patch( array( 'tags' => array( 'Billing' ) ) );
-		$this->assertSame( 1, $this->version_bumps( 42 ), 'The same tags again change nothing.' );
 	}
 
 	public function test_priority_and_tags_in_one_patch_bump_once(): void {
@@ -90,6 +88,55 @@ final class DrawerPatchVersionTest extends TestCase {
 		$this->assertSame( 6, $data['version'] );
 	}
 
+	public function test_two_drawer_patches_with_the_same_expected_version_one_gets_409(): void {
+		$GLOBALS['wpdb']->before_query = function (): void {
+			$this->patch( array( 'priority' => 'Low' ) ); // The other request wins version 5.
+			\SWH\Concurrency\TicketVersion::forget_claims();
+		};
+		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'priority' => 'High' ) );
+
+		$response = ( new TicketController() )->update_item( $req );
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'version_conflict', $response->get_data()['error'] );
+		$this->assertSame( 'Low', $this->post_meta[42]['_ticket_priority'] );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	public function test_a_refused_drawer_patch_never_moves_the_version(): void {
+		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'priority' => 'Nope' ) );
+
+		$response = ( new TicketController() )->update_item( $req );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertNotSame( '', (string) ( $response->get_data()['message'] ?? '' ), 'The inbox shows this message.' );
+		$this->assertSame( array(), $GLOBALS['wpdb']->queries );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+		$this->patch( array( 'priority' => 'High' ) ); // The next, valid writer still wins version 5.
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+	}
+
+	public function test_a_database_error_while_claiming_is_a_500_not_a_409(): void {
+		$GLOBALS['wpdb']->fails = true;
+		$req                    = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'priority' => 'High' ) );
+		$prev_log = ini_set( 'error_log', '/dev/null' );
+
+		$response = ( new TicketController() )->update_item( $req );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'Medium', $this->post_meta[42]['_ticket_priority'] );
+	}
+
 	private function bulk_tag( array $tags, bool $append = false ): void {
 		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
 		$req->set_param( 'action', 'tag' );
@@ -99,11 +146,8 @@ final class DrawerPatchVersionTest extends TestCase {
 		( new BulkController() )->bulk_action( $req );
 	}
 
-	public function test_bulk_tag_bumps_only_when_the_tags_changed(): void {
+	public function test_bulk_tag_claims_and_bumps_once(): void {
 		$this->bulk_tag( array( 'Billing' ) );
 		$this->assertSame( 1, $this->version_bumps( 42 ) );
-
-		$this->bulk_tag( array( 'Billing' ) );
-		$this->assertSame( 1, $this->version_bumps( 42 ), 'The same tags again change nothing.' );
 	}
 }

@@ -62,8 +62,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Comment isolation — `comment_type='helpdesk_reply'` & `_is_internal_note` filtered from frontend | ✓ `CommentIsolationInvariantTest` | N/A | R | R (11) | R (drawer L5 should snapshot with note hidden) |
 | Migration v3→v4 settings schema | N/A | N/A | ✓ `SettingsMigrationTest` (own `swh_settings_version`; a site already at db 4.1.0 is marked, not re-run), `SwhGetOptionTest` | R (12) | N/A |
 | Migration: comment_type_v2, tech_caps_v2 | N/A | N/A | ✓ `InstallerUpgradeTest` (flags are flat options, run once; missing hourly events scheduled by the upgrade routine; assignee step runs once for a site past 4.0.2; db version held back when scheduling fails), ✓ `LabelRepairTest` (one-time repair of stored status and priority labels), P `LifecycleActionsTest` (activation only) | R | N/A |
-| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (grants for moved files, 7 base cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
-| Optimistic locking (`TicketVersion::check`, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest` | R | N/A |
+| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (grants for moved files, 7 base cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump and the target version raised once, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
+| Optimistic locking (`TicketVersion::check`, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest` (`claim()` compare-and-set since v4.2.2; `check()` only for an empty PATCH), ✓ the two-writer tests in `TicketsControllerTest`, `DrawerPatchVersionTest`, `TicketControllerTest` (reply) and `BulkControllerStateTest` | ✓ section 77 (two parallel PATCHes, one `expected_version`: one 200, one 409) | N/A |
 
 ### Tier 2 — user-facing breakage
 
@@ -331,7 +331,7 @@ Six PRs, each independently mergeable. Each PR turns red cells into green for on
     - Route registration & dispatch (404 / wrong-method)
     - Cookie + nonce + application-password auth flows
     - `rest_*` filters wrapping responses
-    - Concurrent writes against `TicketVersion::check` (real 409 race)
+    - Concurrent writes against `TicketVersion::claim` (real 409 race against MySQL)
     - Meta_query joins for the inbox filter (v4.0.0 default-view regression class)
 - 7.3 — Wire `make test-integration` into a new CI job with a MySQL service container.
 
@@ -341,7 +341,7 @@ Six PRs, each independently mergeable. Each PR turns red cells into green for on
 2. **`permission_callback` enforcement.** Contract tests bypass the callback by calling the controller method directly. If a permission_callback is changed to `__return_true` or wired to the wrong capability, every test still passes — the API would be wide open in production.
 3. **Cookie / nonce / capability stack.** We mock `current_user_can` to return a fixed value. The real auth flow (cookie auth, application passwords, REST nonce header, role inheritance, multisite super-admin) isn't exercised.
 4. **`rest_*` filters wrapping responses.** `rest_pre_dispatch`, `rest_request_after_callbacks`, `rest_post_dispatch`, and any plugin or future feature that mutates responses globally don't run.
-5. **DB-level invariants.** Real concurrent writes against `TicketVersion::check`, `WP_Query` meta_query joins for the inbox filter, transactional behavior on `wp_insert_comment` failure, capability inheritance through actual roles.
+5. **DB-level invariants.** Real concurrent writes against `TicketVersion::claim`, `WP_Query` meta_query joins for the inbox filter, transactional behavior on `wp_insert_comment` failure, capability inheritance through actual roles.
 6. **Full request lifecycle.** JSON serialization, response headers (CORS, cache-control), HTTP status propagation. We assert what the controller returns; we don't assert what the HTTP client receives.
 
 **Scope:**
@@ -426,6 +426,7 @@ Each 4.2.1 fix has a PHPUnit test next to its code, and the browser-visible ones
 | Upgrade from an old version (skipped steps, `swh_settings_version`, cron retry) | N/A | N/A | ✓ `InstallerUpgradeTest` | P extended runbook 8.7 | N/A |
 | Attachment retention parks a file it cannot delete (`_swh_retention_retry_after`) | N/A | N/A | ✓ `DataDeletionTest::test_a_file_that_cannot_be_deleted_does_not_stop_retention_for_other_tickets`, `test_a_reply_whose_file_cannot_be_deleted_does_not_stop_retention_for_other_replies` | N/A | N/A |
 | Retention trims report failure; the orphan-marker sweep cannot starve (#619) | N/A | N/A | ✓ `DataDeletionTest::test_a_failed_trim_keeps_the_marker_and_logs_the_id`, `test_a_later_marker_update_failure_leaves_the_files_hidden`, `test_a_key_delete_failure_keeps_the_marker`, `test_the_orphan_sweep_moves_past_a_row_whose_marker_delete_keeps_failing`, `test_ten_stuck_orphan_markers_do_not_starve_the_rows_behind_them` | N/A | N/A |
+| Ticket version is claimed and bumped atomically (#590) | N/A | N/A | ✓ `TicketVersionTest::test_two_claims_with_the_same_expected_version_have_exactly_one_winner`, `test_a_claim_racing_another_process_loses_without_a_write`, `test_a_claim_with_a_stale_version_fails_and_changes_nothing`, `test_two_bumps_add_two`, `test_a_ticket_without_a_version_row_starts_at_1_and_can_be_claimed`, `test_claim_ignores_a_cached_version`, `test_a_database_error_on_a_claim_is_not_a_conflict` | N/A | N/A |
 | Webhook delivery store reports database errors | N/A | N/A | ✓ `Deliveries` tests | P test_83 to test_86 | P `07-webhooks-warning` |
 | Portal v2 send timeout and Remove while sending | N/A | N/A | N/A | ✓ test_72 | P `portal-send-timeout` |
 | Test bootstrap version equals the plugin version | N/A | N/A | ✓ `VersionConstantsTest` | N/A | N/A |

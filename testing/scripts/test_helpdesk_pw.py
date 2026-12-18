@@ -5731,6 +5731,59 @@ def test_77_rest_tickets_crud(page: Page):
         check("77 rest crud: PATCH without expected_version → 200",
               r.status == 200, f"got {r.status}: {r.text()[:200]}")
 
+        # ── One winner (#590): two PATCHes holding the same version, sent at once ──
+        # Plain HTTP in two threads (the Playwright page is not thread-safe).
+        import ssl
+        import threading
+        import urllib.error
+        import urllib.request
+        from rest_helpers import _rest_url
+
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        v_race = (r.json() if r.status == 200 else {}).get("version")
+        check("77 rest crud: race setup read a version", isinstance(v_race, int), f"got {v_race!r}")
+        if not isinstance(v_race, int):
+            screenshot(page, "77_rest_tickets_crud")
+            return
+        url = _rest_url(page, f"/tickets/{tid}")
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        outcome: dict = {}
+        gate = threading.Barrier(2)
+
+        def _patch(label: str, priority: str) -> None:
+            req = urllib.request.Request(
+                url, method="PATCH",
+                data=json.dumps({"priority": priority, "expected_version": v_race}).encode(),
+                headers={"Authorization": f"Bearer {write_key['plaintext']}",
+                         "Content-Type": "application/json"},
+            )
+            gate.wait()
+            try:
+                with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
+                    outcome[label] = (resp.status, json.loads(resp.read() or b"{}"))
+            except urllib.error.HTTPError as exc:
+                outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))
+
+        threads = [threading.Thread(target=_patch, args=("a", "Low")),
+                   threading.Thread(target=_patch, args=("b", "High"))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        statuses = sorted(code for code, _ in outcome.values())
+        check("77 rest crud: two parallel PATCHes with one expected_version → one 200, one 409",
+              statuses == [200, 409], f"got {statuses!r}: {outcome!r}")
+        winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
+        won_priority = {"a": "Low", "b": "High"}.get(winner or "")
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        final = r.json() if r.status == 200 else {}
+        check("77 rest crud: the final ticket is the 200 request's, and the version rose once",
+              final.get("priority") == won_priority and final.get("version") == v_race + 1,
+              f"got priority={final.get('priority')!r} version={final.get('version')!r}; "
+              f"winner priority={won_priority!r}, version was {v_race!r}")
+
     screenshot(page, "77_rest_tickets_crud")
 
 

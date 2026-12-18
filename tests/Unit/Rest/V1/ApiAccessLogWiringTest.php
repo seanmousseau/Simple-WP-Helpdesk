@@ -55,6 +55,7 @@ final class ApiAccessLogWiringTest extends TestCase {
 				},
 			)
 		);
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );
 		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => 1 ) );
 		WP_Mock::userFunction( 'wp_get_current_user', array( 'return' => (object) array( 'user_login' => 'admin' ) ) );
 		WP_Mock::userFunction(

@@ -52,6 +52,9 @@ trait WebhookQueueHarness {
 	/** Seconds by which core gets post_date_gmt wrong when it has to derive it from the local time, as in the repeated hour in autumn. */
 	private int $gmt_drift = 0;
 
+	/** When true, add_post_meta() fails with a database error (it returns false and leaves the error on $wpdb). */
+	private bool $add_meta_fails = false;
+
 	/** When true, post meta cannot be read: core then returns '' and leaves an error on $wpdb. */
 	private bool $meta_reads_fail = false;
 
@@ -103,6 +106,18 @@ trait WebhookQueueHarness {
 				$changed          = $this->write_meta( (int) $id, $key, $value );
 				$this->meta_cache = array();
 				return $changed;
+			},
+			'add_post_meta'      => function ( $id, $key, $value, $unique = false ) {
+				if ( $this->add_meta_fails ) {
+					$this->db->last_error = 'simulated database error';
+					return false;
+				}
+				if ( $unique && isset( $this->read_meta( (int) $id )[ $key ] ) ) {
+					return false;
+				}
+				$this->db->seed( 'wp_postmeta', array( 'post_id' => (int) $id, 'meta_key' => $key, 'meta_value' => (string) $value ) );
+				$this->meta_cache = array();
+				return true;
 			},
 			'update_meta_cache'  => fn() => true,
 			'get_comment'        => fn( $id = 0 ) => isset( $this->comments[ $id ] ) ? new \WP_Comment( $this->comments[ $id ] ) : null,

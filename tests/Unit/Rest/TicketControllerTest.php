@@ -62,6 +62,7 @@ final class TicketControllerTest extends TestCase {
 	}
 
 	public function test_update_item_409_on_version_mismatch(): void {
+		$this->fake_ticket_claims( 0 );
 		WP_Mock::userFunction( 'current_user_can', [ 'return' => true ] );
 		WP_Mock::userFunction( 'get_post', [
 			'args'   => [ 42 ],
@@ -85,6 +86,7 @@ final class TicketControllerTest extends TestCase {
 	}
 
 	public function test_update_item_200_on_version_match(): void {
+		$this->fake_ticket_claims( 1 );
 		WP_Mock::userFunction( 'current_user_can', [ 'return' => true ] );
 		WP_Mock::userFunction( 'get_post', [
 			'args'   => [ 42 ],
@@ -108,6 +110,19 @@ final class TicketControllerTest extends TestCase {
 
 		$response = ( new TicketController() )->update_item( $req );
 		$this->assertSame( 200, $response->get_status() );
+	}
+
+	/** The version is claimed in one SQL statement: this database changes $rows rows, and the row exists. */
+	private function fake_ticket_claims( int $rows ): void {
+		$this->saved_wpdb ??= array( $GLOBALS['wpdb'] ?? null );
+		$GLOBALS['wpdb']    = new \SWH\Tests\Support\VersionWpdb( fn(): int => $rows );
+		\SWH\Concurrency\TicketVersion::forget_claims();
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
+		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
+		// The patch is validated against the configured statuses before the version is claimed.
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $default = false ) => 'swh_ticket_statuses' === $key ? 'Open, Resolved, Closed' : $default ) );
 	}
 
 	// ── POST /tickets/{id}/reply ─────────────────────────────────────────────
@@ -161,6 +176,41 @@ final class TicketControllerTest extends TestCase {
 		$this->assertIsInt( $this->post_meta[42]['_ticket_first_response_at'] ?? null, 'Drawer replies count as a first response.' );
 		$this->assertSame( array( 'client@example.com swh_em_user_reply_sub' ), $this->mails() );
 		$this->assertStringNotContainsString( 'swh_file=', $this->events_of( 'mail' )[0][3], 'The drawer email has never linked files.' );
+	}
+
+	/** One winner for two replies sent with the same version; the loser stores nothing. */
+	public function test_two_drawer_replies_with_the_same_expected_version_one_gets_409(): void {
+		$this->fake_ticket();
+		$GLOBALS['wpdb']->before_query = function (): void {
+			$this->assertSame( 200, $this->send_reply( array( 'body' => 'First' ) )->get_status() );
+			\SWH\Concurrency\TicketVersion::forget_claims();
+		};
+
+		$response = $this->send_reply( array( 'body' => 'Second' ) );
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertCount( 1, $this->events_of( 'insert' ), 'Only the winner stored a reply.' );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
+	/** A claimed reply raises the version once: the reply helper does not bump again. */
+	public function test_a_claimed_reply_with_resolve_raises_the_version_once(): void {
+		$this->fake_ticket();
+		$this->send_reply( array( 'body' => 'Fixed', 'mark_resolved' => true ) );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+	}
+
+	public function test_a_database_error_while_claiming_a_reply_is_a_500_and_stores_nothing(): void {
+		$this->fake_ticket();
+		$GLOBALS['wpdb']->fails = true;
+		$prev_log               = ini_set( 'error_log', '/dev/null' );
+
+		$response = $this->send_reply( array( 'body' => 'Hello' ) );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
 	}
 
 	public function test_drawer_resolve_stores_configured_label_and_resolved_timestamp(): void {
@@ -222,7 +272,7 @@ final class TicketControllerTest extends TestCase {
 
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'comment_insert_failed', $response->get_data()['error'] );
-		$this->assertSame( array(), $this->events, 'No status change, event or email.' );
+		$this->assertSame( array( array( 'post_meta', 42, '_swh_version', 6 ) ), $this->events, 'Only the version claim: no status change, event or email.' );
 	}
 
 	public function test_drawer_reply_that_fails_to_insert_deletes_this_requests_uploads_only(): void {
@@ -258,6 +308,6 @@ final class TicketControllerTest extends TestCase {
 
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'resolve_failed', $response->get_data()['error'] );
-		$this->assertSame( array(), $this->events );
+		$this->assertSame( array( array( 'post_meta', 42, '_swh_version', 6 ) ), $this->events, 'Only the version claim was written.' );
 	}
 }

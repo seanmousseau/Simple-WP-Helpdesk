@@ -4,7 +4,10 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\VersionWpdb;
 use WP_Mock;
+
+require_once dirname( __DIR__ ) . '/Support/VersionWpdb.php';
 
 /**
  * Baseline regression coverage for {@see swh_update_ticket_fields()} — the
@@ -30,6 +33,9 @@ use WP_Mock;
  * via `WP_Mock`.
  */
 final class UpdateTicketFieldsTest extends TestCase {
+
+	/** @var mixed */
+	private $previous_wpdb;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -65,8 +71,13 @@ final class UpdateTicketFieldsTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => function ( $tag, $args ) { return $args[0]; } ) );
 		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
 		WP_Mock::userFunction( '_deprecated_hook', array( 'return' => null ) );
-		// TicketVersion::bump() calls get_post_meta(_swh_version) then update_post_meta.
+		// TicketVersion::bump() changes the version in one SQL statement and reads it back.
 		// Allow the version-read fallback to succeed in every test.
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']     = new VersionWpdb( fn(): int => 1 );
+		\SWH\Concurrency\TicketVersion::forget_claims();
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'get_post_meta', array(
 			'args'   => array( \WP_Mock\Functions::type( 'int' ), '_swh_version', true ),
 			'return' => '0',
@@ -74,6 +85,7 @@ final class UpdateTicketFieldsTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->previous_wpdb;
 		WP_Mock::tearDown();
 	}
 
@@ -103,9 +115,6 @@ final class UpdateTicketFieldsTest extends TestCase {
 		// `_swh_last_activity_at` write happens unconditionally on status change.
 		WP_Mock::userFunction( 'update_post_meta', array(
 			'args' => array( $id, '_swh_last_activity_at', \WP_Mock\Functions::type( 'int' ) ),
-		) );
-		WP_Mock::userFunction( 'update_post_meta', array(
-			'args' => array( $id, '_swh_version', \WP_Mock\Functions::type( 'int' ) ),
 		) );
 		return $post;
 	}
@@ -302,5 +311,41 @@ final class UpdateTicketFieldsTest extends TestCase {
 		$result = swh_update_ticket_fields( 42, array() );
 		$this->assertTrue( $result['ok'] );
 		$this->assertSame( array(), $result['applied'] );
+	}
+
+	/** A request that claimed the version has already raised it: a status change must not raise it again. */
+	public function test_status_change_does_not_bump_when_the_request_claimed_the_version(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+
+		\SWH\Concurrency\TicketVersion::claim( 42, 0 ); // The stub reports one changed row.
+		$claim_queries = count( $GLOBALS['wpdb']->queries );
+		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
+
+		$this->assertCount( $claim_queries, $GLOBALS['wpdb']->queries, 'The claim was the only version change.' );
+	}
+
+	/** The pre-claim validator rejects exactly the fields the helper rejects. */
+	public function test_validator_and_helper_reject_the_same_fields(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		$fields = array( 'status' => 'Bogus', 'priority' => 'Nope', 'assignee' => -3, 'subject' => '  ' );
+
+		$this->assertSame(
+			array_keys( swh_update_ticket_fields( 42, $fields )['errors'] ),
+			array_keys( swh_validate_ticket_fields( $fields ) )
+		);
+		$this->assertSame( array(), swh_validate_ticket_fields( array( 'status' => 'resolved', 'priority' => 'high', 'assignee' => 0 ) ) );
+	}
+
+	public function test_status_change_bumps_when_nothing_claimed(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+
+		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
+
+		$this->assertCount( 1, $GLOBALS['wpdb']->queries );
 	}
 }

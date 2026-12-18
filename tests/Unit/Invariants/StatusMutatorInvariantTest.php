@@ -28,19 +28,19 @@ class StatusMutatorInvariantTest extends SourceScanTestCase {
 	public function test_status_meta_writes_are_allow_listed(): void {
 		$pattern = '/(update_post_meta|add_post_meta)\s*\([^,]+,\s*[\'"]_ticket_status[\'"]/';
 		// Allow-list:
-		//   frontend/class-shortcode.php:239 — initial ticket creation (no prior status).
+		//   frontend/class-shortcode.php:241 — initial ticket creation (no prior status).
 		//   includes/helpers.php:287        — body of swh_set_ticket_status() itself.
 		// Line shifted from 281 → 287 in v4.0.3 (#471) when 6 CSAT default keys were
 		// added to swh_get_defaults() above it; swh_set_ticket_status() body unchanged.
 		$allow = array(
-			'frontend/class-shortcode.php:239',
+			'frontend/class-shortcode.php:241',
 			'includes/helpers.php:287',
 		);
 		$this->assertSourceMatchesAllowList(
 			$allow,
 			$pattern,
 			'Direct _ticket_status meta writes must go through swh_set_ticket_status() (see design-document.md). '
-				. 'Initial-create at shortcode.php:239 is the only allowed bypass.'
+				. 'Initial-create at shortcode.php:241 is the only allowed bypass.'
 		);
 	}
 }

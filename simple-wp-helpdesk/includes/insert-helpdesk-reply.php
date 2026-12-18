@@ -340,7 +340,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		// payloads built inside `swh_ticket_replied` carry the new version.
 		// System notes are not user-visible changes (invariant #18), and a status
 		// marker's change was already bumped by swh_set_ticket_status().
-		if ( ! $is_system && ! $is_status_marker && class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
+		if ( ! $is_system && ! $is_status_marker && class_exists( '\\SWH\\Concurrency\\TicketVersion' ) && ! \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
 			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
 		}
 

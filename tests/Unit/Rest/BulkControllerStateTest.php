@@ -47,6 +47,7 @@ final class BulkControllerStateTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$this->store->uninstall();
 		WP_Mock::tearDown();
 	}
 
@@ -59,14 +60,23 @@ final class BulkControllerStateTest extends TestCase {
 
 	/** @param array<string,mixed> $params */
 	private function run_bulk( string $action, array $params, array $ids ): array {
-		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
-		$req->set_param( 'action', $action );
-		$req->set_param( 'params', $params );
-		$req->set_param( 'ticket_ids', $ids );
 		$map = array();
 		foreach ( $ids as $id ) {
 			$map[ $id ] = (int) ( $this->store->meta[ $id ]['_swh_version'] ?? 1 );
 		}
+		return $this->run_bulk_with_map( $action, $params, $ids, $map );
+	}
+
+	/**
+	 * @param array<string,mixed> $params
+	 * @param int[]               $ids
+	 * @param array<int,int>      $map Version each ticket was read at.
+	 */
+	private function run_bulk_with_map( string $action, array $params, array $ids, array $map ): array {
+		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
+		$req->set_param( 'action', $action );
+		$req->set_param( 'params', $params );
+		$req->set_param( 'ticket_ids', $ids );
 		$req->set_param( 'version_map', $map );
 		return (array) ( new BulkController() )->bulk_action( $req )->get_data();
 	}
@@ -109,12 +119,41 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( 'Closed', $this->store->meta[5]['_ticket_status'] );
 	}
 
-	public function test_close_on_already_closed_ticket_changes_nothing(): void {
+	public function test_close_on_already_closed_ticket_fires_nothing(): void {
 		$this->ticket( 5, 'Closed' );
 		$data = $this->run_bulk( 'close', array(), array( 5 ) );
 		$this->assertSame( array( 5 ), $data['succeeded'] );
 		$this->assertSame( array(), $this->store->actions() );
-		$this->assertSame( array(), $this->version_writes( 5 ) );
+		$this->assertSame( array( 2 ), $this->version_writes( 5 ), 'The version was claimed, once.' );
+	}
+
+	public function test_two_bulk_writers_with_the_same_version_one_gets_a_conflict(): void {
+		$this->ticket( 5 );
+		$GLOBALS['wpdb']->before_query = function (): void {
+			// Another request takes version 1 first.
+			$this->assertSame( array( 5 ), $this->run_bulk( 'priority', array( 'priority' => 'High' ), array( 5 ) )['succeeded'] );
+			\SWH\Concurrency\TicketVersion::forget_claims();
+		};
+
+		$data = $this->run_bulk_with_map( 'priority', array( 'priority' => 'Medium' ), array( 5 ), array( 5 => 1 ) );
+
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertSame( array( array( 'id' => 5, 'version_now' => 2 ) ), $data['conflicts'] );
+		$this->assertSame( 'High', $this->store->meta[5]['_ticket_priority'], 'The loser wrote nothing.' );
+		$this->assertSame( array( 2 ), $this->version_writes( 5 ) );
+	}
+
+	public function test_a_database_error_while_claiming_is_reported_per_ticket_and_writes_nothing(): void {
+		$this->ticket( 5 );
+		$GLOBALS['wpdb']->fails = true;
+		$prev_log               = ini_set( 'error_log', '/dev/null' );
+
+		$data = $this->run_bulk( 'priority', array( 'priority' => 'High' ), array( 5 ) );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertSame( array(), $data['succeeded'] );
+		$this->assertSame( 'server_error', $data['conflicts'][0]['error'] );
+		$this->assertSame( 'Low', $this->store->meta[5]['_ticket_priority'] );
 	}
 
 	public function test_status_token_maps_to_label_and_resolved_sets_timestamp(): void {
@@ -135,7 +174,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
 		$this->assertNotSame( '', $data['conflicts'][0]['message'] );
 		$this->assertSame( 'Open', $this->store->meta[7]['_ticket_status'] );
-		$this->assertSame( array(), $this->store->writes );
+		$this->assertSame( array( array( 7, '_swh_version', 2 ), array( 8, '_swh_version', 2 ) ), $this->store->writes, 'Only the claims were written.' );
 		$this->assertSame( array(), $this->store->actions() );
 	}
 
@@ -151,7 +190,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->ticket( 7 );
 		$data = $this->run_bulk( 'status', array(), array( 7 ) );
 		$this->assertSame( array(), $data['succeeded'] );
-		$this->assertSame( array(), $this->store->writes );
+		$this->assertSame( array( array( 7, '_swh_version', 2 ) ), $this->store->writes, 'Only the claim was written.' );
 	}
 
 	public function test_priority_is_stored_as_configured_label_with_one_bump(): void {
@@ -162,10 +201,10 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( array( 2 ), $this->version_writes( 9 ) );
 	}
 
-	public function test_unchanged_priority_does_not_bump(): void {
+	public function test_unchanged_priority_is_still_one_claim(): void {
 		$this->ticket( 9, 'Open', 'High' );
 		$this->run_bulk( 'priority', array( 'priority' => 'High' ), array( 9 ) );
-		$this->assertSame( array(), $this->version_writes( 9 ) );
+		$this->assertSame( array( 2 ), $this->version_writes( 9 ) );
 	}
 
 	public function test_unknown_priority_is_refused_and_not_stored(): void {
@@ -174,7 +213,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( array(), $data['succeeded'] );
 		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
 		$this->assertSame( 'Low', $this->store->meta[9]['_ticket_priority'] );
-		$this->assertSame( array(), $this->store->writes );
+		$this->assertSame( array( array( 9, '_swh_version', 2 ) ), $this->store->writes, 'Only the claim was written; the refused value was not.' );
 	}
 
 	public function test_assign_fires_assigned_once_and_bumps_once(): void {
@@ -186,12 +225,13 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( array( array( 'swh_ticket_assigned', 10, 0, 3 ) ), $this->store->actions() );
 		$this->assertSame( array( 2 ), $this->version_writes( 10 ) );
 
-		// Same assignee again: no event, no bump.
+		// Same assignee again: no event; the version is claimed once more.
 		$this->store->reset_recording();
 		$this->store->meta[10]['_swh_version'] = 2;
+		\SWH\Concurrency\TicketVersion::forget_claims();
 		$this->run_bulk( 'assign', array( 'assignee' => 3 ), array( 10 ) );
 		$this->assertSame( array(), $this->store->actions() );
-		$this->assertSame( array(), $this->version_writes( 10 ) );
+		$this->assertSame( array( 3 ), $this->version_writes( 10 ) );
 	}
 
 	public function test_assign_to_non_staff_user_is_refused(): void {

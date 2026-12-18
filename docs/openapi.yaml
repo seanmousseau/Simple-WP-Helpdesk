@@ -190,10 +190,16 @@ paths:
         forwarded; unknown keys are ignored. Requires `write` scope.
 
         Send `expected_version` (the `version` from your last read) to refuse the
-        update when someone else changed the ticket meanwhile. The check runs
-        before anything is written, also for an empty patch. Omit it to skip the
-        check. Every applied change raises `version` by one, including the valid
-        fields of a patch that is then rejected with `400`.
+        update when someone else changed the ticket meanwhile. The version is
+        taken in one atomic step before anything is written, so of several
+        requests holding the same version exactly one is applied and the rest get
+        `409`. A patch with nothing to change only compares the version. Omit
+        `expected_version` to skip the check. Every applied change raises
+        `version` by one. Without `expected_version`, the valid fields of a patch that
+        is then rejected with `400` are still stored and raise `version`; with it,
+        a patch holding an invalid value is refused whole before anything is
+        written and the version is untouched. A database failure while taking the version is a
+        `500`, never a `409`; retry it.
       operationId: updateTicket
       requestBody:
         required: true
@@ -218,6 +224,11 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/VersionConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '500':
+          description: The ticket version could not be taken because of a database error. Nothing was changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /swh/v1/tickets/{id}/replies:
     parameters:
       - name: id
@@ -549,6 +560,7 @@ components:
             - swh_rest_not_found
             - swh_rest_validation_failed
             - swh_rest_version_conflict
+            - swh_rest_server_error
         message:
           type: string
           description: Human-readable description. Translation is the caller's responsibility.
@@ -669,7 +681,9 @@ components:
           minimum: 1
           description: |
             Optional. The ticket `version` the client last read. When it no longer
-            matches, nothing is changed and the response is `409`. A value that is
+            matches, nothing is changed and the response is `409`. The match and the
+            version change are one atomic step: of two requests holding the same
+            version exactly one wins. A value that is
             not a whole number of 1 or more is a `400`. Leave the key out to skip
             the check. `null` is a `400`.
     Reply:
