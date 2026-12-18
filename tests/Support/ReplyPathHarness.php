@@ -363,6 +363,9 @@ trait ReplyPathHarness {
 	/** Forget per-request state, as a new PHP process would. */
 	private function new_request(): void {
 		unset( $GLOBALS['_swh_held_rate_limits'] );
+		if ( class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
+			\SWH\Concurrency\TicketVersion::forget_claims();
+		}
 	}
 
 	/** @return array<string, string> */

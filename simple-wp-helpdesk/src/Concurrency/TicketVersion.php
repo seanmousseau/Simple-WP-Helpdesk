@@ -17,6 +17,10 @@ use function wp_cache_delete;
  *   saw to the next, or nothing changes.
  * - bump() adds one unconditionally, for mutations that need no check.
  *
+ * A request that won a claim has already raised the version, so the helpers
+ * that bump after a write (status change, reply, field snapshot) skip their own
+ * bump when claimed() is true: one request raises the version once.
+ *
  * Every user-visible ticket mutation MUST bump or claim (invariant #18).
  *
  * @package Simple_WP_Helpdesk
@@ -25,6 +29,23 @@ use function wp_cache_delete;
 final class TicketVersion {
 
 	public const META_KEY = '_swh_version';
+
+	/**
+	 * Tickets whose version this request has claimed (the claim already raised it).
+	 *
+	 * @var array<int,true>
+	 */
+	private static array $claimed = array();
+
+	/** True when this request won a claim on the ticket, so it has already raised the version once. */
+	public static function claimed( int $ticket_id ): bool {
+		return isset( self::$claimed[ $ticket_id ] );
+	}
+
+	/** Forgets this request's claims. A real request ends instead; tests and long-running workers call it. */
+	public static function forget_claims(): void {
+		self::$claimed = array();
+	}
 
 	public static function current( int $ticket_id ): int {
 		$raw = get_post_meta( $ticket_id, self::META_KEY, true );
@@ -85,7 +106,12 @@ final class TicketVersion {
 			self::log( 'claim', $ticket_id );
 			throw new \RuntimeException( 'Ticket version claim failed.' );
 		}
-		return $changed >= 1;
+		if ( $changed < 1 ) {
+			return false;
+		}
+		// The claim itself raised the version: code that bumps after a write skips it (claimed()).
+		self::$claimed[ $ticket_id ] = true;
+		return true;
 	}
 
 	/**

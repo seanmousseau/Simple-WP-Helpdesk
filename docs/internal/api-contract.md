@@ -143,6 +143,7 @@ Locked code enum (also defined as `SWH\Rest\Errors` class constants):
 | `swh_rest_not_found` | 404 | Resource lookup failed |
 | `swh_rest_validation_failed` | 400 | Schema / input validation failure |
 | `swh_rest_version_conflict` | 409 | `expected_version` on a PATCH no longer matches the ticket (v4.2.0). `data.current_version` carries the live version. |
+| `swh_rest_server_error` | 500 | The ticket version could not be claimed because of a database error (v4.2.2, #590). Nothing was changed; retry. Never a conflict. |
 
 ### Endpoints
 
@@ -209,7 +210,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 
 **PATCH `/swh/v1/tickets/{id}` body** — any subset of the keys above (no `subject` is required; PATCH is partial). Status / priority / assignee / category / subject / body / requester contact mutations all route through `swh_update_ticket_fields()` (invariant #19, design-document.md). Invalid values return `swh_rest_validation_failed`, but the valid fields in the same request may already be saved (see `expected_version` below), so a client must reload the ticket after a `400`.
 
-**`expected_version` (optional, v4.2.0)** — send the `version` from your last read. It is checked before anything is written, and before the empty-patch shortcut. A stale value returns `409` `swh_rest_version_conflict` with `data.current_version`; nothing is written and no event fires. A value that is not a whole number of 1 or more, `null` included (`null`, `5.5`, `true`, `0`, `-1`, `"abc"`; the digit string `"5"` is accepted) returns `400` `swh_rest_validation_failed` with `data.errors.expected_version`. Leave the key out and the PATCH behaves as it did in v4.1; a key sent as `null` is not "left out". A PATCH raises `version` by one only when it actually changes a stored field (a status change already does, and is not counted twice); applying the value a field already has changes nothing. This includes a patch that changes a field and then returns `400` because another field was invalid: the helper writes the valid fields first, and a silent write would defeat the check.
+**`expected_version` (optional, v4.2.0)** — send the `version` from your last read. It is taken before anything is written, and the empty-patch comparison runs first. When the patch has fields, `TicketVersion::claim()` moves the version from the sent value to the next in one SQL statement, so of two requests with the same value exactly one wins (#590). A stale value returns `409` `swh_rest_version_conflict` with `data.current_version` (a fresh read); nothing is written and no event fires. A patch with no fields only compares (`TicketVersion::check()`), does not claim and does not raise the version. A database error while claiming returns `500` `swh_rest_server_error`, never `409`. A value that is not a whole number of 1 or more, `null` included (`null`, `5.5`, `true`, `0`, `-1`, `"abc"`; the digit string `"5"` is accepted) returns `400` `swh_rest_validation_failed` with `data.errors.expected_version`. Leave the key out and the PATCH behaves as it did in v4.1; a key sent as `null` is not "left out". Without `expected_version`, a PATCH raises `version` by one only when it actually changes a stored field (a status change already does, and is not counted twice); applying the value a field already has changes nothing. With `expected_version` the claim itself is the one raise, even when the stored values turn out equal (the client asked for a lock); `swh_set_ticket_status()`, `swh_insert_helpdesk_reply()` and `swh_bump_version_if_fields_changed()` skip their own bump when `TicketVersion::claimed( $id )` is true. The drawer PATCH and reply (`swh-admin/v1`) and `POST /bulk-action` claim the same way; a database error there is a `500` (`version_unavailable`) for the drawer and a per-ticket `error: "server_error"` entry for bulk. This includes a patch that changes a field and then returns `400` because another field was invalid: the helper writes the valid fields first, and a silent write would defeat the check.
 
 **Error codes** (in addition to the standard `swh_rest_*` envelope from §"Error envelope"):
 
@@ -218,6 +219,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 | 400 | `swh_rest_validation_failed` | Required field missing / unknown enum value / role check fails. Field keys are in `data.errors`. |
 | 404 | `swh_rest_not_found` | Ticket ID unknown or post type mismatch. |
 | 409 | `swh_rest_version_conflict` | PATCH `expected_version` is stale. `data.current_version` is the live version. |
+| 500 | `swh_rest_server_error` | PATCH with `expected_version`: the version could not be claimed (database error). Nothing was written. |
 
 #### `swh/v1/tickets/{id}/replies` — Replies subcollection (Phase 4, #363)
 
@@ -371,7 +373,7 @@ All `swh/v1` endpoints follow a uniform envelope shape. JS clients (admin-inbox,
 |---|---|---|---|
 | `200` / `201` | resource-keyed: `{ view }`, `{ views }`, `{ tickets }`, full ticket payload | success | The HTTP status code carries the success bit; the body carries the resource. No `success: true` redundancy. |
 | `200` (delete) | `{ deleted: bool }` | DELETE `/views/{id}` | Distinguishes "operation rejected" (would be 403) from "already gone" (`deleted: false` + 404). |
-| `200` (bulk) | `{ succeeded: int[], conflicts: [{ id, version_now, error? }] }` | POST `/bulk-action` | Per-ticket conflicts carry `version_now`; `error` field is present only for non-version conflicts (`not_found`, `forbidden`, `invalid_value`; `invalid_value` also carries a `message`). Absence of `error` ⇒ stale-version conflict, safe to retry. |
+| `200` (bulk) | `{ succeeded: int[], conflicts: [{ id, version_now, error? }] }` | POST `/bulk-action` | Per-ticket conflicts carry `version_now`; `error` field is present only for non-version conflicts (`not_found`, `forbidden`, `server_error` (the version could not be claimed because of a database error; nothing was changed), `invalid_value`; `invalid_value` also carries a `message`). Absence of `error` ⇒ stale-version conflict, safe to retry. |
 | `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. The drawer reply returns `{ error: 'empty_reply', message }` when there is no text, no stored file and no `mark_resolved`. |
 | `403` | `{ error: 'forbidden' }` | capability failures | Returned by `ViewsController` when a non-admin attempts a global-scope mutation. |
 | `404` | `{ error: 'not_found' }` | missing ticket / view | Same shape used by `TicketController` and `ViewsController` update paths. |

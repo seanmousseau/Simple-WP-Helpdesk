@@ -66,6 +66,7 @@ final class MergeTicketsTest extends TestCase {
 		// TicketVersion changes the version in one SQL statement; nothing here needs its result.
 		$this->saved_wpdb = array( $GLOBALS['wpdb'] ?? null );
 		$GLOBALS['wpdb']  = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		\SWH\Concurrency\TicketVersion::forget_claims();
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return_arg' => 1 ) );
@@ -356,6 +357,18 @@ final class MergeTicketsTest extends TestCase {
 		// — implicit in the absence of exceptions thrown by the email primitives.
 	}
 
+	/** The target gains the source's replies and files, so its version moves exactly once (invariant #18). */
+	public function test_merging_raises_the_target_version(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta( 1, 22, array(), array() );
+
+		$this->assertTrue( swh_merge_tickets( 1, 22 ) );
+
+		$target_bumps = array_filter( $GLOBALS['wpdb']->queries, static fn( string $q ): bool => str_contains( $q, 'post_id = 22 ' ) );
+		$this->assertCount( 1, $target_bumps, 'One version change for the target.' );
+	}
+
 	public function test_a_ticket_cannot_be_merged_into_itself(): void {
 		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
 		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
@@ -446,7 +459,7 @@ final class MergeTicketsTest extends TestCase {
 			$this->assertFalse( $event[2], 'System notes are not staff replies.' );
 			$this->assertSame( array( '_is_internal_note' => '1' ), $event[3], 'Marked internal before the event fires.' );
 		}
-		$this->assertSame( 0, $this->version_bumps( 22 ), 'System notes never bump (invariant #18).' );
+		$this->assertSame( 1, $this->version_bumps( 22 ), 'The merge raises the target once; the system notes add nothing (invariant #18).' );
 		$this->assertSame( 1, $this->version_bumps( 1 ), 'Closing the source bumps it once.' );
 		$this->assertArrayNotHasKey( '_swh_last_activity_at', $this->post_meta[22] );
 		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[22] );

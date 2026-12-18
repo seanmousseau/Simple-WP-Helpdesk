@@ -707,6 +707,74 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( array(), $this->events );
 	}
 
+	/** One winner: a second PATCH with the same expected_version, arriving inside the first one's claim, is the winner; the first gets 409 and writes nothing (#590). */
+	public function test_two_patches_with_the_same_expected_version_one_gets_409(): void {
+		$this->boot_rest_update();
+		$GLOBALS['wpdb']->before_query = function (): void {
+			// The other request's whole PATCH runs now: it takes version 5 first.
+			$other = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'Low' ) ) );
+			$this->assertSame( 200, $other->get_status() );
+			\SWH\Concurrency\TicketVersion::forget_claims(); // The loser is a different request.
+		};
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'High' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VERSION_CONFLICT, $err->get_error_code() );
+		$this->assertSame( 6, $err->get_error_data()['current_version'], 'The conflict carries a fresh read.' );
+		$this->assertSame( 'Low', $this->post_meta[42]['_ticket_priority'], 'The final ticket is the winner\'s.' );
+		$this->assertSame( 1, $this->version_bumps( 42 ), 'Only the winner moved the version.' );
+	}
+
+	/** A claimed PATCH raises the version once, however many fields and a status change it carries. */
+	public function test_a_claimed_patch_raises_the_version_once(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'status' => 'Resolved', 'priority' => 'High', 'requester_name' => 'Cleo' ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
+		$this->assertSame( 6, $response->get_data()['version'] );
+	}
+
+	/** Q4: an empty patch with a matching version only reads; it does not claim or raise the version. */
+	public function test_an_empty_patch_with_a_matching_version_does_not_raise_it(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5 ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 0, $this->version_bumps( 42 ) );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ) );
+	}
+
+	/** A database error while claiming is a 500, never a 409, and nothing is written. */
+	public function test_a_database_error_while_claiming_is_a_500_not_a_conflict(): void {
+		$this->boot_rest_update();
+		$GLOBALS['wpdb']->fails = true;
+		$before                 = $this->post_meta;
+		$prev_log               = ini_set( 'error_log', '/dev/null' );
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'High' ) ) );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertNotSame( Errors::VERSION_CONFLICT, $err->get_error_code() );
+		$this->assertSame( 500, $err->get_error_data()['status'] );
+		$this->assertSame( $before, $this->post_meta, 'Nothing is written when the claim failed.' );
+	}
+
+	/** A patch with a matching version that stores the value it already holds still moves the version once (the client asked for a lock). */
+	public function test_a_locked_patch_that_changes_nothing_still_raises_the_version_once(): void {
+		$this->boot_rest_update();
+
+		$this->assertSame( 200, ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'Medium' ) ) )->get_status() );
+
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+	}
+
 	// -----------------------------------------------------------------------
 	// get_items (list)
 	// -----------------------------------------------------------------------

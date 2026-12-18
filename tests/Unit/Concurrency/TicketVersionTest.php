@@ -18,6 +18,7 @@ final class TicketVersionTest extends TestCase {
 
 	protected function setUp(): void {
 		$this->boot_queue();
+		TicketVersion::forget_claims();
 	}
 
 	protected function tearDown(): void {
@@ -63,6 +64,21 @@ final class TicketVersionTest extends TestCase {
 		$this->assertTrue( $first );
 		$this->assertFalse( $second );
 		$this->assertSame( '4', $this->stored() );
+	}
+
+	public function test_a_won_claim_is_recorded_for_the_request_and_a_lost_one_is_not(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->add_ticket( 43, array( '_swh_version' => '3' ) );
+		$this->assertFalse( TicketVersion::claimed( 42 ) );
+
+		TicketVersion::claim( 42, 3 );
+		TicketVersion::claim( 43, 2 );
+
+		$this->assertTrue( TicketVersion::claimed( 42 ) );
+		$this->assertFalse( TicketVersion::claimed( 43 ), 'A lost claim is not a claim.' );
+
+		TicketVersion::forget_claims();
+		$this->assertFalse( TicketVersion::claimed( 42 ) );
 	}
 
 	public function test_a_claim_racing_another_process_loses_without_a_write(): void {

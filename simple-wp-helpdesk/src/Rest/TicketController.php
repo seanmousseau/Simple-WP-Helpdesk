@@ -235,6 +235,38 @@ class TicketController extends WP_REST_Controller {
 	}
 
 	/**
+	 * Take the ticket version in one compare-and-set.
+	 *
+	 * @param int $id       Ticket post ID.
+	 * @param int $expected The version the client read.
+	 * @return bool|WP_REST_Response True when taken, false on a stale version, or the 500 response when the database failed (never a conflict).
+	 */
+	private function claim_version( int $id, int $expected ) {
+		try {
+			return TicketVersion::claim( $id, $expected );
+		} catch ( \RuntimeException $e ) {
+			return new WP_REST_Response(
+				array(
+					'error'   => 'version_unavailable',
+					'message' => __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ),
+				),
+				500
+			);
+		}
+	}
+
+	/** The 409 for a stale version; `current` is a fresh read. */
+	private function version_conflict( WP_REST_Request $request ): WP_REST_Response {
+		return new WP_REST_Response(
+			array(
+				'error'   => 'version_conflict',
+				'current' => $this->get_item( $request )->get_data(),
+			),
+			409
+		);
+	}
+
+	/**
 	 * PATCH /swh-admin/v1/tickets/{id} — update meta with version check.
 	 *
 	 * @param WP_REST_Request $request Request object.
@@ -253,15 +285,18 @@ class TicketController extends WP_REST_Controller {
 			return new WP_REST_Response( array( 'error' => 'not_found' ), 404 );
 		}
 
-		if ( ! TicketVersion::check( $id, $expected_version ) ) {
-			$current = $this->get_item( $request )->get_data();
-			return new WP_REST_Response(
-				array(
-					'error'   => 'version_conflict',
-					'current' => $current,
-				),
-				409
-			);
+		// A patch that changes something takes the version in one compare-and-set before any write
+		// (#590). One that changes nothing (only mark_read, or nothing) just reads it, as before.
+		$changes = ( isset( $patch['status'] ) && is_string( $patch['status'] ) )
+			|| ( isset( $patch['priority'] ) && is_string( $patch['priority'] ) )
+			|| array_key_exists( 'assignee', $patch )
+			|| ( isset( $patch['tags'] ) && is_array( $patch['tags'] ) );
+		$taken   = $changes ? $this->claim_version( $id, $expected_version ) : TicketVersion::check( $id, $expected_version );
+		if ( $taken instanceof WP_REST_Response ) {
+			return $taken;
+		}
+		if ( ! $taken ) {
+			return $this->version_conflict( $request );
 		}
 
 		// v4.1.0 Phase 3: status/priority/assignee mutations route through the
@@ -336,17 +371,6 @@ class TicketController extends WP_REST_Controller {
 			return new WP_REST_Response( array( 'error' => 'not_found' ), 404 );
 		}
 
-		if ( ! TicketVersion::check( $id, $expected_version ) ) {
-			$current = $this->get_item( $request )->get_data();
-			return new WP_REST_Response(
-				array(
-					'error'   => 'version_conflict',
-					'current' => $current,
-				),
-				409
-			);
-		}
-
 		// Upload first so the reply helper stores the files before it fires
 		// `swh_ticket_replied`. If the insert fails, this request's uploads
 		// are deleted again below, so a failed reply leaves no stray file.
@@ -367,6 +391,14 @@ class TicketController extends WP_REST_Controller {
 				),
 				400
 			);
+		}
+
+		// Taken before the reply is stored: a request that loses (or fails) stores nothing and
+		// discards its uploads. The helpers below skip their own bump for a claimed ticket.
+		$taken = $this->claim_version( $id, $expected_version );
+		if ( true !== $taken ) {
+			swh_discard_uploads( $attach_urls );
+			return $taken instanceof WP_REST_Response ? $taken : $this->version_conflict( $request );
 		}
 
 		$context = array(

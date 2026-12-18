@@ -286,7 +286,10 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	}
 	update_post_meta( $ticket_id, '_ticket_status', $new_status );
 	update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-	\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+	// A request that claimed the version has already raised it once.
+	if ( ! \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
+		\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+	}
 
 	// Skip the change action when no prior status existed (initial create).
 	if ( '' === $old_status ) {
@@ -1075,6 +1078,11 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 				'actor_id' => get_current_user_id(),
 			)
 		);
+	}
+
+	// The target gained replies and files (the system note does not bump), so its version moves once.
+	if ( ! \SWH\Concurrency\TicketVersion::claimed( $target_id ) ) {
+		\SWH\Concurrency\TicketVersion::bump( $target_id );
 	}
 
 	// Close the source ticket.

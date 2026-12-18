@@ -62,8 +62,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Comment isolation — `comment_type='helpdesk_reply'` & `_is_internal_note` filtered from frontend | ✓ `CommentIsolationInvariantTest` | N/A | R | R (11) | R (drawer L5 should snapshot with note hidden) |
 | Migration v3→v4 settings schema | N/A | N/A | ✓ `SettingsMigrationTest` (own `swh_settings_version`; a site already at db 4.1.0 is marked, not re-run), `SwhGetOptionTest` | R (12) | N/A |
 | Migration: comment_type_v2, tech_caps_v2 | N/A | N/A | ✓ `InstallerUpgradeTest` (flags are flat options, run once; missing hourly events scheduled by the upgrade routine; assignee step runs once for a site past 4.0.2; db version held back when scheduling fails), ✓ `LabelRepairTest` (one-time repair of stored status and priority labels), P `LifecycleActionsTest` (activation only) | R | N/A |
-| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (grants for moved files, 7 base cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
-| Optimistic locking (`TicketVersion::check`, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest` | R | N/A |
+| Ticket merge | R (13) | R (no REST yet — AJAX `swh_merge_ticket`) | ✓ `MergeTicketsTest` (grants for moved files, 7 base cases: invalid source, wrong type, happy path with comment move + attachment merge + cross-ref notes + source close, notes internal with no version bump and the target version raised once, failed attachment move, empty source preserves target, missing target) | P test_43 | R |
+| Optimistic locking (`TicketVersion::claim` compare-and-set, 409 envelope) | R (14) | ✓ `TicketControllerContractTest` (409 envelope + `current.version` shape) | ✓ `TicketVersionTest`, ✓ the two-writer tests in `TicketsControllerTest`, `DrawerPatchVersionTest`, `TicketControllerTest` (reply) and `BulkControllerStateTest` | R | N/A |
 
 ### Tier 2 — user-facing breakage
 
@@ -331,7 +331,7 @@ Six PRs, each independently mergeable. Each PR turns red cells into green for on
     - Route registration & dispatch (404 / wrong-method)
     - Cookie + nonce + application-password auth flows
     - `rest_*` filters wrapping responses
-    - Concurrent writes against `TicketVersion::check` (real 409 race)
+    - Concurrent writes against `TicketVersion::claim` (real 409 race against MySQL)
     - Meta_query joins for the inbox filter (v4.0.0 default-view regression class)
 - 7.3 — Wire `make test-integration` into a new CI job with a MySQL service container.
 
@@ -341,7 +341,7 @@ Six PRs, each independently mergeable. Each PR turns red cells into green for on
 2. **`permission_callback` enforcement.** Contract tests bypass the callback by calling the controller method directly. If a permission_callback is changed to `__return_true` or wired to the wrong capability, every test still passes — the API would be wide open in production.
 3. **Cookie / nonce / capability stack.** We mock `current_user_can` to return a fixed value. The real auth flow (cookie auth, application passwords, REST nonce header, role inheritance, multisite super-admin) isn't exercised.
 4. **`rest_*` filters wrapping responses.** `rest_pre_dispatch`, `rest_request_after_callbacks`, `rest_post_dispatch`, and any plugin or future feature that mutates responses globally don't run.
-5. **DB-level invariants.** Real concurrent writes against `TicketVersion::check`, `WP_Query` meta_query joins for the inbox filter, transactional behavior on `wp_insert_comment` failure, capability inheritance through actual roles.
+5. **DB-level invariants.** Real concurrent writes against `TicketVersion::claim`, `WP_Query` meta_query joins for the inbox filter, transactional behavior on `wp_insert_comment` failure, capability inheritance through actual roles.
 6. **Full request lifecycle.** JSON serialization, response headers (CORS, cache-control), HTTP status propagation. We assert what the controller returns; we don't assert what the HTTP client receives.
 
 **Scope:**

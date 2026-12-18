@@ -44,6 +44,9 @@ final class MetaStore {
 	}
 
 	public function install(): void {
+		if ( class_exists( '\\SWH\\Concurrency\\TicketVersion' ) ) {
+			\SWH\Concurrency\TicketVersion::forget_claims();
+		}
 		WP_Mock::userFunction(
 			'get_post',
 			array(

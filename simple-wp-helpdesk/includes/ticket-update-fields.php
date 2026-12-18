@@ -303,7 +303,8 @@ if ( ! function_exists( 'swh_bump_version_if_fields_changed' ) ) {
 	 * Raise the ticket version once when a stored field really changed.
 	 *
 	 * `swh_set_ticket_status()` already bumps on a status change, so nothing is
-	 * added when the version has moved since `$version_before` was read. A save
+	 * added when the version has moved since `$version_before` was read, nor when the
+	 * request claimed the version (the claim raised it). A save
 	 * that stored the same values changes nothing and keeps the version.
 	 *
 	 * @since 4.2.0
@@ -314,6 +315,10 @@ if ( ! function_exists( 'swh_bump_version_if_fields_changed' ) ) {
 	 * @return bool True when this call raised the version.
 	 */
 	function swh_bump_version_if_fields_changed( int $ticket_id, array $before, int $version_before ): bool {
+		// A claimed request raised the version when it won the claim: never a second time.
+		if ( \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
+			return false;
+		}
 		if ( swh_ticket_fields_snapshot( $ticket_id ) === $before ) {
 			return false;
 		}

@@ -75,6 +75,7 @@ final class UpdateTicketFieldsTest extends TestCase {
 		// Allow the version-read fallback to succeed in every test.
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wpdb']     = new VersionWpdb( fn(): int => 1 );
+		\SWH\Concurrency\TicketVersion::forget_claims();
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'get_post_meta', array(
@@ -310,5 +311,28 @@ final class UpdateTicketFieldsTest extends TestCase {
 		$result = swh_update_ticket_fields( 42, array() );
 		$this->assertTrue( $result['ok'] );
 		$this->assertSame( array(), $result['applied'] );
+	}
+
+	/** A request that claimed the version has already raised it: a status change must not raise it again. */
+	public function test_status_change_does_not_bump_when_the_request_claimed_the_version(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+
+		\SWH\Concurrency\TicketVersion::claim( 42, 0 ); // The stub reports one changed row.
+		$claim_queries = count( $GLOBALS['wpdb']->queries );
+		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
+
+		$this->assertCount( $claim_queries, $GLOBALS['wpdb']->queries, 'The claim was the only version change.' );
+	}
+
+	public function test_status_change_bumps_when_nothing_claimed(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+
+		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
+
+		$this->assertCount( 1, $GLOBALS['wpdb']->queries );
 	}
 }
