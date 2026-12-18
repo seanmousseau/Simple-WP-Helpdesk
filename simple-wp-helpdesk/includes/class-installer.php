@@ -284,9 +284,10 @@ function swh_run_upgrade_routine() {
 	// a site that updated past it without this step (#580); the flag records that.
 	// It never overwrites an assignee that is already set, so it is safe to repeat.
 	if ( ! get_option( 'swh_assignee_merge_v1' ) || version_compare( $db_version, '4.0.2', '<' ) ) {
-		if ( swh_merge_orphan_assignees() ) {
-			update_option( 'swh_assignee_merge_v1', '1' );
+		if ( ! swh_merge_orphan_assignees() ) {
+			return; // Keep swh_db_version where it is: the next admin request retries.
 		}
+		update_option( 'swh_assignee_merge_v1', '1' );
 	}
 
 	// 4.2.0: sites that were never reactivated since before 3.0 have none of these events.
@@ -324,8 +325,8 @@ function swh_merge_orphan_assignees(): bool {
 		if ( $pid <= 0 || $val <= 0 ) {
 			continue;
 		}
-		if ( 0 === swh_get_int_meta( $pid, '_ticket_assigned_to' ) ) {
-			update_post_meta( $pid, '_ticket_assigned_to', $val );
+		if ( 0 === swh_get_int_meta( $pid, '_ticket_assigned_to' ) && false === update_post_meta( $pid, '_ticket_assigned_to', $val ) ) {
+			return false; // The target was empty, so false is an error. Keep the old rows: they are the only copy.
 		}
 	}
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching

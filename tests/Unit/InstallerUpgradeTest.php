@@ -36,6 +36,9 @@ final class InstallerUpgradeTest extends TestCase {
 	/** @var array<int, int> Orphan `_ticket_assigned` rows: post id => user id. Cleared by the DELETE. */
 	public array $orphans = array();
 
+	/** @var bool update_post_meta() returns false. */
+	public bool $meta_write_fails = false;
+
 	/** @var string Scheduling this hook fails (wp_schedule_event returns false). */
 	private string $unschedulable = '';
 
@@ -49,23 +52,25 @@ final class InstallerUpgradeTest extends TestCase {
 		}
 		$this->options = new OptionStore();
 		$this->options->install();
-		$this->queries        = array();
-		$this->backfill_fails = false;
-		$this->scheduled      = array();
-		$this->schedule_calls = array();
-		$this->added_caps     = array();
-		$this->meta           = array();
-		$this->orphans        = array();
-		$this->unschedulable  = '';
+		$this->queries          = array();
+		$this->backfill_fails   = false;
+		$this->scheduled        = array();
+		$this->schedule_calls   = array();
+		$this->added_caps       = array();
+		$this->meta             = array();
+		$this->orphans          = array();
+		$this->meta_write_fails = false;
+		$this->unschedulable    = '';
 
 		$test            = $this;
 		$GLOBALS['wpdb'] = new class( $test ) {
-			public string $comments = 'wp_comments';
-			public string $posts    = 'wp_posts';
-			public string $postmeta = 'wp_postmeta';
-			public string $options  = 'wp_options';
-			public string $last_error = '';
+			public string $comments        = 'wp_comments';
+			public string $posts           = 'wp_posts';
+			public string $postmeta        = 'wp_postmeta';
+			public string $options         = 'wp_options';
+			public string $last_error      = '';
 			public bool $get_results_fails = false;
+			public bool $delete_fails      = false;
 			private object $test;
 			public function __construct( object $test ) {
 				$this->test = $test;
@@ -76,6 +81,9 @@ final class InstallerUpgradeTest extends TestCase {
 			public function query( string $q ) {
 				$this->test->record_query( $q );
 				if ( str_starts_with( ltrim( $q ), 'DELETE FROM wp_postmeta' ) ) {
+					if ( $this->delete_fails ) {
+						return false;
+					}
 					$this->test->orphans = array();
 				}
 				return $this->test->backfill_fails && str_starts_with( ltrim( $q ), 'UPDATE wp_comments' ) ? false : 0;
@@ -121,6 +129,9 @@ final class InstallerUpgradeTest extends TestCase {
 			'update_post_meta',
 			array(
 				'return' => function ( $id, $key, $value ) {
+					if ( $this->meta_write_fails ) {
+						return false;
+					}
 					$this->meta[ $id ][ $key ] = $value;
 					return true;
 				},
@@ -281,8 +292,8 @@ final class InstallerUpgradeTest extends TestCase {
 	}
 
 	public function test_pre_2_0_email_texts_update_when_unchanged_and_only_then(): void {
-		$old_reply  = "Hi {name},\n\nA technician has replied to your ticket.\n\nReply:\n{message}\n\nView conversation and reply here:\n{ticket_url}";
-		$custom     = 'My own text';
+		$old_reply = "Hi {name},\n\nA technician has replied to your ticket.\n\nReply:\n{message}\n\nView conversation and reply here:\n{ticket_url}";
+		$custom    = 'My own text';
 		$this->options->seed( 'swh_db_version', '1.9.0' );
 		$this->options->seed( 'swh_comment_type_v2', '1' );
 		$this->options->seed( 'swh_em_user_reply_body', $old_reply );
@@ -305,12 +316,55 @@ final class InstallerUpgradeTest extends TestCase {
 		$this->assertSame( SWH_VERSION, $this->options->options['swh_db_version'] );
 	}
 
-	public function test_a_failed_assignee_delete_is_retried(): void {
-		$this->options->seed( 'swh_db_version', '4.2.0' );
+	public function test_a_failed_assignee_lookup_holds_back_the_version_and_is_retried(): void {
+		$this->options->seed( 'swh_db_version', '4.0.1' );
 		$this->options->seed( 'swh_comment_type_v2', '1' );
+		$this->orphans                      = array( 5 => 7 );
 		$GLOBALS['wpdb']->get_results_fails = true;
 		swh_run_upgrade_routine();
 		$this->assertArrayNotHasKey( 'swh_assignee_merge_v1', $this->options->options );
+		$this->assertSame( '4.0.1', $this->options->options['swh_db_version'] );
+
+		$this->new_request();
+		$GLOBALS['wpdb']->get_results_fails = false;
+		swh_run_upgrade_routine();
+		$this->assertSame( 7, $this->meta[5]['_ticket_assigned_to'] ?? null );
+		$this->assertSame( '1', $this->options->options['swh_assignee_merge_v1'] ?? null );
+		$this->assertSame( SWH_VERSION, $this->options->options['swh_db_version'] );
+	}
+
+	public function test_a_failed_delete_of_the_old_rows_holds_back_the_version_and_is_retried(): void {
+		$this->options->seed( 'swh_db_version', '4.0.1' );
+		$this->options->seed( 'swh_comment_type_v2', '1' );
+		$this->orphans                 = array( 5 => 7 );
+		$GLOBALS['wpdb']->delete_fails = true;
+		swh_run_upgrade_routine();
+		$this->assertArrayNotHasKey( 'swh_assignee_merge_v1', $this->options->options );
+		$this->assertSame( '4.0.1', $this->options->options['swh_db_version'] );
+
+		$this->new_request();
+		$GLOBALS['wpdb']->delete_fails = false;
+		swh_run_upgrade_routine();
+		$this->assertSame( array(), $this->orphans );
+		$this->assertSame( '1', $this->options->options['swh_assignee_merge_v1'] ?? null );
+		$this->assertSame( SWH_VERSION, $this->options->options['swh_db_version'] );
+	}
+
+	public function test_a_failed_copy_keeps_the_old_rows(): void {
+		$this->options->seed( 'swh_db_version', '4.0.1' );
+		$this->options->seed( 'swh_comment_type_v2', '1' );
+		$this->orphans          = array( 5 => 7 );
+		$this->meta_write_fails = true;
+		swh_run_upgrade_routine();
+		$this->assertSame( array( 5 => 7 ), $this->orphans, 'The only copy is not deleted.' );
+		$this->assertArrayNotHasKey( 'swh_assignee_merge_v1', $this->options->options );
+		$this->assertSame( '4.0.1', $this->options->options['swh_db_version'] );
+
+		$this->new_request();
+		$this->meta_write_fails = false;
+		swh_run_upgrade_routine();
+		$this->assertSame( 7, $this->meta[5]['_ticket_assigned_to'] ?? null );
+		$this->assertSame( array(), $this->orphans );
 	}
 
 	public function test_factory_reset_removes_the_new_flags(): void {
