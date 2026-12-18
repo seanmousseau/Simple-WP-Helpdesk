@@ -485,15 +485,17 @@ final class TicketsController extends WP_REST_Controller {
 	 * Deliberately not registered with a type on the route: core would reject a bad
 	 * value as `rest_invalid_param` before this runs, outside the locked error envelope.
 	 * Accepts a JSON integer, an integral float (`5.0`) or a string of digits; anything
-	 * else, and anything below 1 (versions start at 1), is a validation error.
+	 * else, and anything below 1 (versions start at 1), is a validation error. A key that
+	 * is present with a `null` value is also an error; only a missing key skips the check.
 	 *
 	 * @return int|null|\WP_Error Version, null when omitted, or the validation error.
 	 */
 	private function parse_expected_version( WP_REST_Request $request ) {
-		$raw = $request->get_param( 'expected_version' );
-		if ( null === $raw ) {
+		// has_param() is true for a key sent as null (JSON body, form or query); get_param() cannot tell.
+		if ( ! $request->has_param( 'expected_version' ) ) {
 			return null;
 		}
+		$raw   = $request->get_param( 'expected_version' );
 		$value = null;
 		if ( is_int( $raw ) ) {
 			$value = $raw;

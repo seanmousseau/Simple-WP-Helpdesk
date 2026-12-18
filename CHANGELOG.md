@@ -12,6 +12,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
 - Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
 
 ## [4.2.0] — 2026-12-17 — Outbound Webhooks & Signing

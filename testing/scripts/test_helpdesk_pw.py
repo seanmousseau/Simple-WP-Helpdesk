@@ -5515,6 +5515,21 @@ def test_77_rest_tickets_crud(page: Page):
               r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
               f"got {r.status}: {r.text()[:200]}")
 
+        # An explicit null is a 400 too, and the ticket is unchanged.
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        before_null = r.json() if r.status == 200 else {}
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Urgent", "expected_version": None})
+        check("77 rest crud: expected_version null → 400 swh_rest_validation_failed",
+              r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
+              f"got {r.status}: {r.text()[:200]}")
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        after_null = r.json() if r.status == 200 else {}
+        check("77 rest crud: a null expected_version changes nothing",
+              after_null.get("priority") == before_null.get("priority")
+              and after_null.get("version") == before_null.get("version"),
+              f"got priority={after_null.get('priority')!r} version={after_null.get('version')!r}")
+
         # Omitting expected_version keeps working.
         r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
                         body={"priority": "Medium"})

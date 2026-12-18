@@ -631,7 +631,8 @@ components:
           description: |
             Optional. The ticket `version` the client last read. When it no longer
             matches, nothing is changed and the response is `409`. A value that is
-            not a whole number of 1 or more is a `400`.
+            not a whole number of 1 or more is a `400`. Leave the key out to skip
+            the check. `null` is a `400`.
     Reply:
       type: object
       description: |

@@ -1205,7 +1205,7 @@
           "expected_version": {
             "type": "integer",
             "minimum": 1,
-            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. A value that is\nnot a whole number of 1 or more is a `400`.\n"
+            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. A value that is\nnot a whole number of 1 or more is a `400`. Leave the key out to skip\nthe check. `null` is a `400`.\n"
           }
         }
       },
