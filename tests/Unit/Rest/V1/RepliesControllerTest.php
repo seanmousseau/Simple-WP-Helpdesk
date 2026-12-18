@@ -137,7 +137,7 @@ final class RepliesControllerTest extends TestCase {
 
 		( new RepliesController() )->register_routes();
 
-		$this->assertCount( 1, $registered );
+		$this->assertCount( 2, $registered );
 		$this->assertSame( Bootstrap::NAMESPACE, $registered[0]['namespace'] );
 		$this->assertSame( '/tickets/(?P<id>\d+)/replies', $registered[0]['route'] );
 		foreach ( $registered[0]['args'] as $key => $method_entry ) {

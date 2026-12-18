@@ -155,7 +155,7 @@ final class SqliteWpdb {
 			$this->pdo->exec( 'DELETE FROM wp_commentmeta' );
 			foreach ( ( $this->comment_meta )() as $comment_id => $meta ) {
 				foreach ( $meta as $key => $value ) {
-					$this->seed( 'wp_commentmeta', array( 'comment_id' => $comment_id, 'meta_key' => $key, 'meta_value' => (string) $value ) );
+					$this->seed( 'wp_commentmeta', array( 'comment_id' => $comment_id, 'meta_key' => $key, 'meta_value' => is_scalar( $value ) ? (string) $value : serialize( $value ) ) );
 				}
 			}
 		}

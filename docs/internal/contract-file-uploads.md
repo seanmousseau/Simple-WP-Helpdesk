@@ -119,7 +119,7 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | Also listed by another ticket or reply, in any status | Kept until the last of them goes. Tickets merged before 4.2.0 share their files |
 | In the Media Library (a REST reply can attach an existing item) | Kept |
 | Outside `swh-helpdesk/`, and not in the Media Library (as an item, or as a size or original of an item in the same folder) | Deleted. Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding an item |
-| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file |
+| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
 If the check for other users fails with a database error, the tool stops. Files it deleted before the error stay deleted; the file being checked, and those after it, are kept.
@@ -155,6 +155,8 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 ## REST reply attachments (Phase 4, #363)
 
 `POST /swh/v1/tickets/{id}/replies` accepts `attachments` as an `int[]` of media IDs (NOT a multipart `$_FILES` upload — clients pre-upload through the media library or `/wp-json/wp/v2/media`, then reference the resulting IDs). The reply-insert helper (`swh_insert_helpdesk_reply()`, invariant #20) validates each ID against the same MIME allowlist as `swh_handle_multiple_uploads()` — image/jpeg, image/gif, image/png, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/plain. An ID that does not exist, is not an `attachment` post type, or whose MIME falls outside the allowlist rejects the whole POST with `swh_rest_validation_failed` and `data.errors.attachments` populated.
+
+**Downloading (v4.2.1, #583).** The `url` of each item in a reply's `attachments` (REST and the `ticket.replied` webhook body) is `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, which sends the file as an attachment after the same checks as reading the reply (see `security-model.md`). A webhook receiver needs an API key with `read` scope. Only files in `swh-helpdesk/` are served; the stored upload address is no longer exposed.
 
 The admin save-post path still owns the `$_FILES` pipeline; the helper accepts `attachment_urls` (pre-uploaded URLs from `swh_handle_multiple_uploads()`) as an alternative input shape, so the two paths share the same comment-meta writer without duplicating the upload pipeline.
 

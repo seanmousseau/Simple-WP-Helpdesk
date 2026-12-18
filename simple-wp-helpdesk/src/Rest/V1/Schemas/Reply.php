@@ -168,13 +168,15 @@ final class Reply {
 		$names       = get_comment_meta( $id, '_swh_reply_orignames', true );
 		if ( is_array( $urls ) ) {
 			$name_map = is_array( $names ) ? $names : array();
-			foreach ( $urls as $url ) {
+			// The position in the stored list is the download route's index, so entries
+			// that are skipped here keep their number.
+			foreach ( array_values( $urls ) as $index => $url ) {
 				if ( ! is_string( $url ) || '' === $url ) {
 					continue;
 				}
 				$attachments[] = array(
 					'id'       => null,
-					'url'      => $url,
+					'url'      => rest_url( self::REST_NAMESPACE . '/tickets/' . $ticket_id . '/replies/' . $id . '/attachments/' . $index ),
 					'filename' => isset( $name_map[ $url ] ) && is_string( $name_map[ $url ] ) ? $name_map[ $url ] : null,
 					'mime'     => null,
 					'size'     => null,

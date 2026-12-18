@@ -165,6 +165,15 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		}
 
 		/**
+		 * Mirrors WP core's WP_REST_Request::has_param(): true for a key set to null.
+		 *
+		 * @param string $key Parameter name.
+		 */
+		public function has_param( string $key ): bool {
+			return array_key_exists( $key, $this->params );
+		}
+
+		/**
 		 * Mirrors WP core's WP_REST_Request::set_file_params().
 		 *
 		 * @param array<string,mixed> $params `$_FILES`-shaped array.
@@ -356,6 +365,9 @@ if ( ! class_exists( 'WP_Comment' ) ) {
 
 		/** @var string Comment type (e.g. helpdesk_reply). */
 		public string $comment_type = '';
+
+		/** @var string Approval state: '1' approved, '0' held, 'trash' or 'spam'. */
+		public string $comment_approved = '1';
 
 		/**
 		 * @param array<string, mixed> $data Optional property overrides.

@@ -5323,6 +5323,7 @@ def test_75_integrations_tab(page: Page):
     wp_logout(page)
 
 
+@pytest.mark.security
 def test_76_rest_auth(page: Page):
     """v4.1.0 #366 — REST auth: bearer parsing, 401 missing/invalid, WP App Password.
 
@@ -5514,6 +5515,21 @@ def test_77_rest_tickets_crud(page: Page):
               r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
               f"got {r.status}: {r.text()[:200]}")
 
+        # An explicit null is a 400 too, and the ticket is unchanged.
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        before_null = r.json() if r.status == 200 else {}
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Urgent", "expected_version": None})
+        check("77 rest crud: expected_version null → 400 swh_rest_validation_failed",
+              r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
+              f"got {r.status}: {r.text()[:200]}")
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        after_null = r.json() if r.status == 200 else {}
+        check("77 rest crud: a null expected_version changes nothing",
+              after_null.get("priority") == before_null.get("priority")
+              and after_null.get("version") == before_null.get("version"),
+              f"got priority={after_null.get('priority')!r} version={after_null.get('version')!r}")
+
         # Omitting expected_version keeps working.
         r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
                         body={"priority": "Medium"})
@@ -5582,9 +5598,66 @@ def test_78_rest_replies(page: Page):
     check("78 rest replies: empty body + no attachments → 400",
           r.status == 400, f"got {r.status}")
 
+    # ── Attachment download route (#583): same gate as reading the reply ─
+    r = api_request(page, "GET", f"/tickets/{ticket_id}/replies", key=write_key["plaintext"])
+    items = r.json() if r.status == 200 else []
+    reply = next((it for it in items if isinstance(it, dict) and public_marker in (it.get("body") or "")), {})
+    check("78 rest replies: attachment urls are the download route, not the upload address",
+          all("swh-helpdesk" not in (a.get("url") or "") for it in items if isinstance(it, dict) for a in it.get("attachments", [])))
+    if reply.get("id"):
+        att_path = f"/tickets/{ticket_id}/replies/{reply['id']}/attachments/0"
+        r = api_request(page, "GET", att_path, key=read_key["plaintext"])
+        check("78 rest replies: attachment index that does not exist → 404", r.status == 404, f"got {r.status}")
+        r = api_request(page, "GET", att_path)
+        check("78 rest replies: attachment route without a key → 401", r.status == 401, f"got {r.status}")
+
+    # ── Real download (#583): a reply with a stored file, over the API ───
+    # Needs to write into the uploads folder, which only the Docker mode can do.
+    if WP_MODE == "docker":
+        att_name = f"rest78-{_ts}.txt"
+        att_body = f"rest78-bytes-{_ts}"
+        wrote = _write_upload_file(att_name, att_body)
+        check("78 rest replies: test file written to the uploads folder", wrote)
+        code = (
+            '$u = wp_get_upload_dir();'
+            f' $c = wp_insert_comment( array( "comment_post_ID" => {ticket_id}, "comment_type" => "helpdesk_reply", "comment_content" => "ATT_78_{_ts}", "comment_approved" => 1 ) );'
+            f' update_comment_meta( $c, "_attachments", array( $u["baseurl"] . "/swh-helpdesk/{att_name}" ) );'
+            ' echo $c;'
+        )
+        att_reply = wpcli(f"eval '{code}'").strip()
+        other_ticket = wpcli(
+            'eval \'echo wp_insert_post( array( "post_type" => "helpdesk_ticket", "post_status" => "publish", "post_title" => "rest78 other" ) );\''
+        ).strip()
+        r = api_request(page, "GET", f"/tickets/{ticket_id}/replies", key=read_key["plaintext"])
+        items = r.json() if r.status == 200 else []
+        mine = next((it for it in items if isinstance(it, dict) and str(it.get("id")) == att_reply), {})
+        atts = mine.get("attachments") or []
+        check("78 rest replies: the reply lists one attachment", len(atts) == 1, f"reply={att_reply}, attachments={atts}")
+        if atts:
+            url = atts[0]["url"]
+            check("78 rest replies: attachment url is the REST route",
+                  "/replies/" + att_reply + "/attachments/0" in url and "swh-helpdesk" not in url, url)
+            dl = page.context.request.get(url, headers={"Authorization": f"Bearer {read_key['plaintext']}"})
+            hdrs = {k.lower(): v for k, v in dl.headers.items()}
+            check("78 rest replies: download with a read key → 200", dl.status == 200, f"got {dl.status}")
+            check("78 rest replies: downloaded bytes equal the stored file", dl.body().decode("utf-8", "replace") == att_body)
+            check("78 rest replies: download is an attachment",
+                  hdrs.get("content-disposition", "").startswith("attachment"), hdrs.get("content-disposition", ""))
+            check("78 rest replies: download sends nosniff", hdrs.get("x-content-type-options") == "nosniff")
+            check("78 rest replies: download is not cached", "no-store" in hdrs.get("cache-control", ""), hdrs.get("cache-control", ""))
+            nokey = page.context.request.get(url)
+            check("78 rest replies: download without a key → 401", nokey.status == 401, f"got {nokey.status}")
+            if other_ticket.isdigit():
+                r = api_request(page, "GET", f"/tickets/{other_ticket}/replies/{att_reply}/attachments/0", key=read_key["plaintext"])
+                check("78 rest replies: another ticket's id cannot reach the file → 404", r.status == 404, f"got {r.status}")
+        wpcli(f"comment delete {att_reply} --force")
+        if other_ticket.isdigit():
+            wpcli(f"post delete {other_ticket} --force")
+
     screenshot(page, "78_rest_replies")
 
 
+@pytest.mark.security
 def test_79_rest_ancillary(page: Page):
     """v4.1.0 #364 — REST ancillary: technicians, categories, settings/public allowlist."""
     print("\n[79] REST ancillary endpoints + public allowlist drift")
@@ -5642,6 +5715,7 @@ def test_79_rest_ancillary(page: Page):
     screenshot(page, "79_rest_ancillary")
 
 
+@pytest.mark.security
 def test_80_rest_rate_limit(page: Page):
     """v4.1.0 #367 — rate limit: per-key override, default 60/min, 429 headers."""
     print("\n[80] REST rate limit + 429 headers")
@@ -5695,6 +5769,7 @@ def test_80_rest_rate_limit(page: Page):
     screenshot(page, "80_rest_rate_limit")
 
 
+@pytest.mark.security
 def test_81_rest_capability(page: Page):
     """v4.1.0 #366 — capability matrix + scope rejection.
 
@@ -6170,6 +6245,7 @@ def _wh_check_delivery(tag: str, req: dict, secret: str, sub_id: str, event: str
     return body
 
 
+@pytest.mark.security
 def test_84_webhooks_signing(page: Page):
     """v4.2.0 #372/#378 — signature recomputed in Python; headers; payload for form, REST and admin tickets; no internal notes."""
     print("\n[84] Outbound webhooks — signing and payload")
@@ -6467,6 +6543,7 @@ def test_85_webhooks_retry(page: Page):
             wh.reset_receiver()
 
 
+@pytest.mark.security
 def test_86_webhooks_ssrf(page: Page):
     """v4.2.0 #374/#378 — private and metadata addresses are refused with an explicit error; a 302 is not followed."""
     print("\n[86] Outbound webhooks — network safety")
@@ -6562,6 +6639,7 @@ def test_86_webhooks_ssrf(page: Page):
             wh.reset_receiver()
 
 
+@pytest.mark.security
 def test_87_restrict_assigned_everywhere(page: Page):
     """v4.2.0 — "Restrict technicians to assigned tickets" covers the inbox, drawer and REST API.
 

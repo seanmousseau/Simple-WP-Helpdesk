@@ -511,6 +511,31 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 'High', $this->post_meta[42]['_ticket_priority'] );
 	}
 
+	/** An explicit null is not "omitted": it is a 400 and nothing is written. */
+	public function test_patch_with_explicit_null_expected_version_is_400_and_writes_nothing(): void {
+		$this->boot_rest_update();
+		$before = $this->post_meta;
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => null, 'subject' => 'x' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::VALIDATION_FAILED, $err->get_error_code() );
+		$data = $err->get_error_data();
+		$this->assertSame( 400, $data['status'] );
+		$this->assertArrayHasKey( 'expected_version', $data['errors'] );
+		$this->assertSame( array(), $this->events, 'Nothing is fired for a null version.' );
+		$this->assertSame( $before, $this->post_meta, 'Nothing is written for a null version.' );
+	}
+
+	/** Leaving the key out still skips the check (same as before). */
+	public function test_patch_without_expected_version_still_skips_the_check(): void {
+		$this->boot_rest_update();
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'priority' => 'High' ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+	}
+
 	/**
 	 * Anything that is not a whole number of at least 1 is a 400 in the validation envelope,
 	 * before anything is written.

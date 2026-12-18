@@ -59,7 +59,7 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | File upload abuse | Extension allowlist via `swh_allowed_file_types` filter (`jpg, jpeg, jpe, png, gif, pdf, doc, docx, txt` by default — `class-shortcode.php:57, 517`). Size/count limits (`swh_max_upload_size`, `swh_max_upload_count`). Uploads confined to `wp-content/uploads/swh-helpdesk/`. Retention cron prunes orphans. | `frontend/class-shortcode.php` upload handlers; retention cron at `includes/class-cron.php`. |
 | Reply or mail flooding through failed portal saves | The rate-limit lock is held while a request is processed and released only when nothing was saved, so each client IP has at most one attempt per ticket and action in progress. Email to staff about unsaved messages has its own 30-second lock. | `swh_release_rate_limit()` in `includes/helpers.php`; `swh_portal_may_email_unsaved()` in `frontend/class-portal.php`. |
 | Personal data left after deletion | Every delete tool finds tickets in all post statuses, Trash and auto-drafts included. The query is fixed to the `helpdesk_ticket` post type, and a per-email delete compares the address again in PHP, because database collations can treat `é` and `e` as equal. Factory reset and uninstall delete every `swh_settings_*` group, which hold API key hashes and the inbound secret. On a database error every tool stops and reports it, and factory reset and uninstall then keep the settings. | `swh_deletion_query()`, `swh_find_ticket_ids_in_any_status()` and `swh_find_client_ticket_ids()` in `includes/class-ticket.php`; `swh_delete_all_settings()` in `includes/class-installer.php`. |
-| Deleting data that is still needed | A file is deleted only when no other ticket or reply lists it, and never when it belongs to the Media Library. Retention counts in UTC, keeps tickets with a recent reply, and never changes reply text. | `swh_delete_ticket_file()` and `swh_older_than_sql()` in `includes/class-ticket.php`; `includes/class-cron.php`. |
+| Deleting data that is still needed | A file is deleted only when no other ticket or reply lists it, and never when it belongs to the Media Library. One exception: a pre-1.0 ticket's `_ticket_attachment_id` item is deleted unless it is attached to another post or another ticket or reply links to its file (`swh_delete_legacy_attachment()`); see `contract-file-uploads.md`. Retention counts in UTC, keeps tickets with a recent reply, and never changes reply text. | `swh_delete_ticket_file()` and `swh_older_than_sql()` in `includes/class-ticket.php`; `includes/class-cron.php`. |
 | SQL injection | All raw SQL is parameterised through `$wpdb->prepare()`. The plugin runs no string-concatenated queries; direct queries (e.g. the comment-type migration at `class-installer.php:94-103` and the uninstall sweeps at `class-installer.php:228-229`) use `prepare()` or static string literals with no user input. | `class-installer.php:94-103, 228-229, 119`. |
 | Misconfigured anti-spam | Fails **closed**. Missing reCAPTCHA Enterprise credentials, invalid JSON response, or missing success flag all return `true` (i.e. "block submission"). | `helpers.php:392-393, 404, 421-422, 435-437, 453-455`. |
 | SSRF through an outbound webhook URL | HTTPS only, every resolved address must be public, the connection is pinned to a checked address, redirects are never followed. See [Outbound webhook requests](#outbound-webhook-requests-v420-374). | `src/Webhooks/UrlGuard.php`, `src/Webhooks/Transport.php`. |
@@ -131,6 +131,10 @@ The v4.1.0 REST surface introduces operator-issued API keys as a second-class au
 
 The helper never logs the bearer token. The plaintext exists only in the in-memory request scope.
 
+#### Reply attachment download (v4.2.1, #583)
+
+`GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}` is as strict as reading the reply. Checks, in order, each answering the same `404` without a name or path: the caller passed `swh_rest_require( 'read' )`; the ticket exists and `swh_user_can_access_ticket()` allows it (restricted technicians); the reply is a `helpdesk_reply` on this ticket and approved or pending (not Trash or spam); an internal note needs `write` scope, read from `RequestState`, never from request parameters; the `index`th stored URL resolves with `swh_resolve_upload_url()` to a file whose real path is inside `swh-helpdesk/` (a Media Library file is never served here). The response is `Content-Disposition: attachment`, `no-store, private`, `nosniff`. Each download is written to the API access log as a `read`.
+
 #### Per-route capability matrix (v4.1.0)
 
 The matrix below is **documented here** and **enforced per-route** by each phase's controller via `swh_rest_require( 'read' | 'write' )`.
@@ -139,6 +143,7 @@ The matrix below is **documented here** and **enforced per-route** by each phase
 |---|---|---|
 | `GET /tickets*`, `GET /replies*` | `edit_posts` | `read` |
 | `POST /tickets`, `PATCH /tickets/*`, `POST /replies` | `edit_posts` | `write` |
+| `GET /replies/{reply_id}/attachments/{index}` | `edit_posts` | `read`; an internal note's file needs `write` |
 | `GET /users/technicians`, `GET /categories` | `edit_posts` | `read` |
 | `GET /settings/public` | **public** (no auth) | n/a |
 | `GET /openapi.json` | **public** | n/a (Phase 8) |

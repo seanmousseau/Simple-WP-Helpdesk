@@ -88,7 +88,7 @@ The `reply` object:
 | `author` | object | `type` (`staff` or `client`), `id` (user ID, or `null` for a client), `display_name` and `email`. `display_name` and `email` are `null` when the reply has none. |
 | `is_internal_note` | boolean | Always `false`. |
 | `created_at` | integer | Unix time in seconds. |
-| `attachments` | list | Each item has `id`, `url`, `filename`, `mime` and `size`. `id`, `mime` and `size` are always `null`. `filename` is `null` when the original name is not known. `url` is the address of the stored file, as in the REST API. It is not a portal link with a token, and the uploads folder is protected, so a request from your service may be refused. The plugin does not add a way to download it. |
+| `attachments` | list | Each item has `id`, `url`, `filename`, `mime` and `size`. `id`, `mime` and `size` are always `null`. `filename` is `null` when the original name is not known. `url` is the address of the REST download route for the file, `GET /wp-json/swh/v1/tickets/<ticket>/replies/<reply>/attachments/<index>`, as in the REST API. It is not a portal link. Send an [API key](../api-keys) with `read` scope in the `Authorization: Bearer` header to download the file; without a key the answer is `401`. Before 4.2.1 this was the stored upload address, which the protected uploads folder refuses. |
 | `links` | object | `self` and `ticket`: REST API URLs. |
 
 **Internal notes are never sent.** Neither the note nor an event caused by it leaves the site. The automatic lines "ticket closed by client" and "re-opened by client" are not sent as replies either; the status events cover them. A re-open that comes with a message from the client is sent as `ticket.replied`.
