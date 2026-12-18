@@ -10,9 +10,14 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Changed
+
+- REST and webhook: a reply's `attachments[].url` now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. A webhook receiver that downloads a reply file needs an API key with `read` scope (#583).
+
 ### Fixed
 
 - REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
+- REST: reply attachment links no longer lead to an address that answers `403`; the new download route has the same access rules as reading the reply (internal notes need `write` scope, restricted technicians see only their tickets) (#583).
 - Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
 
 ## [4.2.0] — 2026-12-17 — Outbound Webhooks & Signing

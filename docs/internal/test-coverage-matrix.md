@@ -407,6 +407,7 @@ Phase 10 of v4.1.0 adds seven Playwright sections (`testing/scripts/test_helpdes
 | Ticket payload: `sla.breached`, `sla.due_at` | N/A | ✓ `TicketSchemaTest` | ✓ | N/A (no L4 coverage; test_77 does not read them) | N/A |
 | Replies GET list + internal-note scope visibility | N/A | ✓ `RepliesControllerTest` | ✓ | **✓ test_78_rest_replies** | N/A |
 | Replies POST create + attachment validation | N/A | ✓ `RepliesControllerTest` | ✓ | **✓ test_78_rest_replies** | N/A |
+| Reply attachment download route (access checks, 404 cases, `attachments[].url`) | N/A | ✓ `RepliesAttachmentRouteTest`, `PayloadTest` | ✓ | **✓ test_78_rest_replies** (404 / 401 only; a real file is covered by unit tests) | N/A |
 | Technicians / Categories / Settings/public | N/A | ✓ `UsersControllerTest`, `CategoriesControllerTest`, `SettingsControllerTest` | ✓ `PublicSettingsAllowlistTest` | **✓ test_79_rest_ancillary** | N/A |
 | Public settings allowlist drift | N/A | ✓ `PublicSettingsAllowlistTest` | ✓ | **✓ test_79_rest_ancillary** | N/A |
 | Rate limit (per-key override, 429 + headers) | N/A | ✓ `RateLimiterTest`, `BootstrapTest`, `ResponseDecoratorTest` | ✓ `RateLimiterTest` | **✓ test_80_rest_rate_limit** | N/A |

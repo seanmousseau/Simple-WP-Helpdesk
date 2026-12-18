@@ -18,6 +18,7 @@ Since 4.1.0 it covers tickets, replies and some read-only lists. Calls authentic
 | `GET` `POST` | `/wp-json/swh/v1/tickets` | List and create tickets | Stable (v4.1+) |
 | `GET` `PATCH` | `/wp-json/swh/v1/tickets/<id>` | Read and update one ticket | Stable (v4.1+) |
 | `GET` `POST` | `/wp-json/swh/v1/tickets/<id>/replies` | List and add replies | Stable (v4.1+) |
+| `GET` | `/wp-json/swh/v1/tickets/<id>/replies/<reply_id>/attachments/<index>` | Download one reply attachment (the `attachments[].url` of a reply) | Stable (v4.2.1+) |
 | `GET` | `/wp-json/swh/v1/users/technicians` | Staff who can be assigned | Stable (v4.1+) |
 | `GET` | `/wp-json/swh/v1/categories` | Ticket categories | Stable (v4.1+) |
 | `GET` | `/wp-json/swh/v1/settings/public` | Settings that are safe to share | Stable (v4.1+) |

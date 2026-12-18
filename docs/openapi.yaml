@@ -281,6 +281,45 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Parent ticket ID.
+        schema: { type: integer }
+      - name: reply_id
+        in: path
+        required: true
+        description: Reply ID. It must be a reply on this ticket.
+        schema: { type: integer }
+      - name: index
+        in: path
+        required: true
+        description: Zero-based position of the file in the reply's `attachments` list.
+        schema: { type: integer, minimum: 0 }
+    get:
+      tags: [Replies]
+      summary: Download a reply attachment
+      description: |
+        Sends one file of a reply as a download (`Content-Disposition: attachment`,
+        `Cache-Control: no-store, private`, `X-Content-Type-Options: nosniff`).
+        The caller needs what reading the reply needs: `read` scope, and a ticket
+        a technician restricted to assigned tickets may open. The file of an internal
+        note needs `write` scope. A reply in the Trash or marked as spam, a reply of
+        another ticket, an index that does not exist and a file outside the plugin's
+        upload folder all answer `404`, with no file name in the error.
+      operationId: downloadReplyAttachment
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /swh/v1/users/technicians:
     get:
       tags: [Users]
@@ -666,7 +705,7 @@ components:
             type: object
             properties:
               id: { type: [integer, "null"] }
-              url: { type: string, format: uri }
+              url: { type: string, format: uri, description: Address of the download route for this file. Needs the same API key. }
               filename: { type: [string, "null"] }
               mime: { type: [string, "null"] }
               size: { type: [integer, "null"] }

@@ -5598,6 +5598,19 @@ def test_78_rest_replies(page: Page):
     check("78 rest replies: empty body + no attachments → 400",
           r.status == 400, f"got {r.status}")
 
+    # ── Attachment download route (#583): same gate as reading the reply ─
+    r = api_request(page, "GET", f"/tickets/{ticket_id}/replies", key=write_key["plaintext"])
+    items = r.json() if r.status == 200 else []
+    reply = next((it for it in items if isinstance(it, dict) and public_marker in (it.get("body") or "")), {})
+    check("78 rest replies: attachment urls are the download route, not the upload address",
+          all("swh-helpdesk" not in (a.get("url") or "") for it in items if isinstance(it, dict) for a in it.get("attachments", [])))
+    if reply.get("id"):
+        att_path = f"/tickets/{ticket_id}/replies/{reply['id']}/attachments/0"
+        r = api_request(page, "GET", att_path, key=read_key["plaintext"])
+        check("78 rest replies: attachment index that does not exist → 404", r.status == 404, f"got {r.status}")
+        r = api_request(page, "GET", att_path)
+        check("78 rest replies: attachment route without a key → 401", r.status == 401, f"got {r.status}")
+
     screenshot(page, "78_rest_replies")
 
 

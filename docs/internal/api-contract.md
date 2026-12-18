@@ -223,6 +223,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 |---|---|---|---|---|
 | GET | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `read` | 200 + array of reply payloads / 404 if ticket unknown |
 | POST | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `write` | 201 + reply payload / 400 / 404 |
+| GET | `/swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}` | `edit_posts` | `read` (internal note: `write`) | 200 + file bytes / 404 |
 
 Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical reply-insert helper (invariant #20, design-document.md). The controller never calls `wp_insert_comment` directly. Body is `wp_kses_post`-sanitised at the helper boundary; attachment media IDs are validated (must exist, must be `attachment` post type, must pass the MIME allowlist that mirrors `swh_handle_multiple_uploads()`). Internal notes (`is_internal_note=true`) store `_is_internal_note=1` on the comment (if that fails, the comment is deleted and the call fails; if the delete also fails, the unmarked comment stays, the portal can show it, and the logged error needs investigation) and are excluded from GET responses returned to `read`-scope callers.
 
@@ -243,7 +244,7 @@ Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical r
   "is_internal_note": false,
   "created_at": 1716800000,
   "attachments": [
-    { "id": null, "url": "https://example.com/wp-content/uploads/swh-helpdesk/file.pdf", "filename": "file.pdf", "mime": null, "size": null }
+    { "id": null, "url": "https://example.com/wp-json/swh/v1/tickets/42/replies/1001/attachments/0", "filename": "file.pdf", "mime": null, "size": null }
   ],
   "links": {
     "self":   "https://example.com/wp-json/swh/v1/tickets/42/replies/1001",
@@ -251,6 +252,8 @@ Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical r
   }
 }
 ```
+
+**Attachment URLs (v4.2.1, #583).** `attachments[].url` is the address of the download route `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, not the stored upload address (which the protected uploads folder refuses). `index` is the zero-based position in the reply's stored list. The route needs the same access as reading the reply: `read` scope, `swh_user_can_access_ticket()` for a restricted technician, `write` scope for an internal note; the reply must belong to the ticket and not be in the Trash or marked as spam. Every other case, including an index that does not exist and a file outside `swh-helpdesk/`, is a `404` (`swh_rest_not_found`) with no file name in it. The webhook `ticket.replied` body carries the same URL, so a receiver needs an API key with `read` scope to download.
 
 **POST `/swh/v1/tickets/{id}/replies` body:**
 

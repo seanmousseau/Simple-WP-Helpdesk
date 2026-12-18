@@ -131,6 +131,10 @@ The v4.1.0 REST surface introduces operator-issued API keys as a second-class au
 
 The helper never logs the bearer token. The plaintext exists only in the in-memory request scope.
 
+#### Reply attachment download (v4.2.1, #583)
+
+`GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}` is as strict as reading the reply. Checks, in order, each answering the same `404` without a name or path: the caller passed `swh_rest_require( 'read' )`; the ticket exists and `swh_user_can_access_ticket()` allows it (restricted technicians); the reply is a `helpdesk_reply` on this ticket and approved or pending (not Trash or spam); an internal note needs `write` scope, read from `RequestState`, never from request parameters; the `index`th stored URL resolves with `swh_resolve_upload_url()` to a file whose real path is inside `swh-helpdesk/` (a Media Library file is never served here). The response is `Content-Disposition: attachment`, `no-store, private`, `nosniff`. Each download is written to the API access log as a `read`.
+
 #### Per-route capability matrix (v4.1.0)
 
 The matrix below is **documented here** and **enforced per-route** by each phase's controller via `swh_rest_require( 'read' | 'write' )`.
@@ -139,6 +143,7 @@ The matrix below is **documented here** and **enforced per-route** by each phase
 |---|---|---|
 | `GET /tickets*`, `GET /replies*` | `edit_posts` | `read` |
 | `POST /tickets`, `PATCH /tickets/*`, `POST /replies` | `edit_posts` | `write` |
+| `GET /replies/{reply_id}/attachments/{index}` | `edit_posts` | `read`; an internal note's file needs `write` |
 | `GET /users/technicians`, `GET /categories` | `edit_posts` | `read` |
 | `GET /settings/public` | **public** (no auth) | n/a |
 | `GET /openapi.json` | **public** | n/a (Phase 8) |

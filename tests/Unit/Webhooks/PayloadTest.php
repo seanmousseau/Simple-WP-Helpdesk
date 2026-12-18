@@ -184,6 +184,16 @@ final class PayloadTest extends TestCase {
 		$this->assertFalse( $data['reply']['is_internal_note'] );
 	}
 
+	public function test_webhook_reply_payload_carries_the_rest_url(): void {
+		$this->add_comment( 900, 42 );
+		$this->comment_meta[900]['_attachments'] = array( 'https://example.com/wp-content/uploads/swh-helpdesk/a.txt' );
+
+		$data = Payload::ticket_data( 42, 900 );
+
+		$this->assertSame( 'https://example.com/wp-json/swh/v1/tickets/42/replies/900/attachments/0', $data['reply']['attachments'][0]['url'] );
+		$this->assertStringNotContainsString( 'swh-helpdesk', (string) json_encode( $data['reply']['attachments'] ) );
+	}
+
 	/** @return array<string, array<int, mixed>> */
 	public static function internal_flags(): array {
 		return array(

@@ -366,6 +366,9 @@ if ( ! class_exists( 'WP_Comment' ) ) {
 		/** @var string Comment type (e.g. helpdesk_reply). */
 		public string $comment_type = '';
 
+		/** @var string Approval state: '1' approved, '0' held, 'trash' or 'spam'. */
+		public string $comment_approved = '1';
+
 		/**
 		 * @param array<string, mixed> $data Optional property overrides.
 		 */
