@@ -177,7 +177,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
 | Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
 | Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
-| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); the send is attempted and its result is not checked, so it is not guaranteed. Uploaded files are deleted, unless that email was sent and links to them (classic form only) |
+| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); while that limit is active no email is sent. Classic reply and reopen: if the email was sent, the uploaded files are kept and the email links to them; if it was skipped or failed, they are deleted. v2 reply: the files are always deleted, whatever the email's result |
 | Some files refused (size, count or type) | The reply is saved with the accepted files. The client is told how many files were refused and which limit applied |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |
 

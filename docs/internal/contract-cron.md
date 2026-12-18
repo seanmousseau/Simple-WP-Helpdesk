@@ -80,12 +80,12 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Behavior:**
 1. If `days <= 0`, exit.
 2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included.
-3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes.
+3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes. Exception: a pre-1.0 ticket's `_ticket_attachment_id` item is deleted from the Media Library when no other post or ticket uses it.
 4. Add a "System Maintenance" internal note for the ticket or the reply (`swh_add_retention_note()`). **The text of a reply is never changed:** under cron, `wp_update_comment()` strips HTML and backslashes from it.
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
 
-**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again. If `delete_post_meta()` fails for a key, the ticket's file step stops without a log and the job goes on to reply cleanup. Earlier keys of that ticket may already be cleared, and the files that were eligible may already be deleted; shared and Media Library files stay.
+**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again. If `delete_post_meta()` fails for a key, the ticket's file step stops without a log and the job goes on to reply cleanup. Earlier keys of that ticket may already be cleared, and the files that were eligible may already be deleted, including a pre-1.0 `_ticket_attachment_id` Media Library item; other shared and Media Library files stay.
 
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
