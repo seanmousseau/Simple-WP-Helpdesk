@@ -47,7 +47,8 @@ class LifecycleActionsTest extends TestCase {
 			'return' => '1',
 		] );
 		// TicketVersion changes the version in one SQL statement; nothing here needs its result.
-		$GLOBALS['wpdb'] = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		$this->saved_wpdb = array( $GLOBALS['wpdb'] ?? null );
+		$GLOBALS['wpdb']  = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 	}

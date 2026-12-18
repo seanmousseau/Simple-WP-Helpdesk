@@ -114,6 +114,21 @@ trait ReplyPathHarness {
 	/** Counter for wp_generate_password(), so every token is distinct. */
 	private int $next_token = 1;
 
+	/** @var array<int, mixed>|null The $wpdb global from before fake_wordpress(), in a one-element list. */
+	private ?array $saved_wpdb = null;
+
+	/**
+	 * Put the $wpdb global back after each test.
+	 *
+	 * @after
+	 */
+	public function restore_version_wpdb(): void {
+		if ( null !== $this->saved_wpdb ) {
+			$GLOBALS['wpdb'] = $this->saved_wpdb[0];
+			$this->saved_wpdb = null;
+		}
+	}
+
 	/** Load the real plugin files before any same-named stub can be registered. */
 	private function load_reply_path_files(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
@@ -324,7 +339,8 @@ trait ReplyPathHarness {
 			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
 		}
 		// TicketVersion changes the version in one SQL statement; apply it to this store, as a bump event.
-		$GLOBALS['wpdb'] = new VersionWpdb(
+		$this->saved_wpdb ??= array( $GLOBALS['wpdb'] ?? null );
+		$GLOBALS['wpdb']  = new VersionWpdb(
 			function ( int $id, ?string $expected ): int {
 				if ( ! isset( $this->post_meta[ $id ]['_swh_version'] ) || ( null !== $expected && (string) $this->post_meta[ $id ]['_swh_version'] !== $expected ) ) {
 					return 0;

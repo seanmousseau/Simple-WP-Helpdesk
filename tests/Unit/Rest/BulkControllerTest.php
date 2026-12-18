@@ -9,11 +9,16 @@ use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
 final class BulkControllerTest extends TestCase {
+	private ?\SWH\Tests\Support\MetaStore $store = null;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 	}
 	protected function tearDown(): void {
+		if ( null !== $this->store ) {
+			$this->store->uninstall();
+		}
 		WP_Mock::tearDown(); }
 
 	public function test_register_route_registers_post_bulk_action(): void {
@@ -44,6 +49,7 @@ final class BulkControllerTest extends TestCase {
 		$options->seed( 'swh_resolved_status', 'Resolved' );
 		$store = new \SWH\Tests\Support\MetaStore();
 		$store->install();
+		$this->store = $store;
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
 		foreach ( $ids as $i => $id ) {
 			$store->posts[ $id ]                    = 'helpdesk_ticket';

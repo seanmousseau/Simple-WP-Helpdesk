@@ -47,6 +47,7 @@ final class BulkControllerStateTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$this->store->uninstall();
 		WP_Mock::tearDown();
 	}
 

@@ -32,6 +32,17 @@ final class MetaStore {
 	/** @var array<int, string[]> user id => roles */
 	public array $users = array();
 
+	/** @var array<int, mixed>|null The $wpdb global from before install(), in a one-element list. */
+	private ?array $saved_wpdb = null;
+
+	/** Put the $wpdb global back; call from tearDown(). */
+	public function uninstall(): void {
+		if ( null !== $this->saved_wpdb ) {
+			$GLOBALS['wpdb']  = $this->saved_wpdb[0];
+			$this->saved_wpdb = null;
+		}
+	}
+
 	public function install(): void {
 		WP_Mock::userFunction(
 			'get_post',
@@ -75,7 +86,8 @@ final class MetaStore {
 		);
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		// TicketVersion changes the version in one SQL statement; apply it here and record it as a write.
-		$GLOBALS['wpdb'] = new VersionWpdb(
+		$this->saved_wpdb = array( $GLOBALS['wpdb'] ?? null );
+		$GLOBALS['wpdb']  = new VersionWpdb(
 			function ( int $id, ?string $expected ): int {
 				if ( ! isset( $this->meta[ $id ]['_swh_version'] ) || ( null !== $expected && (string) $this->meta[ $id ]['_swh_version'] !== $expected ) ) {
 					return 0;

@@ -13,6 +13,7 @@ use WP_REST_Request;
 use WP_REST_Server;
 
 require_once dirname( __DIR__, 3 ) . '/Support/ReplyPathHarness.php';
+require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 /**
  * Unit tests for {@see \SWH\Rest\V1\TicketsController} — the v4.1.0 Phase 3
@@ -36,6 +37,11 @@ final class TicketsControllerTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->saved_wpdb = array( $GLOBALS['wpdb'] ?? null );
+		// TicketVersion changes the version in one SQL statement; these tests do not read its result.
+		$GLOBALS['wpdb'] = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		Bootstrap::reset_for_tests();
 
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
@@ -207,7 +213,11 @@ final class TicketsControllerTest extends TestCase {
 	}
 
 	public function test_create_item_201_on_success(): void {
-		WP_Mock::userFunction( 'wp_insert_post', array( 'return' => 77 ) );
+		$insert_args = null;
+		WP_Mock::userFunction( 'wp_insert_post', array( 'return' => function ( $args ) use ( &$insert_args ) {
+			$insert_args = $args;
+			return 77;
+		} ) );
 		$this->stub_ticket_environment( 77 );
 		WP_Mock::userFunction( 'get_post', array( 'args' => array( 77 ), 'return' => $this->fake_post( 77 ) ) );
 		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
@@ -223,6 +233,7 @@ final class TicketsControllerTest extends TestCase {
 		$response = ( new TicketsController() )->create_item( $req );
 		$this->assertSame( 201, $response->get_status() );
 		$this->assertSame( 77, $response->get_data()['id'] );
+		$this->assertSame( array( '_swh_version' => 1 ), $insert_args['meta_input'] ?? null, 'Create seeds the version row.' );
 	}
 
 	/**

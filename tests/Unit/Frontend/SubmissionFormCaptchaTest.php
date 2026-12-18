@@ -82,5 +82,6 @@ final class SubmissionFormCaptchaTest extends TestCase {
 	public function test_new_ticket_with_a_valid_captcha_answer_is_created( string $method ): void {
 		$this->submit( $method, 'good' );
 		$this->assertSame( array( 'Help' ), array_column( $this->inserted, 'post_title' ) );
+		$this->assertSame( array( array( '_swh_version' => 1 ) ), array_column( $this->inserted, 'meta_input' ), 'The form seeds the version row.' );
 	}
 }

@@ -30,7 +30,12 @@ final class TicketVersion {
 		$raw = get_post_meta( $ticket_id, self::META_KEY, true );
 		if ( ! is_numeric( $raw ) ) {
 			// A ticket from before 4.0, or one created without a row: seed 1.
-			self::ensure_row( $ticket_id );
+			try {
+				self::ensure_row( $ticket_id );
+			} catch ( \RuntimeException $e ) {
+				// A read never fails on a seeding error; the next claim or bump reports it.
+				return 1;
+			}
 			$raw = get_post_meta( $ticket_id, self::META_KEY, true );
 			if ( ! is_numeric( $raw ) ) {
 				return 1;
@@ -42,11 +47,19 @@ final class TicketVersion {
 
 	/**
 	 * Seeds the version row with 1 when it is missing. Never overwrites a row.
+	 *
+	 * @throws \RuntimeException When the INSERT fails: add_post_meta() returns false both for "row exists" and for a database error, so the error is read from $wpdb.
 	 */
 	public static function ensure_row( int $ticket_id ): void {
+		global $wpdb;
 		// Unique add: a row that exists (even one this request's cache cannot see) is kept.
 		if ( add_post_meta( $ticket_id, self::META_KEY, 1, true ) ) {
 			wp_cache_delete( $ticket_id, 'post_meta' );
+			return;
+		}
+		if ( is_object( $wpdb ) && '' !== (string) ( $wpdb->last_error ?? '' ) ) {
+			self::log( 'seed', $ticket_id );
+			throw new \RuntimeException( 'Ticket version seed failed.' );
 		}
 	}
 
@@ -54,7 +67,10 @@ final class TicketVersion {
 	 * Moves the version from $expected to $expected + 1 in one statement.
 	 *
 	 * The WHERE clause holds the expected value, so the decision is the
-	 * database's, never a cached read. True only when exactly one row changed.
+	 * database's, never a cached read. True when at least one row changed:
+	 * wp_postmeta has no unique key, so a duplicate version row (two first
+	 * readers can both seed) changes two rows in one winning statement, and
+	 * requiring exactly one would make that ticket unclaimable for good.
 	 * A caller that loses (false) answers 409 and writes nothing.
 	 *
 	 * @param int $ticket_id Ticket post ID.
@@ -69,7 +85,7 @@ final class TicketVersion {
 			self::log( 'claim', $ticket_id );
 			throw new \RuntimeException( 'Ticket version claim failed.' );
 		}
-		return 1 === $changed;
+		return $changed >= 1;
 	}
 
 	/**
@@ -77,9 +93,14 @@ final class TicketVersion {
 	 * On a database error it logs the ticket ID and returns the unchanged version.
 	 */
 	public static function bump( int $ticket_id ): int {
-		self::ensure_row( $ticket_id );
-		if ( false === self::update( $ticket_id, false, 0 ) ) {
-			self::log( 'bump', $ticket_id );
+		try {
+			self::ensure_row( $ticket_id );
+			if ( false === self::update( $ticket_id, false, 0 ) ) {
+				self::log( 'bump', $ticket_id );
+			}
+		} catch ( \RuntimeException $e ) {
+			// Already logged by ensure_row(); a bump never throws.
+			return self::current( $ticket_id );
 		}
 		return self::current( $ticket_id );
 	}

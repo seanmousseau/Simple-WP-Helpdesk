@@ -157,4 +157,30 @@ final class TicketVersionTest extends TestCase {
 		$this->assertSame( '3', $this->stored() );
 		$this->assertStringContainsString( '42', $this->log() );
 	}
+
+	public function test_duplicate_version_rows_do_not_make_a_ticket_unclaimable(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->seed( 'wp_postmeta', array( 'post_id' => 42, 'meta_key' => '_swh_version', 'meta_value' => '3' ) );
+		$this->assertTrue( TicketVersion::claim( 42, 3 ), 'two rows changed by one statement is still one winner' );
+		$this->assertFalse( TicketVersion::claim( 42, 3 ), 'a second claim at the old version loses' );
+		$this->assertTrue( TicketVersion::claim( 42, 4 ) );
+		$this->assertSame( 5, TicketVersion::current( 42 ) );
+	}
+
+	public function test_a_database_error_while_seeding_is_not_a_conflict(): void {
+		$this->add_ticket( 42 );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
+		$this->add_meta_fails = true;
+		$thrown               = false;
+		try {
+			TicketVersion::claim( 42, 1 );
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		}
+		$this->assertTrue( $thrown, 'a failed seed must throw, not return false' );
+		$this->assertStringContainsString( '42', $this->log() );
+		$this->assertNull( $this->stored() );
+		$this->assertSame( 1, TicketVersion::bump( 42 ), 'bump logs and returns the unchanged version' );
+		$this->assertNull( $this->stored() );
+	}
 }
