@@ -655,7 +655,7 @@ final class Deliveries {
 	}
 
 	/** Whether {@see abandon()} marked this delivery. Read past this process's caches. */
-	private static function is_abandoned( int $id ): bool {
+	public static function is_abandoned( int $id ): bool {
 		self::forget( $id );
 		return self::PAUSED === self::meta_string( $id, self::META_ERROR );
 	}
@@ -837,7 +837,9 @@ final class Deliveries {
 	/**
 	 * Store the result of a claimed delivery and move it out of `swh_sending`.
 	 *
-	 * Meta goes first: once the status changes, another process may act on it.
+	 * The claim is taken again first (a new claim time, set only while the old one still stands), so a sweep
+	 * that reclaimed the delivery meanwhile wins and nothing is written. Meta goes next: once the status
+	 * changes, another process may act on it. The status changes only under the new claim time.
 	 *
 	 * @param int                       $id     Delivery post ID.
 	 * @param string                    $status New status.
@@ -849,8 +851,19 @@ final class Deliveries {
 		global $wpdb;
 		$claim = self::$claims[ $id ] ?? null;
 		unset( self::$claims[ $id ] );
-		$since = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( ! is_string( $since ) || ( null !== $claim && $claim !== $since ) ) {
+		if ( null === $claim ) {
+			// Not claimed by this process: the claim on record is the one to take over.
+			$claim = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( ! is_string( $claim ) ) {
+				return false;
+			}
+		}
+		// Take the claim again before anything is written, in one statement that the database decides.
+		// A sweep that reclaimed this delivery since the claim changed its time, so this fails and
+		// nothing is written over the sweep's result. The new time is never the old one: a statement
+		// that changes nothing reports no changed row.
+		$since = gmdate( 'Y-m-d H:i:s', max( time(), (int) strtotime( $claim . ' UTC' ) + 1 ) );
+		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $since ) ) {
 			return false;
 		}
 		if ( ! self::store_meta( $id, $meta ) ) {

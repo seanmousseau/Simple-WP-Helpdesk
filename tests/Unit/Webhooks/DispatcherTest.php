@@ -717,6 +717,27 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 20, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 
+	/** A pause and a resume after the claim leave the webhook active again; only the mark shows it (#623). */
+	public function test_a_pause_and_resume_after_the_claim_is_not_sent(): void {
+		$id      = $this->enqueue();
+		$claimed = false;
+		$this->db->before_query = function ( string $sql ) use ( &$claimed ): void {
+			$claimed = $claimed || str_contains( $sql, "SET post_status = 'swh_sending'" );
+		};
+		// The read of is_active(): the webhook is paused and resumed while it runs.
+		$this->store->before_get = function ( string $key ) use ( &$claimed, $id ): void {
+			if ( $claimed && 'swh_webhook_subscriptions' === $key ) {
+				$this->store->before_get = null;
+				$this->write_meta( $id, '_swh_webhook_error', Deliveries::PAUSED ); // What abandon() leaves on the pause.
+			}
+		};
+
+		Dispatcher::run();
+
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+	}
+
 	public function test_subscription_deleted_right_after_the_claim_is_not_sent_to(): void {
 		$id = $this->enqueue();
 		$this->after_claim( fn() => $this->delete_elsewhere( $this->sub ) );
@@ -1114,7 +1135,7 @@ final class DispatcherTest extends TestCase {
 		$method = new \ReflectionMethod( Dispatcher::class, 'attempt' );
 		$method->setAccessible( true );
 
-		$result = $method->invoke( null, $delivery );
+		$result = $method->invoke( null, $id, $delivery );
 
 		$this->assertSame( array( 'retry', 'subscription_unreadable' ), array( $result['outcome'], $result['error'] ) );
 		$this->assertSame( array(), $this->http->posts );

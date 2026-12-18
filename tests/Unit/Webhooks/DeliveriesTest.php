@@ -556,6 +556,60 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( 1, Subscriptions::state( $this->sub['id'] )['failures'] );
 	}
 
+	/** A sweep that reclaims the delivery before settle() starts must keep its result: settle writes nothing (#587). */
+	public function test_a_reclaim_before_settle_writes_anything_keeps_the_reclaim_result(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->before_query = function ( string $sql ): void {
+			// The first statement of settle() is the one that takes the claim again.
+			$this->db->before_query = null;
+			Deliveries::reclaim_stale( time() + 310 );
+		};
+
+		$this->assertFalse( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		$this->assertSame( array( 'swh_queued', 'interrupted', '0' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ), $this->meta( $id, 'code' ) ) );
+	}
+
+	/** A sweep that would have reclaimed the old claim, landing at settle()'s first meta write, finds a fresh one (#587). */
+	public function test_a_reclaim_between_settle_and_its_meta_write_keeps_the_reclaim_result(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$sweep_at = (int) strtotime( $this->rows()[0]['post_modified_gmt'] . ' UTC' ) + 301; // Just past the five minutes of the claim.
+		$swept    = -1;
+		$this->meta_write_fails = function () use ( &$swept, $sweep_at ): bool {
+			if ( -1 === $swept ) {
+				$swept = Deliveries::reclaim_stale( $sweep_at );
+			}
+			return false;
+		};
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		$this->assertSame( 0, $swept, 'The retake refreshed the claim time, so the sweep finds nothing stale.' );
+		$this->assertSame( array( 'swh_delivered', '200' ), array( $this->status_of( $id ), $this->meta( $id, 'code' ) ) );
+	}
+
+	public function test_settle_takes_the_claim_again_under_a_new_time(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$before = (string) $this->rows()[0]['post_modified_gmt'];
+		$seen   = array();
+		$this->db->before_query = function ( string $sql ) use ( &$seen ): void {
+			if ( str_starts_with( $sql, 'UPDATE wp_posts' ) ) {
+				$seen[] = $sql;
+			}
+		};
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		$this->assertCount( 2, $seen, 'The retake, then the final move.' );
+		$this->assertStringContainsString( "post_status = 'swh_sending'", $seen[0] );
+		$this->assertStringContainsString( "AND post_modified_gmt = '$before'", $seen[0] );
+		$this->assertStringNotContainsString( "AND post_modified_gmt = '$before'", $seen[1], 'The final move needs the new claim time.' );
+		$this->assertStringContainsString( 'AND post_modified_gmt = ', $seen[1] );
+	}
+
 	public function test_one_stale_delivery_that_throws_does_not_stop_the_others(): void {
 		$first  = $this->enqueue();
 		$second = $this->enqueue();
@@ -718,7 +772,7 @@ final class DeliveriesTest extends TestCase {
 
 		$got = Deliveries::get( $id );
 		$this->assertSame( array( 'swh_queued', $at, 503, 'http_error' ), array( $got['status'], $got['next_attempt_at'], $got['code'], $got['error'] ) );
-		$this->assertSame( array( (string) $at ), $seen, 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
+		$this->assertSame( array( (string) $at ), array_slice( $seen, -1 ), 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
 		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
 	}
 
@@ -766,7 +820,7 @@ final class DeliveriesTest extends TestCase {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
 		$this->db->before_query = function ( string $sql ) use ( $id ): void {
-			if ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+			if ( str_starts_with( $sql, "UPDATE wp_posts SET post_status = 'swh_delivered'" ) ) { // The last move, after the meta.
 				$this->db->pdo->exec( "DELETE FROM wp_posts WHERE ID = $id" );
 			}
 		};
