@@ -277,13 +277,13 @@ function swh_render_client_portal() {
 				swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reopen', is_string( $defs['swh_msg_success_reopen'] ) ? $defs['swh_msg_success_reopen'] : '' ) ) . '</div>';
 			} else {
-				// The ticket is open again and the admin email carries the message.
-				$emailed = false;
+				// The ticket is open again and the admin email carries the text. It has no
+				// file links, because the files are removed below.
 				if ( swh_portal_may_email_unsaved( $rl_key ) ) {
-					$emailed = swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
+					swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data );
 					swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 				}
-				swh_portal_discard_unsaved( $rl_key, $emailed ? array() : $attach_urls );
+				swh_portal_discard_unsaved( $rl_key, $attach_urls );
 				echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your ticket was re-opened, but your message could not be saved. Please send it again as a reply.', 'simple-wp-helpdesk' ) . '</div>';
 			}
 			$reopen_notice = swh_upload_rejection_message( $reopen_rejected );
@@ -335,9 +335,12 @@ function swh_render_client_portal() {
 					swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
 					echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reply', is_string( $defs['swh_msg_success_reply'] ) ? $defs['swh_msg_success_reply'] : '' ) ) . '</div>';
 				} else {
-					// The admin email carries the message, so the text is not lost.
-					$emailed = swh_portal_may_email_unsaved( $rl_key ) && swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
-					swh_portal_discard_unsaved( $rl_key, $emailed ? array() : $attach_urls );
+					// The admin email carries the text, so it is not lost. It has no file
+					// links, because the files are removed below.
+					if ( swh_portal_may_email_unsaved( $rl_key ) ) {
+						swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
+					}
+					swh_portal_discard_unsaved( $rl_key, $attach_urls );
 					echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' ) . '</div>';
 				}
 				$reply_notice = swh_upload_rejection_message( $reply_rejected );
@@ -552,9 +555,7 @@ function swh_portal_may_email_unsaved( string $rl_key ): bool {
  * @return void
  */
 function swh_portal_discard_unsaved( string $rl_key, array $file_urls ): void {
-	foreach ( $file_urls as $url ) {
-		swh_delete_file_by_url( $url );
-	}
+	swh_discard_uploads( $file_urls );
 	swh_release_rate_limit( $rl_key );
 }
 

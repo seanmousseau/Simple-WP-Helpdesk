@@ -489,18 +489,22 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ), 'The v2 email has no file links.' );
 	}
 
-	/**
-	 * @testWith ["reply"]
-	 *           ["reopen"]
-	 */
-	public function test_classic_keeps_unsaved_files_only_when_the_email_links_to_them( string $action ): void {
+	public function test_classic_unsaved_reply_emails_text_without_file_links_and_deletes_the_files(): void {
 		$this->insert_fails = true;
-		$this->act( 'classic', $action, 'Important', true );
-		$this->assertStringContainsString( 'swh_file=My-File.txt', $this->events_of( 'mail' )[0][3] );
-		$this->assertSame( array(), $this->events_of( 'delete_file' ) );
+		$this->act( 'classic', 'reply', 'Important', true );
+		$body = $this->events_of( 'mail' )[0][3];
+		$this->assertStringContainsString( 'message=Important', $body );
+		$this->assertStringNotContainsString( 'swh_file=', $body, 'The files are removed, so no link may point to them.' );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ) );
+	}
 
-		$this->act( 'classic', $action, 'Important', true );
-		$this->assertCount( 1, $this->events_of( 'delete_file' ), 'The second failure sends no email, so nothing links to the file.' );
+	public function test_classic_unsaved_reopen_message_deletes_the_files(): void {
+		$this->insert_fails = true;
+		$this->act( 'classic', 'reopen', 'Important', true );
+		$body = $this->events_of( 'mail' )[0][3];
+		$this->assertStringContainsString( 'message=Important', $body );
+		$this->assertStringNotContainsString( 'swh_file=', $body );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ) );
 	}
 
 	public function test_classic_removes_unsaved_files_when_the_email_fails(): void {
@@ -508,6 +512,18 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->mail_fails   = true;
 		$this->act( 'classic', 'reply', 'Important', true );
 		$this->assertCount( 1, $this->events_of( 'delete_file' ) );
+	}
+
+	public function test_a_file_only_reply_that_cannot_link_its_file_is_an_error_and_files_are_removed(): void {
+		$this->comment_meta_fails = fn( string $key ): bool => '_attachments' === $key;
+		$_SERVER['HTTP_ACCEPT']   = 'application/json';
+		$_FILES                   = array( 'attachments' => $this->one_file() );
+		$end                      = $this->v2( 'reply', '' );
+		$this->assertSame( 'json_error', $end->how );
+		$this->assertSame( 500, $end->status );
+		$this->assertSame( array(), $this->events_of( 'replied' ) );
+		$this->assertCount( 1, $this->events_of( 'delete_comment' ), 'The comment without its file is removed.' );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ) );
 	}
 
 	/** @dataProvider portals */

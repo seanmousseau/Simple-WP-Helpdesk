@@ -349,7 +349,13 @@ function swh_add_retention_note( int $ticket_id, string $text ): void {
 	if ( ! swh_store_internal_note_flag( (int) $comment_id ) ) {
 		return;
 	}
-	update_comment_meta( $comment_id, '_swh_retention_note', '1' );
+	if ( false === update_comment_meta( $comment_id, '_swh_retention_note', '1' ) ) {
+		// Without its marker the note would count as activity and postpone deletion.
+		wp_delete_comment( (int) $comment_id, true );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the maintenance note %d on ticket %d could not be marked and was removed.', (int) $comment_id, $ticket_id ) );
+		return;
+	}
 	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 }
 

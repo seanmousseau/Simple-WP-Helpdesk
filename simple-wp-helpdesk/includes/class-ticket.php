@@ -739,6 +739,23 @@ function swh_delete_file_by_url( $url ) {
 }
 
 /**
+ * Deletes files that this request has just uploaded, because the save they belong to failed.
+ *
+ * Only files in the plugin's own folder are touched; see swh_delete_file_by_url(). Pass
+ * only the URLs this request uploaded, never a Media Library item or a file of an
+ * existing ticket.
+ *
+ * @since 4.2.1
+ * @param string[] $urls File URLs returned by swh_handle_multiple_uploads().
+ * @return void
+ */
+function swh_discard_uploads( array $urls ): void {
+	foreach ( $urls as $url ) {
+		swh_delete_file_by_url( $url );
+	}
+}
+
+/**
  * Runs a SELECT for a tool that deletes data, and stops that tool on a database error.
  *
  * `$wpdb->get_col()` returns an empty list on an error, which looks like "nothing to

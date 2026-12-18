@@ -768,6 +768,10 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		if ( $reply_result && ! is_wp_error( $reply_result ) ) {
 			$just_replied    = true;
 			$data['message'] = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
+		} else {
+			// Nothing links to this request's uploads, so remove them.
+			swh_discard_uploads( $attach_urls );
+			$attach_urls = array();
 		}
 	}
 

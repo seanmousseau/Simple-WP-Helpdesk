@@ -59,7 +59,7 @@ Same flow, scoped to the authenticated ticket. Reply attachment URLs are stored 
 
 `swh_handle_multiple_uploads()` counts refused files by reason (`size`, `count`, `other`) in its fourth parameter. `swh_upload_rejection_message()` turns the counts into the text shown to the client. A file above PHP's own upload limit counts as `size`.
 
-If the reply cannot be saved, the uploaded files are deleted. The classic form keeps them when the email to staff was sent, because that email links to them.
+If a reply cannot be saved, this request's uploaded files are deleted with `swh_discard_uploads()`. This holds for the classic portal, portal v2, the inbox drawer and the ticket editor. The email to staff carries the text and no file links. A reply whose `_attachments` link cannot be stored is deleted and counts as not saved.
 
 ### Admin ticket editor
 

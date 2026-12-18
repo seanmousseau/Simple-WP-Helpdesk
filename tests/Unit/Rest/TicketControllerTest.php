@@ -225,6 +225,16 @@ final class TicketControllerTest extends TestCase {
 		$this->assertSame( array(), $this->events, 'No status change, event or email.' );
 	}
 
+	public function test_drawer_reply_that_fails_to_insert_deletes_this_requests_uploads_only(): void {
+		$this->fake_ticket();
+		$this->insert_fails = true;
+		$response           = $this->send_reply( array( 'body' => 'Fixed' ), array( 'attachments' => $this->one_file() ) );
+
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( array( array( 'delete_file', 'My-File.txt' ) ), $this->events_of( 'delete_file' ), 'Only the uploaded file goes.' );
+		$this->assertSame( array(), $this->events_of( 'replied' ) );
+	}
+
 	public function test_drawer_rejected_resolved_status_never_emails_resolved(): void {
 		$this->fake_ticket();
 		$this->options['swh_resolved_status'] = 'Not a status';

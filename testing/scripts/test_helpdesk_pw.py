@@ -1522,6 +1522,28 @@ def test_23_file_attachments(page: Page):
                                 wpcli(f"post delete {t} --force")
                         _remove_test_files(other_name, own_name)
 
+        # ── Part 1b: A file-only reply through the portal is saved as one reply (#588) ──
+        if attach_id:
+            portal_link = wpcli(f"eval 'echo swh_get_secure_ticket_link({attach_id});'").strip()
+            replies_before = wpcli(f"comment list --post_id={attach_id} --type=helpdesk_reply --format=count").strip()
+            if portal_link.startswith("http") and replies_before.isdigit():
+                _clear_rate_limits()
+                page.goto(portal_link)
+                page.wait_for_load_state("load")
+                file_input = page.locator('[name="swh_user_reply_attachments[]"]')
+                if file_input.count() > 0:
+                    file_input.first.set_input_files(tmp_txt)
+                    page.click('[name="swh_user_reply_submit"]')
+                    page.wait_for_load_state("load", timeout=15000)
+                    replies_after = wpcli(f"comment list --post_id={attach_id} --type=helpdesk_reply --format=count").strip()
+                    check("attachment: a file-only portal reply is saved as exactly one reply",
+                          replies_after.isdigit() and int(replies_after) == int(replies_before) + 1,
+                          f"before={replies_before!r}, after={replies_after!r}")
+                else:
+                    skip("attachment: file-only portal reply", "no reply file input on the portal page")
+            else:
+                skip("attachment: file-only portal reply", "could not get the portal link")
+
         # ── Part 2: Disallowed .php file bypassing the accept attribute ───────
 
         with tempfile.NamedTemporaryFile(suffix=".php", delete=False, mode="w") as pf:

@@ -301,7 +301,13 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			update_comment_meta( $comment_id, '_swh_status_marker', '1' );
 		}
 		if ( ! empty( $attachment_urls ) ) {
-			update_comment_meta( $comment_id, '_attachments', $attachment_urls );
+			// A reply whose files cannot be linked would show no files, and the caller
+			// deletes them. Remove the reply too, before anything announces it.
+			if ( false === update_comment_meta( $comment_id, '_attachments', $attachment_urls ) ) {
+				wp_delete_comment( $comment_id, true );
+				$GLOBALS['_swh_insert_reply_last_error'] = array( 'attachments' => __( 'Failed to save the attached files.', 'simple-wp-helpdesk' ) );
+				return false;
+			}
 			if ( ! empty( $attachment_names ) ) {
 				update_comment_meta( $comment_id, '_swh_reply_orignames', $attachment_names );
 			}
