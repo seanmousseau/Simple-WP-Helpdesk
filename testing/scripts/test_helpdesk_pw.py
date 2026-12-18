@@ -1488,6 +1488,10 @@ def test_23_file_attachments(page: Page):
                 resp = page.request.get(proxy_url)
                 check("attachment: proxy serves file with HTTP 200",
                       resp.status == 200, f"got HTTP {resp.status}")
+                # #599: an attachment response must not be kept by a browser or a shared cache.
+                check("attachment: proxy response sends Cache-Control no-store",
+                      "no-store" in resp.headers.get("cache-control", ""),
+                      f"got {resp.headers.get('cache-control')!r}")
                 screenshot(page, "31_attachment_proxy")
                 wp_logout(page)
 
@@ -1517,6 +1521,28 @@ def test_23_file_attachments(page: Page):
                             if t.isdigit():
                                 wpcli(f"post delete {t} --force")
                         _remove_test_files(other_name, own_name)
+
+        # ── Part 1b: A file-only reply through the portal is saved as one reply (#588) ──
+        if attach_id:
+            portal_link = wpcli(f"eval 'echo swh_get_secure_ticket_link({attach_id});'").strip()
+            replies_before = wpcli(f"comment list --post_id={attach_id} --type=helpdesk_reply --format=count").strip()
+            if portal_link.startswith("http") and replies_before.isdigit():
+                _clear_rate_limits()
+                page.goto(portal_link)
+                page.wait_for_load_state("load")
+                file_input = page.locator('[name="swh_user_reply_attachments[]"]')
+                if file_input.count() > 0:
+                    file_input.first.set_input_files(tmp_txt)
+                    page.click('[name="swh_user_reply_submit"]')
+                    page.wait_for_load_state("load", timeout=15000)
+                    replies_after = wpcli(f"comment list --post_id={attach_id} --type=helpdesk_reply --format=count").strip()
+                    check("attachment: a file-only portal reply is saved as exactly one reply",
+                          replies_after.isdigit() and int(replies_after) == int(replies_before) + 1,
+                          f"before={replies_before!r}, after={replies_after!r}")
+                else:
+                    skip("attachment: file-only portal reply", "no reply file input on the portal page")
+            else:
+                skip("attachment: file-only portal reply", "could not get the portal link")
 
         # ── Part 2: Disallowed .php file bypassing the accept attribute ───────
 
@@ -2825,6 +2851,21 @@ def test_44_sla_breach_detection(page: Page):
               "swh-sla-breach" in row_classes,
               f"row classes: {row_classes!r}")
         screenshot(page, "54_sla_breach_row")
+
+        # Q10: warning time not earlier than breach time -> notice on the settings screen.
+        settings_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-settings"
+        wpcli("option update swh_sla_warn_hours 8")
+        wpcli("option update swh_sla_breach_hours 4")
+        page.goto(settings_url)
+        page.wait_for_load_state("load")
+        check("sla order: notice shown when warn (8) is not earlier than breach (4)",
+              page.locator(".swh-sla-order-notice").count() > 0)
+        wpcli("option update swh_sla_warn_hours 4")
+        wpcli("option update swh_sla_breach_hours 8")
+        page.goto(settings_url)
+        page.wait_for_load_state("load")
+        check("sla order: notice gone when warn (4) is earlier than breach (8)",
+              page.locator(".swh-sla-order-notice").count() == 0)
 
     finally:
         wpcli(f"option update swh_sla_breach_hours {original_breach}")
@@ -4355,6 +4396,7 @@ def test_66_drawer_opens_and_edits_status(page: Page):
 
         _drawer_error_clears_after_success(page, ticket_id)
         _drawer_resolve_then_autoclose(page, ticket_id)
+        _drawer_resolve_failure_reconciles(page, ticket_id)
 
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
@@ -4426,6 +4468,94 @@ def _drawer_error_clears_after_success(page: Page, ticket_id):
         sent.wait_for(timeout=10000)
     check("drawer error: resend succeeds", sent.count() == 1)
     check("drawer error: old message gone after a success", alert.count() == 0)
+
+
+def _drawer_resolve_failure_reconciles(page: Page, ticket_id):
+    """v4.2.1 (#599) — a saved reply whose 'mark resolved' fails clears the draft, shows the message, and the next send does not conflict."""
+    original = wpcli("option get swh_resolved_status").strip()
+    wpcli(f"post meta update {ticket_id} _ticket_status Open")
+    wpcli("option update swh_resolved_status 'No such status'")
+    try:
+        _reload_and_open_drawer(page, ticket_id)
+        drawer_reply_box(page).fill("Saved but not resolved.")
+        drawer(page).get_by_label("Mark resolved on send").check()
+        drawer_send_button(page).click()
+        alert = drawer(page).get_by_role("alert").filter(has_text="could not be marked resolved")
+        with suppress(PlaywrightTimeoutError):
+            alert.wait_for(timeout=10000)
+        check("drawer resolve failure: message shown as an alert", alert.count() == 1)
+        check("drawer resolve failure: draft cleared", drawer_reply_box(page).input_value() == "")
+
+        drawer_reply_box(page).fill("Follow-up after the failure.")
+        drawer_send_button(page).click()
+        sent = drawer(page).get_by_role("paragraph").filter(has_text="Follow-up after the failure.")
+        with suppress(PlaywrightTimeoutError):
+            sent.wait_for(timeout=10000)
+        check("drawer resolve failure: next send does not conflict", sent.count() == 1)
+    finally:
+        wpcli(f"option update swh_resolved_status '{original or 'Resolved'}'")
+
+
+def _other_option(select):
+    """Value of an option of the select that is not the selected one."""
+    current = select.input_value()
+    values = select.locator("option").evaluate_all("els => els.map(e => e.value)")
+    return next((v for v in values if v != current), None)
+
+
+def _drawer_overlapping_patch_keeps_error(page: Page, ticket_id):
+    """v4.2.1 (#599) — two meta saves in flight: the first fails, the second succeeds, the error stays.
+
+    Both PATCH requests are held until both have started. The first is then failed, and the
+    second is let through only after the error is visible, so the order is fixed.
+    """
+    # This ticket's URL, in the pretty form (.../tickets/N?_locale=user) and the
+    # rest_route form (...tickets%2FN&_locale=user); never the /reply route.
+    route = re.compile(rf"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F){ticket_id}(?=$|[?&])")
+    held = []
+
+    def is_save(request):
+        # apiFetch sends PATCH as POST with an X-HTTP-Method-Override header.
+        if request.method == "PATCH":
+            return True
+        override = {k.lower(): v for k, v in request.headers.items()}.get("x-http-method-override", "")
+        return request.method == "POST" and override.upper() == "PATCH"
+
+    def handler(r):
+        if not is_save(r.request):
+            r.continue_()
+            return
+        held.append(r)
+
+    selects = page.locator(".swh-drawer-meta-row select")
+    priority_value = _other_option(selects.nth(1))
+    status_value = _other_option(selects.nth(0))
+    if priority_value is None or status_value is None:
+        skip("drawer #599: overlapping saves", "selects have no second option")
+        return
+
+    page.route(route, handler)
+    try:
+        selects.nth(1).select_option(value=priority_value)
+        selects.nth(0).select_option(value=status_value)
+        for _ in range(50):
+            if len(held) >= 2:
+                break
+            page.wait_for_timeout(100)
+        check("drawer #599: both saves were in flight", len(held) == 2, f"held={len(held)}")
+        if len(held) != 2:
+            return
+        held[0].fulfill(status=500, content_type="application/json",
+                        body='{"code":"save_failed","message":"Simulated first failure."}')
+        alert = drawer(page).get_by_role("alert").filter(has_text="Simulated first failure.")
+        with suppress(PlaywrightTimeoutError):
+            alert.wait_for(timeout=10000)
+        check("drawer #599: first failure is shown", alert.count() == 1)
+        held[1].continue_()
+        page.wait_for_timeout(1500)
+        check("drawer #599: earlier failure's banner kept after a later success", alert.count() == 1)
+    finally:
+        page.unroute(route)
 
 
 def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
@@ -4504,6 +4634,10 @@ def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
                   f"text={banner_text[:80]!r}")
     else:
         skip("conflict #350: status select", "no select found in meta row")
+
+    # Reopen on the current version, then check that two overlapping saves keep an earlier error.
+    _reload_and_open_drawer(page, ticket_id)
+    _drawer_overlapping_patch_keeps_error(page, ticket_id)
 
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
@@ -4938,6 +5072,7 @@ def test_72_portal_v2_renders_conversation(page):
           "My reply via portal v2." in last_bubble_text)
 
     _portal_v2_unsaved_reply_is_an_error(page, pid)
+    _portal_v2_stalled_reply_gives_a_way_out(page)
 
     # ⋮ menu opens. The menu element itself uses [hidden] for visibility (no
     # role-based hook); scope via portal_root to keep the assertion semantic-ish.
@@ -5063,6 +5198,57 @@ def _portal_v2_unsaved_reply_is_an_error(page: Page, pid: str):
     files = wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {pid}, "
                   "\"meta_key\" => \"_attachments\" ) ) );'")
     check("portal v2 file only: both files stored with their replies", files == "2", f"got {files!r}")
+
+
+def _portal_v2_stalled_reply_gives_a_way_out(session_page: Page):
+    """v4.2.1 #599 — Remove is disabled while sending; a reply with no answer for 120 s ends with a message."""
+    # Own context: the fake clock must not leak into the session-scoped page.
+    ctx = session_page.context.browser.new_context()
+    page = ctx.new_page()
+    try:
+        page.goto(session_page.url)
+        portal_root(page).wait_for(timeout=10000)
+        _portal_v2_stalled_checks(page)
+    finally:
+        ctx.close()
+
+
+def _portal_v2_stalled_checks(page: Page):
+    error = portal_root(page).get_by_role("alert")
+    remove = portal_root(page).locator(".swh-portal-v2-attachment-remove")
+    note = {"name": "stall.txt", "mimeType": "text/plain", "buffer": b"A stalled note.\n"}
+    bubbles = portal_message(page, "customer").count()
+    held = []
+
+    page.clock.install()
+    # The request is held open: the route handler never answers it.
+    page.route("**/admin-post.php", lambda route, _request: held.append(route))
+    portal_reply_box(page).fill("Stalled reply text.")
+    portal_root(page).locator('input[name="attachments[]"]').set_input_files(note)
+    check("portal v2 stalled: Remove is enabled before sending", remove.count() == 1 and remove.is_enabled())
+    portal_send_button(page).click()
+    with suppress(PlaywrightTimeoutError):
+        page.wait_for_function("document.querySelector('.swh-portal-v2-composer').getAttribute('aria-busy') === 'true'",
+                               timeout=5000)
+    check("portal v2 stalled: Remove is disabled while sending", remove.is_disabled())
+
+    page.clock.fast_forward(121000)
+    with suppress(PlaywrightTimeoutError):
+        error.filter(has_text="Your reply may already be sent").wait_for(timeout=5000)
+    shown = error.inner_text() if error.count() else ""
+    check("portal v2 stalled: the outcome is said to be unknown",
+          "We did not get an answer. Your reply may already be sent." in shown, f"got {shown!r}")
+    check("portal v2 stalled: the text is kept", portal_reply_box(page).input_value() == "Stalled reply text.")
+    check("portal v2 stalled: the file is kept and Remove works again", remove.count() == 1 and remove.is_enabled())
+    check("portal v2 stalled: no bubble is added", portal_message(page, "customer").count() == bubbles)
+    check("portal v2 stalled: only one request was made", len(held) == 1, f"got {len(held)}")
+    check("portal v2 stalled: the text box can be written to again",
+          portal_reply_box(page).evaluate("el => !el.readOnly"))
+    screenshot(page, "72_portal_send_timeout")
+
+    page.unroute("**/admin-post.php")
+    remove.click()
+    portal_reply_box(page).fill("")
 
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
@@ -5323,6 +5509,7 @@ def test_75_integrations_tab(page: Page):
     wp_logout(page)
 
 
+@pytest.mark.security
 def test_76_rest_auth(page: Page):
     """v4.1.0 #366 — REST auth: bearer parsing, 401 missing/invalid, WP App Password.
 
@@ -5514,6 +5701,21 @@ def test_77_rest_tickets_crud(page: Page):
               r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
               f"got {r.status}: {r.text()[:200]}")
 
+        # An explicit null is a 400 too, and the ticket is unchanged.
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        before_null = r.json() if r.status == 200 else {}
+        r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Urgent", "expected_version": None})
+        check("77 rest crud: expected_version null → 400 swh_rest_validation_failed",
+              r.status == 400 and (r.json() or {}).get("code") == "swh_rest_validation_failed",
+              f"got {r.status}: {r.text()[:200]}")
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        after_null = r.json() if r.status == 200 else {}
+        check("77 rest crud: a null expected_version changes nothing",
+              after_null.get("priority") == before_null.get("priority")
+              and after_null.get("version") == before_null.get("version"),
+              f"got priority={after_null.get('priority')!r} version={after_null.get('version')!r}")
+
         # Omitting expected_version keeps working.
         r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
                         body={"priority": "Medium"})
@@ -5582,9 +5784,66 @@ def test_78_rest_replies(page: Page):
     check("78 rest replies: empty body + no attachments → 400",
           r.status == 400, f"got {r.status}")
 
+    # ── Attachment download route (#583): same gate as reading the reply ─
+    r = api_request(page, "GET", f"/tickets/{ticket_id}/replies", key=write_key["plaintext"])
+    items = r.json() if r.status == 200 else []
+    reply = next((it for it in items if isinstance(it, dict) and public_marker in (it.get("body") or "")), {})
+    check("78 rest replies: attachment urls are the download route, not the upload address",
+          all("swh-helpdesk" not in (a.get("url") or "") for it in items if isinstance(it, dict) for a in it.get("attachments", [])))
+    if reply.get("id"):
+        att_path = f"/tickets/{ticket_id}/replies/{reply['id']}/attachments/0"
+        r = api_request(page, "GET", att_path, key=read_key["plaintext"])
+        check("78 rest replies: attachment index that does not exist → 404", r.status == 404, f"got {r.status}")
+        r = api_request(page, "GET", att_path)
+        check("78 rest replies: attachment route without a key → 401", r.status == 401, f"got {r.status}")
+
+    # ── Real download (#583): a reply with a stored file, over the API ───
+    # Needs to write into the uploads folder, which only the Docker mode can do.
+    if WP_MODE == "docker":
+        att_name = f"rest78-{_ts}.txt"
+        att_body = f"rest78-bytes-{_ts}"
+        wrote = _write_upload_file(att_name, att_body)
+        check("78 rest replies: test file written to the uploads folder", wrote)
+        code = (
+            '$u = wp_get_upload_dir();'
+            f' $c = wp_insert_comment( array( "comment_post_ID" => {ticket_id}, "comment_type" => "helpdesk_reply", "comment_content" => "ATT_78_{_ts}", "comment_approved" => 1 ) );'
+            f' update_comment_meta( $c, "_attachments", array( $u["baseurl"] . "/swh-helpdesk/{att_name}" ) );'
+            ' echo $c;'
+        )
+        att_reply = wpcli(f"eval '{code}'").strip()
+        other_ticket = wpcli(
+            'eval \'echo wp_insert_post( array( "post_type" => "helpdesk_ticket", "post_status" => "publish", "post_title" => "rest78 other" ) );\''
+        ).strip()
+        r = api_request(page, "GET", f"/tickets/{ticket_id}/replies", key=read_key["plaintext"])
+        items = r.json() if r.status == 200 else []
+        mine = next((it for it in items if isinstance(it, dict) and str(it.get("id")) == att_reply), {})
+        atts = mine.get("attachments") or []
+        check("78 rest replies: the reply lists one attachment", len(atts) == 1, f"reply={att_reply}, attachments={atts}")
+        if atts:
+            url = atts[0]["url"]
+            check("78 rest replies: attachment url is the REST route",
+                  "/replies/" + att_reply + "/attachments/0" in url and "swh-helpdesk" not in url, url)
+            dl = page.context.request.get(url, headers={"Authorization": f"Bearer {read_key['plaintext']}"})
+            hdrs = {k.lower(): v for k, v in dl.headers.items()}
+            check("78 rest replies: download with a read key → 200", dl.status == 200, f"got {dl.status}")
+            check("78 rest replies: downloaded bytes equal the stored file", dl.body().decode("utf-8", "replace") == att_body)
+            check("78 rest replies: download is an attachment",
+                  hdrs.get("content-disposition", "").startswith("attachment"), hdrs.get("content-disposition", ""))
+            check("78 rest replies: download sends nosniff", hdrs.get("x-content-type-options") == "nosniff")
+            check("78 rest replies: download is not cached", "no-store" in hdrs.get("cache-control", ""), hdrs.get("cache-control", ""))
+            nokey = page.context.request.get(url)
+            check("78 rest replies: download without a key → 401", nokey.status == 401, f"got {nokey.status}")
+            if other_ticket.isdigit():
+                r = api_request(page, "GET", f"/tickets/{other_ticket}/replies/{att_reply}/attachments/0", key=read_key["plaintext"])
+                check("78 rest replies: another ticket's id cannot reach the file → 404", r.status == 404, f"got {r.status}")
+        wpcli(f"comment delete {att_reply} --force")
+        if other_ticket.isdigit():
+            wpcli(f"post delete {other_ticket} --force")
+
     screenshot(page, "78_rest_replies")
 
 
+@pytest.mark.security
 def test_79_rest_ancillary(page: Page):
     """v4.1.0 #364 — REST ancillary: technicians, categories, settings/public allowlist."""
     print("\n[79] REST ancillary endpoints + public allowlist drift")
@@ -5642,6 +5901,7 @@ def test_79_rest_ancillary(page: Page):
     screenshot(page, "79_rest_ancillary")
 
 
+@pytest.mark.security
 def test_80_rest_rate_limit(page: Page):
     """v4.1.0 #367 — rate limit: per-key override, default 60/min, 429 headers."""
     print("\n[80] REST rate limit + 429 headers")
@@ -5695,6 +5955,7 @@ def test_80_rest_rate_limit(page: Page):
     screenshot(page, "80_rest_rate_limit")
 
 
+@pytest.mark.security
 def test_81_rest_capability(page: Page):
     """v4.1.0 #366 — capability matrix + scope rejection.
 
@@ -6024,6 +6285,18 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: secret is shown once in the dialog", len(secret) >= 24, f"length {len(secret)}")
         check("83 crud: focus moves into the dialog (Copy button)",
               page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-copy")
+        # #599: when both clipboard routes fail, the live region says what to do. The secret stays put.
+        page.evaluate("""() => {
+            Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });
+            document.execCommand = () => false;
+        }""")
+        page.click("#swh-webhook-secret-copy")
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function("document.getElementById('swh-webhook-secret-live').textContent.trim() !== ''", timeout=5000)
+        check("83 crud: a failed copy is announced in the secret dialog's live region",
+              "copy it by hand" in page.locator("#swh-webhook-secret-live").inner_text().lower())
+        check("83 crud: after a failed copy the secret is still in the field", page.input_value("#swh-webhook-secret-input") == secret)
+        page.locator("#swh-webhook-secret-copy").focus()
         page.keyboard.press("Shift+Tab")
         check("83 crud: Shift+Tab from Copy reaches the secret field (DOM order)",
               page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-input")
@@ -6088,6 +6361,25 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: the log row says Test event and delivered",
               log_rows.count() == 1 and "test" in log_rows.first.inner_text().lower()
               and "delivered" in log_rows.first.inner_text().lower(), log_rows.first.inner_text() if log_rows.count() else "")
+        # #599: a reload that gets no usable answer (HTTP 200, not JSON) leaves focus on Try again, not <body>.
+        def _bad_log(route):
+            if "swh_webhook_log" in (route.request.post_data or ""):
+                route.fulfill(status=200, content_type="text/html", body="not json")
+            else:
+                route.continue_()
+        page.route("**/admin-ajax.php", _bad_log)
+        try:
+            page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-refresh").click()
+            page.wait_for_selector(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-retry", timeout=10000)
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_function(
+                    "() => document.activeElement && document.activeElement.classList.contains('swh-webhook-log-retry')",
+                    timeout=5000,
+                )
+        finally:
+            page.unroute("**/admin-ajax.php", _bad_log)
+        check("83 crud: a log reload with no usable answer puts focus on Try again",
+              page.evaluate("!!document.activeElement && document.activeElement.classList.contains('swh-webhook-log-retry')"))
         item.locator(".swh-webhook-deliveries").click()
 
         # ── Edit ────────────────────────────────────────────────────────
@@ -6098,6 +6390,11 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: edit form never holds the secret field",
               page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
         page.fill("#swh-webhook-label", label2)
+        # #599: the URL is changed elsewhere while the form is open. Only the label was edited here, so
+        # the save must not write the old URL back. (A query string keeps the receiver path the same.)
+        new_url = wh.RECEIVER_TARGET + "?v=2"
+        wpcli("eval " + shlex.quote(
+            '\\SWH\\Webhooks\\Subscriptions::update("%s", array("target_url" => "%s"));' % (sub_id, new_url)))
         page.click("#swh-webhook-save")
         page.wait_for_function("(l) => document.querySelector('.swh-webhooks-table') && "
                                "Array.from(document.querySelectorAll('tbody.swh-webhook-item')).some(t => t.textContent.includes(l))",
@@ -6107,6 +6404,10 @@ def test_83_webhooks_crud(page: Page):
               page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
         state = wh.subscription_state(wpcli, sub_id)
         check("83 crud: edit is stored", bool(state) and state.get("label") == label2, str(state))
+        stored_url = wpcli("eval " + shlex.quote(
+            '$s = \\SWH\\Webhooks\\Subscriptions::find("%s", true); echo $s ? $s["target_url"] : "";' % sub_id)).strip().splitlines()
+        check("83 crud: an edit of the label alone keeps a URL changed meanwhile",
+              bool(stored_url) and stored_url[-1] == new_url, str(stored_url[-1:]))
         check("83 crud: saving again sent a second ping",
               wh.wait_until(lambda: len(wh.received("/hook")) == 2, 10), f"{len(wh.received('/hook'))} request(s)")
 
@@ -6170,6 +6471,7 @@ def _wh_check_delivery(tag: str, req: dict, secret: str, sub_id: str, event: str
     return body
 
 
+@pytest.mark.security
 def test_84_webhooks_signing(page: Page):
     """v4.2.0 #372/#378 — signature recomputed in Python; headers; payload for form, REST and admin tickets; no internal notes."""
     print("\n[84] Outbound webhooks — signing and payload")
@@ -6457,6 +6759,30 @@ def test_85_webhooks_retry(page: Page):
         wh.make_due(wpcli)
         wh.run_dispatch(wpcli)
         check("85 retry: the receiver got exactly one copy, not two", ok and len(hooks()) == 1, f"{len(hooks())} request(s)")
+        # ── #599: the resend request is sent, but its answer is lost ───
+        # The outcome is unknown: the copy may be queued. The screen must say so, reload the log, and not resend.
+        sent = {"n": 0}
+
+        def _lose_answer(route):
+            if "swh_webhook_redeliver" in (route.request.post_data or ""):
+                sent["n"] += 1
+                route.fetch()
+                route.abort("failed")
+                return
+            route.continue_()
+
+        page.evaluate("document.getElementById('swh-webhooks-live').textContent = ''")
+        page.route("**/admin-ajax.php", _lose_answer)
+        try:
+            page.locator(f".swh-webhook-resend[data-swh-delivery='{failed_post}']").first.click()
+            page.wait_for_function("document.getElementById('swh-webhooks-live').textContent.trim() !== ''", timeout=15000)
+        finally:
+            page.unroute("**/admin-ajax.php", _lose_answer)
+        live = page.locator("#swh-webhooks-live").inner_text().lower()
+        check("85 retry: a lost resend answer tells the admin to check the log", "check the delivery log" in live, live[:120])
+        check("85 retry: a lost resend answer sent one request, not an automatic second one", sent["n"] == 1, str(sent["n"]))
+        check("85 retry: the log was reloaded after the lost answer",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row").count() >= 1)
         screenshot(page, "85_webhooks_retry")
     finally:
         try:
@@ -6467,6 +6793,7 @@ def test_85_webhooks_retry(page: Page):
             wh.reset_receiver()
 
 
+@pytest.mark.security
 def test_86_webhooks_ssrf(page: Page):
     """v4.2.0 #374/#378 — private and metadata addresses are refused with an explicit error; a 302 is not followed."""
     print("\n[86] Outbound webhooks — network safety")
@@ -6562,6 +6889,7 @@ def test_86_webhooks_ssrf(page: Page):
             wh.reset_receiver()
 
 
+@pytest.mark.security
 def test_87_restrict_assigned_everywhere(page: Page):
     """v4.2.0 — "Restrict technicians to assigned tickets" covers the inbox, drawer and REST API.
 

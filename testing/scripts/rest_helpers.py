@@ -1,7 +1,7 @@
 """
 Playwright pytest helpers for the v4.1.0 REST surface (sections 76–82).
 
-Locked shape per `docs/internal/plan_v4.1.0.md` Phase 10:
+Locked shape per `docs/internal/archive/plan_v4.1.0.md` Phase 10:
 
     create_api_key(page, scope, label, rate_limit=None) -> {id, plaintext, prefix}
     api_request(page, method, path, key=None, body=None) -> APIResponse

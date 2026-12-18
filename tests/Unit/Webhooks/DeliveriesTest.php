@@ -925,4 +925,124 @@ final class DeliveriesTest extends TestCase {
 		$this->assertStringContainsString( 'LogicException', $this->log() );
 		$this->assertStringNotContainsString( 'private detail', $this->log() );
 	}
+
+	// ---- Database errors (#586) ---------------------------------------------
+
+	public function test_remove_keeps_the_meta_when_the_row_could_not_be_deleted(): void {
+		$id                = $this->enqueue();
+		$this->db->queries = array();
+		$this->db->fails   = fn( $sql ) => str_starts_with( $sql, 'DELETE FROM wp_posts' );
+
+		$this->assertFalse( Deliveries::delete_for_ticket( 42 ) );
+
+		$this->db->fails = null;
+		$this->assertSame( array(), $this->db->queries_like( 'DELETE FROM wp_postmeta' ), 'A row never loses its meta while it keeps its ticket data.' );
+		$this->assertNotSame( '', Deliveries::get( $id )['body'] ?? '' );
+		$this->assertSame( 'ticket.created', $this->meta( $id, 'event' ) );
+	}
+
+	public function test_delete_all_reports_false_when_a_row_is_left(): void {
+		$id              = $this->enqueue();
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'DELETE FROM wp_posts' );
+
+		$this->assertFalse( Deliveries::delete_all() );
+
+		$this->db->fails = null;
+		$this->assertNotNull( Deliveries::get( $id ) );
+		$this->assertTrue( Deliveries::delete_all() );
+		$this->assertSame( array(), $this->rows() );
+		$this->assertSame( array(), $this->read_meta( $id ) );
+	}
+
+	public function test_delete_reports_false_when_the_list_cannot_be_read(): void {
+		$this->enqueue();
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'SELECT' );
+
+		$this->assertFalse( Deliveries::delete_for_ticket( 42 ) );
+		$this->assertFalse( Deliveries::delete_for_subscription( $this->sub['id'] ) );
+
+		$this->db->fails = null;
+		$this->assertCount( 1, $this->rows() );
+		$this->assertTrue( Deliveries::delete_for_ticket( 0 ), 'No ticket means nothing to delete.' );
+		$this->assertTrue( Deliveries::delete_for_subscription( $this->sub['id'] ) );
+		$this->assertSame( array(), $this->rows() );
+	}
+
+	public function test_a_queue_full_refusal_that_cannot_be_stored_is_removed_not_left_sending(): void {
+		$this->fill_queue( $this->sub['id'], 1000 );
+		$this->meta_write_fails = fn( $post, $key ) => '_swh_webhook_error' === $key;
+
+		try {
+			$this->enqueue( 'ticket.closed' );
+			$this->fail( 'save_failed expected' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'save_failed', $e->getMessage() );
+		}
+
+		$this->assertCount( 1000, $this->rows(), 'The new row is gone, not left as swh_sending.' );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+	}
+
+	public function test_reschedule_does_not_queue_a_delivery_whose_next_attempt_was_not_stored(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$old                    = $this->meta( $id, 'next_attempt_at' );
+		$this->meta_write_fails = fn( $post, $key ) => '_swh_webhook_next_attempt_at' === $key;
+
+		$this->assertFalse( Deliveries::reschedule( $id, time() + 300, array( 'code' => 503 ) ) );
+
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+		$this->assertSame( $old, $this->meta( $id, 'next_attempt_at' ) );
+	}
+
+	public function test_finish_stays_sending_when_the_result_was_not_stored(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->meta_write_fails = fn( $post, $key ) => '_swh_webhook_code' === $key;
+
+		$this->assertFalse( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 204 ) ) );
+
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+	}
+
+	public function test_the_log_throws_when_its_query_fails(): void {
+		$this->enqueue();
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'INNER JOIN' );
+
+		try {
+			Deliveries::for_subscription( $this->sub['id'] );
+			$this->fail( 'log_unreadable expected' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'log_unreadable', $e->getMessage() );
+		}
+	}
+
+	public function test_an_unreadable_ticket_is_not_treated_as_deleted(): void {
+		$this->db->fails = fn( $sql ) => str_contains( $sql, "post_type = 'helpdesk_ticket'" );
+
+		try {
+			$this->enqueue();
+			$this->fail( 'ticket_unreadable expected' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'ticket_unreadable', $e->getMessage() );
+		}
+
+		$this->assertFalse( Deliveries::ticket_gone( 42 ), 'Unknown is not gone.' );
+		$this->db->fails = null;
+		$this->assertSame( array(), $this->rows(), 'No delivery is kept.' );
+		$this->assertFalse( Deliveries::ticket_gone( 42 ) );
+		$this->assertTrue( Deliveries::ticket_gone( 4242 ) );
+	}
+
+	public function test_fail_queued_reports_false_when_one_delivery_could_not_be_failed(): void {
+		$first           = $this->enqueue();
+		$second          = $this->enqueue();
+		$this->db->fails = fn( $sql ) => 1 === preg_match( '/^UPDATE wp_posts .* WHERE ID = ' . $first . ' /', $sql );
+
+		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->db->fails = null;
+		$this->assertSame( array( 'swh_queued', 'swh_failed' ), array( $this->status_of( $first ), $this->status_of( $second ) ), 'The others are still failed.' );
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+	}
 }

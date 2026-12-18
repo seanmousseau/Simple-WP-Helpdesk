@@ -24,9 +24,9 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Custom Priorities** | Comma-separated list of priority levels | `Low, Medium, High` |
+| **Custom Priorities** | Comma-separated list of priority levels. Two labels that differ only in case, spaces, hyphens or underscores are refused when you save | `Low, Medium, High` |
 | **Default Priority** | Priority assigned to new tickets | `Medium` |
-| **Custom Statuses** | Comma-separated list of workflow statuses | `Open, In Progress, Resolved, Closed` |
+| **Custom Statuses** | Comma-separated list of workflow statuses. Two labels that differ only in case, spaces, hyphens or underscores are refused when you save | `Open, In Progress, Resolved, Closed` |
 | **Default Status** | Status assigned to new tickets | `Open` |
 | **Resolved Status** | Triggers the auto-close countdown | `Resolved` |
 | **Closed Status** | Disables further client replies | `Closed` |
@@ -34,7 +34,7 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 | **Auto-Close Days** | Days after "Resolved" before automatic closure (0 = disabled) | `3` |
 | **Max Upload Size** | Maximum file size per upload in MB | `5` |
 | **Max Files Per Upload** | Maximum number of files per submission (0 = unlimited) | `5` |
-| **SLA Warn Hours** | Hours before a ticket is flagged as an SLA warning | `0` (disabled) |
+| **SLA Warn Hours** | Hours before a ticket is flagged as an SLA warning. Use fewer hours than the breach setting; otherwise no warning is given and a notice appears on the settings screen | `0` (disabled) |
 | **SLA Breach Hours** | Hours before a ticket is flagged as an SLA breach | `0` (disabled) |
 | **Restrict Technicians** | When enabled, technicians only see and open tickets assigned to them: in the inbox, search, ticket screens, bulk actions and the REST API. Administrators always see every ticket | Off |
 
@@ -65,6 +65,7 @@ Route tickets to specific technicians based on category. Add one or more rules m
 
 When `SLA Warn Hours` or `SLA Breach Hours` is non-zero, an hourly cron job scans open tickets and:
 
+- Marks a ticket as a warning or a breach at the matching time. If the warning hours are not fewer than the breach hours, only the breach is marked.
 - Adds a row-level highlight on the admin ticket list.
 - Emits a polite ARIA-live announcement on the badge.
 - Sends a daily digest email to the fallback alert address listing breached tickets.
@@ -295,7 +296,9 @@ When templates are configured, the submission form displays a **Request Type** d
 
 Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
 
-No tool deletes files in your Media Library, or files that another ticket still uses. That also applies to the Danger Zone and to uninstalling.
+If a file cannot be removed, the Danger Zone and uninstall still delete the ticket and report that some files could not be removed ("Some files may remain"); a database error while the files are being checked shows "deletion stopped" and leaves the ticket as it was. When uninstall leaves a file, it also keeps the folder's `.htaccess` and `index.php`, so the file stays protected, and logs one line. Attachment retention keeps the attachment list of a file it could not delete. It parks that ticket or reply for one day and tries up to 5 tickets and 5 replies in each run, so one file that can never be deleted does not stop the others. The park time is stored as `_swh_retention_retry_after`.
+
+No tool deletes files that you added to your Media Library, or files that another ticket still uses. One exception: a ticket from before v1.0 can point at a Media Library item (`_ticket_attachment_id`). Retention and ticket deletion delete that item unless it is attached to another post or another ticket or reply links to its file. The check does not see other pre-1.0 tickets that point at the same item, or files in an uploads subfolder that is a link to somewhere outside the uploads folder, so in those cases an item another ticket still uses can be deleted. That also applies to the Danger Zone and to uninstalling.
 
 ### Uninstallation
 
@@ -306,10 +309,10 @@ Check **Delete all Plugin Data when uninstalled** to permanently remove all tick
 | Action | Effect |
 |--------|--------|
 | **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
-| **Delete Client Data** | Permanently deletes all tickets, replies, and files associated with a specific email address, including tickets in the Trash |
-| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. API keys, the inbound webhook secret, and shared views are deleted |
+| **Delete Client Data** | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
+| **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. If it cannot read or delete the settings, it stops with a "factory reset stopped" notice; the tickets are already deleted and some settings may be too, so run it again. API keys, the inbound webhook secret, and shared views are deleted |
 
-If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
+If webhook settings or delivery records cannot be fully deleted, a factory reset also stops with the "factory reset stopped" notice, before it resets your settings; run it again. If the database fails while a ticket is being deleted, the tool stops with a "deletion stopped" notice and a factory reset leaves your settings as they were. Tickets that were already deleted stay deleted. A factory reset that stops after the tickets are gone (webhook data or settings step) may have deleted some settings; run it again to finish.
 
 ---
 

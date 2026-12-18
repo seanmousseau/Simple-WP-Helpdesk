@@ -107,4 +107,21 @@ final class PortalV2RenderTest extends TestCase {
 
 		$this->assertSame( '', swh_portal_render_thread( 999 ) );
 	}
+
+	public function test_message_page_label_is_escaped(): void {
+		$seen = null;
+		WP_Mock::userFunction( '__', array( 'return' => fn( $t ) => 'Back to <b>ticket</b>' ) );
+		WP_Mock::userFunction( 'esc_html', array( 'return' => fn( $v ) => htmlspecialchars( (string) $v, ENT_QUOTES, 'UTF-8', false ) ) );
+		WP_Mock::userFunction(
+			'wp_die',
+			array(
+				'return' => function ( $message, $title, $args ) use ( &$seen ) {
+					$seen = $args;
+				},
+			)
+		);
+		swh_portal_v2_message_page( 'Done', 200, 'https://example.com/portal/' );
+		$this->assertIsArray( $seen );
+		$this->assertSame( 'Back to &lt;b&gt;ticket&lt;/b&gt;', $seen['link_text'] );
+	}
 }

@@ -95,7 +95,7 @@ All user input is sanitized on the way in and escaped on the way out:
 - Upload size is enforced both client-side (JavaScript) and server-side (PHP).
 - Files are stored in a dedicated `/swh-helpdesk/` subdirectory inside the WordPress uploads folder, protected by an `.htaccess` file that denies all direct access.
 - Files are never served by direct URL — all downloads go through `swh_serve_file()`, which verifies the portal token before streaming the file.
-- Before deleting any file, the path is validated with `realpath()` to confirm it falls within the uploads folder, preventing path traversal attacks. Files in your Media Library, and files that another ticket still uses, are never deleted.
+- Before deleting any file, the path is validated with `realpath()` to confirm it falls within the uploads folder, preventing path traversal attacks. Files in your Media Library, and files that another ticket still uses, are kept. The one exception is the Media Library item of a ticket from before v1.0; see [Automated Data Retention](configuration.md#automated-data-retention).
 
 ---
 

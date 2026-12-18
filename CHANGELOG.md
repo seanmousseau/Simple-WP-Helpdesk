@@ -8,6 +8,46 @@ starting from the next release after 1.8.
 
 ---
 
+## [Unreleased]
+
+## [4.2.1] — 2026-12-18 — Correctness patch
+
+### Changed
+
+- REST and webhook: the `attachments[].url` of a reply file uploaded through the portal or admin now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. Media Library files attached through the API keep their public address. A webhook receiver that downloads a route file needs an API key with `read` scope (#583).
+- Webhooks: a reply to a resolved ticket from the classic portal now sends `ticket.replied` with status "Resolved", the status it had when the reply was saved; before, it carried the re-opened status. The re-open follows as its own `ticket.reopened` event, as with portal v2 (#599).
+
+### Fixed
+
+- Portal v2 composer: the Remove buttons of the chosen files are disabled while a reply is sending, and a reply that gets no answer in 120 seconds ends with a message that it may already be sent, keeping the text and files, so the composer is not stuck (#599).
+- Inbox drawer: a reply that is saved while "Mark resolved" fails now answers `200` with the ticket and a `resolve_error` (it was `500` with no ticket), so the draft clears, the next send does not conflict, and the message shows. A later successful save no longer hides an earlier error. The Settings page refuses a statuses or priorities list in which two labels mean the same thing (for example `In Progress` and `in_progress`), keeps the earlier list and names the pair; the drawer lists such a label once (#599).
+- A portal reply no longer reopens a ticket that was closed while the reply was being saved, and the portal v2 message page escapes its link label (#599).
+- Webhook screen: a failed log reload moves focus to Try again; a resend with no answer says the copy may be queued, reloads the log and never resends by itself; an edit sends only the fields you changed, so a URL changed elsewhere is not overwritten; a failed clipboard copy is announced to screen readers; delete and pause warnings are shown (#599).
+- Webhooks: a database error no longer looks like a deleted webhook, so a queue is never thrown away on a failed read. A test ping is not sent when the cron event cannot be scheduled. Deleting a webhook whose delivery log cannot be cleared still succeeds and says so; pausing one whose queue cannot be failed at once stays paused and says the next run finishes the job. The delivery log shows an error, not an empty list, when it cannot be read. A factory reset or uninstall now checks that every webhook option and delivery is gone, and reports the failure (#586, #599).
+- Saves that fail leave nothing behind: a reply whose file links cannot be stored is deleted, and the uploaded files of a failed classic portal reply, drawer reply or ticket-editor reply are removed (the classic portal emails staff the text without file links). A merge that cannot save its file grants or link moves nothing, and a retention note without its marker is deleted instead of announced (#588, #599).
+- Deletes: a ticket's files are all checked before any is deleted, so a database error leaves the ticket and its files as they were. A file that cannot be deleted is reported ("Some files may remain") and attachment retention keeps its reference and tries again. Ticket retention re-checks for a new reply just before it deletes. A `wp_delete_post()` that does not return the post, and a factory reset or uninstall that cannot read the setting names, stop and say so (#588).
+- Upgrade: a site that updated straight from an old version now gets the skipped 4.0.2 assignee step once (tickets assigned in the inbox on 4.0.0 or 4.0.1 show their assignee again), without overwriting a later assignee. The settings migration keeps its own `swh_settings_version` instead of advancing `swh_db_version`. `swh_db_version` now advances only after the hourly events were scheduled, so a failure is retried on the next admin request, and a label repair that fails after a change still refreshes cached ticket queries (#580, #589).
+- Uninstall keeps `swh-helpdesk/.htaccess` and `index.php` when a ticket file could not be deleted, so the leftover file stays protected, and its stop messages no longer say the files are deleted. A factory reset that stops after the tickets are deleted shows its own "factory reset stopped" notice (the earlier text said your settings were not changed) and keeps the "Some files may remain" warning (#588, #599).
+- SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).
+- REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
+- REST: reply attachment links no longer lead to an address that answers `403`; the new download route has the same access rules as reading the reply (internal notes need `write` scope, restricted technicians see only their tickets) (#583).
+- Webhooks: the delivery store reports database errors instead of hiding them. A delete that fails leaves the delivery listed (its data is never half-deleted); a result or next attempt that cannot be stored leaves the delivery claimed so it is retried (the receiver may already have accepted the first attempt with a 2xx answer, and the retry keeps the same delivery ID, so receivers should deduplicate by it); a queue-full failure that cannot be stored removes the new row; an unreadable ticket or log is an error, not "deleted" or "empty". A queued delivery of a deleted ticket is deleted instead of sent, even if the clean-up at deletion failed (#586).
+- SLA: on busy sites, tickets that already carry a warning no longer fill the 20-ticket batch, so new warnings and breaches are found on time (#581).
+- SLA: a breach is no longer held back until the warning time when the warning hours are greater than the breach hours. In that case warnings are skipped and the General settings tab shows a notice (#582).
+- Attachment retention: when a ticket or reply is parked because one file could not be deleted, its stored list now keeps only the files that are still on disk (and their original names). Before, it kept the names of files that were already deleted, so a later upload on another ticket with the same name could be opened with the first ticket's token (#613).
+- Uninstall: the decision to keep `swh-helpdesk/.htaccess` and `index.php` now follows what is left in the folder, so a retry after a partial failure no longer removes the guards while a private file remains. The flat "delete on uninstall" option is deleted before the grouped one, so a failed delete leaves the grouped switch for the retry (#613).
+- Upgrade: the assignee step (4.0.2) now treats a failed lookup that returns an empty list as an error, so it no longer deletes the old `_ticket_assigned` rows without copying them, and it is retried (#613).
+- Attachment retention: a ticket or reply with one damaged list now still drops the names of deleted files from its readable lists (#613).
+- Settings: when both the statuses and the priorities lists are refused for a label collision, the notice names both lists; before it named one and said the other was saved (#613).
+- Ticket editor: a public reply that cannot be saved now shows "The reply was not saved or sent" after the save, as internal notes do (#613).
+- Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
+
+### Security
+
+- Attachment retention: a ticket or reply is marked before retention deletes its first file (nothing is deleted when the mark cannot be written), and a marked row is not trusted on the client token path or the REST attachment route. If cutting its stored list also failed, the list may still name a deleted file whose name another ticket's upload has taken; the old token can no longer fetch it. Staff access is unchanged (#613).
+- Attachment retention: a technician can still open a merged file whose target ticket or reply is marked (the marker filters apply to the client path only), and a marker that could not be removed after the lists were cleared is removed by a later run, so new replies' files are not hidden for good (#613).
+- Files: the attachment proxy checks the folder boundary with a directory separator (a sibling folder such as `swh-helpdesk-old/` is no longer inside `swh-helpdesk/`) and sends `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every file it serves (#599).
+
 ## [4.2.0] — 2026-12-17 — Outbound Webhooks & Signing
 
 ### Added

@@ -120,18 +120,20 @@ function swh_register_settings_page() {
  * Logs why a deletion stopped, and returns to the Tools tab with an error notice.
  *
  * @since 4.2.0
- * @param RuntimeException $e What went wrong.
+ * @param RuntimeException      $e          What went wrong.
+ * @param string                $notice     Notice key: `delete_failed`, or `reset_incomplete` once the tickets are gone.
+ * @param array<string, string> $files_left Query args that carry the "files may remain" flag, if set.
  * @return never
  */
-function swh_redirect_deletion_failed( RuntimeException $e ): void {
+function swh_redirect_deletion_failed( RuntimeException $e, string $notice = 'delete_failed', array $files_left = array() ): void {
 	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the notice points to this log.
 	error_log( 'Simple WP Helpdesk: deletion stopped. ' . $e->getMessage() );
 	wp_safe_redirect(
 		add_query_arg(
 			array(
-				'swh_notice' => 'delete_failed',
+				'swh_notice' => $notice,
 				'swh_tab'    => 'tab-tools',
-			),
+			) + $files_left,
 			admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 		)
 	);
@@ -245,9 +247,15 @@ function swh_handle_settings_save() {
 			swh_redirect_deletion_failed( $e );
 		}
 		// Webhook subscriptions hold signing secrets and are not in the defaults list.
-		\SWH\Webhooks\Subscriptions::purge_all();
-		\SWH\Webhooks\Deliveries::delete_all();
-		swh_reset_settings();
+		// Both run even when the first fails, so as much as possible is removed; the result says whether all of it went.
+		$webhooks_purged   = \SWH\Webhooks\Subscriptions::purge_all();
+		$deliveries_purged = \SWH\Webhooks\Deliveries::delete_all();
+		if ( ! ( $webhooks_purged && $deliveries_purged ) ) {
+			swh_redirect_deletion_failed( new RuntimeException( 'Webhook data could not be fully deleted.' ), 'reset_incomplete', $files_left );
+		}
+		if ( ! swh_reset_settings() ) {
+			swh_redirect_deletion_failed( new RuntimeException( 'Settings could not be reset.' ), 'reset_incomplete', $files_left );
+		}
 		wp_safe_redirect(
 			add_query_arg(
 				array(
@@ -298,6 +306,8 @@ function swh_handle_settings_save() {
 		// Options excluded from the generic save loop (handled separately or by the Tools form).
 		$tools_only = array( 'swh_retention_attachments_days', 'swh_retention_tickets_days', 'swh_delete_on_uninstall', 'swh_canned_responses', 'swh_ticket_templates', 'swh_assignment_rules' );
 
+		// Set when a statuses or priorities list is refused because two labels mean the same thing (#599).
+		$collision = array();
 		foreach ( $options_list as $opt ) {
 			if ( in_array( $opt, $tools_only, true ) || ! isset( $_POST[ $opt ] ) ) {
 				continue;
@@ -316,6 +326,25 @@ function swh_handle_settings_save() {
 				$val = in_array( $raw, array( 'auto', 'light', 'dark' ), true ) ? $raw : 'light';
 			} else {
 				$val = is_string( $_POST[ $opt ] ) ? sanitize_text_field( wp_unslash( $_POST[ $opt ] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			}
+			if ( in_array( $opt, array( 'swh_ticket_statuses', 'swh_ticket_priorities' ), true ) && is_string( $val ) ) {
+				$pair = swh_find_label_collision( $val );
+				if ( null !== $pair ) {
+					// Keep the stored list; tell the admin which two labels collide.
+					$collision = array() === $collision
+						? array(
+							'swh_notice'     => 'label_collision',
+							'swh_label_list' => 'swh_ticket_statuses' === $opt ? 'statuses' : 'priorities',
+							'swh_label_a'    => rawurlencode( $pair[0] ),
+							'swh_label_b'    => rawurlencode( $pair[1] ),
+						)
+						// Both lists were refused: the notice names the lists, not the pairs.
+						: array(
+							'swh_notice'     => 'label_collision',
+							'swh_label_list' => 'both',
+						);
+					continue;
+				}
 			}
 			$entry = \SWH\Settings\Migration::group_for( $opt );
 			if ( null !== $entry ) {
@@ -380,15 +409,44 @@ function swh_handle_settings_save() {
 
 		wp_safe_redirect(
 			add_query_arg(
-				array(
-					'swh_notice' => 'saved',
-					'swh_tab'    => $active_tab,
+				array_merge(
+					array(
+						'swh_notice' => 'saved',
+						'swh_tab'    => $active_tab,
+					),
+					$collision
 				),
 				admin_url( 'edit.php?post_type=helpdesk_ticket&page=swh-settings' )
 			)
 		);
 		exit;
 	}
+}
+
+/**
+ * Finds two entries of a comma-separated label list that normalize alike.
+ *
+ * "In Progress" and "in_progress" are one status to the REST API and the inbox, so a list
+ * holding both cannot work. The settings save refuses such a list.
+ *
+ * @since 4.2.1
+ * @param string $csv Comma-separated labels.
+ * @return array{0: string, 1: string}|null The first colliding pair as typed, or null.
+ */
+function swh_find_label_collision( string $csv ): ?array {
+	$seen = array();
+	foreach ( explode( ',', $csv ) as $part ) {
+		$label = trim( $part );
+		$key   = swh_normalize_label( $label );
+		if ( '' === $key ) {
+			continue;
+		}
+		if ( isset( $seen[ $key ] ) ) {
+			return array( $seen[ $key ], $label );
+		}
+		$seen[ $key ] = $label;
+	}
+	return null;
 }
 
 /**
@@ -408,7 +466,7 @@ function swh_render_settings_notices() {
 	$notice     = sanitize_key( is_string( $_GET['swh_notice'] ) ? $_GET['swh_notice'] : '' );
 	$files_left = isset( $_GET['swh_files_left'] );
 	if ( $files_left ) {
-		echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. The attachment list of at least one deleted ticket was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+		echo '<div class="notice notice-warning is-dismissible" role="alert"><p><strong>' . esc_html__( 'Some files may remain. A file of at least one deleted ticket could not be removed, or its attachment list was damaged and could not be read. Check the uploads folder; the PHP error log has the ticket numbers.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
 	}
 	// 'saved' notice is handled by swhToast() in swh-admin.js (#334); no server-side notice needed.
 	if ( 'reset' === $notice ) {
@@ -435,10 +493,46 @@ function swh_render_settings_notices() {
 		echo '<div class="updated error notice is-dismissible"><p><strong>' . esc_html( $text ) . '</strong></p></div>';
 	} elseif ( 'delete_failed' === $notice ) {
 		echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'A database error stopped the deletion. Some tickets or files may be left, and your settings were not changed. Please try again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+	} elseif ( 'reset_incomplete' === $notice ) {
+		echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html__( 'All tickets were deleted, but the factory reset stopped before it finished. Some settings or webhook data may already be deleted. Run Factory Reset again, and check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
+	} elseif ( 'label_collision' === $notice ) {
+		$kind = isset( $_GET['swh_label_list'] ) && 'priorities' === $_GET['swh_label_list'] ? 'priorities' : 'statuses';
+		$a    = isset( $_GET['swh_label_a'] ) && is_string( $_GET['swh_label_a'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['swh_label_a'] ) ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$b    = isset( $_GET['swh_label_b'] ) && is_string( $_GET['swh_label_b'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['swh_label_b'] ) ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( isset( $_GET['swh_label_list'] ) && 'both' === $_GET['swh_label_list'] ) {
+			$text = __( 'The statuses and the priorities were not saved: each list has two labels that mean the same thing (case, spaces, hyphens and underscores do not count). The earlier lists were kept. Your other settings were saved.', 'simple-wp-helpdesk' );
+		} elseif ( 'priorities' === $kind ) {
+			/* translators: 1: first label, 2: second label */
+			$text = sprintf( __( 'The priorities were not saved: "%1$s" and "%2$s" mean the same priority (case, spaces, hyphens and underscores do not count). The earlier list was kept. Your other settings were saved.', 'simple-wp-helpdesk' ), $a, $b );
+		} else {
+			/* translators: 1: first label, 2: second label */
+			$text = sprintf( __( 'The statuses were not saved: "%1$s" and "%2$s" mean the same status (case, spaces, hyphens and underscores do not count). The earlier list was kept. Your other settings were saved.', 'simple-wp-helpdesk' ), $a, $b );
+		}
+		echo '<div class="notice notice-error is-dismissible" role="alert"><p><strong>' . esc_html( $text ) . '</strong></p></div>';
 	} elseif ( 'gdpr_fail' === $notice ) {
 		echo '<div class="notice notice-error is-dismissible"><p><strong>' . esc_html__( 'Please enter a valid email address.', 'simple-wp-helpdesk' ) . '</strong></p></div>';
 	}
 	// phpcs:enable WordPress.Security.NonceVerification.Recommended
+}
+
+/**
+ * Prints the notice shown when the SLA warning time is not earlier than the breach time.
+ *
+ * In that case the hourly check skips the warning level (see swh_process_sla_check()),
+ * so the admin is told. Nothing is printed when either threshold is off.
+ *
+ * @since 4.2.1
+ * @param int $warn_hours   Warning threshold in hours (0 = off).
+ * @param int $breach_hours Breach threshold in hours (0 = off).
+ * @return void
+ */
+function swh_render_sla_order_notice( int $warn_hours, int $breach_hours ): void {
+	if ( $warn_hours <= 0 || $breach_hours <= 0 || $warn_hours < $breach_hours ) {
+		return;
+	}
+	echo '<p class="description swh-sla-order-notice" role="status">'
+		. esc_html__( 'The warning time is not earlier than the breach time, so tickets get no SLA warning. Use fewer hours for the warning than for the breach.', 'simple-wp-helpdesk' )
+		. '</p>';
 }
 
 /**
@@ -599,6 +693,7 @@ function swh_render_settings_page() {
 							<input type="number" name="swh_sla_breach_hours" value="<?php echo esc_attr( swh_get_string_option( 'swh_sla_breach_hours', '8' ) ); ?>" style="width:80px;" min="0">
 							<?php esc_html_e( 'hours (0 = disabled)', 'simple-wp-helpdesk' ); ?>
 							<p class="description"><?php esc_html_e( 'Mark open tickets as "breach" and send alert when older than this many hours.', 'simple-wp-helpdesk' ); ?></p>
+							<?php swh_render_sla_order_notice( swh_get_int_option( 'swh_sla_warn_hours', 4 ), swh_get_int_option( 'swh_sla_breach_hours', 8 ) ); ?>
 						</td>
 					</tr>
 					<tr>

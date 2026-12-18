@@ -464,7 +464,31 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 
 - **Do:** Delete the webhook and the test ticket.
 
+### 8.6.4 — Pause and delete report their clean-up
+
+- **Do:** Create a webhook for a receiver you can take offline (8.6.3 deleted the earlier one). Take the receiver offline and trigger some events so deliveries stay queued. Pause the webhook.
+- **Expect:** The pause shows "Paused" and the log lists the queued rows as failed (`subscription_paused`). If a database error stops part of the clean-up, the screen instead shows a warning: "Paused. A few queued deliveries will be marked failed by the next run (within a minute)."
+- **Verify:** After the warning on a pause, wait until the retry time of each queued delivery has passed (up to five minutes; a delivery in its retry delay is not picked up before it is due), then check that the log shows the rest as failed. This needs the dispatcher cron event, which is cleared when no webhook is enabled and nothing is sending. So keep a second, enabled webhook (any URL) while you test the pause; if the paused one was the only enabled webhook, enable or create another one first, which schedules the event again. Keep the paused webhook until you have checked this.
+- **Then:** Delete the webhook. The webhook and its log are gone. If a database error stops part of the clean-up, the screen instead shows: "The webhook was deleted, but some of its delivery log could not be removed. ..."
+
 - [ ] Section 8.6 complete.
+
+## Section 8.7 — Upgrade from an old version (v4.2.1+) (≈10 min)
+
+Unit tests fake the database. This step checks a real update from an old release.
+
+### 8.7.1 — Update a 4.0.1 site
+
+- **Do:** On a disposable site, restore a database snapshot taken on 4.0.1 that has a ticket assigned through the inbox. Install 4.2.1 over it and open any admin page.
+- **Expect:** The ticket shows its assignee in the inbox and in the ticket editor.
+- **Verify:** `wp option get swh_db_version` prints the new version, `wp option get swh_settings_version` prints `4.1.0`, and `wp option get swh_assignee_merge_v1` prints `1`.
+
+### 8.7.2 — Events and screens
+
+- **Do:** Run `wp cron event list`. Open Reports and Settings.
+- **Expect:** The four hourly events `swh_autoclose_event`, `swh_retention_tickets_event`, `swh_retention_attachments_event` and `swh_sla_check_event` are listed. Both screens load without a notice.
+
+- [ ] Section 8.7 complete.
 
 ## Section 9 — Post-run cleanup (≈2 min)
 

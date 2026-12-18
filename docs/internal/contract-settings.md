@@ -35,6 +35,10 @@ The page lives under **Tickets → Settings** (capability: `manage_options`).
 | Templates | `tab-templates` | `tools` |
 | Tools | `tab-tools` | `tools` |
 
+**Label collision (4.2.1, #599).** `swh_find_label_collision()` checks the statuses and priorities lists on save. If two entries have the same `swh_normalize_label()`, that list is not saved (the earlier value stays), the other settings are, and the redirect carries `swh_notice=label_collision` with the two labels. `swh_render_settings_notices()` shows an error notice naming the pair. The inbox drawer also lists such a label once.
+
+**SLA order notice (4.2.1).** On the General tab, `swh_render_sla_order_notice()` prints `<p class="description swh-sla-order-notice" role="status">` under the SLA fields when both thresholds are above 0 and the warning hours are not less than the breach hours. The hourly check skips warnings in that case. Nothing blocks the save.
+
 10 tabs total. Tabs render as semantic `role="tab"` buttons in a `role="tablist"`; panels are `role="tabpanel"`. Keyboard arrow-key navigation is supported.
 
 The Canned/Templates/Tools group key collision is historical and documented in `config-reference.md`.
@@ -138,8 +142,8 @@ The installer's upgrade routine (`swh_upgrade`) reads `swh_get_defaults()` to re
 `swh_get_defaults()` returns the canonical list of every option the plugin owns. Used by:
 
 - The installer (registers options on activation + upgrade).
-- The factory reset action (`swh_reset_settings()`: deletes every setting, then writes the defaults to the flat options and the `swh_settings_*` groups).
-- The uninstall routine (`swh_delete_all_settings()`: deletes every option listed and every `swh_settings_*` group).
+- The factory reset action (`swh_reset_settings()`: deletes every setting, then writes the defaults to the flat options and the `swh_settings_*` groups). It returns false, and writes nothing, when the group names cannot be read or an option is still there after the delete; the handler then redirects with `swh_notice=reset_incomplete`, because the tickets are gone and some settings may be too (a failure while deleting tickets still redirects with `delete_failed`, "your settings were not changed").
+- The uninstall routine (`swh_delete_all_settings()`: deletes every option listed and every `swh_settings_*` group; returns false on a failed read or a leftover option, and uninstall then logs and stops with a message about the settings). The Tools group (`swh_settings_tools`, with `delete_on_uninstall`) and the flat `swh_delete_on_uninstall` go last, and only when every other option is confirmed gone, so a retry of the uninstall (activate, deactivate, delete) still knows it was asked to delete data. A failed factory reset can leave some options deleted and writes no defaults; run it again. Both the factory reset and the uninstall also check `Subscriptions::purge_all()` and `Deliveries::delete_all()` (4.2.1, #586): each is true only when a final count from the database finds nothing left. When either is false, the factory reset redirects with `swh_notice=reset_incomplete` (before it resets the settings) and the uninstall logs and stops with a message about the webhook data, keeping the plugin and the uninstall switch.
 - `swh_get_option( $group, $key, $fallback )` and `swh_get_string_option( $key, $fallback )` helpers.
 
 Not adding a new option here means the option will:
@@ -245,4 +249,6 @@ Each requires `manage_options`. Each must be approved by the user in the operato
 
 ## Restrict technicians to assigned tickets
 
-The Assignment & Routing checkbox `swh_restrict_to_assigned` is stored as `swh_settings_routing[restrict_to_assigned]` (`yes`/`no`; the legacy flat key is mirrored). Since 4.2.0 it covers every surface, not only the classic list: see `security-model.md` and `includes/ticket-access.php`. A save that leaves the box unticked stores `no`. Readers must use `swh_get_option( 'routing', 'restrict_to_assigned', 'no' )` (through `swh_is_restricted_to_assigned()`), not the flat key.
+**Settings migration and upgrade steps (4.2.1).** `\SWH\Settings\Migration::run()` runs on `plugins_loaded` priority 5 and tracks itself with `swh_settings_version`. It no longer writes `swh_db_version`. A site with no `swh_settings_version` and a `swh_db_version` of `4.1.0` or later is marked as migrated and the migration is not re-run, so values saved since are kept. `swh_run_upgrade_routine()` owns `swh_db_version`: it advances only after its steps ran and `swh_ensure_cron_events()` returned true. The 4.0.2 assignee step is guarded by the flag `swh_assignee_merge_v1`, so a site that updated past 4.0.2 without it gets it once. Factory reset and uninstall delete both new options.
+
+The Assignment & Routing checkbox `swh_restrict_to_assigned` is stored as `swh_settings_routing[restrict_to_assigned]` (`yes`/`no`; the legacy flat key is mirrored). Since 4.2.0 it covers the staff surfaces, not only the classic list. The client portal's "My Tickets" queries (`swh_portal_query`) are exempt: a restricted technician whose email is a ticket's requester sees it there while it is open. See `security-model.md` and `includes/ticket-access.php`. A save that leaves the box unticked stores `no`. Readers must use `swh_get_option( 'routing', 'restrict_to_assigned', 'no' )` (through `swh_is_restricted_to_assigned()`), not the flat key.

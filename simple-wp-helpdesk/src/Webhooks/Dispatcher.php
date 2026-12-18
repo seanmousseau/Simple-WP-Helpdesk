@@ -60,13 +60,20 @@ final class Dispatcher {
 	private static ?\Closure $clock = null;
 
 	/**
+	 * Whether the last pause failed all queued deliveries. See {@see last_cleanup_complete()}.
+	 *
+	 * @var bool
+	 */
+	private static bool $cleanup_complete = true;
+
+	/**
 	 * Hook everything up. Called once, when the plugin loads, on every request.
 	 */
 	public static function boot(): void {
 		add_filter( 'cron_schedules', array( self::class, 'add_schedule' ) ); // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- One minute; each run is bounded.
 		add_action( self::HOOK, array( self::class, 'run' ), 10, 0 );
 		// Plugin updates do not run the activation hook, so this is where the event comes back.
-		add_action( 'admin_init', array( self::class, 'sync_schedule' ), 10, 0 );
+		add_action( 'admin_init', array( self::class, 'sync_on_admin_init' ), 10, 0 );
 	}
 
 	/**
@@ -86,26 +93,39 @@ final class Dispatcher {
 	}
 
 	/**
+	 * The `admin_init` callback: {@see sync_schedule()} without a return value, as a hook callback has none.
+	 */
+	public static function sync_on_admin_init(): void {
+		self::sync_schedule();
+	}
+
+	/**
 	 * Schedule the cron event while any subscription is enabled, and clear it otherwise.
 	 *
 	 * An auto-paused subscription counts as enabled: what a crash left in `swh_sending`
 	 * still has to be dealt with. So does a delivery that is in `swh_sending` while no
 	 * subscription is enabled, such as a test ping of a disabled webhook that was
 	 * interrupted. Call this after every change to the subscriptions.
+	 *
+	 * @return bool True when the event exists after the call, or is not needed. False when
+	 *              WordPress refused to schedule it, or the subscriptions could not be read.
 	 */
-	public static function sync_schedule(): void {
+	public static function sync_schedule(): bool {
 		$enabled = in_array( true, array_column( Subscriptions::all( true ), 'enabled' ), true );
 		if ( self::read_failed() ) {
-			return; // Looks like no subscriptions at all, but says nothing.
+			return false; // Looks like no subscriptions at all, but says nothing.
 		}
 		$enabled   = $enabled || Deliveries::has_sending();
 		$scheduled = false !== wp_next_scheduled( self::HOOK );
 		if ( $enabled && ! $scheduled ) {
 			// boot() ran when the plugin file was loaded, also during activation, so WordPress knows the schedule.
-			wp_schedule_event( self::now(), self::SCHEDULE, self::HOOK );
-		} elseif ( ! $enabled && $scheduled ) {
+			$result = wp_schedule_event( self::now(), self::SCHEDULE, self::HOOK );
+			return false !== $result && ! $result instanceof \WP_Error;
+		}
+		if ( ! $enabled && $scheduled ) {
 			wp_clear_scheduled_hook( self::HOOK );
 		}
+		return true;
 	}
 
 	/**
@@ -203,7 +223,16 @@ final class Dispatcher {
 		}
 
 		// If this request dies now, the cron run has to find the ping, even with no webhook enabled.
-		self::sync_schedule();
+		// Without that event nothing could clean it up, so it is not sent.
+		if ( ! self::sync_schedule() ) {
+			$result = self::failure( 'save_failed' );
+			try {
+				self::settle( $id, $delivery, $result );
+			} catch ( \Throwable $e ) {
+				Events::log( Payload::PING, $e );
+			}
+			return $result;
+		}
 		$result = self::attempt( $delivery );
 		if ( 'delivered' !== $result['outcome'] ) {
 			$result['outcome'] = 'failed';
@@ -213,7 +242,11 @@ final class Dispatcher {
 		} catch ( \Throwable $e ) {
 			Events::log( Payload::PING, $e );
 		}
-		self::sync_schedule();
+		try {
+			self::sync_schedule();
+		} catch ( \Throwable $e ) {
+			Events::log( Payload::PING, $e ); // The result below is what the admin asked for.
+		}
 		return $result;
 	}
 
@@ -260,6 +293,7 @@ final class Dispatcher {
 	 *              then as active as before. Old deliveries may already have failed when enabling.
 	 */
 	public static function set_enabled( string $subscription_id, bool $enabled ): bool {
+		self::$cleanup_complete = true;
 		if ( $enabled ) {
 			$active = Subscriptions::is_active( $subscription_id );
 			if ( self::read_failed() || null === Subscriptions::find( $subscription_id ) ) {
@@ -273,10 +307,21 @@ final class Dispatcher {
 			return false;
 		}
 		if ( ! $enabled ) {
-			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
+			// The pause stands even when a queued delivery could not be failed now: may_send() fails the rest on the next run.
+			self::$cleanup_complete = Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		}
 		self::sync_schedule();
 		return true;
+	}
+
+	/**
+	 * Whether the last pause by {@see set_enabled()} also failed every queued delivery.
+	 *
+	 * False means the webhook is paused, but a few deliveries are still queued and the next run
+	 * fails them. True after any other call.
+	 */
+	public static function last_cleanup_complete(): bool {
+		return self::$cleanup_complete;
 	}
 
 	/**
@@ -309,6 +354,17 @@ final class Dispatcher {
 		if ( '' !== $subscription_id && true !== self::may_send( $subscription_id ) ) {
 			return $subscription_id;
 		}
+		// Deliveries hold the ticket's personal data: a deleted ticket's are never sent, even when the
+		// clean-up at deletion failed. A ticket that cannot be read is not "deleted": the delivery stays queued.
+		if ( $listed['ticket_id'] > 0 ) {
+			if ( Deliveries::ticket_gone( $listed['ticket_id'] ) ) {
+				Deliveries::delete_for_ticket( $listed['ticket_id'] );
+				return $subscription_id;
+			}
+			if ( self::read_failed() ) {
+				return $subscription_id; // The ticket could not be read: not now.
+			}
+		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;
 		}
@@ -337,11 +393,14 @@ final class Dispatcher {
 		if ( $active ) {
 			return true;
 		}
-		if ( null === Subscriptions::find( $subscription_id ) ) {
+		if ( Subscriptions::is_gone( $subscription_id ) ) {
 			Deliveries::delete_for_subscription( $subscription_id );
-		} else {
-			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
+			return false;
 		}
+		if ( Subscriptions::read_failed() ) {
+			return null; // Neither gone nor readable: not now, and nothing is changed.
+		}
+		Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		return false;
 	}
 
@@ -378,9 +437,10 @@ final class Dispatcher {
 			if ( self::read_failed() ) {
 				return self::retry( 'subscription_unreadable' );
 			}
-			$subscription = Subscriptions::find( $delivery['subscription_id'] );
+			$subscription = Subscriptions::find( $delivery['subscription_id'], true );
 			if ( null === $subscription ) {
-				return self::failure( 'subscription_deleted' );
+				// A read that failed looks like a deleted webhook. Only a confirmed delete fails the delivery.
+				return Subscriptions::is_gone( $delivery['subscription_id'] ) ? self::failure( 'subscription_deleted' ) : self::retry( 'subscription_unreadable' );
 			}
 			if ( ! $is_ping && ! $active ) {
 				return self::failure( Deliveries::PAUSED );

@@ -1004,14 +1004,19 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$grants = array_values( array_filter( $grants ) );
 	if ( array() !== $grants ) {
 		$kept = get_post_meta( $source_id, '_swh_merged_files', true );
-		update_post_meta( $source_id, '_swh_merged_files', array_merge( is_array( $kept ) ? $kept : array(), $grants ) );
+		// A merge that cannot keep the old link working must not move anything.
+		if ( false === update_post_meta( $source_id, '_swh_merged_files', array_merge( is_array( $kept ) ? $kept : array(), $grants ) ) ) {
+			return false;
+		}
 	}
 	// Where the ticket went. A ticket merged again (chain) keeps the earlier targets.
 	$targets = get_post_meta( $source_id, '_swh_merged_into', true );
 	$targets = is_array( $targets ) ? $targets : array();
 	if ( ! in_array( $target_id, $targets, true ) ) {
 		$targets[] = $target_id;
-		update_post_meta( $source_id, '_swh_merged_into', $targets );
+		if ( false === update_post_meta( $source_id, '_swh_merged_into', $targets ) ) {
+			return false;
+		}
 	}
 
 	foreach ( $comments as $comment ) {
@@ -1360,7 +1365,7 @@ if ( ! function_exists( 'swh_rest_require' ) ) {
 	 * This is the canonical permission_callback for every v4.1.0 `swh/v1`
 	 * controller. Routes MUST go through this helper — no inline
 	 * `current_user_can` checks in controllers (Phase 2 of the v4.1.0 plan,
-	 * see docs/internal/plan_v4.1.0.md).
+	 * see docs/internal/archive/plan_v4.1.0.md).
 	 *
 	 * Implementation lives in {@see \SWH\Rest\Auth::require_scope()}. This
 	 * thin global wrapper exists so route definitions stay readable

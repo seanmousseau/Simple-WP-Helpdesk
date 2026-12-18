@@ -102,7 +102,7 @@ When SLA thresholds are configured (**Settings → General → SLA Warn/Breach H
 
 | State | Visual indicator |
 |-------|-----------------|
-| **SLA Warning** | Yellow `.swh-badge-sla-warn` badge on the ticket |
+| **SLA Warning** | Yellow `.swh-badge-sla-warn` badge on the ticket. Needs a warning time that is earlier than the breach time |
 | **SLA Breach** | Red `.swh-badge-sla-breach` badge on the ticket |
 
 An admin digest email is sent when tickets breach the SLA threshold.

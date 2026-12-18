@@ -8,7 +8,7 @@ Every recurring job the plugin runs, what it does, what it touches, and how it's
 
 ## Job inventory
 
-Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
+Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. It returns true only when every event is scheduled afterwards; if one cannot be scheduled, the upgrade routine leaves `swh_db_version` unchanged and the next admin request tries again (4.2.1). They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
 
 | Hook | First-fire offset | Handler | Purpose |
 |---|---|---|---|
@@ -56,7 +56,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Find one `helpdesk_ticket` that was last modified **and** got its last reply or note more than N days ago. Notes from attachment retention (`_swh_retention_note`) do not count as activity. **No status filter is applied.** Every post status counts, Trash and auto-drafts included (`swh_find_ticket_ids_in_any_status()`), and open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
+2. Find one `helpdesk_ticket` that was last modified **and** got its last reply or note more than N days ago. Notes from attachment retention (`_swh_retention_note`) do not count as activity. A note whose marker cannot be stored is deleted, logged by comment ID and not announced. **No status filter is applied.** Every post status counts, Trash and auto-drafts included (`swh_find_ticket_ids_in_any_status()`), and open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
 3. Delete the ticket, all its comments, and its files (`swh_delete_ticket_and_files()`). Files that something else uses stay; see `contract-file-uploads.md`.
 4. Bypass trash (force delete).
 
@@ -66,7 +66,9 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Safety:**
 - Files are deleted only through `swh_delete_ticket_file()`; see "Which files are deleted" in `contract-file-uploads.md`.
-- On a database error the job stops, logs it, and releases its lock. The ticket stays, and the next run tries again.
+- The files of the ticket are checked before any is deleted. A database error while checking stops the job, logs it, and releases its lock. The ticket and all its files stay, and the next run tries again.
+- Just before the deletion the job asks again whether the ticket is still old and without a reply (`swh_find_ticket_ids_in_any_status()` with the same two conditions and `id`). A ticket that got a reply in the meantime is kept.
+- If a file cannot be deleted, the ticket is deleted anyway and the job logs `a file of a deleted ticket could not be deleted or read`. The file stays in the uploads folder. If `wp_delete_post()` does not return the post, the job stops and logs it; a hook that cancels the deletion therefore makes it stop on the same lowest-ID ticket every run, after that ticket's files are gone.
 
 ---
 
@@ -80,12 +82,16 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Behavior:**
 1. If `days <= 0`, exit.
 2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included.
-3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes.
+3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes. Exception: a pre-1.0 ticket's `_ticket_attachment_id` item is deleted from the Media Library unless it is attached to another post or another ticket or reply links to its file. The check does not see another pre-1.0 ticket that points at the same item.
 4. Add a "System Maintenance" internal note for the ticket or the reply (`swh_add_retention_note()`). **The text of a reply is never changed:** under cron, `wp_update_comment()` strips HTML and backslashes from it.
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
 
-**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again.
+**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again. If a file cannot be deleted (`swh_delete_ticket_file()` returns false, or the pre-1.0 item is not deleted), the job logs the ticket or reply ID once (`could not be deleted; retention will try again in a day`). The ticket or reply keeps all its references and gets no note, and is parked: `_swh_retention_retry_after` holds a Unix time one day ahead, and the selection queries skip a row until then. The job goes on to the next ticket or reply in the same run (up to five tries per run), so one undeletable file does not stop retention for the others. After the day the row is tried again; the marker is removed when its files are gone. If `delete_post_meta()` fails for a key, the ticket's file step stops without a log and the job goes on to reply cleanup. Earlier keys of that ticket may already be cleared, and the files that were eligible may already be deleted, including a pre-1.0 `_ticket_attachment_id` Media Library item; other shared and Media Library files stay. **Parked rows fail closed (v4.2.1):** when a parked row's list is cut to the files that are still on disk (`swh_keep_only_failed_files()`), a freed name is no longer listed. If that write fails, the old list may still name a deleted file whose name another ticket's upload has taken. So the client token path (`swh_ticket_has_file()` without the staff flag, and merged grants) treats a ticket with `_swh_retention_retry_after` post meta, and a reply with `_swh_retention_retry_after` comment meta, as owning no file. Staff access is unchanged.
+
+**Write-ahead marker (v4.2.1):** before it deletes the first file of a ticket or reply, the job writes `_swh_retention_retry_after` (value `0`, so the row stays selectable in this run) and checks the write. If the write fails, nothing is deleted and the ID is logged. The marker now means "purge in progress or parked". It is set to one day ahead when a file cannot be deleted or a database error stops the job (a failed update leaves the earlier marker, which still hides the files), and it is removed only after the attachment keys are cleared. While it exists, the client token path and the REST attachment route (for callers who are not logged-in staff) open none of the row's files. A ticket's client files, including those of its replies, therefore stay hidden while the ticket is parked or being purged; a reply's marker hides only that reply's files.
+
+**Orphan markers (v4.2.1):** a failed marker delete is logged by ID. At the start of each run, `swh_clear_orphan_retention_markers()` removes a marker (up to 10 tickets and 10 replies) that is due (`<=` now) and whose row has no attachment key left, since the purge queries need a key to select a row. A marker in the future is left alone. Technicians who may open a ticket (staff path, merged grants included) are not affected by the marker.
 
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
@@ -102,16 +108,17 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If both warn and breach are 0, exit.
-2. Query open tickets (status in `swh_sla_open_statuses`).
-3. For each ticket, compute age = now − `post_date_gmt` (UTC, so a site east of UTC is not late). Tickets are taken oldest first, and tickets already at the final level (`breach`, or `warn` and `breach` when no breach threshold is set) are left out of the query so they do not fill the batch.
-4. Compare age against thresholds; update `_ticket_sla_status` meta:
-   - **absent** (under warn threshold — no meta is written)
+2. Take the lock, then run two passes. Each has its own query, `swh_sla_find_tickets()`: open tickets (status in `swh_sla_open_statuses`) created before a UTC time (`post_date_gmt`, so a site east of UTC is not late), oldest first.
+3. **Breach pass** (only when breach hours > 0): tickets older than the breach time that are not yet `breach`, whatever their level. Warned tickets are included. Each one gets `_ticket_sla_status = breach`.
+4. **Warning pass** (only when warn hours > 0 and either breach is off or warn hours < breach hours): tickets older than the warn time with no `_ticket_sla_status` yet. Each one gets `warn`. Warned tickets cannot fill this batch. The breach pass runs first, so a ticket that just breached is not warned. When warn hours are not less than breach hours the warning pass is skipped, no `warn` level is stored, and the settings screen shows a notice (`.swh-sla-order-notice`). The breach still arrives at the breach time.
+   - **absent** (under both limits — no meta is written)
    - `warn` (between warn and breach)
    - `breach` (above breach threshold)
-5. On first transition into `breach`, fire `swh_sla_breached( $ticket_id, $minutes_over )`. Subsequent ticks for the same ticket do not re-fire.
-6. Aggregate a digest of breached tickets and send to the fallback alert address.
+5. A breach counts only after the `breach` level is stored: if `update_post_meta()` returns `false`, the job logs `SLA level of ticket N could not be stored.` and moves on, with no event, no digest line and no count. The next run tries again. A ticket already at `breach` is skipped even if the query returns it.
+6. On first transition into `breach`, fire `swh_sla_breached( $ticket_id, $minutes_over )`. Subsequent ticks for the same ticket do not re-fire.
+7. Aggregate a digest of breached tickets and send to the fallback alert address.
 
-**Batching:** capped at **20 tickets per tick**.
+**Batching:** each pass is capped at **20 tickets per tick**. A ticket already at the pass's final level is left out of its query, so finished tickets never fill a batch. Busy sites catch up over the following hourly runs.
 
 **Hooks fired:** `swh_sla_breached` (first transition only).
 
@@ -150,13 +157,31 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 
 **Slow receivers go last.** An attempt that takes 5 seconds or more, DNS lookup included and whatever its result, marks the subscription as slow in the option `swh_webhook_slow_{id}`. A faster attempt clears it. Test pings count too. A run first sends everything due for the other subscriptions. Slow ones share the rest of the 30 seconds and the 50 deliveries: each gets one delivery per round, the one waiting longest first. Turns are not remembered between runs, so when three or more receivers hang at once, a webhook that works but is slow can wait hours, until the hanging ones are auto-paused. Nothing is lost. The mark never pauses anything. A receiver that refuses at once is not slow.
 
-**Queue limit.** A new delivery fails as `queue_full` only when the site has 1,000 queued and its own subscription has its equal share of that queued. So a slow or dead receiver with a long backlog cannot cost the other webhooks their events. See `data-dictionary.md`.
+**Queue limit.** A new delivery fails as `queue_full` only when the site has 1,000 queued and its own subscription has its equal share of that queued. That guarantees each webhook only its equal share of queued deliveries, not every event: once a webhook has its share queued, further deliveries fail as `queue_full` even if a dead receiver's backlog caused the site total to reach 1,000. See `data-dictionary.md`.
 
 **No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
 
 **At least once, not exactly once.** If PHP dies after the receiver answered but before the result is stored, the delivery is sent again with the same `X-SWH-Delivery-ID`.
 
 **Schedule upkeep.** `swh_activate()` calls `Dispatcher::sync_schedule()` too, so a reactivated site gets the event back, and the one-minute schedule is already known then, because `Dispatcher::boot()` runs as the plugin file loads. A test ping that is open counts as work to do, so an interrupted ping is cleaned up even when no subscription is enabled; `run()` and `ping()` call `sync_schedule()` after they settle. Before it claims a delivery, a run checks the 30-second budget again, because selecting the next one can take long. A successful result is recorded for the subscription only when the delivery was really finished by this run.
+
+**Database errors (4.2.1, #586).** `Deliveries` reports a failed read or write; it never treats one as "nothing there".
+
+| Case | What `Deliveries` does | What is retried |
+|---|---|---|
+| A `DELETE` on `wp_posts` fails | `remove()` returns false at once; the `wp_postmeta` `DELETE` does not run, so a row never loses its meta while it keeps its ticket data. The delete methods return false. | The delivery stays listed and findable; the next delete or the send-time check removes it. |
+| The ID query of a delete fails | `delete_for_subscription()`, `delete_for_ticket()` and `fail_queued()` return false. | The caller can repeat the call. |
+| `delete_all()` | Returns true only when a fresh count finds no delivery post and none of the eight meta keys. | Repeat the call. |
+| The result of a send cannot be stored | `finish()` and `reschedule()` return false before the status changes. The delivery stays `swh_sending` under its claim. | Reclaimed after five minutes and sent again. |
+| The `queue_full` failure cannot be stored | The new row is deleted and `save_failed` is thrown; no `swh_webhook_failed` fires. | Nothing is kept; `Events` logs it. |
+| The ticket lookup fails while storing | The row is deleted and `ticket_unreadable` is thrown. | Nothing is kept; `Events` logs it. |
+| The log query fails | `for_subscription()` throws `log_unreadable`. | The caller shows an error, not an empty log. |
+| The receiver answered 2xx but the result cannot be stored | `finish()` returns false. The delivery stays `swh_sending`. | Re-sent after the 5-minute stale window with the same delivery ID, so receivers drop it as a repeat. After the attempt limit or 3 days it fails as `interrupted` and counts toward auto-pause. |
+| The subscription list cannot be read | `Subscriptions::is_gone()` is false for a failed read, so `Dispatcher` never deletes a queue or fails a delivery as "deleted" on one. `may_send()` answers "not now" and changes nothing; `attempt()` returns a retry with `subscription_unreadable`. | The next run reads again. |
+| The cron event cannot be scheduled | `Dispatcher::sync_schedule()` returns false (WordPress refused, or the list was unreadable). `ping()` then stores the ping as failed with `save_failed` and sends nothing, because no run could clean up after it. The sync after a ping is logged and never changes its result. | The admin tries again. |
+| A pause cannot fail every queued delivery | `set_enabled( $id, false )` still returns true: the webhook is paused. `Dispatcher::last_cleanup_complete()` is false, and the screen warns `queue_cleanup_pending`. | `may_send()` fails the rest on the next run, within a minute. |
+| A deleted webhook's log cannot be cleared | The webhook is gone and the screen warns `log_not_cleared`. | Left until a factory reset (an orphan sweep is planned for v4.2.2, #593). |
+| A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
 
 **Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
 
@@ -209,8 +234,11 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | Last webhook disabled while a crashed delivery is still `swh_sending` | Nothing reclaims it until a webhook is enabled again. The log shows it as sending until then. If its own webhook is enabled, it then fails as `subscription_paused`, uncounted and without the hook. It is not sent. |
 | PHP dies between saving a pause and failing the queue | The queued deliveries fail as `subscription_paused` in the next run, or when the webhook is enabled again. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
-| Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
-| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. |
+| A file cannot be deleted during attachment retention | The ID is logged once. The ticket or reply keeps its references and gets no note, so the file stays findable, and is skipped for a day. Other rows are processed in the same run. Files that were deleted stay deleted. |
+| A file cannot be deleted during ticket retention, the per-email delete, the purge or factory reset | The ticket is deleted. The tool reports that some files could not be removed (the `swh_files_left` notice), or the job logs it. |
+| A reply arrives while ticket retention is deleting a ticket | The job asks again before the first deletion and keeps the ticket. |
+| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. Ticket retention checks every file of a ticket before it deletes one, so an error there leaves the ticket and its files untouched. Attachment retention keeps the references of files it did not delete. |
+| `delete_post_meta()` fails while clearing a ticket's attachment keys | Nothing is logged. Keys cleared before the failure stay cleared, and the job continues with the reply cleanup. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |
 
 ---

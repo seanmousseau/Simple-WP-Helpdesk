@@ -225,7 +225,7 @@ final class Deliveries {
 	 * @param string $delivery_id     Delivery UUID.
 	 * @param string $body            JSON body.
 	 * @return int Post ID, or 0 when the ticket is gone.
-	 * @throws \RuntimeException With `save_failed`.
+	 * @throws \RuntimeException With `save_failed`, or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
 	 */
 	private static function add_to_queue( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body ): int {
 		$full = self::is_full( $subscription_id );
@@ -234,7 +234,11 @@ final class Deliveries {
 			return 0;
 		}
 		if ( $full ) {
-			self::finish( $id, self::FAILED, array( 'error' => 'queue_full' ) );
+			if ( ! self::finish( $id, self::FAILED, array( 'error' => 'queue_full' ) ) ) {
+				// The refusal could not be stored. Left as it is, the row would stay `swh_sending` and be sent later.
+				self::remove( array( $id ) );
+				throw new \RuntimeException( 'save_failed' );
+			}
 			if ( Payload::PING !== $event ) {
 				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
 			}
@@ -255,7 +259,7 @@ final class Deliveries {
 	 * @param string $body            JSON body.
 	 * @param int    $attempts        Attempts already started.
 	 * @return int Post ID, or 0 when the ticket is gone and nothing is kept.
-	 * @throws \RuntimeException With `save_failed`.
+	 * @throws \RuntimeException With `save_failed`, or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
 	 * @throws \Throwable Whatever another plugin's save hook threw. Nothing is kept then.
 	 */
 	private static function insert( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body, int $attempts ): int {
@@ -291,7 +295,7 @@ final class Deliveries {
 			);
 		} catch ( \Throwable $e ) {
 			// A save hook of another plugin threw. The row may exist; left alone it would be sent later.
-			self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_name = %s", $delivery_id ) ) );
+			self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_name = %s", $delivery_id ) ) ?? array() );
 			throw $e;
 		}
 		if ( is_wp_error( $id ) || $id <= 0 ) {
@@ -309,9 +313,18 @@ final class Deliveries {
 		}
 
 		// The ticket may have been deleted since the caller read it. Its deliveries go with it.
-		if ( $ticket_id > 0 && ! self::ticket_exists( $ticket_id ) ) {
-			self::remove( array( $id ) );
-			return 0;
+		if ( $ticket_id > 0 ) {
+			try {
+				$exists = self::ticket_exists( $ticket_id );
+			} catch ( \RuntimeException $e ) {
+				// Not knowing is not the same as deleted: keep nothing, and say so.
+				self::remove( array( $id ) );
+				throw $e;
+			}
+			if ( ! $exists ) {
+				self::remove( array( $id ) );
+				return 0;
+			}
 		}
 
 		return $id;
@@ -326,7 +339,7 @@ final class Deliveries {
 	 * @param int           $now                Unix time.
 	 * @param int           $limit              Most IDs to return.
 	 * @param array<string> $skip_subscriptions IDs of subscriptions to leave out.
-	 * @return list<int> Post IDs.
+	 * @return list<int> Post IDs. Empty after a database error: nothing is sent and the next run asks again.
 	 */
 	public static function due( int $now, int $limit, array $skip_subscriptions = array() ): array {
 		global $wpdb;
@@ -347,7 +360,7 @@ final class Deliveries {
 				$now,
 				$now + self::MAX_DELAY
 			) . $skip . $wpdb->prepare( ' GROUP BY p.ID ORDER BY MIN( CAST( m.meta_value AS SIGNED ) ), p.ID LIMIT %d', $limit )
-		);
+		) ?? array(); // A failed read lists nothing; the next run asks again.
 	}
 
 	/**
@@ -500,7 +513,8 @@ final class Deliveries {
 	 * @param int                  $id     Delivery post ID.
 	 * @param string               $status {@see DELIVERED} or {@see FAILED}.
 	 * @param array<string, mixed> $result `code`, `duration_ms` and `error`, as {@see Transport::send()} returns them.
-	 * @return bool Whether the result was stored.
+	 * @return bool Whether the result was stored. False when the claim no longer stands or the result could not be
+	 *              stored; the delivery then stays `swh_sending` under its claim and is reclaimed.
 	 * @throws \InvalidArgumentException With `invalid_status`.
 	 */
 	public static function finish( int $id, string $status, array $result ): bool {
@@ -523,13 +537,15 @@ final class Deliveries {
 	 * @param int                  $id              Delivery post ID.
 	 * @param int                  $next_attempt_at Unix time of the next attempt.
 	 * @param array<string, mixed> $result          Result of this attempt; see {@see finish()}.
+	 * @return bool Whether the delivery was queued again, or failed because it was abandoned. False when the claim
+	 *              no longer stands or the next attempt could not be stored; the delivery then stays `swh_sending`
+	 *              under its claim and is reclaimed, never queued with an old due time.
 	 */
-	public static function reschedule( int $id, int $next_attempt_at, array $result ): void {
+	public static function reschedule( int $id, int $next_attempt_at, array $result ): bool {
 		if ( self::is_abandoned( $id ) ) {
-			self::finish( $id, self::FAILED, array( 'error' => self::PAUSED ) + $result );
-			return;
+			return self::finish( $id, self::FAILED, array( 'error' => self::PAUSED ) + $result );
 		}
-		self::settle( $id, self::QUEUED, array( self::META_NEXT => $next_attempt_at ) + self::result_meta( $result ) );
+		return self::settle( $id, self::QUEUED, array( self::META_NEXT => $next_attempt_at ) + self::result_meta( $result ) );
 	}
 
 	/**
@@ -540,10 +556,14 @@ final class Deliveries {
 	 * @param string $subscription_id Subscription ID.
 	 * @param int    $limit           Most deliveries to return.
 	 * @return list<array<string, mixed>>
+	 * @throws \RuntimeException With `log_unreadable` when the query fails, so an unreadable log is not shown as an empty one.
 	 */
 	public static function for_subscription( string $subscription_id, int $limit = 100 ): array {
 		global $wpdb;
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_status, p.post_parent, p.post_date_gmt FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s WHERE p.post_type = %s ORDER BY p.ID DESC LIMIT %d", self::META_SUBSCRIPTION, $subscription_id, self::POST_TYPE, $limit ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( '' !== $wpdb->last_error ) {
+			throw new \RuntimeException( 'log_unreadable' );
+		}
 		$rows = array_filter( is_array( $rows ) ? $rows : array(), static fn( $row ) => is_object( $row ) && isset( $row->ID ) && is_numeric( $row->ID ) );
 		update_meta_cache( 'post', array_map( static fn( $row ) => (int) $row->ID, $rows ) );
 		$out = array();
@@ -563,14 +583,28 @@ final class Deliveries {
 	 *
 	 * @param string $subscription_id Subscription ID.
 	 * @param string $reason          Short code stored as the error.
+	 * @return bool False when the queue could not be read, or when any delivery could not be failed (a database
+	 *              error on the status change or on the stored reason). The others are still failed. A delivery that
+	 *              was claimed meanwhile is not an error.
 	 */
-	public static function fail_queued( string $subscription_id, string $reason ): void {
-		foreach ( self::ids_for_subscription( $subscription_id, array( self::QUEUED ) ) as $id ) {
+	public static function fail_queued( string $subscription_id, string $reason ): bool {
+		global $wpdb;
+		$ids = self::ids_for_subscription( $subscription_id, array( self::QUEUED ) );
+		if ( null === $ids ) {
+			return false;
+		}
+		$ok = true;
+		foreach ( $ids as $id ) {
 			if ( self::move( $id, self::QUEUED, self::FAILED ) ) {
-				update_post_meta( $id, self::META_ERROR, self::short_code( $reason ) );
+				if ( ! self::store_meta( $id, array( self::META_ERROR => self::short_code( $reason ) ) ) ) {
+					$ok = false;
+				}
+			} elseif ( '' !== $wpdb->last_error ) {
+				$ok = false;
 			}
 		}
 		self::trim( $subscription_id );
+		return $ok;
 	}
 
 	/**
@@ -586,13 +620,19 @@ final class Deliveries {
 	 */
 	public static function abandon( string $subscription_id ): bool {
 		global $wpdb;
-		foreach ( self::ids_for_subscription( $subscription_id, array( self::SENDING ) ) as $id ) {
+		$sending = self::ids_for_subscription( $subscription_id, array( self::SENDING ) );
+		if ( null === $sending ) {
+			return false;
+		}
+		foreach ( $sending as $id ) {
 			self::forget( $id );
 			if ( Payload::PING !== self::meta_string( $id, self::META_EVENT ) ) {
 				update_post_meta( $id, self::META_ERROR, self::PAUSED );
 			}
 		}
-		self::fail_queued( $subscription_id, self::PAUSED );
+		if ( ! self::fail_queued( $subscription_id, self::PAUSED ) ) {
+			return false;
+		}
 
 		$left = $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
@@ -622,33 +662,57 @@ final class Deliveries {
 
 	/**
 	 * Delete every delivery of a subscription, whatever its status.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @return bool False when the list could not be read or a delivery could not be deleted. What was not
+	 *              deleted stays listed and findable, so the call can be repeated.
 	 */
-	public static function delete_for_subscription( string $subscription_id ): void {
-		self::remove( self::ids_for_subscription( $subscription_id, array( self::QUEUED, self::SENDING, self::DELIVERED, self::FAILED ) ) );
+	public static function delete_for_subscription( string $subscription_id ): bool {
+		$ids = self::ids_for_subscription( $subscription_id, array( self::QUEUED, self::SENDING, self::DELIVERED, self::FAILED ) );
+		return null !== $ids && self::remove( $ids );
 	}
 
 	/**
 	 * Delete every delivery of a ticket. They hold its personal data.
+	 *
+	 * @param int $ticket_id Ticket post ID.
+	 * @return bool False when the list could not be read or a delivery could not be deleted. A ticket ID
+	 *              of 0 or less has nothing to delete and returns true.
 	 */
-	public static function delete_for_ticket( int $ticket_id ): void {
+	public static function delete_for_ticket( int $ticket_id ): bool {
 		global $wpdb;
 		if ( $ticket_id <= 0 ) {
-			return; // Parent 0 is every delivery without a ticket.
+			return true; // Parent 0 is every delivery without a ticket.
 		}
-		self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s", $ticket_id, self::POST_TYPE ) ) );
+		$ids = self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s", $ticket_id, self::POST_TYPE ) );
+		return null !== $ids && self::remove( $ids );
 	}
 
 	/**
 	 * Delete every delivery on the site. Used by uninstall and the factory reset.
 	 *
 	 * Needs no registered post type. Also removes meta left without a delivery.
+	 *
+	 * @return bool True only when a fresh count finds no delivery post and none of the delivery meta keys. False
+	 *              after any failed read or write, or when something is left.
 	 */
-	public static function delete_all(): void {
+	public static function delete_all(): bool {
 		global $wpdb;
-		self::remove( self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s", self::POST_TYPE ) ) );
-		foreach ( array( self::META_SUBSCRIPTION, self::META_EVENT, self::META_DELIVERY_ID, self::META_ATTEMPTS, self::META_NEXT, self::META_CODE, self::META_DURATION, self::META_ERROR ) as $key ) {
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ok  = true;
+		$ids = self::ids( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s", self::POST_TYPE ) );
+		if ( null === $ids || ! self::remove( $ids ) ) {
+			$ok = false;
 		}
+		$keys = array( self::META_SUBSCRIPTION, self::META_EVENT, self::META_DELIVERY_ID, self::META_ATTEMPTS, self::META_NEXT, self::META_CODE, self::META_DURATION, self::META_ERROR );
+		foreach ( $keys as $key ) {
+			if ( false === $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$ok = false;
+			}
+		}
+		$in    = implode( ', ', array_fill( 0, count( $keys ), '%s' ) );
+		$posts = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$metas = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key IN ( $in )", ...$keys ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+		return $ok && is_numeric( $posts ) && 0 === (int) $posts && is_numeric( $metas ) && 0 === (int) $metas && '' === $wpdb->last_error;
 	}
 
 	/**
@@ -700,9 +764,33 @@ final class Deliveries {
 		return is_numeric( $own ) && (int) $own >= $share;
 	}
 
+	/**
+	 * Whether the ticket post exists.
+	 *
+	 * @param int $ticket_id Ticket post ID.
+	 * @throws \RuntimeException With `ticket_unreadable` when the read fails: "unknown" is not "deleted".
+	 */
 	private static function ticket_exists( int $ticket_id ): bool {
 		global $wpdb;
-		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE ID = %d AND post_type = 'helpdesk_ticket'", $ticket_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE ID = %d AND post_type = 'helpdesk_ticket'", $ticket_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( '' !== $wpdb->last_error ) {
+			throw new \RuntimeException( 'ticket_unreadable' );
+		}
+		return null !== $found;
+	}
+
+	/**
+	 * Whether the ticket is known to be deleted. Its deliveries must not be sent then.
+	 *
+	 * @param int $ticket_id Ticket post ID.
+	 * @return bool False when the ticket exists, and also when it could not be read: only a successful read counts as gone.
+	 */
+	public static function ticket_gone( int $ticket_id ): bool {
+		try {
+			return ! self::ticket_exists( $ticket_id );
+		} catch ( \RuntimeException $e ) {
+			return false;
+		}
 	}
 
 	/**
@@ -754,7 +842,8 @@ final class Deliveries {
 	 * @param int                       $id     Delivery post ID.
 	 * @param string                    $status New status.
 	 * @param array<string, int|string> $meta   Meta to store.
-	 * @return bool Whether the claim still stood.
+	 * @return bool Whether the result was stored and the status changed. False when the claim no longer stood, or
+	 *               when a meta value could not be stored: the status is then left alone (still `swh_sending`).
 	 */
 	private static function settle( int $id, string $status, array $meta ): bool {
 		global $wpdb;
@@ -764,8 +853,8 @@ final class Deliveries {
 		if ( ! is_string( $since ) || ( null !== $claim && $claim !== $since ) ) {
 			return false;
 		}
-		foreach ( $meta as $key => $value ) {
-			update_post_meta( $id, $key, $value );
+		if ( ! self::store_meta( $id, $meta ) ) {
+			return false;
 		}
 		if ( self::move( $id, self::SENDING, $status, $since ) ) {
 			return true;
@@ -778,43 +867,75 @@ final class Deliveries {
 	}
 
 	/**
+	 * Write post meta and check that it was stored.
+	 *
+	 * `update_post_meta()` returns false for an unchanged value as well as for a failure, so a
+	 * false counts as a failure only when a fresh read differs from the value.
+	 *
+	 * @param int                       $id   Delivery post ID.
+	 * @param array<string, int|string> $meta Meta to store.
+	 * @return bool Whether every value is stored.
+	 */
+	private static function store_meta( int $id, array $meta ): bool {
+		foreach ( $meta as $key => $value ) {
+			if ( false !== update_post_meta( $id, $key, $value ) ) {
+				continue;
+			}
+			self::forget( $id );
+			if ( self::meta_string( $id, $key ) !== (string) $value ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Delete a subscription's oldest finished deliveries beyond the limit, by finish time.
 	 */
 	private static function trim( string $subscription_id ): void {
 		global $wpdb;
-		self::remove(
-			self::ids(
-				$wpdb->prepare(
-					"SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s
-					WHERE p.post_type = %s AND p.post_status IN ( %s, %s )
-					ORDER BY p.post_modified_gmt DESC, p.ID DESC LIMIT %d, 10000",
-					self::META_SUBSCRIPTION,
-					$subscription_id,
-					self::POST_TYPE,
-					self::DELIVERED,
-					self::FAILED,
-					self::KEEP_FINISHED
-				)
+		$ids = self::ids(
+			$wpdb->prepare(
+				"SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s
+				WHERE p.post_type = %s AND p.post_status IN ( %s, %s )
+				ORDER BY p.post_modified_gmt DESC, p.ID DESC LIMIT %d, 10000",
+				self::META_SUBSCRIPTION,
+				$subscription_id,
+				self::POST_TYPE,
+				self::DELIVERED,
+				self::FAILED,
+				self::KEEP_FINISHED
 			)
 		);
+		if ( null !== $ids ) {
+			self::remove( $ids ); // Housekeeping: what is left is trimmed next time.
+		}
 	}
 
 	/**
 	 * Delete deliveries and their meta directly, so no plugin can veto it and 2,000 stay cheap.
 	 *
+	 * Stops at the first failed DELETE. A row's meta is deleted only after the row itself,
+	 * so a row never loses its meta while keeping its ticket data.
+	 *
 	 * @param array $ids Delivery post IDs.
 	 * @phpstan-param list<int> $ids
+	 * @return bool Whether every row and its meta were deleted.
 	 */
-	private static function remove( array $ids ): void {
+	private static function remove( array $ids ): bool {
 		global $wpdb;
 		foreach ( array_chunk( $ids, 200 ) as $chunk ) {
-			$in = implode( ',', $chunk );
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->posts} WHERE ID IN ($in) AND post_type = %s", self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
-			$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ($in)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
+			$in    = implode( ',', $chunk );
+			$posts = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->posts} WHERE ID IN ($in) AND post_type = %s", self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
+			$metas = false === $posts ? false : $wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ($in)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
 			foreach ( $chunk as $id ) {
 				self::forget( $id );
 			}
+			if ( false === $posts || false === $metas ) {
+				return false;
+			}
 		}
+		return true;
 	}
 
 	/**
@@ -822,9 +943,9 @@ final class Deliveries {
 	 *
 	 * @param string        $subscription_id Subscription ID.
 	 * @param array<string> $statuses        Statuses to include.
-	 * @return list<int> Post IDs, oldest first.
+	 * @return list<int>|null Post IDs, oldest first. Null when the query failed.
 	 */
-	private static function ids_for_subscription( string $subscription_id, array $statuses ): array {
+	private static function ids_for_subscription( string $subscription_id, array $statuses ): ?array {
 		global $wpdb;
 		$in = implode( ', ', array_fill( 0, count( $statuses ), '%s' ) );
 		return self::ids( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = %s AND s.meta_value = %s WHERE p.post_type = %s AND p.post_status IN ( $in ) ORDER BY p.ID", self::META_SUBSCRIPTION, $subscription_id, self::POST_TYPE, ...$statuses ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
@@ -834,11 +955,14 @@ final class Deliveries {
 	 * Run a prepared query for post IDs.
 	 *
 	 * @param string|null $sql Prepared SQL.
-	 * @return list<int>
+	 * @return list<int>|null Null when the query failed: an empty list means there is nothing.
 	 */
-	private static function ids( ?string $sql ): array {
+	private static function ids( ?string $sql ): ?array {
 		global $wpdb;
 		$ids = $wpdb->get_col( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Callers prepare it.
+		if ( '' !== $wpdb->last_error ) {
+			return null;
+		}
 		$out = array();
 		foreach ( is_array( $ids ) ? $ids : array() as $id ) {
 			if ( is_numeric( $id ) ) {

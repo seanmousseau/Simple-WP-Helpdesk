@@ -24,7 +24,7 @@ define( 'MINUTE_IN_SECONDS', 60 );
 define( 'SWH_PLUGIN_DIR', dirname( __DIR__ ) . '/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_URL', 'https://example.com/wp-content/plugins/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_FILE', SWH_PLUGIN_DIR . 'simple-wp-helpdesk.php' );
-define( 'SWH_VERSION', '3.1.0' );
+define( 'SWH_VERSION', '4.2.1' );
 
 WP_Mock::setUsePatchwork( false );
 WP_Mock::bootstrap();
@@ -162,6 +162,15 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		 */
 		public function get_param( string $key ) {
 			return $this->params[ $key ] ?? null;
+		}
+
+		/**
+		 * Mirrors WP core's WP_REST_Request::has_param(): true for a key set to null.
+		 *
+		 * @param string $key Parameter name.
+		 */
+		public function has_param( string $key ): bool {
+			return array_key_exists( $key, $this->params );
 		}
 
 		/**
@@ -356,6 +365,9 @@ if ( ! class_exists( 'WP_Comment' ) ) {
 
 		/** @var string Comment type (e.g. helpdesk_reply). */
 		public string $comment_type = '';
+
+		/** @var string Approval state: '1' approved, '0' held, 'trash' or 'spam'. */
+		public string $comment_approved = '1';
 
 		/**
 		 * @param array<string, mixed> $data Optional property overrides.

@@ -77,20 +77,21 @@ Each successful action locks its key for 30 seconds per client IP. The lock is t
 | Reply or reopen message could not be saved | Released, but `<key>_unsaved` limits the email to staff to one per 30 seconds |
 | Request refused because the key was locked | Unchanged; a request can release only its own lock |
 
-A client therefore never has more than one attempt per action in progress, and cannot flood staff with email by making saves fail.
+A client therefore normally has at most one attempt per action in progress. This is best-effort, not exclusive: two simultaneous requests can both read an expired key before either writes it, and both then run. The staff email for an unsaved message uses the same read-then-write limit, so it too is best-effort: a client cannot flood staff by making saves fail, but two failures at the same moment can each send one.
 
 The presence of distinct per-action rate-limit keys is a hard invariant — see `contract-ticket-lifecycle.md`. Sharing a key breaks the close-then-reopen flow.
 
 ### Reply
 
-- Runs the honeypot check but no CAPTCHA, whatever the spam method is. Someone who has the ticket link can post replies within the rate limit; see `contract-anti-spam.md`.
+- Runs `swh_check_antispam( false )`: no CAPTCHA, and the honeypot only when the spam method is honeypot (reCAPTCHA, Turnstile and none skip it). Someone who has the ticket link can post replies within the rate limit; see `contract-anti-spam.md`.
 - Body sanitized as plain text with `sanitize_textarea_field`, so `&` and `>` are stored as typed.
 - Optional file uploads; see `contract-file-uploads.md`. A reply with files and no text is stored with the body "Attached file(s)".
 - Uploads files first, then inserts the reply through `swh_insert_helpdesk_reply()`, which stores all comment meta (including `_attachments`) before the event fires.
 - Stores `_is_user_reply = 1` on the comment, even when the ticket has no client email.
 - Sets `_swh_unread = '1'` on the ticket.
 - Fires `swh_ticket_replied( $ticket_id, $comment_id, false )` (always non-staff).
-- A reply to a resolved ticket reopens it. The classic form reopens it first. The v2 portal reopens it only after the reply was saved, so a failed reply leaves the ticket resolved.
+- A reply to a resolved ticket reopens it, in both portals, only after the reply was saved. A failed reply leaves the ticket resolved. Just before reopening, `swh_portal_status_is()` clears the post-meta cache and reads the status again, so a ticket that was closed meanwhile stays closed. This check is best-effort: two requests in the same instant can still cross. An atomic compare-and-set is tracked with #587 and #590.
+- The v2 message page escapes its link label with `esc_html()`. WordPress 6.0 escapes only `link_url` in `wp_die()`.
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
 
 #### Portal v2 response
@@ -105,6 +106,8 @@ The script sends `Accept: application/json`. A saved reply returns `{ success: t
 | 500 | The reply could not be saved |
 
 The script treats anything but a JSON success as a failure, including a followed redirect and an HTML page. It adds the message to the thread only after a success. After a failure it shows the server's message in `.swh-portal-v2-composer-error` and keeps the text and the chosen files.
+
+While the request runs, the Remove buttons of the chosen files are disabled. The request has a deadline of 120 seconds (`SEND_DEADLINE_MS`, covering the answer body too). When it passes, the script cancels the request, makes the composer writable again, keeps the text and files, and shows the `data-error-timeout` message: the reply may already be sent, so check the conversation before sending again. The script never sends again by itself. After the deadline the page cannot tell whether the reply was saved. There is no idempotency key and the 30-second `portal_reply_<id>` lock has expired, so a second send can create a duplicate reply. The message tells the client to check the conversation first.
 
 Without JavaScript, a fully saved reply redirects to the portal. Everything else ends on a message page with the same status and a link back to the ticket.
 
@@ -177,7 +180,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
 | Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
 | Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
-| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff receive the text by email, at most once per 30 seconds. Uploaded files are deleted, unless that email was sent and links to them (classic form only) |
+| Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); while that limit is active no email is sent. The email carries the text and no file links. The uploaded files are always deleted, in the classic reply, the classic reopen and the v2 reply, whatever the email's result. A reply whose file links cannot be stored counts as not saved: the comment is deleted too |
 | Some files refused (size, count or type) | The reply is saved with the accepted files. The client is told how many files were refused and which limit applied |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |
 

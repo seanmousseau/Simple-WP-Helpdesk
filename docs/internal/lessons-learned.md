@@ -221,7 +221,7 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 
 ### v4.1.0 retrospective — REST API surface (2026-05-27)
 
-**Phase 0 plan-discovery saved the cycle.** Before any code-touching phase started, a discovery pass captured nine issue snapshots under `docs/internal/v4.1.0-issue-snapshots/` and reconciled them against the working code. Nine plan-vs-code contradictions were caught upfront — every one of them would have surfaced as a Gate-2 rework if found mid-implementation. **Lesson:** for any release with an external contract surface, codify Phase 0 issue-snapshot + plan-reconciliation as the first non-negotiable step. Captured in `planning-and-release-process.md`.
+**Phase 0 plan-discovery saved the cycle.** Before any code-touching phase started, a discovery pass captured nine issue snapshots under `docs/internal/archive/v4.1.0-issue-snapshots/` and reconciled them against the working code. Nine plan-vs-code contradictions were caught upfront — every one of them would have surfaced as a Gate-2 rework if found mid-implementation. **Lesson:** for any release with an external contract surface, codify Phase 0 issue-snapshot + plan-reconciliation as the first non-negotiable step. Captured in `planning-and-release-process.md`.
 
 **Regression detection gap (PR #518 → PR #520).** Phase 10 (Playwright REST sections) initially shipped on a buggy `release/v4.1.0` baseline because a prior subagent's PR description labeled 10 pre-existing failures as "pre-existing" without verifying against the merge base. PR #519 fixed the actual REST namespace collision and the failures disappeared. Phase 10 then re-shipped (PR #520) on a clean baseline and went green 3/3 consecutive runs.
 **Lesson:** "Pre-existing failure" is a load-bearing claim — verify against the merge-base SHA before accepting it. If you cannot reproduce the same failures on the parent commit, treat the failures as new.
@@ -279,6 +279,12 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 - **Single-quote all secret values in `.env` files**, even ones that don't currently contain `$`, backticks, or `!`. The cost of consistency is lower than the cost of debugging a silent N-character chop.
 - `testing/extended/verify_env.py` now cross-references **runtime password length** against the **literal length in the file** to flag this class of bug. Run it before any session that consumes secrets.
 - Cross-project — this lesson belongs in `~/.claude/CLAUDE.md` so it applies to every project's env files, not just SWH.
+
+### One version constant in the test bootstrap drifted for five releases (4.2.1)
+
+**What bit us:** `tests/bootstrap.php` defined `SWH_VERSION` as `3.1.0` while the plugin was at 4.2.0, so any test that read the constant tested against the wrong version.
+
+**Lesson:** a constant that is copied must have a test that compares the copies. `VersionConstantsTest` now fails when the bootstrap, the plugin header and the plugin's `SWH_VERSION` differ.
 
 ---
 

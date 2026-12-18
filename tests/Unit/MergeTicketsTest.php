@@ -505,6 +505,35 @@ final class MergeTicketsTest extends TestCase {
 		$this->cleanup_uploads();
 	}
 
+	/** @return array<string, array{string}> */
+	public static function unsaved_merge_links(): array {
+		return array(
+			'file grants' => array( '_swh_merged_files' ),
+			'merge link'  => array( '_swh_merged_into' ),
+		);
+	}
+
+	/** @dataProvider unsaved_merge_links */
+	public function test_merge_fails_and_moves_nothing_when_the_link_cannot_be_saved( string $key ): void {
+		$this->uploads_with( array( 'own.pdf', 'reply.pdf', 'secret.pdf' ) );
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => $this->two_replies() ) );
+		$moved = array();
+		WP_Mock::userFunction( 'wp_update_comment', array( 'return' => function ( $args ) use ( &$moved ) {
+			$moved[] = $args;
+			return 1;
+		} ) );
+		$this->stub_meta( 1, 22, array( '_ticket_attachments' => array( 'http://old.example/up/swh-helpdesk/own.pdf' ) ), array() );
+		$this->failing_key = $key;
+
+		$this->assertFalse( swh_merge_tickets( 1, 22 ) );
+		$this->assertSame( array(), $moved, 'No reply may move.' );
+		$this->assertArrayNotHasKey( '22:_ticket_attachments', $this->meta_writes );
+		$this->assertSame( array(), $this->meta_deletes );
+		$this->assertSame( array(), $this->events_of( 'insert' ), 'No merge note.' );
+		$this->cleanup_uploads();
+	}
+
 	public function test_chained_merge_keeps_the_earlier_grants_and_targets(): void {
 		$this->uploads_with( array( 'from-a.pdf', 'b.pdf' ) );
 		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );

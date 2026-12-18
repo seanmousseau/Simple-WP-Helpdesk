@@ -36,6 +36,9 @@ final class OptionStore {
 	/** @var string|null Limit `$writes_fail` to option names starting with this. */
 	public ?string $fail_prefix = null;
 
+	/** @var string|null delete_option() leaves options whose name starts with this, as a failed DELETE does. */
+	public ?string $deletes_fail_prefix = null;
+
 	/** @var string|null Database reads of options starting with this fail: core then returns the default and leaves an error on $wpdb. */
 	public ?string $read_fails_prefix = null;
 
@@ -182,6 +185,9 @@ final class OptionStore {
 					$this->calls[] = array( 'delete_option', $key );
 					if ( null !== $this->before_write ) {
 						( $this->before_write )( (string) $key );
+					}
+					if ( null !== $this->deletes_fail_prefix && 0 === strpos( (string) $key, $this->deletes_fail_prefix ) ) {
+						return false;
 					}
 					unset( $this->options[ $key ], $this->autoload[ $key ], $this->cache[ $key ] );
 					$this->missing[ $key ] = true;

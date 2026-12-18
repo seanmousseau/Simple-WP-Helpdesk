@@ -25,6 +25,7 @@ use function is_user_logged_in;
 use function register_rest_route;
 use function swh_insert_helpdesk_reply;
 use function swh_insert_helpdesk_reply_last_error;
+use function swh_resolve_upload_url;
 use function swh_rest_require;
 use function swh_user_can_access_ticket;
 
@@ -41,6 +42,8 @@ use function swh_user_can_access_ticket;
  *
  *  - GET  /swh/v1/tickets/{id}/replies — list replies on a ticket.
  *  - POST /swh/v1/tickets/{id}/replies — append a reply (or internal note).
+ *  - GET  /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index} — download
+ *    one attachment (#583). Same checks as reading the reply.
  *
  * **Internal-note visibility.** Internal notes carry `_is_internal_note=1`
  * on the comment meta. The `GET` handler hides them from `read`-scope
@@ -92,6 +95,23 @@ final class RepliesController extends WP_REST_Controller {
 					'args'                => $this->get_endpoint_args_for_item_schema( WP_REST_Server::CREATABLE ),
 				),
 				'schema' => array( $this, 'get_public_item_schema' ),
+			)
+		);
+
+		register_rest_route(
+			Bootstrap::NAMESPACE,
+			'/' . $this->rest_base . '/(?P<id>\d+)/replies/(?P<reply_id>\d+)/attachments/(?P<index>\d+)',
+			array(
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( $this, 'get_attachment' ),
+					'permission_callback' => swh_rest_require( 'read' ),
+					'args'                => array(
+						'id'       => array( 'type' => 'integer' ),
+						'reply_id' => array( 'type' => 'integer' ),
+						'index'    => array( 'type' => 'integer' ),
+					),
+				),
 			)
 		);
 	}
@@ -149,6 +169,87 @@ final class RepliesController extends WP_REST_Controller {
 		$response = ResponseDecorator::with_rate_limit_headers(
 			new WP_REST_Response( $items, 200 ),
 			$request
+		);
+		$this->record_access( $id, 'read', $request );
+		return $response;
+	}
+
+	/**
+	 * GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index} — download one file.
+	 *
+	 * The caller needs what reading the reply needs: the `read` scope, a ticket they may
+	 * open, and, for an internal note, the `write` scope. The reply must be on the ticket and
+	 * not in the Trash or marked as spam. Only a file in the plugin's own `swh-helpdesk/`
+	 * folder is served, so a Media Library item named in a reply is never exposed here.
+	 * Every refusal is the same 404 without a name or path in it.
+	 *
+	 * @param WP_REST_Request $request Request object.
+	 */
+	public function get_attachment( $request ): WP_REST_Response|\WP_Error {
+		$not_found = static fn() => Errors::respond( Errors::NOT_FOUND, 404, __( 'Attachment not found.', 'simple-wp-helpdesk' ) );
+
+		$id       = is_numeric( $request->get_param( 'id' ) ) ? (int) $request->get_param( 'id' ) : 0;
+		$reply_id = is_numeric( $request->get_param( 'reply_id' ) ) ? (int) $request->get_param( 'reply_id' ) : 0;
+		$index    = is_numeric( $request->get_param( 'index' ) ) ? (int) $request->get_param( 'index' ) : -1;
+		if ( null === $this->resolve_ticket( $id ) || $reply_id <= 0 || $index < 0 ) {
+			return $not_found();
+		}
+
+		$comment = self::resolve_comment( $reply_id );
+		if (
+			! $comment instanceof WP_Comment
+			|| (int) $comment->comment_post_ID !== $id
+			|| 'helpdesk_reply' !== $comment->comment_type
+			|| ! in_array( (string) $comment->comment_approved, array( '0', '1' ), true )
+		) {
+			return $not_found();
+		}
+		if ( '1' === self::comment_meta_value( $reply_id, '_is_internal_note' ) && ! $this->caller_has_write_scope( $request ) ) {
+			return $not_found();
+		}
+
+		// A row that retention is purging or has parked may list a deleted file whose name another
+		// ticket has taken, so only staff may open its files (same rule as the client token path).
+		if ( ! ( is_user_logged_in() && current_user_can( 'edit_posts' ) ) && ( \metadata_exists( 'post', $id, '_swh_retention_retry_after' ) || \metadata_exists( 'comment', $reply_id, '_swh_retention_retry_after' ) ) ) {
+			return $not_found();
+		}
+
+		$urls = \get_comment_meta( $reply_id, '_attachments', true );
+		$url  = is_array( $urls ) ? ( array_values( $urls )[ $index ] ?? null ) : null;
+		$file = is_string( $url ) && '' !== $url ? swh_resolve_upload_url( $url ) : null;
+		// The folder boundary is checked by swh_resolve_upload_url() (realpath, with a separator).
+		if ( null === $file || ! str_starts_with( $file['name'], 'swh-helpdesk/' ) ) {
+			return $not_found();
+		}
+		$size = filesize( $file['path'] );
+		if ( false === $size ) {
+			return $not_found();
+		}
+
+		$type     = \wp_check_filetype( $file['path'] );
+		$filename = str_replace( array( "\r", "\n", '"', ';', '\\' ), '', basename( $file['path'] ) );
+		$response = new WP_REST_Response( null, 200 );
+		$response->header( 'Content-Type', '' !== (string) $type['type'] ? (string) $type['type'] : 'application/octet-stream' );
+		$response->header( 'Content-Disposition', 'attachment; filename="' . $filename . '"' );
+		$response->header( 'Content-Length', (string) $size );
+		$response->header( 'Cache-Control', 'no-store, private' );
+		$response->header( 'X-Content-Type-Options', 'nosniff' );
+		$response = ResponseDecorator::with_rate_limit_headers( $response, $request );
+
+		// Send the bytes for this request only; REST would otherwise print the empty body as JSON.
+		$path = $file['path'];
+		\add_filter(
+			'rest_pre_serve_request',
+			static function ( $served, $result, $current ) use ( $request, $path ) {
+				if ( $current !== $request ) {
+					return $served;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
+				readfile( $path );
+				return true;
+			},
+			10,
+			3
 		);
 		$this->record_access( $id, 'read', $request );
 		return $response;

@@ -48,9 +48,14 @@ final class FactoryResetTest extends TestCase {
 		WP_Mock::userFunction( 'get_posts', array( 'return' => fn() => array() ) );
 		WP_Mock::userFunction( 'admin_url', array( 'return' => fn( $p = '' ) => 'https://example.com/wp-admin/' . $p ) );
 		WP_Mock::userFunction( 'add_query_arg', array( 'return' => fn( $args, $url ) => $url . '?' . http_build_query( $args ) ) );
-		WP_Mock::userFunction( 'wp_safe_redirect', array( 'return' => function ( $url ) {
-			throw new \RuntimeException( 'redirect:' . $url );
-		} ) );
+		WP_Mock::userFunction(
+			'wp_safe_redirect',
+			array(
+				'return' => function ( $url ) {
+					throw new \RuntimeException( 'redirect:' . $url );
+				},
+			)
+		);
 	}
 
 	protected function tearDown(): void {
@@ -68,12 +73,29 @@ final class FactoryResetTest extends TestCase {
 
 		// Deliveries whose ticket is already gone, so only the reset itself can remove them.
 		foreach ( array( 'swh_queued', 'swh_failed' ) as $status ) {
-			$post = $GLOBALS['wpdb']->seed( 'wp_posts', array( 'post_type' => 'swh_webhook_delivery', 'post_status' => $status, 'post_parent' => 999 ) );
-			$GLOBALS['wpdb']->seed( 'wp_postmeta', array( 'post_id' => $post, 'meta_key' => '_swh_webhook_event', 'meta_value' => 'ticket.created' ) );
+			$post = $GLOBALS['wpdb']->seed(
+				'wp_posts',
+				array(
+					'post_type'   => 'swh_webhook_delivery',
+					'post_status' => $status,
+					'post_parent' => 999,
+				)
+			);
+			$GLOBALS['wpdb']->seed(
+				'wp_postmeta',
+				array(
+					'post_id'    => $post,
+					'meta_key'   => '_swh_webhook_event',
+					'meta_value' => 'ticket.created',
+				)
+			);
 		}
 		$GLOBALS['wpdb']->seed( 'wp_posts', array( 'post_type' => 'page' ) );
 
-		$_POST = array( 'swh_factory_reset' => '1', 'swh_danger_nonce' => 'n' );
+		$_POST = array(
+			'swh_factory_reset' => '1',
+			'swh_danger_nonce'  => 'n',
+		);
 		try {
 			swh_handle_settings_save();
 			$this->fail( 'The reset should have redirected.' );
@@ -87,6 +109,55 @@ final class FactoryResetTest extends TestCase {
 		$this->assertArrayHasKey( 'swh_keep_me_not_a_default', $this->store->options );
 		$this->assertSame( array( 'page' ), $GLOBALS['wpdb']->pdo->query( 'SELECT post_type FROM wp_posts' )->fetchAll( \PDO::FETCH_COLUMN ), 'Deliveries hold ticket data and must go too.' );
 		$this->assertSame( 0, (int) $GLOBALS['wpdb']->pdo->query( 'SELECT COUNT(*) FROM wp_postmeta' )->fetchColumn() );
+	}
+
+	public function test_factory_reset_reports_failure_when_webhook_data_remains(): void {
+		$id                               = Subscriptions::create( 'CRM', 'https://hooks.example.com/x', array( 'ticket.created' ), true )['subscription']['id'];
+		$this->store->deletes_fail_prefix = 'swh_webhook_subscriptions';
+		$_POST                            = array(
+			'swh_factory_reset' => '1',
+			'swh_danger_nonce'  => 'n',
+		);
+
+		try {
+			swh_handle_settings_save();
+			$this->fail( 'The reset should have redirected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'swh_notice=reset_incomplete', $e->getMessage() );
+			$this->assertStringNotContainsString( 'swh_notice=reset&', $e->getMessage() );
+		}
+		$this->assertNotNull( Subscriptions::find( $id, true ), 'Nothing says it was reset while a signing secret is left.' );
+	}
+
+	public function test_factory_reset_reports_failure_when_a_delivery_remains(): void {
+		$post = $GLOBALS['wpdb']->seed(
+			'wp_posts',
+			array(
+				'post_type'   => 'swh_webhook_delivery',
+				'post_status' => 'swh_failed',
+				'post_parent' => 999,
+			)
+		);
+		$GLOBALS['wpdb']->seed(
+			'wp_postmeta',
+			array(
+				'post_id'    => $post,
+				'meta_key'   => '_swh_webhook_event',
+				'meta_value' => 'ticket.created',
+			)
+		);
+		$GLOBALS['wpdb']->fails = fn( $sql ) => str_starts_with( $sql, 'DELETE FROM wp_posts' );
+		$_POST                  = array(
+			'swh_factory_reset' => '1',
+			'swh_danger_nonce'  => 'n',
+		);
+
+		try {
+			swh_handle_settings_save();
+			$this->fail( 'The reset should have redirected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'swh_notice=reset_incomplete', $e->getMessage() );
+		}
 	}
 
 	public function test_a_settings_save_without_reset_leaves_webhook_options(): void {

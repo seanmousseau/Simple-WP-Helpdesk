@@ -22,7 +22,7 @@ Operator selects one in **Settings → Anti-Spam → Method**:
 
 ## Where it applies
 
-Every action also has a nonce and a rate limit.
+Every action also has a nonce and a rate limit. The honeypot column applies only when the spam method is honeypot: with reCAPTCHA, Turnstile or none, `swh_check_antispam()` does not check the honeypot field, even where the table says Yes. Do not rely on it there.
 
 | Action | Honeypot check | CAPTCHA | Code |
 |---|---|---|---|

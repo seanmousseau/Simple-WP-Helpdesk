@@ -204,6 +204,9 @@ const init = () => {
 	// so a reply that was not saved never looks sent. Until then the text and the
 	// chosen files stay in the composer.
 	if ( form && thread && ta ) {
+		// A reply that gets no answer in two minutes is given up on by the page.
+		// The server may still have saved it, so the message says so.
+		const SEND_DEADLINE_MS = 120000;
 		let sending = false;
 		const setSending = ( value ) => {
 			sending = value;
@@ -213,6 +216,12 @@ const init = () => {
 			if ( fileInput ) {
 				fileInput.disabled = value;
 			}
+			// A file that is removed while the request runs would still be sent.
+			form.querySelectorAll( '.swh-portal-v2-attachment-remove' ).forEach(
+				( button ) => {
+					button.disabled = value;
+				}
+			);
 		};
 
 		form.addEventListener( 'submit', async ( e ) => {
@@ -229,10 +238,17 @@ const init = () => {
 
 			let result = null;
 			let saved = false;
+			let timedOut = false;
+			const controller = new AbortController();
+			const deadline = setTimeout( () => {
+				timedOut = true;
+				controller.abort();
+			}, SEND_DEADLINE_MS );
 			try {
 				const response = await fetch( form.getAttribute( 'action' ), {
 					method: 'POST',
 					body: data,
+					signal: controller.signal,
 					credentials: 'same-origin',
 					headers: {
 						Accept: 'application/json',
@@ -248,9 +264,16 @@ const init = () => {
 					result?.success === true;
 			} catch {
 				saved = false;
+			} finally {
+				clearTimeout( deadline );
 			}
 			setSending( false );
 
+			if ( timedOut ) {
+				// The outcome is unknown. Nothing is sent again by the page.
+				showError( form.dataset.errorTimeout );
+				return;
+			}
 			if ( ! saved ) {
 				const message = result?.data?.message;
 				showError(

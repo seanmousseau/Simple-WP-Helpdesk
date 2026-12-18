@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 ?>
-<form class="swh-portal-v2-composer" method="post" enctype="multipart/form-data" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" data-error-failed="<?php esc_attr_e( 'Your reply could not be sent. Please try again.', 'simple-wp-helpdesk' ); ?>">
+<form class="swh-portal-v2-composer" method="post" enctype="multipart/form-data" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" data-error-failed="<?php esc_attr_e( 'Your reply could not be sent. Please try again.', 'simple-wp-helpdesk' ); ?>" data-error-timeout="<?php esc_attr_e( 'We did not get an answer. Your reply may already be sent. Check the conversation before you send it again.', 'simple-wp-helpdesk' ); ?>">
 	<input type="hidden" name="action" value="swh_portal_reply" />
 	<input type="hidden" name="ticket_id" value="<?php echo esc_attr( (string) $ticket_id ); ?>" />
 	<input type="hidden" name="token" value="<?php echo esc_attr( (string) $token ); ?>" />

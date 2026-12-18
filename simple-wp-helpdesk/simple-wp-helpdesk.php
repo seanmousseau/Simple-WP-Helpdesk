@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Simple WP Helpdesk
  * Description: A comprehensive helpdesk system with auto-close, custom templates, multi-file attachments, internal notes, anti-spam, deep uninstallation cleanup, and GitHub auto-updates.
- * Version: 4.2.0
+ * Version: 4.2.1
  * Requires at least: 6.0
  * Requires PHP: 8.0
  * Text Domain: simple-wp-helpdesk
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SWH_VERSION', '4.2.0' );
+define( 'SWH_VERSION', '4.2.1' );
 define( 'SWH_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SWH_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'SWH_PLUGIN_FILE', __FILE__ );
@@ -280,7 +280,7 @@ function swh_ajax_merge_ticket() {
 		wp_send_json_error( array( 'message' => __( 'Invalid ticket IDs.', 'simple-wp-helpdesk' ) ) );
 	}
 	if ( ! swh_merge_tickets( $source_id, $target_id ) ) {
-		wp_send_json_error( array( 'message' => __( 'Merge failed. Check that both tickets exist.', 'simple-wp-helpdesk' ) ) );
+		wp_send_json_error( array( 'message' => __( 'Merge failed. Nothing was moved. Check that both tickets exist, then try again.', 'simple-wp-helpdesk' ) ) );
 	}
 	wp_send_json_success( array( 'message' => __( 'Tickets merged successfully.', 'simple-wp-helpdesk' ) ) );
 }

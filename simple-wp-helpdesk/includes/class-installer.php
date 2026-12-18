@@ -122,10 +122,12 @@ function swh_repair_stored_ticket_labels(): bool {
 	} catch ( RuntimeException $e ) {
 		swh_log_label_repair_failure();
 		return false;
-	}
-	if ( $changed && function_exists( 'wp_cache_set_posts_last_changed' ) ) {
-		// Cached ticket queries must not keep the old values.
-		wp_cache_set_posts_last_changed();
+	} finally {
+		// On every exit, including a failure after the first change: cached ticket
+		// queries must not keep the old values.
+		if ( $changed && function_exists( 'wp_cache_set_posts_last_changed' ) ) {
+			wp_cache_set_posts_last_changed();
+		}
 	}
 	return true;
 }
@@ -155,20 +157,22 @@ function swh_log_label_repair_failure(): void {
  * gets them. An event that is already scheduled is left as it is.
  *
  * @since 4.2.0
- * @return void
+ * @return bool True when every event is scheduled afterwards; false when one could not be scheduled (try again later).
  */
-function swh_ensure_cron_events(): void {
+function swh_ensure_cron_events(): bool {
 	$events = array(
 		'swh_autoclose_event'             => 0,
 		'swh_retention_tickets_event'     => 1800,
 		'swh_retention_attachments_event' => 3600,
 		'swh_sla_check_event'             => 5400,
 	);
+	$ok     = true;
 	foreach ( $events as $hook => $delay ) {
-		if ( ! wp_next_scheduled( $hook ) ) {
-			wp_schedule_event( time() + $delay, 'hourly', $hook );
+		if ( ! wp_next_scheduled( $hook ) && true !== wp_schedule_event( time() + $delay, 'hourly', $hook ) ) {
+			$ok = false;
 		}
 	}
+	return $ok;
 }
 
 /**
@@ -276,38 +280,58 @@ function swh_run_upgrade_routine() {
 	// v4.0.0 REST controllers wrote `_ticket_assigned`, but the rest of the
 	// plugin (email triggers, lifecycle hook, legacy editor, admin list) reads
 	// `_ticket_assigned_to`. Copy any orphaned values to the canonical key,
-	// then delete the orphan rows. Idempotent — guarded by the version compare
-	// above and the empty-target check inside the loop.
-	if ( version_compare( $db_version, '4.0.2', '<' ) ) {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$orphan_rows = $wpdb->get_results(
-			"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned' AND meta_value <> ''"
-		);
-		if ( is_array( $orphan_rows ) ) {
-			foreach ( $orphan_rows as $row ) {
-				if ( ! is_object( $row ) || ! isset( $row->post_id, $row->meta_value ) ) {
-					continue;
-				}
-				$pid = is_scalar( $row->post_id ) ? (int) $row->post_id : 0;
-				$val = is_scalar( $row->meta_value ) ? (int) $row->meta_value : 0;
-				if ( $pid <= 0 || $val <= 0 ) {
-					continue;
-				}
-				$existing = swh_get_int_meta( $pid, '_ticket_assigned_to' );
-				if ( 0 === $existing ) {
-					update_post_meta( $pid, '_ticket_assigned_to', $val );
-				}
-			}
+	// then delete the orphan rows. Runs for a site older than 4.0.2, and once for
+	// a site that updated past it without this step (#580); the flag records that.
+	// It never overwrites an assignee that is already set, so it is safe to repeat.
+	if ( ! get_option( 'swh_assignee_merge_v1' ) || version_compare( $db_version, '4.0.2', '<' ) ) {
+		if ( ! swh_merge_orphan_assignees() ) {
+			return; // Keep swh_db_version where it is: the next admin request retries.
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned'" );
+		update_option( 'swh_assignee_merge_v1', '1' );
 	}
 
 	// 4.2.0: sites that were never reactivated since before 3.0 have none of these events.
-	swh_ensure_cron_events();
+	// The version advances only when they are all scheduled; otherwise the next admin request retries (#589).
+	if ( ! swh_ensure_cron_events() ) {
+		return;
+	}
 
 	update_option( 'swh_db_version', SWH_VERSION );
+}
+
+/**
+ * Moves the old `_ticket_assigned` meta key to `_ticket_assigned_to` (4.0.2 step).
+ *
+ * An assignee already stored under the current key is never replaced.
+ *
+ * @since 4.2.1
+ * @return bool True when the step finished; false after a database error (try again later).
+ */
+function swh_merge_orphan_assignees(): bool {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$orphan_rows = $wpdb->get_results(
+		"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned' AND meta_value <> ''"
+	);
+	// A failed query can come back as an empty array. Copying nothing and then deleting the old keys would lose the assignments.
+	if ( ! is_array( $orphan_rows ) || '' !== $wpdb->last_error ) {
+		return false;
+	}
+	foreach ( $orphan_rows as $row ) {
+		if ( ! is_object( $row ) || ! isset( $row->post_id, $row->meta_value ) ) {
+			continue;
+		}
+		$pid = is_scalar( $row->post_id ) ? (int) $row->post_id : 0;
+		$val = is_scalar( $row->meta_value ) ? (int) $row->meta_value : 0;
+		if ( $pid <= 0 || $val <= 0 ) {
+			continue;
+		}
+		if ( 0 === swh_get_int_meta( $pid, '_ticket_assigned_to' ) && false === update_post_meta( $pid, '_ticket_assigned_to', $val ) ) {
+			return false; // The target was empty, so false is an error. Keep the old rows: they are the only copy.
+		}
+	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	return false !== $wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned'" );
 }
 
 /**
@@ -344,18 +368,38 @@ function swh_ensure_technician_caps() {
  * views and the version marker.
  *
  * @since 4.2.0
- * @return void
+ * @return bool False when the group names could not be read, or an option is still there afterwards.
  */
-function swh_delete_all_settings(): void {
+function swh_delete_all_settings(): bool {
 	global $wpdb;
 	// Found by prefix, so a group added later is never left behind.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$grouped = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_settings_' ) . '%' ) );
-	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_labels_repaired_v1' ) ) as $opt ) {
-		if ( is_string( $opt ) ) {
-			delete_option( $opt );
+	if ( '' !== $wpdb->last_error ) {
+		return false; // An empty answer from a failed query would leave every group behind.
+	}
+	$sentinel = new stdClass();
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) );
+	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
+	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
+	// copy goes before the group, and the group stays if the flat copy does.
+	$last = array( 'swh_delete_on_uninstall', 'swh_settings_tools' );
+	$left = false;
+	foreach ( array( array_diff( $all, $last ), $last ) as $batch ) {
+		if ( $left ) {
+			return false;
+		}
+		foreach ( array_unique( $batch ) as $opt ) {
+			if ( is_string( $opt ) ) {
+				delete_option( $opt );
+				$left = $left || get_option( $opt, $sentinel ) !== $sentinel;
+				if ( $left && $batch === $last ) {
+					break;
+				}
+			}
 		}
 	}
+	return ! $left;
 }
 
 /**
@@ -366,15 +410,33 @@ function swh_delete_all_settings(): void {
  * migration would find no flat options and leave most groups empty.
  *
  * @since 4.2.0
- * @return void
+ * @return bool False when the settings could not be deleted. The defaults are not written then.
  */
-function swh_reset_settings(): void {
-	swh_delete_all_settings();
+function swh_reset_settings(): bool {
+	if ( ! swh_delete_all_settings() ) {
+		return false;
+	}
 	foreach ( swh_get_defaults() as $key => $val ) {
 		add_option( $key, $val );
 	}
 	( new \SWH\Settings\Migration() )->run();
 	swh_run_upgrade_routine();
+	return true;
+}
+
+/**
+ * Tells whether the uploads folder holds anything besides the two protection files.
+ *
+ * @since 4.2.1
+ * @param string $dir Real path of `uploads/swh-helpdesk`.
+ * @return bool True when a file or folder is left, or when the folder cannot be read.
+ */
+function swh_uploads_folder_has_files( string $dir ): bool {
+	$entries = scandir( $dir );
+	if ( false === $entries ) {
+		return true; // Unreadable: keep the guards.
+	}
+	return array() !== array_diff( $entries, array( '.', '..', '.htaccess', 'index.php' ) );
 }
 
 /**
@@ -388,9 +450,12 @@ function swh_uninstall() {
 		return;
 	}
 	// Delete all tickets and their files.
+	$files_left = false;
 	try {
 		foreach ( swh_find_ticket_ids_in_any_status() as $ticket_id ) {
-			swh_delete_ticket_and_files( $ticket_id );
+			if ( ! swh_delete_ticket_and_files( $ticket_id ) ) {
+				$files_left = true;
+			}
 		}
 	} catch ( RuntimeException $e ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
@@ -412,7 +477,16 @@ function swh_uninstall() {
 	$upload_dir   = wp_get_upload_dir();
 	$swh_dir      = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk';
 	$real_swh_dir = realpath( $swh_dir );
-	if ( $real_swh_dir ) {
+	// Decide from what is on disk, not from this call alone: a retry after a partial failure
+	// starts with $files_left false, but the file that could not be deleted is still there.
+	if ( $real_swh_dir && swh_uploads_folder_has_files( $real_swh_dir ) ) {
+		$files_left = true;
+	}
+	if ( $real_swh_dir && $files_left ) {
+		// A file could not be deleted. Without these two files the folder would be open to the web.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
+		error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
+	} elseif ( $real_swh_dir ) {
 		$htaccess = $real_swh_dir . DIRECTORY_SEPARATOR . '.htaccess';
 		$index    = $real_swh_dir . DIRECTORY_SEPARATOR . 'index.php';
 		// Confirm files are within the expected directory before removing.
@@ -433,9 +507,18 @@ function swh_uninstall() {
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_swh\_%' OR option_name LIKE '_transient_timeout_swh\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	// Outbound webhooks: subscriptions (they hold signing secrets), the pause threshold and
 	// every state option, including ones left by an entry that no longer parses.
-	\SWH\Webhooks\Subscriptions::purge_all();
+	$webhooks_purged = \SWH\Webhooks\Subscriptions::purge_all();
 	// Deliveries hold ticket data. Those of deleted tickets are gone already; this takes the rest.
-	\SWH\Webhooks\Deliveries::delete_all();
+	$deliveries_purged = \SWH\Webhooks\Deliveries::delete_all();
+	if ( ! ( $webhooks_purged && $deliveries_purged ) ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
+		error_log( 'Simple WP Helpdesk: uninstall stopped. The webhook data could not be deleted.' );
+		wp_die(
+			$files_left
+				? esc_html__( 'A database error stopped the deletion of the webhook data. The tickets are deleted, but some files are left in the uploads folder, and some webhook settings or delivery records are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+				: esc_html__( 'A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+		);
+	}
 	// Delete migration flags.
 	delete_option( 'swh_tech_caps_v2' );
 	delete_option( 'swh_comment_type_migrated' );
@@ -446,7 +529,15 @@ function swh_uninstall() {
 		$tech->set_role( get_option( 'default_role', 'subscriber' ) );
 	}
 	remove_role( 'technician' );
-	swh_delete_all_settings();
+	if ( ! swh_delete_all_settings() ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
+		error_log( 'Simple WP Helpdesk: uninstall stopped. The settings could not be deleted.' );
+		wp_die(
+			$files_left
+				? esc_html__( 'A database error stopped the deletion of the helpdesk settings. The tickets are deleted, but some files are left in the uploads folder, and some settings are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+				: esc_html__( 'A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' )
+		);
+	}
 }
 
 /**

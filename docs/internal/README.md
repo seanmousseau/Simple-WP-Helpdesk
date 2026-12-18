@@ -148,6 +148,10 @@ These are **the** authoritative description of each major functional area. Read 
 - `archive/v3.7.0-issue-snapshots/` — v3.7.0 issue snapshots.
 - `archive/v3.7.0-ship-audit.md` — v3.7.0 release-readiness audit.
 - `archive/v4.0.0-foundation-discovery.md` — v4.0.0 foundation work discovery.
+- `archive/plan_v4.1.0.md`, `archive/v4.1.0-discovery.md`, `archive/v4.1.0-issue-snapshots/` — v4.1.0 plan, discovery notes and issue snapshots.
+- `archive/plan_v4.2.0.md` — v4.2.0 implementation plan.
+
+The active plan, `plan_v4.2.1.md`, stays in `docs/internal/` until 4.2.1 ships; then it moves to `archive/`.
 
 ## Update protocol
 

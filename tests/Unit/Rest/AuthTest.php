@@ -15,7 +15,7 @@ use WP_REST_Request;
  *
  * Every row of the capability matrix (logged-in vs API key, read vs write) is
  * covered alongside every error case in the locked enum
- * (see docs/internal/plan_v4.1.0.md Phase 2).
+ * (see docs/internal/archive/plan_v4.1.0.md Phase 2).
  *
  * Strategy:
  *   - Stub `is_user_logged_in` and `current_user_can` via WP_Mock for the
@@ -203,7 +203,7 @@ final class AuthTest extends TestCase {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
 		// Seed the integrations bag so touch_last_used has something to find.
-		$entry = $this->make_entry( 'k_read', 'read' );
+		$entry                                      = $this->make_entry( 'k_read', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -229,7 +229,7 @@ final class AuthTest extends TestCase {
 	public function test_valid_write_key_on_read_route_succeeds(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_write', 'write' );
+		$entry                                      = $this->make_entry( 'k_write', 'write' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -242,7 +242,7 @@ final class AuthTest extends TestCase {
 	public function test_valid_write_key_on_write_route_succeeds(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_write', 'write' );
+		$entry                                      = $this->make_entry( 'k_write', 'write' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -255,7 +255,7 @@ final class AuthTest extends TestCase {
 	public function test_valid_read_key_on_write_route_gets_scope_insufficient(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_read', 'read' );
+		$entry                                      = $this->make_entry( 'k_read', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -276,7 +276,7 @@ final class AuthTest extends TestCase {
 	public function test_successful_api_key_auth_stashes_entry_on_request(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_attrib', 'write' );
+		$entry                                      = $this->make_entry( 'k_attrib', 'write' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -298,7 +298,7 @@ final class AuthTest extends TestCase {
 	public function test_successful_auth_stashes_rate_limit_state_on_request(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_rl_state', 'read' );
+		$entry                                      = $this->make_entry( 'k_rl_state', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -317,8 +317,8 @@ final class AuthTest extends TestCase {
 	public function test_per_key_override_replaces_default_limit(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry               = $this->make_entry( 'k_rl_override', 'read' );
-		$entry['rate_limit'] = 10;
+		$entry                                      = $this->make_entry( 'k_rl_override', 'read' );
+		$entry['rate_limit']                        = 10;
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -334,8 +334,8 @@ final class AuthTest extends TestCase {
 	public function test_over_limit_returns_rate_limited_error_with_state_on_request(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry               = $this->make_entry( 'k_rl_burn', 'read' );
-		$entry['rate_limit'] = 2;
+		$entry                                      = $this->make_entry( 'k_rl_burn', 'read' );
+		$entry['rate_limit']                        = 2;
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$lookup = static fn ( string $p ): ?array => $entry;
@@ -375,7 +375,7 @@ final class AuthTest extends TestCase {
 		// request would double- or triple-count against the rate limit.
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_idem_count', 'read' );
+		$entry                                      = $this->make_entry( 'k_idem_count', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -407,8 +407,8 @@ final class AuthTest extends TestCase {
 	 */
 	public static function forged_cache_params(): array {
 		return array(
-			'write cache'   => array( '_swh_auth_result_write', 'write' ),
-			'read cache'    => array( '_swh_auth_result_read', 'read' ),
+			'write cache' => array( '_swh_auth_result_write', 'write' ),
+			'read cache'  => array( '_swh_auth_result_read', 'read' ),
 		);
 	}
 
@@ -444,18 +444,23 @@ final class AuthTest extends TestCase {
 
 	public function test_forged_rate_limit_state_param_does_not_skip_the_per_key_limit(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
-		$entry               = $this->make_entry( 'k_forged_rl', 'read' );
-		$entry['rate_limit'] = 2;
+		$entry                                      = $this->make_entry( 'k_forged_rl', 'read' );
+		$entry['rate_limit']                        = 2;
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
-		$lookup = static fn ( string $p ): ?array => $entry;
-		$forged = array( 'allowed' => true, 'remaining' => 999, 'reset' => 1, 'limit' => 999 );
+		$lookup                                     = static fn ( string $p ): ?array => $entry;
+		$forged                                     = array(
+			'allowed'   => true,
+			'remaining' => 999,
+			'reset'     => 1,
+			'limit'     => 999,
+		);
 
 		$remaining = array();
 		for ( $i = 0; $i < 3; $i++ ) {
 			$request = new WP_REST_Request();
 			$request->set_header( 'authorization', 'Bearer swhk_forgedratelimit00000000000000000000' );
 			$request->set_param( '_swh_rate_limit_state', $forged ); // What a JSON body would add.
-			$result = Auth::check_request( $request, 'read', $lookup );
+			$result      = Auth::check_request( $request, 'read', $lookup );
 			$remaining[] = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' )['remaining'];
 			if ( $i < 2 ) {
 				$this->assertTrue( $result );
@@ -468,11 +473,17 @@ final class AuthTest extends TestCase {
 
 	public function test_forged_api_key_param_is_replaced_by_the_checked_entry(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
-		$entry = $this->make_entry( 'k_real', 'read' );
+		$entry                                      = $this->make_entry( 'k_real', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
-		$request = new WP_REST_Request();
+		$request                                    = new WP_REST_Request();
 		$request->set_header( 'authorization', 'Bearer swhk_realkeyforgedtest0000000000000000000' );
-		$request->set_param( '_swh_api_key', array( 'id' => 'k_forged', 'scope' => 'write' ) );
+		$request->set_param(
+			'_swh_api_key',
+			array(
+				'id'    => 'k_forged',
+				'scope' => 'write',
+			)
+		);
 		$this->assertTrue( Auth::check_request( $request, 'read', static fn ( string $p ): ?array => $entry ) );
 		$this->assertSame( 'k_real', \SWH\Rest\RequestState::get( $request, 'api_key' )['id'] );
 	}
@@ -485,7 +496,7 @@ final class AuthTest extends TestCase {
 		// answer is only computed once.
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_scope_cache', 'read' );
+		$entry                                      = $this->make_entry( 'k_scope_cache', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -517,7 +528,7 @@ final class AuthTest extends TestCase {
 		// hash check inside ApiKeys::find_by_plaintext in production.
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_bcrypt', 'write' );
+		$entry                                      = $this->make_entry( 'k_bcrypt', 'write' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();
@@ -539,7 +550,7 @@ final class AuthTest extends TestCase {
 	public function test_bucket_key_uses_swh_rl_api_prefix_with_key_id(): void {
 		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
 
-		$entry = $this->make_entry( 'k_bucket_id', 'read' );
+		$entry                                      = $this->make_entry( 'k_bucket_id', 'read' );
 		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
 
 		$request = new WP_REST_Request();

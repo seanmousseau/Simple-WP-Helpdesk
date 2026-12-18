@@ -18,6 +18,7 @@ Since 4.1.0 it covers tickets, replies and some read-only lists. Calls authentic
 | `GET` `POST` | `/wp-json/swh/v1/tickets` | List and create tickets | Stable (v4.1+) |
 | `GET` `PATCH` | `/wp-json/swh/v1/tickets/<id>` | Read and update one ticket | Stable (v4.1+) |
 | `GET` `POST` | `/wp-json/swh/v1/tickets/<id>/replies` | List and add replies | Stable (v4.1+) |
+| `GET` | `/wp-json/swh/v1/tickets/<id>/replies/<reply_id>/attachments/<index>` | Download one reply attachment (the `attachments[].url` of a reply) | Stable (v4.2.1+) |
 | `GET` | `/wp-json/swh/v1/users/technicians` | Staff who can be assigned | Stable (v4.1+) |
 | `GET` | `/wp-json/swh/v1/categories` | Ticket categories | Stable (v4.1+) |
 | `GET` | `/wp-json/swh/v1/settings/public` | Settings that are safe to share | Stable (v4.1+) |
@@ -44,7 +45,7 @@ Quick summary:
 
 ## Version check on ticket updates
 
-Every ticket returned by `swh/v1/tickets` carries a `version` (starting at 1) that rises with each change. To avoid overwriting someone else's edit, send the `version` you last read as `expected_version` in a `PATCH /wp-json/swh/v1/tickets/<id>`. If the ticket has changed since, nothing is updated and the response is `409` with code `swh_rest_version_conflict` and `data.current_version`. Reload the ticket and retry. A patch that changes nothing does not raise the version. `expected_version` is optional; leave it out and the update is applied as before. The check is not a lock: two requests that arrive at the same moment can both pass it, and the later write wins. Do not rely on `expected_version` to serialize writers. A value that is not a whole number of 1 or more is rejected with `400`.
+Every ticket returned by `swh/v1/tickets` carries a `version` (starting at 1) that rises with each change. To avoid overwriting someone else's edit, send the `version` you last read as `expected_version` in a `PATCH /wp-json/swh/v1/tickets/<id>`. If the ticket has changed since, nothing is updated and the response is `409` with code `swh_rest_version_conflict` and `data.current_version`. Reload the ticket and retry. A patch that changes nothing does not raise the version. `expected_version` is optional; leave the key out and the update is applied as before. Sending it as `null` is a `400`. The check is not a lock: two requests that arrive at the same moment can both pass it, and the later write wins. Do not rely on `expected_version` to serialize writers. A value that is not a whole number of 1 or more, `null` included, is rejected with `400`.
 
 ---
 
