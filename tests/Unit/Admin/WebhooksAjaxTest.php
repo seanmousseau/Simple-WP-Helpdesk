@@ -173,7 +173,7 @@ final class WebhooksAjaxTest extends TestCase {
 
 	/** @return array<int, array<int, mixed>> Calls that would change stored options. */
 	private function option_writes(): array {
-		return array_merge( $this->store->calls_to( 'update_option' ), $this->store->calls_to( 'add_option' ), $this->store->calls_to( 'delete_option' ) );
+		return array_merge( $this->store->calls_to( 'update_option' ), $this->store->calls_to( 'cas_update' ), $this->store->calls_to( 'add_option' ), $this->store->calls_to( 'delete_option' ) );
 	}
 
 	private function now_sent(): int {

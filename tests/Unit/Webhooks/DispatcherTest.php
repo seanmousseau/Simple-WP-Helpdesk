@@ -660,6 +660,28 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( 'sha256=' . hash_hmac( 'sha256', $this->now . '.' . $second['args']['body'], $secret ), $second['args']['headers']['X-SWH-Signature'] );
 	}
 
+	public function test_a_failure_at_the_old_url_after_a_url_change_is_not_counted(): void {
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$first  = $this->enqueue();
+		$second = $this->enqueue();
+		$this->http->response = function (): array {
+			static $edited = false;
+			if ( ! $edited ) {
+				$edited = true;
+				$this->edit_elsewhere( $this->sub, array( 'target_url' => 'https://new.example.com/y' ) );
+				return array( 'response' => array( 'code' => 410 ) );
+			}
+			return array( 'response' => array( 'code' => 200 ) );
+		};
+
+		Dispatcher::run();
+
+		$state = Subscriptions::state( $this->sub['id'] );
+		$this->assertSame( array( 0, false ), array( $state['failures'], $state['auto_paused'] ) );
+		$this->assertNotSame( 'subscription_paused', $this->result_of( $second )[2] ?? '', 'The queue is not failed by a pause that never happened.' );
+		$this->assertSame( 'swh_failed', $this->status_of( $first ) );
+	}
+
 	/** Run a callback once, right after the claim of a delivery. */
 	private function after_claim( callable $callback ): void {
 		$claimed                = false;
@@ -995,6 +1017,24 @@ final class DispatcherTest extends TestCase {
 
 		$this->assertFalse( $this->store->options['swh_webhook_subscriptions'][0]['enabled'] );
 		$this->assertSame( array(), $this->cron );
+	}
+
+	public function test_a_failure_recorded_while_another_run_records_one_is_counted_twice(): void {
+		$id = $this->sub['id'];
+		$this->store->external_write( 'swh_webhook_state_' . $id, array( 'failures' => 3 ) );
+		$fired = false;
+		// A second sender run records its own failure inside this run's write.
+		$this->store->before_write = function ( string $key ) use ( &$fired, $id ): void {
+			if ( ! $fired && 'swh_webhook_state_' . $id === $key ) {
+				$fired = true;
+				Subscriptions::record_failure( $id );
+			}
+		};
+
+		Subscriptions::record_failure( $id );
+
+		$this->assertTrue( $fired );
+		$this->assertSame( 5, $this->failures(), 'Both failures count: 3 + 1 + 1.' );
 	}
 
 	public function test_delivery_marked_as_left_behind_is_not_sent_even_if_queued(): void {
