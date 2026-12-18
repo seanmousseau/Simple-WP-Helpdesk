@@ -208,6 +208,12 @@ final class RepliesController extends WP_REST_Controller {
 			return $not_found();
 		}
 
+		// A row that retention is purging or has parked may list a deleted file whose name another
+		// ticket has taken, so only staff may open its files (same rule as the client token path).
+		if ( ! ( is_user_logged_in() && current_user_can( 'edit_posts' ) ) && ( \metadata_exists( 'post', $id, '_swh_retention_retry_after' ) || \metadata_exists( 'comment', $reply_id, '_swh_retention_retry_after' ) ) ) {
+			return $not_found();
+		}
+
 		$urls = \get_comment_meta( $reply_id, '_attachments', true );
 		$url  = is_array( $urls ) ? ( array_values( $urls )[ $index ] ?? null ) : null;
 		$file = is_string( $url ) && '' !== $url ? swh_resolve_upload_url( $url ) : null;
