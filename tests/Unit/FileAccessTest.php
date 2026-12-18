@@ -79,6 +79,7 @@ final class FileAccessTest extends TestCase {
 			),
 			'trailingslashit'     => fn( $s ) => rtrim( $s, '/' ) . '/',
 			'__'                  => fn( $s ) => $s,
+			'get_comments'        => fn( $args = array() ) => array(),
 		);
 		foreach ( $stubs as $name => $fn ) {
 			WP_Mock::userFunction( $name, array( 'return' => $fn ) );
@@ -290,6 +291,16 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 'X-Content-Type-Options: nosniff', $headers[1] );
 		$this->assertSame( 'Content-Type: text/plain', $headers[2], 'both come before Content-Type' );
 		$this->assertContains( 'Content-Length: 3', $headers );
+	}
+
+	public function test_download_offers_the_original_name_and_falls_back_to_the_stored_one(): void {
+		$stored = 'invoice-0123456789abcdef.pdf';
+		$this->meta[1]['_swh_attachment_orignames'] = array( $this->url( $stored ) => "My \"Invoice\";\r\n é.pdf" );
+		$name = swh_original_file_name( 1, $stored );
+		$this->assertSame( "My \"Invoice\";\r\n é.pdf", $name );
+		$headers = swh_file_response_headers( $stored, 'application/pdf', 3, $name );
+		$this->assertContains( 'Content-Disposition: inline; filename="My Invoice _.pdf"; filename*=UTF-8\'\'My%20Invoice%20%C3%A9.pdf', $headers );
+		$this->assertContains( 'Content-Disposition: inline; filename="' . $stored . '"', swh_file_response_headers( $stored, 'application/pdf', 3, swh_original_file_name( 1, 'other.pdf' ) ) );
 	}
 
 	public function test_expired_token_is_refused_with_403(): void {

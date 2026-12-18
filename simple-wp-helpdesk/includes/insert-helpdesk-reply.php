@@ -408,7 +408,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply_dispatch_email' ) ) {
 		if ( $post instanceof \WP_Post ) {
 			$title = $post->post_title;
 		}
-		$data               = array(
+		$data = array(
 			'name'           => '' !== $name_meta ? $name_meta : __( 'Client', 'simple-wp-helpdesk' ),
 			'email'          => $client_email,
 			'ticket_id'      => '' !== $uid_meta ? $uid_meta : 'TKT-' . str_pad( (string) $ticket_id, 4, '0', STR_PAD_LEFT ),
@@ -420,15 +420,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply_dispatch_email' ) ) {
 			'admin_url'      => swh_admin_ticket_url( $ticket_id ),
 			'message'        => $body_raw,
 		);
-		$proxy_attach_urls  = array();
-		$proxy_attach_names = array();
-		foreach ( $attachment_urls as $url ) {
-			$proxy               = swh_get_file_proxy_url( $url, $ticket_id );
-			$proxy_attach_urls[] = $proxy;
-			if ( ! empty( $attachment_names[ $url ] ) ) {
-				$proxy_attach_names[ $proxy ] = $attachment_names[ $url ];
-			}
-		}
+		list( $proxy_attach_urls, $proxy_attach_names ) = swh_proxy_attachments( $attachment_urls, $ticket_id, $attachment_names );
 		swh_send_email( $client_email, 'swh_em_user_reply_sub', 'swh_em_user_reply_body', $data, $proxy_attach_urls, $ticket_id, $proxy_attach_names );
 	}
 }

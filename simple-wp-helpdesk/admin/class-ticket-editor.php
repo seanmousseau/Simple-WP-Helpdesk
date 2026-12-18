@@ -812,15 +812,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	$status_changed = ( $update && $old_status !== $new_status );
 	$is_resolving   = ( $resolved_status === $new_status );
 
-	$proxy_attach_urls  = array();
-	$proxy_attach_names = array();
-	foreach ( $attach_urls as $url ) {
-		$proxy               = swh_get_file_proxy_url( $url, $post_id );
-		$proxy_attach_urls[] = $proxy;
-		if ( is_array( $tech_orignames ) && ! empty( $tech_orignames[ $url ] ) ) {
-			$proxy_attach_names[ $proxy ] = $tech_orignames[ $url ];
-		}
-	}
+	list( $proxy_attach_urls, $proxy_attach_names ) = swh_proxy_attachments( $attach_urls, $post_id, is_array( $tech_orignames ) ? $tech_orignames : array() );
 
 	if ( $data['email'] ) {
 		if ( $just_replied && $status_changed && $is_resolving ) {

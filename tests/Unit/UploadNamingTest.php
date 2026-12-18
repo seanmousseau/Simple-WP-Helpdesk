@@ -102,6 +102,12 @@ final class UploadNamingTest extends TestCase {
 		$this->assertMatchesRegularExpression( '/^a+-[0-9a-f]{16}\.pdf$/', $name );
 	}
 
+	public function test_a_long_multibyte_stem_is_cut_on_a_character_boundary(): void {
+		$name = swh_unique_upload_name( $this->dir . '/swh-helpdesk', str_repeat( 'é', 200 ) . '.pdf', '.pdf' );
+		$this->assertLessThanOrEqual( 255, strlen( $name ) );
+		$this->assertTrue( mb_check_encoding( $name, 'UTF-8' ) );
+	}
+
 	public function test_an_existing_name_is_never_returned_and_the_fallback_ends_the_loop(): void {
 		$dir = $this->dir . '/swh-helpdesk';
 		$a   = swh_unique_upload_name( $dir, 'a.pdf', '.pdf' );

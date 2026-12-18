@@ -59,16 +59,104 @@ function swh_file_is_inside( string $real_path, string $real_dir ): bool {
  * @param string $filename Clean file name for Content-Disposition.
  * @param string $mimetype Content type.
  * @param int    $size     File size in bytes.
+ * @param string $original Optional. Original file name to offer to the browser instead of the stored one.
  * @return array<int, string> Header lines.
  */
-function swh_file_response_headers( string $filename, string $mimetype, int $size ): array {
+function swh_file_response_headers( string $filename, string $mimetype, int $size, string $original = '' ): array {
 	return array(
 		'Cache-Control: no-store, private',
 		'X-Content-Type-Options: nosniff',
 		'Content-Type: ' . $mimetype,
-		'Content-Disposition: inline; filename="' . $filename . '"',
+		'Content-Disposition: ' . swh_content_disposition( 'inline', $filename, $original ),
 		'Content-Length: ' . $size,
 	);
+}
+
+/**
+ * Builds a Content-Disposition value that offers the original file name.
+ *
+ * CR, LF, quotes, semicolons, backslashes and control characters are removed. A name with
+ * non-ASCII characters gets an ASCII `filename` plus an RFC 5987 `filename*`. Falls back to the
+ * stored name when there is no original name.
+ *
+ * @since 4.2.2
+ * @param string $disposition `inline` or `attachment`.
+ * @param string $stored      Stored file name.
+ * @param string $original    Original file name, or an empty string.
+ * @return string Header value, without the header name.
+ */
+function swh_content_disposition( string $disposition, string $stored, string $original = '' ): string {
+	$clean = static function ( string $name ): string {
+		return trim( (string) preg_replace( '/[\x00-\x1F\x7F"\\;]/', '', $name ) );
+	};
+	$name  = $clean( $original );
+	if ( '' === $name ) {
+		$name = $clean( $stored );
+	}
+	$name  = str_replace( array( '/', '\\' ), '', $name );
+	$ascii = (string) preg_replace( '/[^\x20-\x7E]/u', '_', $name );
+	$value = $disposition . '; filename="' . $ascii . '"';
+	if ( $ascii !== $name ) {
+		$value .= "; filename*=UTF-8''" . rawurlencode( $name );
+	}
+	return $value;
+}
+
+/**
+ * Finds the original name of a stored file from the ticket's and its replies' name maps.
+ *
+ * @since 4.2.2
+ * @param int    $ticket_id Ticket post ID.
+ * @param string $stored    Stored file name (the last part of the URL).
+ * @return string The original name, or an empty string when none is recorded.
+ */
+function swh_original_file_name( int $ticket_id, string $stored ): string {
+	$maps     = array( get_post_meta( $ticket_id, '_swh_attachment_orignames', true ) );
+	$comments = get_comments(
+		array(
+			'post_id'  => $ticket_id,
+			'type'     => 'helpdesk_reply',
+			'status'   => 'all',
+			'fields'   => 'ids',
+			'meta_key' => '_swh_reply_orignames', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Narrow lookup of one ticket's replies.
+		)
+	);
+	foreach ( is_array( $comments ) ? $comments : array() as $comment_id ) {
+		$maps[] = get_comment_meta( $comment_id instanceof WP_Comment ? (int) $comment_id->comment_ID : absint( $comment_id ), '_swh_reply_orignames', true );
+	}
+	foreach ( $maps as $map ) {
+		if ( ! is_array( $map ) ) {
+			continue;
+		}
+		foreach ( $map as $url => $name ) {
+			if ( is_string( $url ) && is_string( $name ) && '' !== $name && rawurldecode( basename( $url ) ) === $stored ) {
+				return $name;
+			}
+		}
+	}
+	return '';
+}
+
+/**
+ * Turns stored upload URLs into proxy URLs and a proxy URL => original name map for emails.
+ *
+ * @since 4.2.2
+ * @param string[]             $urls      Stored file URLs.
+ * @param int                  $ticket_id Ticket post ID.
+ * @param array<string,string> $names     Stored URL => original name map.
+ * @return array{0: string[], 1: array<string,string>} Proxy URLs, and the label map for swh_send_email().
+ */
+function swh_proxy_attachments( array $urls, int $ticket_id, array $names ): array {
+	$proxy_urls  = array();
+	$proxy_names = array();
+	foreach ( $urls as $url ) {
+		$proxy        = swh_get_file_proxy_url( $url, $ticket_id );
+		$proxy_urls[] = $proxy;
+		if ( ! empty( $names[ $url ] ) && is_string( $names[ $url ] ) ) {
+			$proxy_names[ $proxy ] = $names[ $url ];
+		}
+	}
+	return array( $proxy_urls, $proxy_names );
 }
 
 /**
@@ -419,7 +507,7 @@ function swh_serve_file() {
 	$mimetype = $filetype['type'] ? $filetype['type'] : 'application/octet-stream';
 
 	$filename = str_replace( array( "\r", "\n", '"', ';' ), '', $filename );
-	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ) ) as $line ) {
+	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ), swh_original_file_name( $ticket_id, $filename ) ) as $line ) {
 		header( $line );
 	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
@@ -565,7 +653,7 @@ function swh_unique_upload_name( $dir, $name, $ext ) {
 	// 255-byte file name limit: keep room for "-", 16 hex characters and the extension.
 	$room = 255 - 17 - strlen( $ext );
 	if ( strlen( $stem ) > $room ) {
-		$stem = rtrim( substr( $stem, 0, max( 1, $room ) ), '-._ ' );
+		$stem = rtrim( mb_strcut( $stem, 0, max( 1, $room ), 'UTF-8' ), '-._ ' );
 		if ( '' === $stem ) {
 			$stem = 'file';
 		}
