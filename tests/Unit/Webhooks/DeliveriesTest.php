@@ -776,6 +776,55 @@ final class DeliveriesTest extends TestCase {
 		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
 	}
 
+	/** @return array<string, array{0: string}> The write of the settle during which the pause mark appears. */
+	public function settle_writes(): array {
+		return array(
+			'the first meta write' => array( 'first' ),
+			'the error write'      => array( 'error' ),
+		);
+	}
+
+	/** @dataProvider settle_writes */
+	public function test_a_pause_mark_written_during_settle_is_not_overwritten_and_the_row_is_not_requeued( string $when ): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$marked = false;
+		$mark   = function () use ( &$marked ): void {
+			if ( ! $marked ) {
+				$marked = true;
+				$this->db->before_query = null;
+				$this->meta_write_fails = null;
+				Deliveries::abandon( $this->sub['id'] ); // The webhook is paused and resumed.
+			}
+		};
+		if ( 'first' === $when ) {
+			$this->meta_write_fails = function () use ( $mark ): bool {
+				$mark();
+				return false;
+			};
+		} else {
+			// Right before the error is written, however it is written.
+			$this->meta_write_fails = function ( int $post, string $key ) use ( $mark ): bool {
+				if ( '_swh_webhook_error' === $key ) {
+					$mark();
+				}
+				return false;
+			};
+			$this->db->before_query = function ( string $sql ) use ( $mark ): void {
+				if ( str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value' ) ) {
+					$mark();
+				}
+			};
+		}
+
+		Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'duration_ms' => 12, 'error' => 'http_error' ) );
+
+		$this->assertTrue( $marked, 'Setup: the pause came during the write.' );
+		$got = Deliveries::get( $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $got['status'], $got['error'] ) );
+		$this->assertNotContains( $id, Deliveries::due( time() + 3600, 10 ) );
+	}
+
 	/** @return array<string, array{0: string|null}> */
 	public function states_after_a_lost_claim(): array {
 		return array( 'reclaimed' => array( 'swh_queued' ), 'failed' => array( 'swh_failed' ), 'deleted' => array( null ) );

@@ -220,9 +220,11 @@ final class SubscriptionsTest extends TestCase {
 
 		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
+		$state = Subscriptions::state( $id );
+		$this->assertGreaterThan( 0, $state['resumed_at'], 'Enabling notes the moment, so that older deliveries are not sent.' );
 		$this->assertSame(
 			array( 'last_delivery_at' => 50, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ),
-			Subscriptions::state( $id )
+			array_diff_key( $state, array( 'resumed_at' => 0 ) )
 		);
 		$this->assertTrue( Subscriptions::find( $id )['enabled'] ?? false );
 	}
@@ -353,7 +355,7 @@ final class SubscriptionsTest extends TestCase {
 
 	public function test_a_malformed_state_option_reads_as_defaults(): void {
 		$id = $this->make()['subscription']['id'];
-		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false );
+		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false, 'resumed_at' => 0 );
 
 		foreach ( array( 'junk', 3, null, array( 'failures' => 'many', 'auto_paused' => 'yes' ) ) as $corrupt ) {
 			$this->store->seed( 'swh_webhook_state_' . $id, $corrupt );
@@ -617,7 +619,7 @@ final class SubscriptionsTest extends TestCase {
 
 		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
-		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ), Subscriptions::state( $id ) );
+		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ), array_diff_key( Subscriptions::state( $id ), array( 'resumed_at' => 0 ) ) );
 		$this->assertTrue( Subscriptions::is_active( $id ) );
 	}
 
@@ -708,7 +710,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertNull( $this->store->before_write, 'Setup: the other process ran.' );
 		$this->assertSame( $slow ? array( $id ) : array(), Subscriptions::slow() );
 		$this->assertFalse( Subscriptions::is_active( $id ) );
-		$this->assertSame( $paused, Subscriptions::state( $id ) );
+		$this->assertSame( $paused + array( 'resumed_at' => 0 ), Subscriptions::state( $id ) );
 	}
 
 	public function test_slow_mark_is_written_only_when_it_changes(): void {

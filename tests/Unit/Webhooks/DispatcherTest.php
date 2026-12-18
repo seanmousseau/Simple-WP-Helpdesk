@@ -1470,4 +1470,58 @@ final class DispatcherTest extends TestCase {
 
 		$this->assertCount( 1, $this->http->sent, 'Sent once the ticket can be read.' );
 	}
+
+	/** An event stored while the webhook was paused and resumed belongs to the time before the pause (#623). */
+	public function test_an_event_stored_across_a_pause_and_resume_is_not_sent(): void {
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_queued'" ) ) {
+				$this->db->before_query = null;
+				$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], false ) );
+				$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+			}
+		};
+
+		$id = $this->enqueue();
+
+		$this->assertNull( $this->db->before_query, 'Setup: the pause and resume came while it was stored.' );
+		$this->assertSame( 'swh_failed', $this->status_of( $id ), 'Failed when stored, not queued for a later run to catch.' );
+		Dispatcher::run();
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+		$this->assertSame( 0, $this->failures(), 'Not a failure of the receiver.' );
+	}
+
+	public function test_a_queued_delivery_older_than_resumed_at_fails_paused(): void {
+		$id = $this->enqueue();
+		$this->set_column( $id, 'post_date_gmt', gmdate( 'Y-m-d H:i:s', time() - 100 ) );
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'resumed_at' => time() - 50 ) );
+
+		Dispatcher::run();
+
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 0, 'subscription_paused', 0 ), $this->result_of( $id ) );
+		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
+
+	public function test_a_delivery_created_in_the_same_second_as_the_resume_is_sent(): void {
+		$id = $this->enqueue();
+		$this->store->external_write( 'swh_webhook_state_' . $this->sub['id'], array( 'resumed_at' => Deliveries::get( $id )['created_at'] ) );
+
+		Dispatcher::run();
+
+		$this->assertSame( array( $this->uuid( $id ) ), $this->sent_ids(), 'Ties go to after the resume.' );
+	}
+
+	public function test_resuming_notes_the_time_and_an_active_webhook_keeps_its_old_events(): void {
+		$old = $this->enqueue();
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['resumed_at'] );
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) ); // Already active: not a resume.
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['resumed_at'] );
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], false ) );
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+
+		$this->assertGreaterThanOrEqual( time() - 1, Subscriptions::state( $this->sub['id'] )['resumed_at'] );
+		$this->assertSame( 'swh_failed', $this->status_of( $old ) );
+	}
 }

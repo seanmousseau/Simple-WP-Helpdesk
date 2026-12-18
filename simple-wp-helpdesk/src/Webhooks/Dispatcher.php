@@ -366,6 +366,11 @@ final class Dispatcher {
 				return $subscription_id; // The ticket could not be read: not now.
 			}
 		}
+		// Stored before the webhook was paused and resumed: it belongs to the time before the pause.
+		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] && Deliveries::predates_resume( $subscription_id, $listed['created_at'] ) ) {
+			Deliveries::fail_paused( $id );
+			return $subscription_id;
+		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;
 		}
