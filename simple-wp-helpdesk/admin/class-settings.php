@@ -619,7 +619,7 @@ function swh_render_settings_page() {
 							<input type="number" name="swh_sla_breach_hours" value="<?php echo esc_attr( swh_get_string_option( 'swh_sla_breach_hours', '8' ) ); ?>" style="width:80px;" min="0">
 							<?php esc_html_e( 'hours (0 = disabled)', 'simple-wp-helpdesk' ); ?>
 							<p class="description"><?php esc_html_e( 'Mark open tickets as "breach" and send alert when older than this many hours.', 'simple-wp-helpdesk' ); ?></p>
-						<?php swh_render_sla_order_notice( swh_get_int_option( 'swh_sla_warn_hours', 4 ), swh_get_int_option( 'swh_sla_breach_hours', 8 ) ); ?>
+							<?php swh_render_sla_order_notice( swh_get_int_option( 'swh_sla_warn_hours', 4 ), swh_get_int_option( 'swh_sla_breach_hours', 8 ) ); ?>
 						</td>
 					</tr>
 					<tr>

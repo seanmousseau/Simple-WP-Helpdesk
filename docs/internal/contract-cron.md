@@ -108,8 +108,9 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
    - **absent** (under both limits — no meta is written)
    - `warn` (between warn and breach)
    - `breach` (above breach threshold)
-5. On first transition into `breach`, fire `swh_sla_breached( $ticket_id, $minutes_over )`. Subsequent ticks for the same ticket do not re-fire.
-6. Aggregate a digest of breached tickets and send to the fallback alert address.
+5. A breach counts only after the `breach` level is stored: if `update_post_meta()` returns `false`, the job logs `SLA level of ticket N could not be stored.` and moves on, with no event, no digest line and no count. The next run tries again. A ticket already at `breach` is skipped even if the query returns it.
+6. On first transition into `breach`, fire `swh_sla_breached( $ticket_id, $minutes_over )`. Subsequent ticks for the same ticket do not re-fire.
+7. Aggregate a digest of breached tickets and send to the fallback alert address.
 
 **Batching:** each pass is capped at **20 tickets per tick**. A ticket already at the pass's final level is left out of its query, so finished tickets never fill a batch. Busy sites catch up over the following hourly runs.
 

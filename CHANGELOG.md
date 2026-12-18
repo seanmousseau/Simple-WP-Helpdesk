@@ -16,6 +16,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).
 - REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
 - REST: reply attachment links no longer lead to an address that answers `403`; the new download route has the same access rules as reading the reply (internal notes need `write` scope, restricted technicians see only their tickets) (#583).
 - SLA: on busy sites, tickets that already carry a warning no longer fill the 20-ticket batch, so new warnings and breaches are found on time (#581).

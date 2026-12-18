@@ -37,6 +37,20 @@ final class SlaCheckTest extends TestCase {
 
 	private OptionStore $options;
 
+	/** Number of coming meta writes that report failure. */
+	private int $failed_writes = 0;
+
+	/** Breach emails sent (counted at wp_mail()). */
+	private int $emails = 0;
+
+	private string $log = '';
+
+	/** Whether the notify address passes is_email(). */
+	private bool $email_ok = false;
+
+	/** When true, get_posts() ignores its arguments and returns every ticket. */
+	private bool $return_every_ticket = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		if ( ! function_exists( 'absint' ) ) {
@@ -49,15 +63,21 @@ final class SlaCheckTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
 
-		$this->offset_hours = 0;
-		$this->tickets      = array();
-		$this->meta         = array();
-		$this->queries      = array();
+		$this->offset_hours        = 0;
+		$this->tickets             = array();
+		$this->meta                = array();
+		$this->queries             = array();
+		$this->failed_writes       = 0;
+		$this->emails              = 0;
+		$this->return_every_ticket = false;
+		$this->log                 = (string) tempnam( sys_get_temp_dir(), 'swh-sla' );
+		ini_set( 'error_log', $this->log );
 
 		$this->options = new OptionStore();
 		$this->options->install();
 		$this->options->seed( 'swh_sla_warn_hours', 4 );
 		$this->options->seed( 'swh_sla_breach_hours', 8 );
+		$this->options->seed( 'swh_settings_email', array( 'email_format' => 'plain' ) );
 		$this->bus = HookBus::install();
 
 		WP_Mock::userFunction( 'get_transient', array( 'return' => false ) );
@@ -65,9 +85,10 @@ final class SlaCheckTest extends TestCase {
 		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
 		WP_Mock::userFunction( 'apply_filters', array( 'return' => fn( $tag, $value = null ) => $value ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return_arg' => 1 ) );
-		WP_Mock::userFunction( 'is_email', array( 'return' => false ) );
+		WP_Mock::userFunction( 'is_email', array( 'return' => fn() => $this->email_ok ) );
 		WP_Mock::userFunction( 'swh_get_admin_email', array( 'return' => 'admin@example.com' ) );
 		WP_Mock::userFunction( 'swh_admin_ticket_url', array( 'return' => 'https://example.com/wp-admin/' ) );
+		WP_Mock::userFunction( 'admin_url', array( 'return' => 'https://example.com/wp-admin/' ) );
 		WP_Mock::userFunction( 'update_meta_cache', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_list_pluck', array( 'return' => fn( $list, $field ) => array_map( fn( $o ) => $o->$field, $list ) ) );
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->meta[ $id ][ $key ] ?? '' ) );
@@ -75,7 +96,20 @@ final class SlaCheckTest extends TestCase {
 			'update_post_meta',
 			array(
 				'return' => function ( $id, $key, $value ) {
+					if ( $this->failed_writes > 0 ) {
+						--$this->failed_writes;
+						return false;
+					}
 					$this->meta[ $id ][ $key ] = $value;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction(
+			'wp_mail',
+			array(
+				'return' => function () {
+					++$this->emails;
 					return true;
 				},
 			)
@@ -84,6 +118,10 @@ final class SlaCheckTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		ini_restore( 'error_log' );
+		if ( '' !== $this->log && file_exists( $this->log ) ) {
+			unlink( $this->log );
+		}
 		WP_Mock::tearDown();
 	}
 
@@ -105,7 +143,10 @@ final class SlaCheckTest extends TestCase {
 	/** Evaluates the arguments of swh_process_sla_check()'s get_posts() call. */
 	private function get_posts( array $args ): array {
 		$this->queries[] = $args;
-		$rows            = array_values( $this->tickets );
+		if ( $this->return_every_ticket ) {
+			return array_values( $this->tickets );
+		}
+		$rows = array_values( $this->tickets );
 		foreach ( $args['meta_query'] as $clause ) {
 			if ( ! is_array( $clause ) ) {
 				continue;
@@ -314,5 +355,32 @@ final class SlaCheckTest extends TestCase {
 		swh_process_sla_check();
 		$this->assertNull( $this->level( 1 ) );
 		$this->assertSame( 'breach', $this->level( 2 ) );
+	}
+
+	public function test_a_breach_that_cannot_be_stored_sends_no_email_and_no_event_and_is_retried(): void {
+		$this->email_ok = true;
+		$this->ticket( 1, 9 );
+		$this->failed_writes = 2; // The breach write, then the warning write of pass 2.
+
+		swh_process_sla_check();
+		$this->assertSame( array(), $this->breached() );
+		$this->assertSame( 0, $this->emails );
+		$this->assertNull( $this->level( 1 ) );
+		$this->assertStringContainsString( 'SLA level of ticket 1 could not be stored.', (string) file_get_contents( $this->log ) );
+
+		swh_process_sla_check();
+		$this->assertSame( array( 1 ), $this->breached() );
+		$this->assertSame( 1, $this->emails );
+		$this->assertSame( 'breach', $this->level( 1 ) );
+	}
+
+	public function test_a_ticket_already_at_breach_is_skipped_even_if_the_query_returns_it(): void {
+		$this->email_ok = true;
+		$this->ticket( 1, 9, 'breach' );
+		$this->return_every_ticket = true; // The query leaves it out; feed it to the loop anyway.
+
+		swh_process_sla_check();
+		$this->assertSame( array(), $this->breached() );
+		$this->assertSame( 0, $this->emails );
 	}
 }

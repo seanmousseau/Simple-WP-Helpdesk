@@ -480,8 +480,16 @@ function swh_process_sla_check() {
 			update_meta_cache( 'post', wp_list_pluck( $breach_tickets, 'ID' ) );
 		}
 		foreach ( $breach_tickets as $ticket ) {
-			$post_date_ts = strtotime( $ticket->post_date_gmt );
-			update_post_meta( $ticket->ID, '_ticket_sla_status', 'breach' );
+			// Already announced: never again, even if the query returned it.
+			if ( 'breach' === swh_get_string_meta( $ticket->ID, '_ticket_sla_status' ) ) {
+				continue;
+			}
+			// A breach that cannot be stored is not announced; the next run tries again.
+			if ( false === update_post_meta( $ticket->ID, '_ticket_sla_status', 'breach' ) ) {
+				error_log( sprintf( 'Simple WP Helpdesk: SLA level of ticket %d could not be stored.', (int) $ticket->ID ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				continue;
+			}
+			$post_date_ts     = strtotime( $ticket->post_date_gmt );
 			$newly_breached[] = $ticket;
 			++$breach_count;
 			$minutes_over = (int) floor( ( $breach_time - $post_date_ts ) / MINUTE_IN_SECONDS );
