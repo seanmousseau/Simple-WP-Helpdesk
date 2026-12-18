@@ -35,6 +35,8 @@ The page lives under **Tickets → Settings** (capability: `manage_options`).
 | Templates | `tab-templates` | `tools` |
 | Tools | `tab-tools` | `tools` |
 
+**Label collision (4.2.1, #599).** `swh_find_label_collision()` checks the statuses and priorities lists on save. If two entries have the same `swh_normalize_label()`, that list is not saved (the earlier value stays), the other settings are, and the redirect carries `swh_notice=label_collision` with the two labels. `swh_render_settings_notices()` shows an error notice naming the pair. The inbox drawer also lists such a label once.
+
 **SLA order notice (4.2.1).** On the General tab, `swh_render_sla_order_notice()` prints `<p class="description swh-sla-order-notice" role="status">` under the SLA fields when both thresholds are above 0 and the warning hours are not less than the breach hours. The hourly check skips warnings in that case. Nothing blocks the save.
 
 10 tabs total. Tabs render as semantic `role="tab"` buttons in a `role="tablist"`; panels are `role="tabpanel"`. Keyboard arrow-key navigation is supported.

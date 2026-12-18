@@ -36,7 +36,7 @@ The group argument is one of: `general`, `email`, `portal`, `notifications`, `to
 |---|---|---|---|---|
 | `swh_ticket_priorities` | `Low, Medium, High` | comma-string | General | Comma-separated priority labels. Filter: `swh_ticket_priorities`. |
 | `swh_default_priority` | `Medium` | string | General | Default priority for new tickets. |
-| `swh_ticket_statuses` | `Open, In Progress, Resolved, Closed` | comma-string | General | Comma-separated status labels. Filter: `swh_ticket_statuses`. |
+| `swh_ticket_statuses` | `Open, In Progress, Resolved, Closed` | comma-string | General | Comma-separated status labels. Filter: `swh_ticket_statuses`. Two labels that normalize alike (`swh_normalize_label()`, for example `In Progress` and `in_progress`) are refused on save (4.2.1). |
 | `swh_default_status` | `Open` | string | General | Default status on new submission. |
 | `swh_resolved_status` | `Resolved` | string | General | Status considered "resolved" — used by the auto-close cron. |
 | `swh_closed_status` | `Closed` | string | General | Status considered "closed" — used by status transition logic. |

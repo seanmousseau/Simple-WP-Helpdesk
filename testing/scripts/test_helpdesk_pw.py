@@ -4396,6 +4396,7 @@ def test_66_drawer_opens_and_edits_status(page: Page):
 
         _drawer_error_clears_after_success(page, ticket_id)
         _drawer_resolve_then_autoclose(page, ticket_id)
+        _drawer_resolve_failure_reconciles(page, ticket_id)
 
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)
@@ -4467,6 +4468,63 @@ def _drawer_error_clears_after_success(page: Page, ticket_id):
         sent.wait_for(timeout=10000)
     check("drawer error: resend succeeds", sent.count() == 1)
     check("drawer error: old message gone after a success", alert.count() == 0)
+
+
+def _drawer_resolve_failure_reconciles(page: Page, ticket_id):
+    """v4.2.1 (#599) — a saved reply whose 'mark resolved' fails clears the draft, shows the message, and the next send does not conflict."""
+    original = wpcli("option get swh_resolved_status").strip()
+    wpcli(f"post meta update {ticket_id} _ticket_status Open")
+    wpcli("option update swh_resolved_status 'No such status'")
+    try:
+        _reload_and_open_drawer(page, ticket_id)
+        drawer_reply_box(page).fill("Saved but not resolved.")
+        drawer(page).get_by_label("Mark resolved on send").check()
+        drawer_send_button(page).click()
+        alert = drawer(page).get_by_role("alert").filter(has_text="could not be marked resolved")
+        with suppress(PlaywrightTimeoutError):
+            alert.wait_for(timeout=10000)
+        check("drawer resolve failure: message shown as an alert", alert.count() == 1)
+        check("drawer resolve failure: draft cleared", drawer_reply_box(page).input_value() == "")
+
+        drawer_reply_box(page).fill("Follow-up after the failure.")
+        drawer_send_button(page).click()
+        sent = drawer(page).get_by_role("paragraph").filter(has_text="Follow-up after the failure.")
+        with suppress(PlaywrightTimeoutError):
+            sent.wait_for(timeout=10000)
+        check("drawer resolve failure: next send does not conflict", sent.count() == 1)
+    finally:
+        wpcli(f"option update swh_resolved_status '{original or 'Resolved'}'")
+
+
+def _drawer_overlapping_patch_keeps_error(page: Page, ticket_id):
+    """v4.2.1 (#599) — with two meta saves in flight, a later success keeps the earlier failure's banner."""
+    route = re.compile(r"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+$|swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+\?")
+    calls = {"n": 0}
+
+    def handler(r):
+        if r.request.method != "PATCH":
+            r.continue_()
+            return
+        calls["n"] += 1
+        if calls["n"] == 1:
+            page.wait_for_timeout(600)  # let the second save start first
+            r.fulfill(status=500, content_type="application/json",
+                      body='{"code":"save_failed","message":"Simulated first failure."}')
+        else:
+            r.continue_()
+
+    page.route(route, handler)
+    try:
+        selects = page.locator(".swh-drawer-meta-row select")
+        selects.nth(1).select_option(index=0)
+        selects.nth(0).select_option(value="in_progress")
+        alert = drawer(page).get_by_role("alert").filter(has_text="Simulated first failure.")
+        with suppress(PlaywrightTimeoutError):
+            alert.wait_for(timeout=10000)
+        page.wait_for_timeout(1500)
+        check("drawer #599: earlier failure's banner kept after a later success", alert.count() == 1)
+    finally:
+        page.unroute(route)
 
 
 def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
@@ -4545,6 +4603,10 @@ def test_67_drawer_concurrency_conflict_shows_banner(page: Page):
                   f"text={banner_text[:80]!r}")
     else:
         skip("conflict #350: status select", "no select found in meta row")
+
+    # Reopen on the current version, then check that two overlapping saves keep an earlier error.
+    _reload_and_open_drawer(page, ticket_id)
+    _drawer_overlapping_patch_keeps_error(page, ticket_id)
 
     wpcli(f"post delete {ticket_id} --force")
     wp_logout(page)

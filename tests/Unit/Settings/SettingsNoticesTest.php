@@ -16,7 +16,7 @@ final class SettingsNoticesTest extends TestCase {
 		parent::setUp();
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'admin/class-settings.php';
-		foreach ( array( 'esc_html', 'esc_html__', 'sanitize_key', 'sanitize_email', 'wp_unslash' ) as $fn ) {
+		foreach ( array( 'esc_html', 'esc_html__', 'sanitize_key', 'sanitize_email', 'sanitize_text_field', 'wp_unslash' ) as $fn ) {
 			WP_Mock::userFunction( $fn, array( 'return' => fn( $v ) => (string) $v ) );
 		}
 		WP_Mock::userFunction( 'absint', array( 'return' => fn( $v ) => abs( (int) $v ) ) );
@@ -97,5 +97,24 @@ final class SettingsNoticesTest extends TestCase {
 		} else {
 			$this->assertSame( '', $html );
 		}
+	}
+
+	public function test_statuses_that_normalize_alike_are_refused_on_save(): void {
+		$this->assertSame( array( 'In Progress', 'in_progress' ), swh_find_label_collision( 'Open, In Progress, in_progress, Closed' ) );
+		$this->assertSame( array( 'In Progress', 'IN-PROGRESS' ), swh_find_label_collision( 'In Progress,IN-PROGRESS' ) );
+		$this->assertNull( swh_find_label_collision( 'Open, In Progress, Resolved, Closed' ) );
+		$this->assertNull( swh_find_label_collision( 'Open,, ,Closed' ), 'Empty entries do not collide.' );
+
+		$html = $this->notices( array( 'swh_notice' => 'label_collision', 'swh_label_list' => 'statuses', 'swh_label_a' => rawurlencode( 'In Progress' ), 'swh_label_b' => 'in_progress' ) );
+		$this->assertStringContainsString( 'The statuses were not saved', $html );
+		$this->assertStringContainsString( '"In Progress" and "in_progress"', $html );
+		$this->assertStringContainsString( 'role="alert"', $html );
+	}
+
+	public function test_priorities_that_normalize_alike_are_refused_on_save(): void {
+		$this->assertSame( array( 'High', 'high' ), swh_find_label_collision( 'Low, High, high' ) );
+
+		$html = $this->notices( array( 'swh_notice' => 'label_collision', 'swh_label_list' => 'priorities', 'swh_label_a' => 'High', 'swh_label_b' => 'high' ) );
+		$this->assertStringContainsString( 'The priorities were not saved', $html );
 	}
 }

@@ -24,9 +24,9 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Custom Priorities** | Comma-separated list of priority levels | `Low, Medium, High` |
+| **Custom Priorities** | Comma-separated list of priority levels. Two labels that differ only in case, spaces, hyphens or underscores are refused when you save | `Low, Medium, High` |
 | **Default Priority** | Priority assigned to new tickets | `Medium` |
-| **Custom Statuses** | Comma-separated list of workflow statuses | `Open, In Progress, Resolved, Closed` |
+| **Custom Statuses** | Comma-separated list of workflow statuses. Two labels that differ only in case, spaces, hyphens or underscores are refused when you save | `Open, In Progress, Resolved, Closed` |
 | **Default Status** | Status assigned to new tickets | `Open` |
 | **Resolved Status** | Triggers the auto-close countdown | `Resolved` |
 | **Closed Status** | Disables further client replies | `Closed` |
