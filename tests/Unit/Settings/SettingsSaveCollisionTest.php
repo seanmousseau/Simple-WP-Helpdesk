@@ -119,6 +119,23 @@ final class SettingsSaveCollisionTest extends TestCase {
 		$this->assertStringContainsString( '"In Progress" and "in_progress"', $html );
 	}
 
+	public function test_colliding_statuses_and_priorities_are_both_reported(): void {
+		$this->save(
+			array(
+				'swh_ticket_statuses'   => 'Open, Open Again, open_again',
+				'swh_ticket_priorities' => 'Low, High, high',
+			)
+		);
+
+		$this->assertStringContainsString( 'swh_label_list=both', $this->redirect );
+		parse_str( (string) parse_url( $this->redirect, PHP_URL_QUERY ), $q );
+		$_GET = $q;
+		ob_start();
+		swh_render_settings_notices();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'statuses and the priorities were not saved', $html );
+	}
+
 	public function test_colliding_priorities_are_refused_and_a_valid_statuses_list_is_stored(): void {
 		$this->save(
 			array(
