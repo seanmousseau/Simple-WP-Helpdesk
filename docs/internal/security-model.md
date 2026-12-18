@@ -135,6 +135,10 @@ The helper never logs the bearer token. The plaintext exists only in the in-memo
 
 `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}` is as strict as reading the reply. Checks, in order, each answering the same `404` without a name or path: the caller passed `swh_rest_require( 'read' )`; the ticket exists and `swh_user_can_access_ticket()` allows it (restricted technicians); the reply is a `helpdesk_reply` on this ticket and approved or pending (not Trash or spam); an internal note needs `write` scope, read from `RequestState`, never from request parameters; the `index`th stored URL resolves with `swh_resolve_upload_url()` to a file whose real path is inside `swh-helpdesk/` (a Media Library file is never served here). The response is `Content-Disposition: attachment`, `no-store, private`, `nosniff`. Each download is written to the API access log as a `read`.
 
+#### Parked retention rows (v4.2.1, #613)
+
+A ticket or reply that attachment retention parked (`_swh_retention_retry_after`) is not trusted on the client token path (`swh_ticket_has_file()`, including merged-grant lookups). Its stored list may still name a deleted file when rewriting the list failed, and uploads in `swh-helpdesk/` share one folder, so a later upload on another ticket can take the freed name. Failing closed means the old token gets `404` instead of that file. Staff and the restricted-technician check pass `$include_internal = true` and are unchanged.
+
 #### Per-route capability matrix (v4.1.0)
 
 The matrix below is **documented here** and **enforced per-route** by each phase's controller via `swh_rest_require( 'read' | 'write' )`.

@@ -106,6 +106,8 @@ Both run hourly in micro-batches to avoid timeouts, and include tickets in every
 
 Deletes physical files older than N days, but **keeps** the ticket and its replies, word for word. An internal note records the clean-up. It also finds tickets and replies that only have the older keys (`_ticket_attachment_url`, `_ticket_attachment_id`, `_attachment_url`) and clears each key that exists. It reads the meta from the database, after dropping the cached copy, so a stale cache cannot block the queue or add a second note.
 
+A row that retention parked (`_swh_retention_retry_after`, set after a file could not be deleted) keeps only the files that are still on disk in its list. If that list could not be rewritten, the client token path refuses every file of the parked ticket, or listed on the parked reply, because the old list may name a freed file name that another ticket has since taken. Staff access is unchanged.
+
 ### Ticket retention
 
 Deletes entire tickets (and their attachments, comments, and files) that have been inactive for N days. Inactive means that the ticket was not modified and got no reply or note. Notes from attachment retention do not count.
