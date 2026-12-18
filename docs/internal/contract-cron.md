@@ -91,6 +91,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Write-ahead marker (v4.2.1):** before it deletes the first file of a ticket or reply, the job writes `_swh_retention_retry_after` (value `0`, so the row stays selectable in this run) and checks the write. If the write fails, nothing is deleted and the ID is logged. The marker now means "purge in progress or parked". It is set to one day ahead when a file cannot be deleted or a database error stops the job (a failed update leaves the earlier marker, which still hides the files), and it is removed only after the attachment keys are cleared. While it exists, the client token path and the REST attachment route (for callers who are not logged-in staff) open none of the row's files. A ticket's client files, including those of its replies, therefore stay hidden while the ticket is parked or being purged; a reply's marker hides only that reply's files.
 
+**Orphan markers (v4.2.1):** a failed marker delete is logged by ID. At the start of each run, `swh_clear_orphan_retention_markers()` removes a marker (up to 10 tickets and 10 replies) that is due (`<=` now) and whose row has no attachment key left, since the purge queries need a key to select a row. A marker in the future is left alone. Technicians who may open a ticket (staff path, merged grants included) are not affected by the marker.
+
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
 ---

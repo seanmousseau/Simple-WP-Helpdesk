@@ -191,10 +191,12 @@ function swh_merge_chain( int $source_id ): ?array {
  * @since 4.2.0
  * @param int    $ticket_id Source ticket post ID.
  * @param string $name      File name in `swh-helpdesk/`.
+ * @param bool   $staff     True for a technician who may open the ticket's files: rows that retention marked
+ *                          are then not skipped (the grant and the fingerprint still have to hold).
  * @return bool
  * @throws RuntimeException When a query fails.
  */
-function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
+function swh_merged_grant_holds( int $ticket_id, string $name, bool $staff = false ): bool {
 	global $wpdb;
 	$grants = get_post_meta( $ticket_id, '_swh_merged_files', true );
 	if ( ! is_array( $grants ) ) {
@@ -221,7 +223,7 @@ function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
 			$urls = swh_query_file_urls(
 				(string) $wpdb->prepare(
 					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $ids is a list of integers; the visibility condition is built from literals.
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ' AND ' . swh_not_parked_reply_sql( 'c' ),
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ( $staff ? '' : ' AND ' . swh_not_parked_reply_sql( 'c' ) ),
 					$comment
 				),
 				$ticket_id,
@@ -229,7 +231,9 @@ function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
 			);
 		} else {
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids is a list of integers.
-			$urls = swh_query_file_urls( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id IN ($ids) AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} parked WHERE parked.post_id = {$wpdb->postmeta}.post_id AND parked.meta_key = '_swh_retention_retry_after' )", $ticket_id, $damaged );
+			$not_parked = $staff ? '' : " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} parked WHERE parked.post_id = {$wpdb->postmeta}.post_id AND parked.meta_key = '_swh_retention_retry_after' )";
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids is a list of integers; the rest is literal.
+			$urls = swh_query_file_urls( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id IN ($ids) AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url'){$not_parked}", $ticket_id, $damaged );
 		}
 		if ( swh_file_urls_name( $urls, $name ) ) {
 			return true;
@@ -298,7 +302,7 @@ function swh_ticket_has_file( int $ticket_id, string $name, bool $include_intern
 				$damaged
 			)
 		);
-		return swh_file_urls_name( $urls, $name ) || swh_merged_grant_holds( $ticket_id, $name );
+		return swh_file_urls_name( $urls, $name ) || swh_merged_grant_holds( $ticket_id, $name, $include_internal );
 	} catch ( RuntimeException $e ) {
 		return false;
 	}
