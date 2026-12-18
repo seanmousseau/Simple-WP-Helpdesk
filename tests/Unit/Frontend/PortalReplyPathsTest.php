@@ -212,12 +212,8 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 2, $this->version_bumps( self::TICKET ), 'One for the status change, one for the reply.' );
 		$this->assertSame( 'Open', $this->post_meta[ self::TICKET ]['_ticket_status'], 'A reply re-opens a resolved ticket.' );
 		$this->assertArrayNotHasKey( '_resolved_timestamp', $this->post_meta[ self::TICKET ] );
-		// The v2 reply is saved first and then re-opens the ticket (#50); the classic form still re-opens first.
-		if ( 'v2' === $portal ) {
-			$this->assertGreaterThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
-		} else {
-			$this->assertLessThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
-		}
+		// Both portals save the reply first and then re-open the ticket (#50, #599).
+		$this->assertGreaterThan( $this->position( 'insert' ), $this->position( 'post_meta', '_ticket_status' ) );
 		$this->assertSame( array( 'admin@example.com swh_em_admin_reply_sub' ), $this->mails() );
 		// The classic email links the file; the v2 email never has.
 		$this->assertSame( 'classic' === $portal, str_contains( $this->events_of( 'mail' )[0][3], 'swh_file=' ) );
@@ -277,6 +273,32 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 123, $this->post_meta[ self::TICKET ]['_resolved_timestamp'] );
 		$this->assertSame( 5, $this->post_meta[ self::TICKET ]['_swh_version'] );
 		$this->assertSame( array(), $this->events_of( 'action' ), 'No status, reopened or replied event.' );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function reply_portals(): array {
+		return array( 'classic' => array( 'classic' ), 'v2' => array( 'v2' ) );
+	}
+
+	/**
+	 * Another request closes the ticket after this one read "Resolved": the reply must not reopen it (#599).
+	 *
+	 * @dataProvider reply_portals
+	 */
+	public function test_a_reply_does_not_reopen_a_ticket_that_was_closed_meanwhile( string $portal ): void {
+		$this->on_meta_cache_clear = function ( $id ): void {
+			$this->post_meta[ $id ]['_ticket_status'] = 'Closed';
+		};
+		$this->act( $portal, 'reply', 'Hello' );
+		$this->assertSame( 'Closed', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertSame( 123, $this->post_meta[ self::TICKET ]['_resolved_timestamp'] );
+	}
+
+	/** @dataProvider reply_portals */
+	public function test_a_reply_still_reopens_a_ticket_that_stays_resolved( string $portal ): void {
+		$this->act( $portal, 'reply', 'Hello' );
+		$this->assertNotSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertArrayNotHasKey( '_resolved_timestamp', $this->post_meta[ self::TICKET ] );
 	}
 
 	public function test_v2_reply_failure_without_js_shows_an_error_page(): void {

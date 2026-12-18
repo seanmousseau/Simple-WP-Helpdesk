@@ -307,11 +307,6 @@ function swh_render_client_portal() {
 			$attach_urls = swh_handle_multiple_uploads( $reply_files, $reply_orignames, $reply_skipped, $reply_rejected );
 			$has_files   = ! empty( $attach_urls ); // Derive from actual upload result, not raw file names.
 			if ( $reply_text || $has_files ) {
-				if ( $resolved_status === $data['status'] ) {
-					$data['status'] = $reopened_status;
-					swh_set_ticket_status( $ticket_id, $reopened_status );
-					delete_post_meta( $ticket_id, '_resolved_timestamp' );
-				}
 				$comment_content = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 				$comment_id      = swh_portal_insert_reply(
 					$ticket_id,
@@ -323,6 +318,13 @@ function swh_render_client_portal() {
 						'attachment_names' => is_array( $reply_orignames ) ? $reply_orignames : array(),
 					)
 				);
+				// A reply to a resolved ticket re-opens it, but only when the reply is saved
+				// and the ticket is still resolved now (it may have been closed meanwhile).
+				if ( $comment_id && $resolved_status === $data['status'] && swh_portal_status_is( $ticket_id, $resolved_status ) ) {
+					$data['status'] = $reopened_status;
+					swh_set_ticket_status( $ticket_id, $reopened_status );
+					delete_post_meta( $ticket_id, '_resolved_timestamp' );
+				}
 				$data['message'] = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 				$admin_email     = swh_get_admin_email( $ticket_id );
 				$proxy_urls      = array_map(
@@ -595,6 +597,22 @@ function swh_portal_v2_refuse( string $message, int $status, $portal_url = '' ) 
 }
 
 /**
+ * Tells whether a ticket has the given status right now.
+ *
+ * Clears the post-meta cache for the ticket first, so the answer is read from the
+ * database and not from a copy loaded earlier in this request.
+ *
+ * @since 4.2.1
+ * @param int    $ticket_id Ticket ID.
+ * @param string $status    Status to compare with.
+ * @return bool
+ */
+function swh_portal_status_is( int $ticket_id, string $status ): bool {
+	wp_cache_delete( $ticket_id, 'post_meta' );
+	return swh_get_string_meta( $ticket_id, '_ticket_status' ) === $status;
+}
+
+/**
  * Ends a portal v2 request with a plain message page that links back to the ticket.
  *
  * @since 4.2.0
@@ -607,9 +625,9 @@ function swh_portal_v2_message_page( string $message, int $status, $portal_url )
 	$args = array( 'response' => $status );
 	if ( $portal_url ) {
 		$args['link_url']  = $portal_url;
-		$args['link_text'] = __( 'Back to your ticket', 'simple-wp-helpdesk' );
+		$args['link_text'] = esc_html( __( 'Back to your ticket', 'simple-wp-helpdesk' ) );
 	}
-	wp_die( esc_html( $message ), '', $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $args holds a status code, a URL and a label that wp_die() escapes.
+	wp_die( esc_html( $message ), '', $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $args holds a status code, a URL (escaped by wp_die()) and a label escaped above; WordPress 6.0 escapes link_url only.
 }
 
 // ── admin-post.php handlers for portal v2 actions ────────────────────────────
@@ -709,7 +727,7 @@ function swh_handle_portal_v2_reply() {
 
 	// A reply to a resolved ticket re-opens it, but only once the reply is saved: a
 	// request that saves nothing must leave the ticket as it was (#50).
-	if ( $comment_id && $resolved_status === $meta_status ) {
+	if ( $comment_id && $resolved_status === $meta_status && swh_portal_status_is( $ticket_id, $resolved_status ) ) {
 		swh_set_ticket_status( $ticket_id, $reopened_status );
 		delete_post_meta( $ticket_id, '_resolved_timestamp' );
 	}

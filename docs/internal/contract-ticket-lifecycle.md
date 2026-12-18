@@ -48,6 +48,7 @@ The "Resolved" and "Closed" labels are tracked in `swh_resolved_status` and `swh
 - Initial creation: status = `swh_default_status` (default `Open`).
 - Client `Close` action on a Resolved ticket: status → `swh_closed_status`.
 - Client `Reopen` action on a Closed ticket: status → `swh_reopened_status` (default `Open`).
+- Client reply on a Resolved ticket: status → `swh_reopened_status`, but only after the reply is saved and only if a fresh status read still shows Resolved. Best-effort, not atomic (#587, #590).
 - Inbound email reply on Resolved/Closed: status → first label in `swh_get_statuses()` (default `Open`).
 - Auto-close cron: Resolved → Closed after `swh_autoclose_days` days of inactivity (0 disables).
 

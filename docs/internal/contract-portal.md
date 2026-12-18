@@ -90,7 +90,8 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 - Stores `_is_user_reply = 1` on the comment, even when the ticket has no client email.
 - Sets `_swh_unread = '1'` on the ticket.
 - Fires `swh_ticket_replied( $ticket_id, $comment_id, false )` (always non-staff).
-- A reply to a resolved ticket reopens it. The classic form reopens it first. The v2 portal reopens it only after the reply was saved, so a failed reply leaves the ticket resolved.
+- A reply to a resolved ticket reopens it, in both portals, only after the reply was saved. A failed reply leaves the ticket resolved. Just before reopening, `swh_portal_status_is()` clears the post-meta cache and reads the status again, so a ticket that was closed meanwhile stays closed. This check is best-effort: two requests in the same instant can still cross. An atomic compare-and-set is tracked with #587 and #590.
+- The v2 message page escapes its link label with `esc_html()`. WordPress 6.0 escapes only `link_url` in `wp_die()`.
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
 
 #### Portal v2 response

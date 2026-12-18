@@ -10,6 +10,10 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Fixed
+
+- A portal reply no longer reopens a ticket that was closed while the reply was being saved, and the portal v2 message page escapes its link label (#599).
+
 ### Changed
 
 - REST and webhook: a reply's `attachments[].url` now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. A webhook receiver that downloads a reply file needs an API key with `read` scope (#583).

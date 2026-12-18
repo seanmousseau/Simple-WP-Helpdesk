@@ -32,15 +32,15 @@ class RateLimitKeyInvariantTest extends SourceScanTestCase {
 		$pattern = '/swh_is_rate_limited\s*\(\s*[\'"]portal_(close|reopen|reply)_[\'"]\s*\.\s*\$\w+/';
 
 		// Allow-list:
-		//   class-portal.php:672 — portal reply
-		//   class-portal.php:803 — portal close
-		//   class-portal.php:889 — portal reopen
+		//   class-portal.php:690 — portal reply
+		//   class-portal.php:821 — portal close
+		//   class-portal.php:907 — portal reopen
 		// Lines shifted by +24 in v4.0.4 (#477) when the portal v2 wrapper added an
 		// unconditional CSAT render block; rate-limit semantics unchanged.
 		$allow = array(
-			'frontend/class-portal.php:672',
-			'frontend/class-portal.php:803',
-			'frontend/class-portal.php:889',
+			'frontend/class-portal.php:690',
+			'frontend/class-portal.php:821',
+			'frontend/class-portal.php:907',
 		);
 
 		$this->assertSourceMatchesAllowList(
