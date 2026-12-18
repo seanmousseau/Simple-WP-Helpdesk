@@ -4509,11 +4509,20 @@ def _drawer_overlapping_patch_keeps_error(page: Page, ticket_id):
     Both PATCH requests are held until both have started. The first is then failed, and the
     second is let through only after the error is visible, so the order is fixed.
     """
-    route = re.compile(r"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F)\d+(\?.*)?$")
+    # This ticket's URL, in the pretty form (.../tickets/N?_locale=user) and the
+    # rest_route form (...tickets%2FN&_locale=user); never the /reply route.
+    route = re.compile(rf"swh-admin(/|%2F)v1(/|%2F)tickets(/|%2F){ticket_id}(?=$|[?&])")
     held = []
 
+    def is_save(request):
+        # apiFetch sends PATCH as POST with an X-HTTP-Method-Override header.
+        if request.method == "PATCH":
+            return True
+        override = {k.lower(): v for k, v in request.headers.items()}.get("x-http-method-override", "")
+        return request.method == "POST" and override.upper() == "PATCH"
+
     def handler(r):
-        if r.request.method != "PATCH":
+        if not is_save(r.request):
             r.continue_()
             return
         held.append(r)
