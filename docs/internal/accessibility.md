@@ -83,6 +83,8 @@ Prefer native semantics:
 
 Use ARIA when HTML genuinely doesn't express the pattern: live regions, dialogs (`role="dialog"` + `aria-modal`), composite widgets (tablist/tab/tabpanel).
 
+Error messages that appear without a page load use `role="alert"` on an element that is in the page from the start, or is inserted with its text. Show a hidden element before you set its text, and do not add `aria-live="polite"`: it contradicts the alert role.
+
 ### 7a. Per-component checklist — shipped surfaces
 
 #### Shown-once secret modal (`.swh-apikey-modal`, v4.1.0 #365)
@@ -95,6 +97,38 @@ Use ARIA when HTML genuinely doesn't express the pattern: live regions, dialogs 
 - [x] Plaintext input is `readonly` and carries `aria-label="Generated API key (copy now — you will not see this again)"`.
 - [x] Copy success is announced via `aria-live="polite"` region ("API key copied to clipboard.") AND visually via a button-label flip (`Copy` → `Copied!`) for 2 s.
 - [x] Backdrop click follows the same un-copied-confirmation path as Close (no silent destruction of the only copy of the secret).
+
+#### Portal v2 composer (`.swh-portal-v2-composer`)
+
+- [x] A failed reply is announced through `role="alert"`, in words.
+- [x] While a reply is being sent, the text box is read-only and the form has `aria-busy="true"`. Nothing is disabled that has the focus, so the focus stays in place.
+- [x] The text and the chosen files stay after a failure.
+
+#### Inbox drawer (`.swh-drawer`)
+
+- [x] The reply box has the accessible name "Reply", not only a placeholder.
+- [x] Errors use `role="alert"` and are cleared by the next successful action.
+
+#### Outbound webhooks section (Integrations tab, 4.2.0)
+
+- [x] Every input has a visible `<label>` or `<legend>`; required fields say "(required)" to screen readers as well as showing `*`.
+- [x] A field error is shown under its field, tied with `aria-describedby`, marked `aria-invalid="true"`, and focus moves to the first invalid field. The error text never contains the URL.
+- [x] The form-level error uses `role="alert"`. It is shown first and its text set second.
+- [x] Results of save, test, pause, delete, new secret and threshold go to a polite live region (`#swh-webhooks-live`) as well as a toast.
+- [x] While a request runs, every control in the section is disabled and the section has `aria-busy="true"`. When it ends, focus goes to a sensible control, not `<body>`.
+- [x] Status is a word plus a shape (solid circle, hollow circle, two bars, triangle); never colour alone.
+- [x] Row buttons carry the label of their webhook in `aria-label` ("Delete CRM"), and the visible text is part of it.
+- [x] The secret modal follows the shown-once checklist above and returns focus to the control that opened it. The confirmation modal for delete and new secret focuses **Cancel**, closes on Escape and returns focus.
+- [x] Escape closes the open form panel and returns focus to the control that opened it.
+- [x] At 200% zoom (640 CSS px) the table becomes cards with no horizontal scroll.
+- [x] Dark scheme and the violet theme checked: table, form, status shapes, buttons and modals keep their contrast.
+- [x] **Delivery log.** The **Deliveries** control is a real `<button>` with `aria-expanded` and `aria-controls` that points at the panel. Enter and Space open and close it, and focus stays on it.
+- [x] The log is a real `<table>` with a screen-reader caption and `<th scope="col">` on every header. Empty cells hold a dash and a screen-reader word, not nothing.
+- [x] A delivery status is a word plus a shape (solid circle, triangle, hollow square, diamond); the error is plain text under it.
+- [x] Each load or resend gives one live-region message (the count, "No deliveries yet", the error, or the resend result). The panel itself is not a live region, so nothing is read twice.
+- [x] A resend returns focus to the same Resend button; a failed load moves it to **Try again**; **Refresh** keeps it.
+- [x] Where Resend cannot work the row says why in text ("Not for test events", "Not finished yet", "Webhook paused"); there is no disabled button, and a paused webhook shows one note above the table.
+- [x] At 200% zoom (640 CSS px) and at 375 px each delivery is a card with its column name above each value. No horizontal scroll of its own. Dark scheme and violet theme checked.
 
 #### API keys table (Integrations tab)
 

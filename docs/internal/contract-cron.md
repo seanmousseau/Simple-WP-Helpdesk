@@ -8,7 +8,7 @@ Every recurring job the plugin runs, what it does, what it touches, and how it's
 
 ## Job inventory
 
-All four jobs are registered in `swh_activate()` (`simple-wp-helpdesk/includes/class-installer.php`) and cleared in `swh_deactivate()`. All run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick.
+Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
 
 | Hook | First-fire offset | Handler | Purpose |
 |---|---|---|---|
@@ -16,6 +16,7 @@ All four jobs are registered in `swh_activate()` (`simple-wp-helpdesk/includes/c
 | `swh_retention_tickets_event` | `time() + 1800` (+30 min) | `swh_process_retention_tickets()` | Deletes tickets inactive for N days |
 | `swh_retention_attachments_event` | `time() + 3600` (+60 min) | `swh_process_retention_attachments()` | Deletes physical files older than N days |
 | `swh_sla_check_event` | `time() + 5400` (+90 min) | `swh_process_sla_check()` | Flags tickets exceeding SLA warn / breach thresholds |
+| `swh_webhook_dispatch` (v4.2.0) | Immediate, when a webhook is enabled | `SWH\Webhooks\Dispatcher::run()` | Sends queued webhook deliveries |
 
 The staggered offsets are deliberate. Don't change them without recomputing collisions.
 
@@ -55,8 +56,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Query **any** `helpdesk_ticket` where `post_modified <` (now − N days). **No status filter is applied** — open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
-3. For each match: delete ticket + all `helpdesk_reply` comments + all attached files.
+2. Find one `helpdesk_ticket` that was last modified **and** got its last reply or note more than N days ago. Notes from attachment retention (`_swh_retention_note`) do not count as activity. **No status filter is applied.** Every post status counts, Trash and auto-drafts included (`swh_find_ticket_ids_in_any_status()`), and open tickets that have been inactive long enough will also be deleted. Operators must set `swh_retention_tickets_days` to a value high enough that this matches their policy.
+3. Delete the ticket, all its comments, and its files (`swh_delete_ticket_and_files()`). Files that something else uses stay; see `contract-file-uploads.md`.
 4. Bypass trash (force delete).
 
 **Batching:** **1 ticket per tick.** Intentionally conservative — each deletion involves several filesystem ops and a deep WP cleanup.
@@ -64,8 +65,8 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Hooks fired:** standard WP `deleted_post`, `delete_attachment`. No SWH-specific delete hook today (potential roadmap item).
 
 **Safety:**
-- Attachment paths validated via `realpath()` against the protected upload dir before delete.
-- Never deletes anything outside `wp-content/uploads/swh-helpdesk/`.
+- Files are deleted only through `swh_delete_ticket_file()`; see "Which files are deleted" in `contract-file-uploads.md`.
+- On a database error the job stops, logs it, and releases its lock. The ticket stays, and the next run tries again.
 
 ---
 
@@ -78,13 +79,13 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If `days <= 0`, exit.
-2. Walk **one ticket per tick**, scanning its root-level attachments (`_ticket_attachments` meta) and reply-level attachments (`_reply_attachments` comment meta) for files older than N days.
-3. Delete each old file via URL (`swh_delete_file_by_url`), clear the matching meta keys, and force-delete any standalone attachment posts that hung off the ticket.
-4. Append a single "System Maintenance" internal-note comment to the ticket summarising what was purged, so the conversation history remains readable.
+2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included.
+3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes.
+4. Add a "System Maintenance" internal note for the ticket or the reply (`swh_add_retention_note()`). **The text of a reply is never changed:** under cron, `wp_update_comment()` strips HTML and backslashes from it.
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
 
-**Safety:** every delete path goes through `realpath()` check.
+**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again.
 
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
@@ -102,7 +103,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Behavior:**
 1. If both warn and breach are 0, exit.
 2. Query open tickets (status in `swh_sla_open_statuses`).
-3. For each ticket, compute age = now − `post_date`.
+3. For each ticket, compute age = now − `post_date_gmt` (UTC, so a site east of UTC is not late). Tickets are taken oldest first, and tickets already at the final level (`breach`, or `warn` and `breach` when no breach threshold is set) are left out of the query so they do not fill the batch.
 4. Compare age against thresholds; update `_ticket_sla_status` meta:
    - **absent** (under warn threshold — no meta is written)
    - `warn` (between warn and breach)
@@ -120,15 +121,59 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 ---
 
+## Webhook sender — `swh_webhook_dispatch` (v4.2.0, #373)
+
+**Trigger:** every minute, on the plugin's own `swh_every_minute` schedule.
+
+**When it is scheduled:** while at least one subscription has its stored `enabled` flag on. An auto-paused subscription counts, because deliveries left by a crash still have to be reclaimed. `Dispatcher::sync_schedule()` adds or clears the event. It runs on `admin_init`, so a plugin update needs no reactivation. Code that saves or deletes a subscription must call it too. When the subscriptions cannot be read, it changes nothing.
+
+**Enabling and pausing:** only through `Dispatcher::set_enabled()`, never `Subscriptions::update()` directly. Nothing stored before a pause is sent after it, except a delivery that is already in flight: its request may still reach the receiver after the pause. Pausing fails the queue. A crash can still leave deliveries behind, so enabling a subscription that is not active first fails what is queued and marks what is `swh_sending` with the error `subscription_paused`. A marked delivery still counts as delivered if its request succeeds, but is never tried again. If this cannot be done, the subscription stays paused and `set_enabled()` returns false.
+
+`Dispatcher::boot()` registers the schedule on **every** request. WordPress reschedules a recurring event only while its schedule exists, and cron requests are not admin requests.
+
+**Behavior:**
+1. Return deliveries stuck in `swh_sending` for five minutes to the queue, or fail them when their attempts are used up.
+2. Pick the earliest due delivery, up to 50 in total. Slow subscriptions come last, see below.
+3. For each one, read the subscription from the database again. If it is paused or disabled, fail its queue with `subscription_paused`. If it is gone, delete its deliveries. If the read fails, leave the delivery for the next run. Read it once more after claiming, so that a pause at that moment counts too.
+4. Claim the delivery, sign the stored body with the current secret and time, and send it.
+5. Store the result:
+
+| Result | What happens |
+|---|---|
+| 2xx | Delivered. Resets the subscription's failure count |
+| 429, 5xx, DNS or connection error, or an exception from another plugin's hook | Queued again after 1 min, 5 min, 30 min, 2 h, then 6 h, counted from the end of the attempt. After the sixth attempt it fails for good |
+| Anything else | Fails for good |
+
+A delivery that fails for good counts once toward auto-pause, however many attempts it took, and fires `swh_webhook_failed`. An auto-pause fails everything else the subscription has queued, without firing the hook.
+
+**Batching:** **50 deliveries per tick**, and none is *started* once 30 seconds have passed since the run began. One that is already being sent may finish. So a run can last about 60 seconds with a slow DNS server and a slow receiver, and longer with several DNS servers, because the 30 seconds cover reclaiming and starting deliveries but not the last one.
+
+**Slow receivers go last.** An attempt that takes 5 seconds or more, DNS lookup included and whatever its result, marks the subscription as slow in the option `swh_webhook_slow_{id}`. A faster attempt clears it. Test pings count too. A run first sends everything due for the other subscriptions. Slow ones share the rest of the 30 seconds and the 50 deliveries: each gets one delivery per round, the one waiting longest first. Turns are not remembered between runs, so when three or more receivers hang at once, a webhook that works but is slow can wait hours, until the hanging ones are auto-paused. Nothing is lost. The mark never pauses anything. A receiver that refuses at once is not slow.
+
+**Queue limit.** A new delivery fails as `queue_full` only when the site has 1,000 queued and its own subscription has its equal share of that queued. So a slow or dead receiver with a long backlog cannot cost the other webhooks their events. See `data-dictionary.md`.
+
+**No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
+
+**At least once, not exactly once.** If PHP dies after the receiver answered but before the result is stored, the delivery is sent again with the same `X-SWH-Delivery-ID`.
+
+**Schedule upkeep.** `swh_activate()` calls `Dispatcher::sync_schedule()` too, so a reactivated site gets the event back, and the one-minute schedule is already known then, because `Dispatcher::boot()` runs as the plugin file loads. A test ping that is open counts as work to do, so an interrupted ping is cleaned up even when no subscription is enabled; `run()` and `ping()` call `sync_schedule()` after they settle. Before it claims a delivery, a run checks the 30-second budget again, because selecting the next one can take long. A successful result is recorded for the subscription only when the delivery was really finished by this run.
+
+**Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
+
+---
+
 ## Invariants
 
-1. **All four hooks registered on activation, cleared on deactivation.** No orphan jobs after plugin removal.
-2. **Offsets are staggered.** 0 / +30 / +60 / +90 min. Don't change without recomputing.
-3. **Each job is idempotent.** Re-firing the same hook for the same ticket in the same tick must produce the same end state.
+1. **No orphan jobs.** The four hourly hooks are registered on activation. `swh_webhook_dispatch` is scheduled on demand and cleared when no subscription is enabled. Deactivation and uninstall clear all five.
+2. **Offsets of the hourly jobs are staggered.** 0 / +30 / +60 / +90 min. Don't change without recomputing.
+3. **Each hourly job is idempotent.** Re-firing the same hook for the same ticket in the same tick must produce the same end state.
 4. **Each job is bounded.** Batch caps exist on every job that touches multiple records.
-5. **All filesystem deletions are `realpath`-validated.**
+5. **Retention deletes files only through `swh_delete_ticket_file()`.** It validates the path with `realpath()` and keeps files that are still in use.
 6. **Status mutations always use `swh_set_ticket_status()`.** Direct `update_post_meta` would skip lifecycle hooks.
-7. **All four jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
+7. **Retention jobs never use `WP_Query` to find tickets.** `post_status => 'any'` leaves out Trash and auto-drafts.
+8. **Age is measured in UTC** (`swh_older_than_sql()`). Site time can be up to 12 hours behind, which deletes data early. Drafts have no UTC date, so their site-time date is used with 12 hours added.
+9. **A failed query is not an empty result.** Tools that delete data read through `swh_deletion_query()`, which throws on a database error.
+10. **All four hourly jobs respect their "0 = disabled" semantic.** Setting any of `swh_autoclose_days`, `swh_retention_*_days`, `swh_sla_*_hours` to 0 fully disables that job's effects (the cron still ticks; it just no-ops).
 
 ---
 
@@ -141,6 +186,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
   - Verifies the happy path on a fixture-built ticket.
   - Verifies the batch cap.
 - Tests live in `tests/Unit/Cron/`.
+- The webhook sender is covered by `tests/Unit/Webhooks/DispatcherTest.php`. Its clock is replaced with `Dispatcher::use_clock()`, so no test waits.
 
 ### E2E
 
@@ -159,8 +205,12 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 |---|---|
 | WordPress cron not firing | Jobs simply don't run. Documented in end-user troubleshooting (set a real cron via `curl wp-cron.php`). |
 | Setting at 0 | Job ticks but no-ops. |
+| Cron runs less than once a minute | Webhooks wait for the next run. Retries come later than scheduled, never earlier. |
+| Last webhook disabled while a crashed delivery is still `swh_sending` | Nothing reclaims it until a webhook is enabled again. The log shows it as sending until then. If its own webhook is enabled, it then fails as `subscription_paused`, uncounted and without the hook. It is not sent. |
+| PHP dies between saving a pause and failing the queue | The queued deliveries fail as `subscription_paused` in the next run, or when the webhook is enabled again. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
 | Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
+| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |
 
 ---

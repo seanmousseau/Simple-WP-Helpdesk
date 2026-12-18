@@ -7,8 +7,8 @@ help: ## Show available targets
 
 js-build: ## Build JS assets via @wordpress/scripts (writes assets/dist/)
 	@echo "→ Building JS assets..."
-	@if [ ! -d node_modules ]; then \
-	  echo "  installing npm deps (one-time)..."; \
+	@if ! npm ls @wordpress/scripts >/dev/null 2>&1; then \
+	  echo "  installing npm deps..."; \
 	  npm ci --silent || npm install --silent; \
 	fi
 	@npm run build
@@ -85,9 +85,21 @@ visual-update: ## Regenerate visual-regression baselines (run after intentional 
 	@echo ""
 	@echo "Review testing/visual/baselines/, then: git add testing/visual/baselines/ && git commit"
 
+# --no-git-ignore: scan the same files in a normal checkout and in a git worktree
+# (where .git points outside the container mount and git-aware scans see 0 files).
+# Semgrep's default ignores still skip vendor/ and built assets. Output is captured
+# in a variable so Semgrep's own exit code is kept (no pipe) and the full output is
+# shown only on failure. Plain POSIX sh: no pipefail. A scan of 0 files is a failure.
+SEMGREP_CONFIG ?= auto
+SEMGREP_TARGET ?= simple-wp-helpdesk/
 semgrep: ## SAST security scan
 	@echo "→ Semgrep..."
-	@semgrep scan --config=auto --error simple-wp-helpdesk/ 2>&1 | tail -5
+	@out=$$(semgrep scan --config=$(SEMGREP_CONFIG) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
+	if [ $$rc -ne 0 ]; then echo "$$out"; echo "✗ Semgrep failed (exit $$rc)"; exit $$rc; fi; \
+	summary=$$(echo "$$out" | grep 'Ran [0-9][0-9]* rules\{0,1\} on [0-9][0-9]* files\{0,1\}' | tail -1); \
+	n=$$(echo "$$summary" | sed -n 's/.*rules\{0,1\} on \([0-9][0-9]*\) files\{0,1\}.*/\1/p'); \
+	if [ -z "$$n" ] || [ "$$n" -eq 0 ]; then echo "✗ Semgrep scanned 0 files (summary: $$summary)"; exit 1; fi; \
+	echo "$$summary"
 	@echo "✓ Semgrep passed"
 
 test: lint phpcs phpstan phpunit test-invariants matrix-lint semgrep ## Full local gate — run before opening a PR
@@ -106,7 +118,7 @@ e2e: ## Playwright E2E tests (requires WP environment — set WP_MODE=docker or 
 e2e-docker: js-build ## Full E2E in Docker — spin up stack, run suite, tear down
 	@trap 'docker compose -f $(CURDIR)/docker-compose.test.yml down -v' EXIT; \
 	 echo "→ Starting Docker stack..."; \
-	 docker compose -f $(CURDIR)/docker-compose.test.yml up -d db wordpress wpcli mailhog; \
+	 docker compose -f $(CURDIR)/docker-compose.test.yml up -d db wordpress wpcli mailhog webhook-receiver; \
 	 echo "→ Waiting for WordPress (up to 90s)..."; \
 	 i=0; until curl -sf http://localhost:8080/wp-login.php >/dev/null 2>&1; do \
 	   sleep 3; i=$$((i+3)); if [ $$i -ge 90 ]; then echo "ERROR: WordPress did not start in 90s"; exit 1; fi; \

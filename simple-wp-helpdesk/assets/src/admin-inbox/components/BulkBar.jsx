@@ -4,12 +4,12 @@ import { useSelect, useDispatch } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 import { Button, SelectControl } from '@wordpress/components';
 import { SWH_INBOX_STORE } from '../store/inbox';
-import { dispatchBulk } from '../util/bulk-action';
+import { dispatchBulk, describeSkipped } from '../util/bulk-action';
 
 // v4.1.1 (#537): render operator-configured priority + status labels as
-// the dropdown DISPLAY text while keeping the token form as the option
-// VALUE. The bulk-action dispatcher downstream sends the token form to
-// the admin REST controller, which canonicalizes via swh_update_ticket_fields().
+// the dropdown text AND the option value. The configured label itself is sent
+// (as the command palette does), so labels with non-ASCII capitals match; the
+// admin REST controller resolves it via swh_update_ticket_fields().
 const DEFAULT_STATUS_LABELS = [ 'Open', 'In Progress', 'Resolved', 'Closed' ];
 const DEFAULT_PRIORITY_LABELS = [ 'Low', 'Medium', 'High' ];
 
@@ -19,17 +19,14 @@ const readLocalizedLabels = ( key, fallback ) => {
 	return list.length ? list : fallback;
 };
 
-const tokenize = ( label ) =>
-	String( label || '' ).toLowerCase().replace( /[\s-]+/g, '_' );
-
 const getStatusOptions = () => [
 	{ value: '', label: __( 'Status…', 'simple-wp-helpdesk' ) },
-	...readLocalizedLabels( 'statusLabels', DEFAULT_STATUS_LABELS ).map( ( label ) => ( { value: tokenize( label ), label } ) ),
+	...readLocalizedLabels( 'statusLabels', DEFAULT_STATUS_LABELS ).map( ( label ) => ( { value: label, label } ) ),
 ];
 
 const getPriorityOptions = () => [
 	{ value: '', label: __( 'Priority…', 'simple-wp-helpdesk' ) },
-	...readLocalizedLabels( 'priorityLabels', DEFAULT_PRIORITY_LABELS ).map( ( label ) => ( { value: tokenize( label ), label } ) ),
+	...readLocalizedLabels( 'priorityLabels', DEFAULT_PRIORITY_LABELS ).map( ( label ) => ( { value: label, label } ) ),
 ];
 
 export const BulkBar = () => {
@@ -70,16 +67,7 @@ export const BulkBar = () => {
 			fetchTickets();
 			if ( result.conflicts?.length ) {
 				// eslint-disable-next-line no-alert
-				window.alert(
-					__(
-						'Some tickets had concurrent updates and were skipped.',
-						'simple-wp-helpdesk'
-					) +
-						'\n' +
-						result.conflicts
-							.map( ( c ) => `#${ c.id }` )
-							.join( ', ' )
-				);
+				window.alert( describeSkipped( result.conflicts ) );
 			}
 		} catch ( err ) {
 			// eslint-disable-next-line no-alert

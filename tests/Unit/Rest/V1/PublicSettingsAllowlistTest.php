@@ -6,7 +6,10 @@ namespace SWH\Tests\Unit\Rest\V1;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use SWH\Rest\V1\PublicSettingsAllowlist;
+use SWH\Tests\Support\OptionStore;
 use WP_Mock;
+
+require_once dirname( __DIR__, 3 ) . '/Support/OptionStore.php';
 
 /**
  * Drift detector + security gate for
@@ -56,6 +59,8 @@ final class PublicSettingsAllowlistTest extends TestCase {
 		'swh_recaptcha_secret_key',
 		'swh_recaptcha_api_key',
 		'swh_turnstile_secret_key',
+		// Outbound webhook subscriptions (v4.2): each entry holds a signing secret.
+		'swh_webhook_subscriptions',
 		// Email template bodies — operator-authored, may contain internal
 		// phrasing or signed URLs.
 		'email_templates',
@@ -242,5 +247,41 @@ final class PublicSettingsAllowlistTest extends TestCase {
 		$this->assertFalse( $out['csat'] );
 		$this->assertFalse( $out['portal'] );
 		$this->assertFalse( $out['attachments'] );
+	}
+
+	// -----------------------------------------------------------------------
+	// Outbound webhooks (v4.2, #371)
+	// -----------------------------------------------------------------------
+
+	public function test_webhook_options_are_not_in_public_settings(): void {
+		$secret = 'swhs_' . str_repeat( 'Zq9', 13 ) . 'Z';
+		$store  = new OptionStore();
+		$store->install();
+		$store->seed(
+			'swh_webhook_subscriptions',
+			array(
+				array(
+					'id'         => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+					'label'      => 'LEAK-LABEL',
+					'target_url' => 'https://leak.example.net/hook',
+					'secret'     => $secret,
+					'events'     => array( 'ticket.created' ),
+					'enabled'    => true,
+					'created_at' => 1,
+				),
+			)
+		);
+		$store->seed( 'swh_webhook_state_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', array( 'failures' => 3 ) );
+		$store->seed( 'swh_webhook_pause_threshold', 7 );
+
+		$json = (string) json_encode( PublicSettingsAllowlist::resolve() );
+
+		foreach ( array( $secret, 'LEAK-LABEL', 'leak.example.net', 'aaaaaaaa-bbbb' ) as $needle ) {
+			$this->assertStringNotContainsString( $needle, $json );
+		}
+		foreach ( $store->calls_to( 'get_option' ) as $call ) {
+			$this->assertStringStartsNotWith( 'swh_webhook', (string) $call[1], 'The public endpoint must not even read a webhook option.' );
+		}
+		$this->assertNotEmpty( $store->calls_to( 'get_option' ), 'The fake was in use, so the loop above checked something.' );
 	}
 }

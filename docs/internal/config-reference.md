@@ -59,7 +59,7 @@ The group argument is one of: `general`, `email`, `portal`, `notifications`, `to
 | `swh_fallback_email` | `''` | string (email) | Assignment & Routing | Email address that receives admin notifications when no assignee is set. |
 | `swh_ticket_page_id` | `0` | int (post id) | Assignment & Routing | Page hosting `[helpdesk_portal]`. `0` falls back to `_ticket_url` post meta. |
 | `swh_token_expiration_days` | `90` | int | Assignment & Routing | Portal token TTL in days. `0` disables expiration. |
-| `swh_restrict_to_assigned` | `no` | `yes`/`no` | Assignment & Routing | Technicians see only assigned tickets in admin list and via `load-post.php`. See invariant #13. |
+| `swh_restrict_to_assigned` | `no` | `yes`/`no` | Assignment & Routing | A `technician` (not also an `administrator`) reaches only tickets assigned to them, on every surface: classic list and edit screen, inbox, palette, drawer, bulk actions, REST. Stored as `routing/restrict_to_assigned`. See invariant #13 and `includes/ticket-access.php`. |
 | `swh_assignment_rules` | `[]` | array of `{category_term_id, assignee_user_id}` | Assignment & Routing | First matching rule wins; falls back to `swh_default_assignee`. |
 
 ### Email Format
@@ -157,6 +157,8 @@ These belong to the **Tools** form (separate nonce — see `design-document.md` 
 | REST API rate limit (per key) | `60` requests / minute | integer | v4.1.0 Phase 7 (#367). Hard-coded default; per-key override exposed in *Settings → Integrations → API Keys* (range 1–10000). Stored on the key entry as `rate_limit` (null = use default). Override wins when present. The settings-form input has `placeholder="60"` and helper text reminds operators of the default. |
 | REST public-route rate limit (per IP) | `20` requests / minute | integer | v4.1.0 Phase 7 (#367). Applies to `GET /swh/v1/settings/public` only. **Not** operator-configurable — locked in `Bootstrap::PUBLIC_IP_RATE_LIMIT`. Buckets are keyed by `hash_hmac('sha256', $ip, wp_salt('nonce'))`; the raw IP is never stored. |
 | Enable API access log | `false` (off) | bool | v4.1.0 Phase 9 (#369). UI: *Settings → Integrations → "Enable API access log"*. Stored at `swh_settings_integrations.api_audit_log_enabled`. When enabled, records the last 10 API requests against each ticket on `_swh_api_access_log` post meta. **Privacy:** captures route (path only — query string stripped), key id+label (or `wp_application_password` + user_login for App Password / cookie auth), action (`read`/`write`), and unix timestamp. **No request body, no query string, no IP, no response body.** Disabling the toggle does NOT delete existing log entries — operators can re-enable to view prior history. Also gates whether the "API Access" meta box appears on the ticket editor. |
+| `swh_webhook_pause_threshold` | `20` | integer | v4.2.0 (#371). Consecutive failed deliveries that auto-pause a webhook subscription. Range 1–1000; a stored value outside it is clamped, and a value that is not a number reads as 20. Set in Settings → Integrations → Outbound webhooks → Auto-pause, through the `swh_webhook_threshold` AJAX action; not in `swh_get_defaults()`, so the settings save handler never touches it. Not autoloaded. |
+| `swh_webhook_subscriptions`, `swh_webhook_state_{id}`, `swh_webhook_slow_{id}` | none | array; `'1'` for the last | v4.2.0 (#371, #373). Webhook subscriptions, their running state, and the mark of a slow receiver. Managed by `SWH\Webhooks\Subscriptions` only; the settings form never writes them. See `data-dictionary.md`. All are removed by uninstall (when delete-on-uninstall is on) and by the factory reset, as are all stored deliveries. |
 
 ### Portal (`swh_settings_portal`)
 
@@ -178,8 +180,9 @@ UI: Settings → Portal tab. Groups frontend portal appearance and CSAT widget c
 | `swh_db_version` | `class-installer.php:147`. Used by `swh_run_upgrade_routine()` to gate upgrade work. Not in `swh_get_all_option_keys()`. |
 | `swh_comment_type_v2` | One-time migration flag (set at `class-installer.php:104`; deleted at uninstall). |
 | `swh_tech_caps_v2` | One-time migration flag (set at `class-installer.php:176`; deleted at uninstall). |
-| `swh_rl_<hash>` | Legacy rate-limit locks from `swh_is_rate_limited()` (transient key form). v4.1.0 Phase 7 (#367) adds two more transient families with the same prefix: `swh_rl_api_<key_id>` (per-API-key) and `swh_rl_ip_<hmac>` (per-IP) — all expire on a 60s TTL and need no explicit cleanup. |
-| `_swh_rl_<bucket>` | v4.1.0 Phase 7 (#367) `wp_options` floor for `SWH\Rest\RateLimiter` — written alongside the transient so the counter survives sites whose persistent cache evicts under memory pressure. No TTL on the option row, but the floor is window-validated on read (`now < window_start + 60`) so stale entries cannot block a fresh request. Operators on cache-less sites may see these rows accumulate slowly until a future uninstall sweep is added. |
+| `swh_labels_repaired_v1` | One-time flag for the 4.2.0 repair of wrongly stored status and priority labels (set by `swh_run_upgrade_routine()` after an error-free run; deleted at uninstall and factory reset). |
+| `swh_rl_<hash>` | Rate-limit locks from `swh_is_rate_limited()`, stored as options. Deleted at uninstall. v4.1.0 Phase 7 (#367) adds two more transient families with the same prefix: `swh_rl_api_<key_id>` (per-API-key) and `swh_rl_ip_<hmac>` (per-IP) — all expire on a 60s TTL and need no explicit cleanup. |
+| `_swh_rl_<bucket>` | v4.1.0 Phase 7 (#367) `wp_options` floor for `SWH\Rest\RateLimiter` — written alongside the transient so the counter survives sites whose persistent cache evicts under memory pressure. No TTL on the option row, but the floor is window-validated on read (`now < window_start + 60`) so stale entries cannot block a fresh request. Operators on cache-less sites may see these rows accumulate slowly. Deleted at uninstall. |
 
 ## Override pattern (wp-config constants)
 

@@ -5,7 +5,7 @@
  * Endpoint: GET /swh/v1/technicians
  * Capability: edit_posts (any tech / admin can read the list)
  *
- * Returns administrators + swh_technician users so the drawer's Assignee
+ * Returns administrators + technician users so the drawer's Assignee
  * SelectControl has options. Core wp/v2/users would require list_users
  * which technicians lack; this endpoint is the documented assignable-user
  * surface.
@@ -30,7 +30,7 @@ use function register_rest_route;
 /**
  * REST controller: GET /swh/v1/technicians
  *
- * Returns the assignable-user list (administrators + swh_technician role)
+ * Returns the assignable-user list (administrators + technician role)
  * for the drawer's Assignee SelectControl options. Scoped to edit_posts.
  */
 class TechniciansController extends WP_REST_Controller {
@@ -58,7 +58,7 @@ class TechniciansController extends WP_REST_Controller {
 	/**
 	 * GET /swh/v1/technicians — returns { users: [{ id, name }] }.
 	 *
-	 * Includes administrators and the swh_technician role. Sorted by
+	 * Includes administrators and the technician role. Sorted by
 	 * display_name. The drawer prepends an "Unassigned" option client-side.
 	 *
 	 * @param WP_REST_Request $request REST request (unused).
@@ -69,7 +69,7 @@ class TechniciansController extends WP_REST_Controller {
 
 		$users = get_users(
 			array(
-				'role__in' => array( 'administrator', 'swh_technician' ),
+				'role__in' => array( 'administrator', 'technician' ),
 				'orderby'  => 'display_name',
 				'order'    => 'ASC',
 				'fields'   => array( 'ID', 'display_name' ),

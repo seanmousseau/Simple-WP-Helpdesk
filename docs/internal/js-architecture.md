@@ -114,7 +114,7 @@ When migrating: the new module typically exposes a globally-callable function (`
 
 ## CI integration
 
-`make e2e-docker` depends on `make js-build`, which runs `npm install` (one-time) and `npm run build`. PHP-only gates (`make test-docker`) do not require Node — they validate the committed `assets/dist/` directly.
+`make e2e-docker` depends on `make js-build`, which installs the npm packages when they are missing or too old for `package.json`, and runs `npm run build`. PHP-only gates (`make test-docker`) do not require Node — they validate the committed `assets/dist/` directly.
 
 Release ZIPs are built by `release.yml` via `zip -r ... simple-wp-helpdesk/`, which includes `assets/dist/` automatically. No workflow changes were required.
 

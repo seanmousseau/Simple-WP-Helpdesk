@@ -19,9 +19,17 @@ use WP_REST_Response;
 use WP_REST_Server;
 
 use function add_action;
+use function __;
 use function current_user_can;
+use function get_current_user_id;
+use function swh_get_defaults;
+use function swh_get_int_meta;
+use function swh_get_option;
+use function swh_get_string_meta;
+use function swh_bump_version_if_fields_changed;
+use function swh_ticket_fields_snapshot;
+use function swh_update_ticket_fields;
 use function register_rest_route;
-use function update_post_meta;
 use function wp_set_post_terms;
 
 /**
@@ -126,7 +134,7 @@ class BulkController extends WP_REST_Controller {
 			if ( ! current_user_can( 'edit_post', $id ) ) {
 				$conflicts[] = array(
 					'id'          => $id,
-					'version_now' => TicketVersion::current( $id ),
+					'version_now' => 0, // No ticket data for a ticket the caller may not open.
 					'error'       => 'forbidden',
 				);
 				continue;
@@ -141,7 +149,18 @@ class BulkController extends WP_REST_Controller {
 				);
 				continue;
 			}
-			$this->apply( $action, $id, $params );
+			$failure = $this->apply( $action, $id, $params );
+			if ( null !== $failure ) {
+				// Refused for this ticket (unknown status/priority/assignee):
+				// nothing was stored. Reported like not_found/forbidden.
+				$conflicts[] = array(
+					'id'          => $id,
+					'version_now' => TicketVersion::current( $id ),
+					'error'       => 'invalid_value',
+					'message'     => $failure,
+				);
+				continue;
+			}
 			$succeeded[] = $id;
 		}
 
@@ -157,54 +176,89 @@ class BulkController extends WP_REST_Controller {
 	/**
 	 * Apply a single action to a single ticket.
 	 *
+	 * Status, close, priority and assign go through swh_update_ticket_fields()
+	 * (invariant #19) so values are validated against the configured lists and
+	 * the lifecycle hooks and resolved-timestamp bookkeeping run.
+	 *
 	 * @param string  $action Action key.
 	 * @param int     $id     Ticket post ID.
 	 * @param mixed[] $params Action parameters.
+	 * @return string|null Reason the ticket was refused (nothing stored), or null.
 	 */
-	protected function apply( string $action, int $id, array $params ): void {
+	protected function apply( string $action, int $id, array $params ): ?string {
 		switch ( $action ) {
 			case 'status':
-				if ( isset( $params['status'] ) && is_string( $params['status'] ) ) {
-					swh_set_ticket_status( $id, $params['status'] );  // Bumps version internally.
-				}
-				return;
+				$status = isset( $params['status'] ) && is_string( $params['status'] ) ? $params['status'] : '';
+				return $this->update_fields( $id, array( 'status' => $status ) );
 			case 'close':
-				swh_set_ticket_status( $id, 'closed' );
-				return;
+				return $this->update_fields( $id, array( 'status' => $this->closed_status_label() ) );
 			case 'assign':
 				$raw_assignee = isset( $params['assignee'] ) ? $params['assignee'] : 0;
-				$assignee     = is_scalar( $raw_assignee ) ? (int) $raw_assignee : 0;
-				$old_assigned = swh_get_int_meta( $id, '_ticket_assigned_to' );
-				update_post_meta( $id, '_ticket_assigned_to', $assignee > 0 ? $assignee : '' );
-				TicketVersion::bump( $id );
-				if ( $old_assigned !== $assignee ) {
-					/**
-					 * Fires when bulk-assign changes a ticket's assignee.
-					 *
-					 * Same hook + arg shape as `swh_apply_assignment_rules()`
-					 * — see `swh_ticket_assigned` docblock in helpers.php.
-					 *
-					 * @param int $id           Ticket post ID.
-					 * @param int $old_assigned Previous assignee user ID (0 if unassigned).
-					 * @param int $assignee     New assignee user ID (0 if unassigned).
-					 */
-					do_action( 'swh_ticket_assigned', $id, $old_assigned, $assignee );
-				}
-				return;
+				return $this->update_fields( $id, array( 'assignee' => is_scalar( $raw_assignee ) ? $raw_assignee : 0 ) );
 			case 'priority':
-				if ( isset( $params['priority'] ) && is_string( $params['priority'] ) ) {
-					update_post_meta( $id, '_ticket_priority', sanitize_key( $params['priority'] ) );
-					TicketVersion::bump( $id );
-				}
-				return;
+				$priority = isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '';
+				return $this->update_fields( $id, array( 'priority' => $priority ) );
 			case 'tag':
-				$raw_tags = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
-				$tags     = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
-				$append   = ! empty( $params['append'] );
+				$raw_tags       = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
+				$tags           = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
+				$append         = ! empty( $params['append'] );
+				$before         = swh_ticket_fields_snapshot( $id );
+				$version_before = TicketVersion::current( $id );
 				wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );
-				TicketVersion::bump( $id );
-				return;
+				swh_bump_version_if_fields_changed( $id, $before, $version_before );
+				return null;
 		}
+		return null;
+	}
+
+	/**
+	 * Run one field change through swh_update_ticket_fields().
+	 *
+	 * A status change bumps the version inside swh_set_ticket_status(); for the
+	 * other fields exactly one bump is added here, and only when the stored
+	 * value really changed.
+	 *
+	 * @param int                 $id     Ticket post ID.
+	 * @param array<string,mixed> $fields Fields for the helper.
+	 * @return string|null First error message, or null on success.
+	 */
+	private function update_fields( int $id, array $fields ): ?string {
+		$old_priority = swh_get_string_meta( $id, '_ticket_priority' );
+		$old_assignee = swh_get_int_meta( $id, '_ticket_assigned_to' );
+
+		$result = swh_update_ticket_fields(
+			$id,
+			$fields,
+			array(
+				'source'   => 'rest_bulk',
+				'actor_id' => get_current_user_id(),
+			)
+		);
+		if ( ! $result['ok'] ) {
+			$message = reset( $result['errors'] );
+			return is_string( $message ) && '' !== $message ? $message : __( 'The ticket could not be updated.', 'simple-wp-helpdesk' );
+		}
+		if ( ! isset( $fields['status'] )
+			&& ( swh_get_string_meta( $id, '_ticket_priority' ) !== $old_priority
+				|| swh_get_int_meta( $id, '_ticket_assigned_to' ) !== $old_assignee ) ) {
+			TicketVersion::bump( $id );
+		}
+		return null;
+	}
+
+	/**
+	 * The configured closed status label (first one when several are set).
+	 *
+	 * @return string
+	 */
+	private function closed_status_label(): string {
+		$defs    = swh_get_defaults();
+		$default = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
+		$closed  = swh_get_option( 'general', 'closed_status', $default );
+		if ( is_array( $closed ) ) {
+			$closed = reset( $closed );
+		}
+		return is_scalar( $closed ) && '' !== (string) $closed ? (string) $closed : $default;
 	}
 }
 

@@ -207,8 +207,9 @@ final class CapabilityMatrixTest extends TestCase {
 
 	public function test_restrict_ticket_edit_no_op_for_administrator(): void {
 		$this->stub_routing_restrict( 'yes' );
+		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => 1 ) );
 		WP_Mock::userFunction(
-			'wp_get_current_user',
+			'get_userdata',
 			array(
 				'return' => (object) array(
 					'ID'    => 1,
@@ -225,8 +226,9 @@ final class CapabilityMatrixTest extends TestCase {
 
 	public function test_restrict_ticket_edit_allows_technician_assigned_to_ticket(): void {
 		$this->stub_routing_restrict( 'yes' );
+		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => 7 ) );
 		WP_Mock::userFunction(
-			'wp_get_current_user',
+			'get_userdata',
 			array(
 				'return' => (object) array(
 					'ID'    => 7,
@@ -234,16 +236,7 @@ final class CapabilityMatrixTest extends TestCase {
 				),
 			)
 		);
-		WP_Mock::userFunction(
-			'get_post',
-			array(
-				'args'   => array( 42 ),
-				'return' => (object) array(
-					'ID'        => 42,
-					'post_type' => 'helpdesk_ticket',
-				),
-			)
-		);
+		WP_Mock::userFunction( 'get_post_type', array( 'args' => array( 42 ), 'return' => 'helpdesk_ticket' ) );
 		WP_Mock::userFunction(
 			'get_post_meta',
 			array(
@@ -260,8 +253,9 @@ final class CapabilityMatrixTest extends TestCase {
 		// The privilege-escalation guard. Technician + restricted-mode + not-assigned
 		// must hit wp_die(403). If this regresses, technicians can edit any ticket.
 		$this->stub_routing_restrict( 'yes' );
+		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => 7 ) );
 		WP_Mock::userFunction(
-			'wp_get_current_user',
+			'get_userdata',
 			array(
 				'return' => (object) array(
 					'ID'    => 7,
@@ -269,16 +263,7 @@ final class CapabilityMatrixTest extends TestCase {
 				),
 			)
 		);
-		WP_Mock::userFunction(
-			'get_post',
-			array(
-				'args'   => array( 42 ),
-				'return' => (object) array(
-					'ID'        => 42,
-					'post_type' => 'helpdesk_ticket',
-				),
-			)
-		);
+		WP_Mock::userFunction( 'get_post_type', array( 'args' => array( 42 ), 'return' => 'helpdesk_ticket' ) );
 		WP_Mock::userFunction(
 			'get_post_meta',
 			array(
@@ -306,8 +291,9 @@ final class CapabilityMatrixTest extends TestCase {
 		// helpdesk_ticket posts so it doesn't accidentally block technicians
 		// from editing other content they have caps on.
 		$this->stub_routing_restrict( 'yes' );
+		WP_Mock::userFunction( 'get_current_user_id', array( 'return' => 7 ) );
 		WP_Mock::userFunction(
-			'wp_get_current_user',
+			'get_userdata',
 			array(
 				'return' => (object) array(
 					'ID'    => 7,
@@ -315,16 +301,7 @@ final class CapabilityMatrixTest extends TestCase {
 				),
 			)
 		);
-		WP_Mock::userFunction(
-			'get_post',
-			array(
-				'args'   => array( 42 ),
-				'return' => (object) array(
-					'ID'        => 42,
-					'post_type' => 'post',  // not a ticket
-				),
-			)
-		);
+		WP_Mock::userFunction( 'get_post_type', array( 'args' => array( 42 ), 'return' => 'post' ) );
 		$_GET['post'] = '42';
 		swh_restrict_ticket_edit();
 		$this->assertTrue( true, 'Non-helpdesk posts must pass through silently.' );

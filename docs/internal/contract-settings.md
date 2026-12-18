@@ -69,6 +69,40 @@ The shared nonce action is `swh_api_keys` (constant: `\SWH\Admin\ApiKeysAjax::NO
 
 **Asset enqueue:** `swh-api-keys.css` + `swh-api-keys.js` (vanilla, no build) load via `swh_api_keys_enqueue()` on hook `helpdesk_ticket_page_swh-settings` only, gated again on `manage_options`. Modal pattern is the **"Shown-once secret modal"** in `component-inventory.md`.
 
+### Outbound webhooks section (Integrations tab)
+
+Added in 4.2.0 (#371 UI, #376). Rendered by `swh_render_webhooks_section()` in `admin/class-webhooks-ui.php`, below the API access audit log. The markup sits inside the Integrations tab, which is inside the main settings form, but the section never posts to `swh_handle_settings_save()`. **Every** input in it, including the readonly secret field in the modal, carries `form="swh-webhooks-form"`. That is an empty anchor form printed after the main form by `swh_render_webhooks_anchor_form()` (only the anchor is outside). So a required webhook field cannot block **Save Changes**, and Enter in any of them cannot submit the main form. A test checks this for every input. The API Keys section does the same with `swh-api-keys-generate-form`.
+
+All changes go through seven admin-AJAX actions handled by `SWH\Admin\WebhooksAjax`. Every one needs nonce action `swh_webhooks` in `_nonce` and `manage_options`. There are no `nopriv` variants.
+
+| Action | Body | Success payload |
+|---|---|---|
+| `swh_webhook_save` | Create: `label`, `target_url`, `events[]`, `enabled`. Update: `id`, plus any of `label`, `target_url`, `events[]`, `enabled` | `{ created, subscription, ping, warnings[], secret? }`. `secret` only on create |
+| `swh_webhook_delete` | `id` | `{ id }` |
+| `swh_webhook_regenerate` | `id` | `{ secret, subscription }` |
+| `swh_webhook_ping` | `id` | `{ ping, subscription }` |
+| `swh_webhook_threshold` | `value` (whole number, 1 to 1000) | `{ threshold }` |
+| `swh_webhook_log` | `id` | `{ id, active, limit, deliveries[] }` |
+| `swh_webhook_redeliver` | `id`, `delivery` (the delivery's post ID) | `{ outcome: 'queued', message, delivery }` |
+
+Errors use the API Keys envelope `{ code, message[, field] }`. Codes: `swh_webhook_bad_nonce`, `_forbidden`, `_id_invalid`, `_not_found`, `_label_invalid`, `_events_invalid`, `_url_invalid_url`, `_url_https_required`, `_url_blocked_address`, `_save_failed`, `_enable_failed`, `_delete_failed`, `_regenerate_failed`, `_threshold_invalid`, `_threshold_failed`, `_nothing_to_save`, `_input_invalid` (a field sent as an array; `field` names it), `_delivery_invalid` (400), `_delivery_not_found` (404), `_redeliver_ping` (409), `_redeliver_pending` (409), `_redeliver_paused` (409), `_redeliver_queue_full` (503), `_redeliver_failed` (500), `_rate_limited` (429, with `retry_after` in seconds). Field errors carry `field`: `label`, `target_url`, `events`, `threshold`, `id` (`_id_invalid`) or `delivery` (`_delivery_invalid`). A failed update (`_save_failed` or `_enable_failed`) also carries `subscription` with the stored state, so the page can show it; the value is `null` when it could not be read. A failed create returns `_save_failed` without `subscription`. No message contains the target URL, which may hold a token.
+
+**Rules the handlers keep:**
+
+- **The secret** is in the create and regenerate responses only. Every other response, and the localized page data, is built from `Subscriptions::redact()`. It is never rendered, logged or put in a data attribute.
+- **Network check.** `UrlGuard::check()` runs before every create and before every update that sends `target_url`. A rejected address is a field error on `target_url`. `dns_failure` only adds a warning, because DNS may come up later.
+- **Enabling and pausing** go through `Dispatcher::set_enabled()` and nowhere else; `Subscriptions::update()` is never given `enabled`. An update that does not send `enabled` leaves the state alone; the edit form sends it only when the admin changed the box, so a pause or auto-pause since the form opened is not undone. The request is compared with `Subscriptions::is_active()`, so saving the form of an auto-paused webhook with the box unticked keeps it paused, and ticking it resumes it. A new webhook is created with its `enabled` value and the cron event is then synced with `Dispatcher::sync_schedule()`. A `false` from `set_enabled()` is an error; the webhook keeps its old state.
+- **Saving sends a test.** A create, or an update of `label`, `target_url` or `events`, ends with `Dispatcher::ping()`. A failed test does not undo the save; the row stays **Never delivered** until a delivery succeeds. A request that only changes `enabled` sends nothing.
+- **Delete** removes the webhook first, then its deliveries (`Deliveries::delete_for_subscription()`), then syncs the cron event. If the webhook cannot be deleted, its log stays.
+- **Threshold** is stored in `swh_webhook_pause_threshold`, not autoloaded. Saving an unchanged value is a success.
+
+- **Delivery log** (#375). `swh_webhook_log` returns the newest `WebhooksAjax::LOG_LIMIT` (100) deliveries of one webhook, newest first, from `Deliveries::for_subscription()`, which leaves the body out and primes the meta cache in one query. `WebhooksAjax::present_delivery()` builds each row from a fixed list of fields, never from the stored delivery as a whole, so a field added to a delivery later cannot reach the browser. A row has no body, headers, secret, target URL or ticket ID. Fields: `id`, `delivery_id`, `event`, `status` (`queued`, `sending`, `delivered`, `failed`), `status_label`, `code`, `attempts`, `duration_ms`, `error`, `error_text`, `time`, `time_text`, `next_retry`, `next_retry_text` (queued only), `can_resend`, `resend_blocked` (`''`, `ping`, `pending` or `paused`). Times are in the time zone and format of the site. A known error code becomes a sentence; an unknown one is shown as it is.
+- **Resend** (#375). `swh_webhook_redeliver` calls `Dispatcher::redeliver()`, which queues a copy; the next cron run sends it, within about a minute. The server refuses, whatever the browser offers: a test ping, a delivery that is `queued` or `sending` (a second copy would deliver it twice), a delivery of another webhook, and a webhook that is not active. Those refusals come first and do not use up the allowance. Then the limit: 10 per 60 seconds per admin, `RateLimiter` bucket `swh_rl_wh_redeliver_{user_id}`; the 11th is a 429 that says how many seconds to wait. After the call the new delivery is read back: `queued` is a success; a copy stored already failed with `queue_full` is a 503 that says the queue is full. The answer never says "sent".
+
+**Row status** is one word of four, each with its own shape: Enabled, Paused (switched off), Auto-paused (stopped after the threshold), Never delivered (active, nothing delivered yet). Built by `WebhooksAjax::present()`.
+
+**Asset enqueue:** `swh-webhooks.css` + `swh-webhooks.js` (vanilla, no build) load via `swh_webhooks_enqueue()` on `helpdesk_ticket_page_swh-settings` only, gated on `manage_options`. The rows and strings reach the script through `swh_webhooks_script_data()` on the `swhWebhooks` global. The script draws the table with `textContent`; it has no `innerHTML`. Each webhook is its own `<tbody class="swh-webhook-item">` with a `.swh-webhook-detail` row, hidden until the **Deliveries** button (`aria-expanded`, `aria-controls`) opens it. The log loads when the panel opens, with a loading, an empty and an error state (with **Try again**), and **Refresh** loads it again. After a resend, a test or a pause the open log is kept in step. A webhook that is deleted takes its open log with it.
+
 ---
 
 ## Multi-form save pattern
@@ -104,8 +138,8 @@ The installer's upgrade routine (`swh_upgrade`) reads `swh_get_defaults()` to re
 `swh_get_defaults()` returns the canonical list of every option the plugin owns. Used by:
 
 - The installer (registers options on activation + upgrade).
-- The factory reset action (restores every option to its default).
-- The uninstall routine (deletes every option listed).
+- The factory reset action (`swh_reset_settings()`: deletes every setting, then writes the defaults to the flat options and the `swh_settings_*` groups).
+- The uninstall routine (`swh_delete_all_settings()`: deletes every option listed and every `swh_settings_*` group).
 - `swh_get_option( $group, $key, $fallback )` and `swh_get_string_option( $key, $fallback )` helpers.
 
 Not adding a new option here means the option will:
@@ -165,9 +199,9 @@ Three actions, each behind a confirmation dialog, all sharing the `swh_danger_ac
 
 | Action | Effect |
 |---|---|
-| Purge All Tickets | Deletes every ticket, attachment, and reply. No recovery. |
-| GDPR Email Purge | Deletes all tickets, replies, and files tied to a specific email address. |
-| Factory Reset | Resets all settings to defaults via `swh_get_defaults()`. Tickets untouched. |
+| Purge All Tickets | Deletes every ticket, attachment, and reply, in every post status including Trash. No recovery. |
+| GDPR Email Purge | Deletes all tickets, replies, and files of one client email address, in every post status including Trash. The address must match exactly, except for upper and lower case. The notice shows the number of tickets deleted. When files could not be deleted, the notice says so and does not claim that all files are gone (`swh_render_settings_notices()`). |
+| Factory Reset | Does what Purge All Tickets does, then deletes every setting (API keys, inbound secret and shared views included) and restores the defaults. |
 
 Each requires `manage_options`. Each must be approved by the user in the operator UI via a JS confirm prompt before the form submits.
 
@@ -208,3 +242,7 @@ Each requires `manage_options`. Each must be approved by the user in the operato
 | Touch the save handler | This doc + `security-model.md` (nonce + sanitisation) |
 | Touch the toast | `component-inventory.md` + this doc |
 | Add a dangerous action | This doc + `security-model.md` (capability + confirmation) |
+
+## Restrict technicians to assigned tickets
+
+The Assignment & Routing checkbox `swh_restrict_to_assigned` is stored as `swh_settings_routing[restrict_to_assigned]` (`yes`/`no`; the legacy flat key is mirrored). Since 4.2.0 it covers every surface, not only the classic list: see `security-model.md` and `includes/ticket-access.php`. A save that leaves the box unticked stores `no`. Readers must use `swh_get_option( 'routing', 'restrict_to_assigned', 'no' )` (through `swh_is_restricted_to_assigned()`), not the flat key.

@@ -286,7 +286,7 @@ final class AuthTest extends TestCase {
 		$this->assertTrue( Auth::check_request( $request, 'read', $lookup ) );
 		$this->assertSame(
 			$entry,
-			$request->get_param( '_swh_api_key' ),
+			\SWH\Rest\RequestState::get( $request, 'api_key' ),
 			'_swh_api_key request param carries the full entry for Phase 9 attribution'
 		);
 	}
@@ -307,7 +307,7 @@ final class AuthTest extends TestCase {
 
 		$this->assertTrue( Auth::check_request( $request, 'read', $lookup ) );
 
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' );
 		$this->assertIsArray( $state );
 		$this->assertTrue( $state['allowed'] );
 		$this->assertSame( 60, $state['limit'], 'Default key gets the 60/min default budget' );
@@ -326,7 +326,7 @@ final class AuthTest extends TestCase {
 		$lookup = static fn ( string $p ): ?array => $entry;
 
 		$this->assertTrue( Auth::check_request( $request, 'read', $lookup ) );
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' );
 		$this->assertSame( 10, $state['limit'] );
 		$this->assertSame( 9, $state['remaining'] );
 	}
@@ -358,7 +358,7 @@ final class AuthTest extends TestCase {
 		$this->assertArrayHasKey( 'retry_after', $result->get_error_data() );
 
 		// State is still stashed so the rest_post_dispatch filter can read it.
-		$state = $req->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $req, 'rate_limit_state' );
 		$this->assertIsArray( $state );
 		$this->assertFalse( $state['allowed'] );
 		$this->assertSame( 0, $state['remaining'] );
@@ -396,10 +396,85 @@ final class AuthTest extends TestCase {
 		$this->assertSame( 1, $lookup_calls, 'lookup (and therefore bcrypt + rate-limit) ran exactly once' );
 
 		// Rate-limit state must reflect a single increment.
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' );
 		$this->assertIsArray( $state );
 		$this->assertSame( 60, $state['limit'] );
 		$this->assertSame( 59, $state['remaining'], 'Exactly one decrement, not three' );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string}>
+	 */
+	public static function forged_cache_params(): array {
+		return array(
+			'write cache'   => array( '_swh_auth_result_write', 'write' ),
+			'read cache'    => array( '_swh_auth_result_read', 'read' ),
+		);
+	}
+
+	/**
+	 * A client can put any name in its JSON body, query string or form body, and
+	 * get_param() reads all three. A pre-set "result" param must never pass auth.
+	 *
+	 * @dataProvider forged_cache_params
+	 */
+	public function test_client_supplied_cache_param_does_not_authenticate( string $param, string $scope ): void {
+		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
+
+		$request = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/1' );
+		$request->set_param( $param, true ); // What a JSON, query or form value ends up as.
+
+		$result = Auth::check_request( $request, $scope );
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( Errors::AUTH_REQUIRED, $result->get_error_code() );
+		$this->assertSame( 401, $result->get_error_data()['status'] );
+	}
+
+	public function test_result_cache_is_per_request_object(): void {
+		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
+		$first = new WP_REST_Request();
+		$this->assertInstanceOf( WP_Error::class, Auth::check_request( $first, 'read' ) );
+		$second = new WP_REST_Request();
+		$second->set_header( 'authorization', 'Bearer notakey' );
+		$result = Auth::check_request( $second, 'read' );
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( Errors::AUTH_INVALID, $result->get_error_code(), 'A new request is judged on its own.' );
+	}
+
+	public function test_forged_rate_limit_state_param_does_not_skip_the_per_key_limit(): void {
+		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
+		$entry               = $this->make_entry( 'k_forged_rl', 'read' );
+		$entry['rate_limit'] = 2;
+		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
+		$lookup = static fn ( string $p ): ?array => $entry;
+		$forged = array( 'allowed' => true, 'remaining' => 999, 'reset' => 1, 'limit' => 999 );
+
+		$remaining = array();
+		for ( $i = 0; $i < 3; $i++ ) {
+			$request = new WP_REST_Request();
+			$request->set_header( 'authorization', 'Bearer swhk_forgedratelimit00000000000000000000' );
+			$request->set_param( '_swh_rate_limit_state', $forged ); // What a JSON body would add.
+			$result = Auth::check_request( $request, 'read', $lookup );
+			$remaining[] = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' )['remaining'];
+			if ( $i < 2 ) {
+				$this->assertTrue( $result );
+			}
+		}
+		$this->assertSame( array( 1, 0, 0 ), $remaining, 'The limiter counted every request; forged values were ignored.' );
+		$this->assertInstanceOf( WP_Error::class, $result, 'The third request is over the limit of 2.' );
+		$this->assertSame( Errors::RATE_LIMITED, $result->get_error_code() );
+	}
+
+	public function test_forged_api_key_param_is_replaced_by_the_checked_entry(): void {
+		WP_Mock::userFunction( 'is_user_logged_in', array( 'return' => false ) );
+		$entry = $this->make_entry( 'k_real', 'read' );
+		self::$options['swh_settings_integrations'] = array( 'api_keys' => array( $entry ) );
+		$request = new WP_REST_Request();
+		$request->set_header( 'authorization', 'Bearer swhk_realkeyforgedtest0000000000000000000' );
+		$request->set_param( '_swh_api_key', array( 'id' => 'k_forged', 'scope' => 'write' ) );
+		$this->assertTrue( Auth::check_request( $request, 'read', static fn ( string $p ): ?array => $entry ) );
+		$this->assertSame( 'k_real', \SWH\Rest\RequestState::get( $request, 'api_key' )['id'] );
 	}
 
 	public function test_check_request_scope_cache_is_scope_aware(): void {

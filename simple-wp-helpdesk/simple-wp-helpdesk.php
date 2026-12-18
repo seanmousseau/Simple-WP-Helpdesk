@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Simple WP Helpdesk
  * Description: A comprehensive helpdesk system with auto-close, custom templates, multi-file attachments, internal notes, anti-spam, deep uninstallation cleanup, and GitHub auto-updates.
- * Version: 4.1.1
+ * Version: 4.2.0
  * Requires at least: 6.0
  * Requires PHP: 8.0
  * Text Domain: simple-wp-helpdesk
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SWH_VERSION', '4.1.1' );
+define( 'SWH_VERSION', '4.2.0' );
 define( 'SWH_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SWH_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'SWH_PLUGIN_FILE', __FILE__ );
@@ -34,6 +34,7 @@ if ( file_exists( SWH_PLUGIN_DIR . 'vendor/autoload.php' ) ) {
 // Core includes (always loaded).
 require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
+require_once SWH_PLUGIN_DIR . 'includes/ticket-access.php';
 require_once SWH_PLUGIN_DIR . 'includes/insert-helpdesk-reply.php';
 require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
@@ -46,11 +47,20 @@ require_once SWH_PLUGIN_DIR . 'includes/theme-violet.php';
 // /wp-json/ calls where is_admin() is false, so guarding these behind
 // is_admin() means the routes never register and every endpoint 404s.
 require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+// Outbound webhooks (v4.2): subscriptions, event body, request signing. Not admin-only:
+// deliveries are built and sent from front-end, REST and cron requests.
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Subscriptions.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Payload.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Signer.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Deliveries.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Events.php';
+\SWH\Webhooks\Events::boot();
 
 // v4.1.0 public REST surface — Phase 2 bootstrap registers the `swh/v1`
 // namespace owner; Phase 3+ controllers plug in via Bootstrap::register_controller().
 // Production single-plugin installs may not ship vendor/autoload.php, so explicitly
 // require the Bootstrap class file before calling its static boot() method.
+require_once SWH_PLUGIN_DIR . 'src/Rest/RequestState.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/Bootstrap.php';
 \SWH\Rest\Bootstrap::boot();
 
@@ -81,12 +91,23 @@ require_once SWH_PLUGIN_DIR . 'src/Rest/TechniciansController.php';
 require_once SWH_PLUGIN_DIR . 'src/Views/ViewsRepository.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/ViewsController.php';
 
+// v4.2.0 outbound webhooks — network safety layer, and the sender. Booted on every request:
+// WordPress can only reschedule the cron event while its one-minute schedule is registered.
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/UrlGuard.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Transport.php';
+require_once SWH_PLUGIN_DIR . 'src/Webhooks/Dispatcher.php';
+\SWH\Webhooks\Dispatcher::boot();
+
 // Admin includes (only in admin context).
 if ( is_admin() ) {
 	require_once SWH_PLUGIN_DIR . 'admin/class-settings.php';
 	// v4.1.0 Phase 6 — API key management AJAX (#365 UI half).
 	require_once SWH_PLUGIN_DIR . 'src/Admin/ApiKeysAjax.php';
 	\SWH\Admin\ApiKeysAjax::boot();
+	// v4.2.0 — outbound webhook management AJAX and settings section (#371 UI, #376).
+	require_once SWH_PLUGIN_DIR . 'src/Admin/WebhooksAjax.php';
+	require_once SWH_PLUGIN_DIR . 'admin/class-webhooks-ui.php';
+	\SWH\Admin\WebhooksAjax::boot();
 	// v4.1.0 Phase 8 — Tools → Helpdesk API Reference page (Redoc viewer, #368).
 	require_once SWH_PLUGIN_DIR . 'src/Admin/ApiReferencePage.php';
 	\SWH\Admin\ApiReferencePage::register();

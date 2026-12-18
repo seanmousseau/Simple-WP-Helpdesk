@@ -4,14 +4,20 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Rest;
 
 use SWH\Rest\TicketController;
+use SWH\Tests\Support\ReplyPathHarness;
 use WP_Mock;
 use WP_REST_Request;
+use WP_REST_Response;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 2 ) . '/Support/ReplyPathHarness.php';
+
 final class TicketControllerTest extends TestCase {
+	use ReplyPathHarness;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
-		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+		$this->load_reply_path_files();
 	}
 	protected function tearDown(): void { WP_Mock::tearDown(); }
 
@@ -102,5 +108,141 @@ final class TicketControllerTest extends TestCase {
 
 		$response = ( new TicketController() )->update_item( $req );
 		$this->assertSame( 200, $response->get_status() );
+	}
+
+	// ── POST /tickets/{id}/reply ─────────────────────────────────────────────
+
+	/** Fake ticket 42 (open, version 5) with a client email. */
+	private function fake_ticket(): void {
+		$this->fake_wordpress(
+			array(
+				42 => array(
+					'_ticket_status'   => 'Open',
+					'_ticket_email'    => 'client@example.com',
+					'_ticket_name'     => 'Cleo',
+					'_ticket_priority' => 'Medium',
+					'_swh_version'     => 5,
+				),
+			)
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $params Overrides for the request parameters.
+	 * @param array<string, mixed> $files  Uploaded files.
+	 */
+	private function send_reply( array $params, array $files = array() ): WP_REST_Response {
+		$req = new WP_REST_Request( 'POST', '/swh-admin/v1/tickets/42/reply' );
+		foreach ( array_merge( array( 'id' => 42, 'expected_version' => 5, 'body' => '' ), $params ) as $key => $value ) {
+			$req->set_param( $key, $value );
+		}
+		$req->set_file_params( $files );
+		return ( new TicketController() )->create_reply( $req );
+	}
+
+	public function test_drawer_reply_fires_ticket_replied_once(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => 'Looking into it' ), array( 'attachments' => $this->one_file() ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$replied = $this->events_of( 'replied' );
+		$this->assertCount( 1, $replied );
+		$this->assertTrue( $replied[0][2], 'Drawer replies are staff replies.' );
+		$url = 'https://example.com/wp-content/uploads/swh-helpdesk/My-File.txt';
+		$this->assertSame( array( $url ), $replied[0][3]['_attachments'] ?? null, 'Files are stored before the event.' );
+		$this->assertSame( array( $url => 'My File.txt' ), $replied[0][3]['_swh_reply_orignames'] ?? null );
+
+		$insert = $this->events_of( 'insert' )[0][2];
+		$this->assertSame( 'Looking into it', $insert['comment_content'] );
+		$this->assertSame( 7, $insert['user_id'] );
+		$this->assertSame( 'Tech', $insert['comment_author'] );
+		$this->assertSame( 1, $this->version_bumps( 42 ) );
+		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[42] );
+		$this->assertIsInt( $this->post_meta[42]['_ticket_first_response_at'] ?? null, 'Drawer replies count as a first response.' );
+		$this->assertSame( array( 'client@example.com swh_em_user_reply_sub' ), $this->mails() );
+		$this->assertStringNotContainsString( 'swh_file=', $this->events_of( 'mail' )[0][3], 'The drawer email has never linked files.' );
+	}
+
+	public function test_drawer_resolve_stores_configured_label_and_resolved_timestamp(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => 'Fixed', 'mark_resolved' => true ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Resolved', $this->post_meta[42]['_ticket_status'] );
+		$this->assertIsInt( $this->post_meta[42]['_resolved_timestamp'] ?? null, 'Auto-close needs the timestamp.' );
+		$this->assertLessThan( $this->position( 'post_meta', '_ticket_status' ), $this->position( 'insert' ), 'The reply is inserted before the status changes.' );
+		$this->assertSame( array( 'client@example.com swh_em_user_resolved_sub' ), $this->mails() );
+		$this->assertStringContainsString( 'status=Resolved;message=Fixed', $this->events_of( 'mail' )[0][3] );
+	}
+
+	public function test_drawer_resolve_with_empty_body_resolves_without_inserting_reply(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => " \n", 'mark_resolved' => true ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Resolved', $this->post_meta[42]['_ticket_status'] );
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
+		$this->assertSame( array(), $this->events_of( 'replied' ) );
+		$this->assertSame( array( 'client@example.com swh_em_user_resolved_sub' ), $this->mails() );
+	}
+
+	public function test_drawer_empty_reply_without_resolve_returns_400(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => " \n" ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'empty_reply', $response->get_data()['error'] );
+		$this->assertSame( array(), $this->events, 'Nothing may be written or sent.' );
+	}
+
+	public function test_drawer_file_without_text_is_accepted(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array(), array( 'attachments' => $this->one_file() ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertCount( 1, $this->events_of( 'replied' ) );
+	}
+
+	public function test_drawer_internal_note_sends_no_email(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => 'Staff only', 'internal' => true ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$replied = $this->events_of( 'replied' );
+		$this->assertCount( 1, $replied );
+		$this->assertSame( array( '_is_internal_note' => '1' ), $replied[0][3] );
+		$this->assertSame( array(), $this->mails() );
+		$this->assertArrayNotHasKey( '_ticket_first_response_at', $this->post_meta[42] );
+	}
+
+	public function test_drawer_insert_failure_returns_500_and_changes_nothing(): void {
+		$this->fake_ticket();
+		$this->insert_fails = true;
+		$response           = $this->send_reply( array( 'body' => 'Fixed', 'mark_resolved' => true ) );
+
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'comment_insert_failed', $response->get_data()['error'] );
+		$this->assertSame( array(), $this->events, 'No status change, event or email.' );
+	}
+
+	public function test_drawer_rejected_resolved_status_never_emails_resolved(): void {
+		$this->fake_ticket();
+		$this->options['swh_resolved_status'] = 'Not a status';
+		$response                             = $this->send_reply( array( 'body' => 'Fixed', 'mark_resolved' => true ) );
+
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'resolve_failed', $response->get_data()['error'] );
+		$this->assertSame( 'Open', $this->post_meta[42]['_ticket_status'] );
+		// The reply is saved and public, so the client still hears about it.
+		$this->assertSame( array( 'client@example.com swh_em_user_reply_sub' ), $this->mails() );
+	}
+
+	public function test_drawer_rejected_resolved_status_without_reply_sends_nothing(): void {
+		$this->fake_ticket();
+		$this->options['swh_resolved_status'] = 'Not a status';
+		$response                             = $this->send_reply( array( 'mark_resolved' => true ) );
+
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( array(), $this->events );
 	}
 }

@@ -54,7 +54,7 @@ Listed in `docs/hooks.md`. Enumerated for reference:
 | Hook | Signature | Since |
 |---|---|---|
 | `swh_pre_ticket_create` | `(array $data)` | 2.1.0 |
-| `swh_ticket_created` | `(int $ticket_id, array $data)` | 2.1.0 |
+| `swh_ticket_created` | `(int $ticket_id, array $data)` | 2.1.0 (fires from the form, the admin editor and REST v1 since 4.2.0) |
 | `swh_ticket_status_changed` | `(int $ticket_id, string $old_status, string $new_status)` | 3.7.0 |
 | `swh_ticket_closed` | `(int $ticket_id, string $previous_status)` | 3.7.0 |
 | `swh_ticket_reopened` | `(int $ticket_id, string $previous_status)` | 3.7.0 |
@@ -62,6 +62,7 @@ Listed in `docs/hooks.md`. Enumerated for reference:
 | `swh_ticket_assigned` | `(int $ticket_id, int $old_user_id, int $new_user_id)` | 3.7.0 |
 | `swh_csat_submitted` | `(int $ticket_id, int $rating)` | 3.7.0 |
 | `swh_sla_breached` | `(int $ticket_id, int $minutes_over)` | 3.7.0 |
+| `swh_webhook_failed` | `(string $delivery_id, string $subscription_id, string $event, string $reason)` | 4.2.0 |
 
 See `docs/hooks.md` for usage examples and full documentation.
 
@@ -71,17 +72,18 @@ Enumerated from `grep -rn "apply_filters(\s*['\"]swh_" simple-wp-helpdesk/`:
 
 | Hook | Signature | Purpose | Since | Deprecated | Location |
 |---|---|---|---|---|---|
-| `swh_ticket_statuses` | `(string[] $statuses) -> string[]` | Override the available ticket status labels. | pre-3.0 | 4.0 (removal target: 4.2) | `includes/helpers.php` |
-| `swh_ticket_priorities` | `(string[] $priorities) -> string[]` | Override the available priority labels. | pre-3.0 | 4.0 (removal target: 4.2) | `includes/helpers.php` |
-| `swh_allowed_file_types` | `(string[] $extensions) -> string[]` | Override the upload extension allowlist (default `jpg, jpeg, jpe, png, gif, pdf, doc, docx, txt`). Applied at both submit and reply upload paths. | pre-3.0 | 4.0 (removal target: 4.2) | `frontend/class-shortcode.php` (2 sites) |
-| `swh_submission_data` | `(array $data) -> array` | Mutate sanitized submission fields before insert. Fires after sanitization, before `swh_pre_ticket_create`. | pre-3.0 | 4.0 (removal target: 4.2) | `frontend/class-shortcode.php` |
-| `swh_autoclose_threshold` | `(int $days) -> int` | Override the auto-close threshold (default `swh_autoclose_days` option). | pre-3.0 | 4.0 (removal target: 4.2) | `includes/class-cron.php` |
-| `swh_rate_limit_ttl` | `(int $ttl, string $action) -> int` | Override the rate-limit TTL per action. | pre-3.0 | 4.0 (removal target: 4.2) | `includes/helpers.php` |
-| `swh_parse_template` | `(string $rendered, array $data) -> string` | Post-process a parsed email template body or subject. | pre-3.0 | 4.0 (removal target: 4.2) | `includes/class-email.php` |
-| `swh_email_headers` | `(string[] $headers, string $to, string $subject) -> string[]` | Add or replace email headers. Canonical place to add Reply-To, BCC, or X-* headers. | pre-3.0 | 4.0 (removal target: 4.2) | `includes/class-email.php` |
+| `swh_ticket_statuses` | `(string[] $statuses) -> string[]` | Override the available ticket status labels. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/helpers.php` |
+| `swh_ticket_priorities` | `(string[] $priorities) -> string[]` | Override the available priority labels. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/helpers.php` |
+| `swh_allowed_file_types` | `(string[] $extensions) -> string[]` | Override the upload extension allowlist (default `jpg, jpeg, jpe, png, gif, pdf, doc, docx, txt`). Applied at both submit and reply upload paths. | pre-3.0 | 4.0 (removal target: 5.0) | `frontend/class-shortcode.php` (2 sites) |
+| `swh_submission_data` | `(array $data) -> array` | Mutate sanitized submission fields before insert. Fires after sanitization, before `swh_pre_ticket_create`. | pre-3.0 | 4.0 (removal target: 5.0) | `frontend/class-shortcode.php` |
+| `swh_autoclose_threshold` | `(int $days) -> int` | Override the auto-close threshold (default `swh_autoclose_days` option). | pre-3.0 | 4.0 (removal target: 5.0) | `includes/class-cron.php` |
+| `swh_rate_limit_ttl` | `(int $ttl, string $action) -> int` | Override the rate-limit TTL per action. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/helpers.php` |
+| `swh_parse_template` | `(string $rendered, array $data) -> string` | Post-process a parsed email template body or subject. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/class-email.php` |
+| `swh_email_headers` | `(string[] $headers, string $to, string $subject) -> string[]` | Add or replace email headers. Canonical place to add Reply-To, BCC, or X-* headers. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/class-email.php` |
 | `swh_sla_open_statuses` | `(string[] $statuses) -> string[]` | Statuses considered "open" by the SLA cron. | post-3.0 | — | `includes/class-cron.php` |
+| `swh_webhook_allowed_hosts` | `(string[] $hosts) -> string[]` | Hosts that outbound webhooks may reach over HTTP or at a private address. Exact match, default empty. See `security-model.md`. | 4.2.0 | — | `src/Webhooks/UrlGuard.php` |
 
-**Note:** 8 of the 9 filters listed above were wrapped in `swh_apply_deprecated_filter()` in v4.0.0 (#360). They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` notices in `WP_DEBUG` environments. Earliest removal: v4.2. `swh_sla_open_statuses` is post-3.0 and remains supported.
+**Note:** 8 of the 10 filters listed above were wrapped in `swh_apply_deprecated_filter()` in v4.0.0 (#360). They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` notices in `WP_DEBUG` environments. Earliest removal: v5.0. `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are supported.
 
 ## Public REST API v1
 
@@ -138,6 +140,7 @@ Locked code enum (also defined as `SWH\Rest\Errors` class constants):
 | `swh_rest_rate_limited` | 429 | Per-key rate limit exceeded (Phase 7) |
 | `swh_rest_not_found` | 404 | Resource lookup failed |
 | `swh_rest_validation_failed` | 400 | Schema / input validation failure |
+| `swh_rest_version_conflict` | 409 | `expected_version` on a PATCH no longer matches the ticket (v4.2.0). `data.current_version` carries the live version. |
 
 ### Endpoints
 
@@ -177,6 +180,7 @@ Pagination headers: `X-WP-Total` (total result count) and `X-WP-TotalPages` (tot
   "assignee": { "id": 3, "display_name": "Jane Tech" },
   "requester": { "email": "client@example.com", "name": "Alice Client" },
   "category": { "id": 7, "name": "Billing", "slug": "billing" },
+  "version": 6,
   "sla": { "due_at": 1779999999, "breached": false },
   "csat": { "score": null, "comment": null },
   "created_at": 1779800000,
@@ -191,6 +195,8 @@ Pagination headers: `X-WP-Total` (total result count) and `X-WP-TotalPages` (tot
 
 Internal post meta (`_swh_unread`, `_swh_api_access_log`, `_ticket_token`, …) is intentionally excluded.
 
+Since v4.2.0: `version` is the optimistic-lock counter (starts at 1). `sla.breached` is true when `_ticket_sla_status` is `breach`. `sla.due_at` is the creation time plus `swh_sla_breach_hours`, measured the way `swh_process_sla_check()` measures a breach, or `null` when breach hours is 0 or less. `csat.comment` is reserved and always `null`.
+
 **POST `/swh/v1/tickets` body (minimum):**
 
 ```json
@@ -201,12 +207,15 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 
 **PATCH `/swh/v1/tickets/{id}` body** — any subset of the keys above (no `subject` is required; PATCH is partial). Status / priority / assignee / category / subject / body / requester contact mutations all route through `swh_update_ticket_fields()` (invariant #19, design-document.md). Invalid values are rejected before any side effects with `swh_rest_validation_failed`.
 
+**`expected_version` (optional, v4.2.0)** — send the `version` from your last read. It is checked before anything is written, and before the empty-patch shortcut. A stale value returns `409` `swh_rest_version_conflict` with `data.current_version`; nothing is written and no event fires. A value that is not a whole number of 1 or more (`5.5`, `true`, `0`, `-1`, `"abc"`; the digit string `"5"` is accepted) returns `400` `swh_rest_validation_failed` with `data.errors.expected_version`. Omit it and the PATCH behaves as it did in v4.1. Every PATCH that applies at least one field raises `version` by one (a status change already does, and is not counted twice). This includes a patch that returns `400` because another field was invalid: the helper writes the valid fields first, and a silent write would defeat the check.
+
 **Error codes** (in addition to the standard `swh_rest_*` envelope from §"Error envelope"):
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `swh_rest_validation_failed` | Required field missing / unknown enum value / role check fails. Field keys are in `data.errors`. |
 | 404 | `swh_rest_not_found` | Ticket ID unknown or post type mismatch. |
+| 409 | `swh_rest_version_conflict` | PATCH `expected_version` is stale. `data.current_version` is the live version. |
 
 #### `swh/v1/tickets/{id}/replies` — Replies subcollection (Phase 4, #363)
 
@@ -215,7 +224,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 | GET | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `read` | 200 + array of reply payloads / 404 if ticket unknown |
 | POST | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `write` | 201 + reply payload / 400 / 404 |
 
-Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical reply-insert helper (invariant #20, design-document.md). The controller never calls `wp_insert_comment` directly. Body is `wp_kses_post`-sanitised at the helper boundary; attachment media IDs are validated (must exist, must be `attachment` post type, must pass the MIME allowlist that mirrors `swh_handle_multiple_uploads()`). Internal notes (`is_internal_note=true`) store `_is_internal_note=1` on the comment and are excluded from GET responses returned to `read`-scope callers.
+Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical reply-insert helper (invariant #20, design-document.md). The controller never calls `wp_insert_comment` directly. Body is `wp_kses_post`-sanitised at the helper boundary; attachment media IDs are validated (must exist, must be `attachment` post type, must pass the MIME allowlist that mirrors `swh_handle_multiple_uploads()`). Internal notes (`is_internal_note=true`) store `_is_internal_note=1` on the comment (if that fails, the comment is deleted and the call fails) and are excluded from GET responses returned to `read`-scope callers.
 
 **Internal-note visibility note.** The v4.1.0 surface has only `read` and `write` scopes — there is no separate "client" scope. Internal notes are excluded from GET responses returned to `read`-scope callers (clients) and surfaced to `write`-scope callers (staff / trusted integrations). #363 originally framed the rule against a "client" scope; restated here for clarity.
 
@@ -357,12 +366,12 @@ All `swh/v1` endpoints follow a uniform envelope shape. JS clients (admin-inbox,
 |---|---|---|---|
 | `200` / `201` | resource-keyed: `{ view }`, `{ views }`, `{ tickets }`, full ticket payload | success | The HTTP status code carries the success bit; the body carries the resource. No `success: true` redundancy. |
 | `200` (delete) | `{ deleted: bool }` | DELETE `/views/{id}` | Distinguishes "operation rejected" (would be 403) from "already gone" (`deleted: false` + 404). |
-| `200` (bulk) | `{ succeeded: int[], conflicts: [{ id, version_now, error? }] }` | POST `/bulk-action` | Per-ticket conflicts carry `version_now`; `error` field is present only for non-version conflicts (`not_found`, `forbidden`). Absence of `error` ⇒ stale-version conflict, safe to retry. |
-| `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. |
+| `200` (bulk) | `{ succeeded: int[], conflicts: [{ id, version_now, error? }] }` | POST `/bulk-action` | Per-ticket conflicts carry `version_now`; `error` field is present only for non-version conflicts (`not_found`, `forbidden`, `invalid_value`; `invalid_value` also carries a `message`). Absence of `error` ⇒ stale-version conflict, safe to retry. |
+| `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. The drawer reply returns `{ error: 'empty_reply', message }` when there is no text, no stored file and no `mark_resolved`. |
 | `403` | `{ error: 'forbidden' }` | capability failures | Returned by `ViewsController` when a non-admin attempts a global-scope mutation. |
 | `404` | `{ error: 'not_found' }` | missing ticket / view | Same shape used by `TicketController` and `ViewsController` update paths. |
 | `409` | `{ error: 'version_conflict', current: <full ticket payload> }` | stale optimistic-lock | The `current` payload lets the React inbox reconcile without an extra round-trip. `current.version` reflects server state; client retries with that value. |
-| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `save_failed`. |
+| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `resolve_failed`, `save_failed`. The drawer reply adds a translated `message` the drawer displays. `resolve_failed` means the configured Resolved label is not a valid status; a reply sent with it is already saved. |
 
 Error envelopes have exactly the keys named above — no extras unless documented per-endpoint (`extras` column in the bulk row). The contract test base asserts both presence of required keys AND absence of undocumented ones.
 
@@ -380,7 +389,7 @@ Error envelopes have exactly the keys named above — no extras unless documente
 | Method | Path | Auth | Body | Response |
 |---|---|---|---|---|
 | `POST` | `/wp-json/swh/v1/inbound-email` | `Authorization: Bearer <swh_inbound_secret>` header. `permission_callback` is `__return_true` (auth enforced inside the handler). | Parsed-email JSON; the handler reads `from`, `subject`, `body`. Subject must contain `[TKT-XXXX]`. Sender email is compared to `_ticket_email` of the matched ticket via `hash_equals`. | `200` on accepted reply; `4xx` on auth / parse / match failure. |
-| `POST` | `/wp-json/swh/v1/bulk-action` | `edit_posts` | `{ action, params, ticket_ids[], version_map{} }` | `{ succeeded[], conflicts: [{ id, version_now }] }`. Cap: 200 tickets. Introduced 4.0.0 #353. |
+| `POST` | `/wp-json/swh/v1/bulk-action` | `edit_posts` | `{ action, params, ticket_ids[], version_map{} }` | `{ succeeded[], conflicts: [{ id, version_now, error?, message? }] }`. Cap: 200 tickets. Introduced 4.0.0 #353. |
 | `GET` | `/wp-json/swh/v1/palette/suggest` | `edit_posts` | — | `{ tickets: [{ id, title, status }] }`. Param `q` (string). Up to 8 results. Introduced 4.0.0 #351. |
 | `GET` | `/wp-json/swh/v1/views` | `edit_posts` | — | `{ views: [{ id, name, scope, filters, sort, columns }] }`. Introduced 4.0.0 #352. |
 | `POST` | `/wp-json/swh/v1/views` | `edit_posts` (personal) / `manage_options` (global) | `{ name, scope, filters, sort, columns }` | `{ view }` at 201. Introduced 4.0.0 #352. |
@@ -401,6 +410,7 @@ Registered at `simple-wp-helpdesk/simple-wp-helpdesk.php:213`. Handler at `simpl
 | `wp_ajax_swh_merge_ticket` | `manage_options` + nonce | Admin-only ticket merge. **Internal.** |
 | `wp_ajax_swh_send_test_email` | `manage_options` + nonce | Admin-only test email sender. **Internal.** |
 | `wp_ajax_swh_report_data` | `manage_options` + nonce | Reporting data fetch with transient caching. **Internal.** |
+| `wp_ajax_swh_webhook_save`, `_delete`, `_regenerate`, `_ping`, `_threshold`, `_log`, `_redeliver` | `manage_options` + nonce `swh_webhooks` (field `_nonce`) | Outbound webhook management (4.2.0). The signing secret is returned only by create and regenerate. `_log` returns the newest 100 deliveries of one webhook with a fixed list of fields and no body; `_redeliver` queues a copy of one finished delivery, 10 per minute per admin (429 beyond that), and refuses pings, queued or sending deliveries and paused webhooks. See `contract-settings.md` → Outbound webhooks section. **Internal.** |
 
 > **Reports v2 (#359):** `swh_report_data` action accepts optional params:
 > - `range_start`, `range_end` (ISO `Y-m-d` dates) — constrain the reporting window.
@@ -428,7 +438,7 @@ Both shortcodes are dispatched by separate handlers — `[submit_ticket]` → `s
 | `[submit_ticket]` | `show_lookup` | `yes` | Show/hide the "lost your link?" lookup form below the submit form. |
 | `[helpdesk_portal]` | (same attributes) | | When the URL lacks a `token`, renders either the My Tickets dashboard (logged-in users) or the lookup form (guests). |
 
-> **Portal v2 (#354):** Portal v2 moves reply/close/reopen from inline PHP POST handling (same page) to dedicated `admin-post.php` handlers registered as both `admin_post_nopriv_*` and `admin_post_*`: `swh_portal_reply`, `swh_portal_close`, `swh_portal_reopen`, `swh_portal_csat`. All require `ticket_id` + `token` (verified via `hash_equals`) and `swh_portal_reply_nonce` (verified via `wp_verify_nonce`). On success, each handler does `wp_safe_redirect` back to the portal URL. The reply form field is `reply_body`; the nonce field is `swh_portal_reply_nonce`. The v2 JS sends the reply via `fetch()` optimistically and falls back to a standard full-page form submit if JS is unavailable.
+> **Portal v2 (#354):** Portal v2 moves reply/close/reopen from inline PHP POST handling (same page) to dedicated `admin-post.php` handlers registered as both `admin_post_nopriv_*` and `admin_post_*`: `swh_portal_reply`, `swh_portal_close`, `swh_portal_reopen`, `swh_portal_csat`. All require `ticket_id` + `token` (verified via `hash_equals`) and `swh_portal_reply_nonce` (verified via `wp_verify_nonce`). On success, each handler redirects to the portal URL, except that a reply sent with `Accept: application/json` returns JSON. A request that saves nothing gets an error status and never a redirect; see `contract-portal.md`. The reply form field is `reply_body`; the nonce field is `swh_portal_reply_nonce`. The v2 JS sends the reply via `fetch()` and adds it to the thread once the server confirms the save. Without JS the form is submitted as a full page.
 
 ## Constants
 

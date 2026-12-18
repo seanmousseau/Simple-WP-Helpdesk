@@ -280,13 +280,32 @@ final class RepliesControllerTest extends TestCase {
 		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets/42/replies' );
 		$req->set_param( 'id', 42 );
 		// Read-only api key — no write scope.
-		$req->set_param( '_swh_api_key', array( 'id' => 'k_abc', 'scope' => 'read', 'label' => 'client' ) );
+		\SWH\Rest\RequestState::set( $req, 'api_key', array( 'id' => 'k_abc', 'scope' => 'read', 'label' => 'client' ) );
 
 		$response = ( new RepliesController() )->get_items( $req );
 		$this->assertSame( 200, $response->get_status() );
 		$items = $response->get_data();
 		$this->assertCount( 1, $items );
 		$this->assertSame( 1, $items[0]['id'] );
+	}
+
+	public function test_forged_api_key_param_does_not_grant_write_scope(): void {
+		// A read-scope key sends {"_swh_api_key": {"scope": "write"}} in its JSON body.
+		$this->as_read_scope_api_key();
+		WP_Mock::userFunction( 'get_post', array( 'args' => array( 42 ), 'return' => $this->fake_ticket( 42 ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array( $this->fake_comment( 1, 42, false ), $this->fake_comment( 2, 42, true ) ) ) );
+		WP_Mock::userFunction( 'get_comment_meta', array(
+			'return' => function ( int $id, string $key, bool $single = false ) {
+				return '_is_internal_note' === $key ? ( $GLOBALS['_test_internal'][ $id ] ?? '' ) : '';
+			},
+		) );
+		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets/42/replies' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( '_swh_api_key', array( 'id' => 'k_forged', 'scope' => 'write', 'label' => 'forged' ) ); // Client slot.
+		\SWH\Rest\RequestState::set( $req, 'api_key', array( 'id' => 'k_abc', 'scope' => 'read', 'label' => 'client' ) );
+
+		$items = ( new RepliesController() )->get_items( $req )->get_data();
+		$this->assertCount( 1, $items, 'Internal notes stay hidden from a read-scope key.' );
 	}
 
 	public function test_get_items_surfaces_internal_notes_to_write_scope_callers(): void {
@@ -356,7 +375,7 @@ final class RepliesControllerTest extends TestCase {
 		$req = new WP_REST_Request( 'POST', '/swh/v1/tickets/42/replies' );
 		$req->set_param( 'id', 42 );
 		$req->set_param( 'body', 'from key' );
-		$req->set_param( '_swh_api_key', array( 'id' => 'k_xyz', 'scope' => 'write', 'label' => 'Integration X' ) );
+		\SWH\Rest\RequestState::set( $req, 'api_key', array( 'id' => 'k_xyz', 'scope' => 'write', 'label' => 'Integration X' ) );
 
 		$response = ( new RepliesController() )->create_item( $req );
 		$this->assertSame( 201, $response->get_status() );

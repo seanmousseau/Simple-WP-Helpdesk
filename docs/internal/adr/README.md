@@ -51,6 +51,7 @@ ADRs are numbered sequentially. **Never reuse a number** — if an ADR is supers
 | [ADR-0004](0004-two-form-save-on-settings.md) | Two-form save pattern on settings page | Accepted |
 | [ADR-0005](0005-bearer-auth-inbound-webhook.md) | Bearer-token auth on the inbound email webhook | Accepted |
 | [ADR-0006](0006-token-only-portal-auth.md) | Token-only authentication for the client portal | Accepted |
+| [ADR-0007](0007-webhook-deliveries-as-posts.md) | Store webhook deliveries as private posts | Accepted |
 
 ---
 

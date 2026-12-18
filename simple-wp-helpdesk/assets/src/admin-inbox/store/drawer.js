@@ -185,13 +185,24 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 		case 'FETCH_START':
 			return { ...state, loading: true, error: null };
 		case 'FETCH_SUCCESS':
-			return { ...state, loading: false, ticket: action.ticket };
+			return {
+				...state,
+				loading: false,
+				error: null,
+				ticket: action.ticket,
+			};
 		case 'FETCH_ERROR':
 			return { ...state, loading: false, error: action.error };
 		case 'SAVE_START':
-			return { ...state, saving: true, conflict: null };
+			// Clearing the error here as well makes a repeated failure announce again.
+			return { ...state, saving: true, error: null, conflict: null };
 		case 'SAVE_SUCCESS':
-			return { ...state, saving: false, ticket: action.ticket };
+			return {
+				...state,
+				saving: false,
+				error: null,
+				ticket: action.ticket,
+			};
 		// SAVE_ERROR clears `saving` so the Composer isn't stuck in a saving state
 		// after a failed patchMeta or sendReply call. FETCH_ERROR intentionally does
 		// NOT clear saving (fetch and save are orthogonal operations).

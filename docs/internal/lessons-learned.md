@@ -82,6 +82,10 @@ Last updated: 2026-05-27
 
 Net effect on `package-lock.json`: `qs 6.15.1 → 6.15.2`, 3 lines diff. Net effect on `.github/dependabot.yml`: one new `uuid` ignore entry. `npm audit --omit=dev` still **0 vulnerabilities**; `@wordpress/scripts` bumped 32.1.0 → 32.2.0 in v4.0.3-ish but no further upstream patch available. Same conclusion as 2026-05-13: stuck behind upstream.
 
+**Resolved — 2026-12-17 (v4.2.0):** `@wordpress/scripts` 37.3.0 and no `overrides` bring `npm audit` from 102 findings (4 critical, 34 high) to 16 (none critical or high). Two things had hidden this: the `ignore` rules kept the alerts looking settled, and our own `webpack-dev-server ^5.2.4` override forced the vulnerable version. Both are gone.
+
+**Lesson:** when a build tool gets a new major version, remove every override first, then audit, and add back only what is still needed.
+
 ---
 
 ## WordPress / PHP code
@@ -231,11 +235,23 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 **Extracted-helper refactors as pre-work paid off twice.** Phases 3 and 4 each prefaced their new endpoint work with a context-neutral helper extraction (`swh_update_ticket_fields()` PR #511; `swh_insert_helpdesk_reply()` PR #512) and adopted those helpers from both admin and REST paths. Both extractions caught latent inconsistencies in the admin paths (status case mismatch in field-update; comment-type/internal-note handling in reply-insert). Both become locked invariants (#19, #20).
 **Lesson:** when adding a new public surface over existing internal-only code, extract a context-neutral helper first, then route both surfaces through it. The refactor is cheap, the consistency win is permanent, and the extraction tends to surface latent bugs that were masked by the single-caller assumption. Default this pattern in future surface-adding releases.
 
-**Two latent bugs surfaced via cliff investigation.** While verifying #519's regression fix, two pre-existing bugs were spotted in `\SWH\Rest\V1\TicketsController`: no `expected_version` optimistic-concurrency check on `update_item`, and `TicketSchema::from_post()` does not expose `version`. Both pre-date v4.1 but were masked by the single-caller (admin) path. Logged for v4.2 follow-up.
+**Two latent bugs surfaced via cliff investigation.** While verifying #519's regression fix, two pre-existing bugs were spotted in `\SWH\Rest\V1\TicketsController`: no `expected_version` optimistic-concurrency check on `update_item`, and `TicketSchema::from_post()` does not expose `version`. Both pre-date v4.1 but were masked by the single-caller (admin) path. Logged for v4.2 follow-up. **Done in v4.2.0 (#565):** `version` is exposed and PATCH takes an optional `expected_version` (409 with `data.current_version`).
 **Lesson:** cliff investigations (e.g. fixing a regression that exposes adjacent code) are the cheapest time to audit nearby contracts. Always look one hop wider than the failing surface.
 
 **OpenAPI spec single-plugin install gotcha (PR #521).** `OpenApiController::SPEC_PATH = '../docs/openapi.json'` assumed a monorepo checkout structure. On a real plugin install (no `docs/` sibling), the controller fell back to a minimal stub spec. Caught during Phase 10 because the stub-vs-real assertion failed.
 **Lesson:** any file-path constant that's relative to the plugin root must work in a single-plugin install. When in doubt, ship the artifact *inside* `simple-wp-helpdesk/` (we now do — `simple-wp-helpdesk/openapi.json` is the in-plugin canonical copy).
+
+### v4.2.0 upkeep — CI tool drift (2026-12-16)
+
+**An ignored `composer.lock` let tool versions drift.** `composer.lock` was in `.gitignore`, so every CI run resolved the newest PHPStan and its extensions. A PHPStan bump stopped reporting `include.fileNotFound` for the built-asset includes, turning six `@phpstan-ignore-next-line` comments into `ignore.unmatchedLine` errors and failing PHP CI on unchanged code. **Lesson:** commit the lockfile, lock against the lowest supported PHP (`config.platform.php`), and update tools on purpose.
+
+**The floating Docker base tag drifted too.** `php:8.2-cli-alpine` moved to Alpine 3.25 / Python 3.14 and the gate image stopped building (Semgrep's `ruamel.yaml.clib` has no wheel and cannot compile). **Lesson:** pin the PHP patch + Alpine tag and every tool the image installs.
+
+**Line-number allow-lists break on unrelated edits.** Removing one line from `frontend/class-portal.php` shifted the `RateLimitKeyInvariantTest` and `TokenComparisonInvariantTest` allow-lists and failed the gate. Update them in the same commit.
+
+**The Semgrep gate could not fail.** `make semgrep` piped into `tail -5` (Make saw tail's exit code), and in a git worktree the git-aware scan covered 0 files yet printed success. **Lesson:** never pipe a gate's command into a filter; capture output, keep the exit code, and treat "scanned 0 files" as a failure.
+
+**PRs into `release/**` ran no PHP checks.** `php-tests.yml` only triggered on PRs into `main` and `dev`. It now includes `release/**`.
 
 ---
 

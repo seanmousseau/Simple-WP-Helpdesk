@@ -50,7 +50,7 @@ Any failure during the runbook blocks the RC. File an issue with the section num
 | Test mailbox (SMTP) | `$MAIL_SMTP_ADDRESS:$MAIL_SMTP_PORT` | same |
 | Webmail (visual confirmation) | `$MAIL_WEB` | same |
 | Webhook inbound addresses | comma-separated list in `$WP_WEBHOOK_TIED_TO` | (no auth — wired to the plugin's inbound endpoint) |
-| WP-CLI bridge (read/write) | `ssh $SSH_TARGET → docker exec $WP_CONTAINER → wp --path=$WP_PATH` | SSH key from operator's machine |
+| WP-CLI bridge (read/write) | `ssh $SSH_TARGET → docker exec $WP_CONTAINER → wp --path=$WP_PATH` | SSH key from the operator's machine. For a host that accepts only short-lived certificates, set `SSH_KEY_FILE` to the key; its `-cert.pub` file is used with it. |
 
 **Env file gotcha:** values containing `$` must be **single-quoted** in `dev-secrets.env`. Double quotes trigger shell variable expansion when the file is sourced — `$1xyz` becomes empty (or whatever `$1` is set to), silently mangling passwords. The verifier in section 0 cross-checks runtime length against the literal value-length in the file and will flag any mismatch.
 
@@ -444,6 +444,27 @@ curl -sS -D - "$SITE/wp-json/swh/v1/tickets?per_page=5&priority=Medium" \
 - [ ] Section 8.5 complete.
 
 ---
+
+## Section 8.6 — Outbound webhooks against a real receiver (v4.2+) (≈5 min)
+
+Sections 83–86 of the Playwright suite cover webhooks against a mock receiver in Docker. This step covers what a mock cannot: a real HTTPS receiver on the public internet.
+
+### 8.6.1 — Test event reaches a real HTTPS receiver
+
+- **Do:** Open a temporary receiver (for example a request-capture page you control). Add a webhook for its `https://` URL under Settings → Integrations → Outbound webhooks. Copy the secret from the dialog.
+- **Expect:** Saving shows "Enabled", and the receiver shows one `ping` request with the five `X-SWH-*` headers plus `Content-Type` and `User-Agent`.
+- **Verify:** Recompute the signature from `X-SWH-Timestamp` and the raw body with the secret. It matches `X-SWH-Signature`.
+
+### 8.6.2 — Real system cron delivers a ticket event
+
+- **Do:** First check that a system cron is configured for the site, and that `DISABLE_WP_CRON` is `true` in `wp-config.php`. Otherwise a page visit can deliver the event and the test proves nothing about the system cron. Submit a ticket through the public form. Wait for the next cron run (one minute with a system cron).
+- **Expect:** One `ticket.created` request arrives. Its `X-SWH-Delivery-ID` matches `delivery_id` in the body.
+
+### 8.6.3 — Clean up
+
+- **Do:** Delete the webhook and the test ticket.
+
+- [ ] Section 8.6 complete.
 
 ## Section 9 — Post-run cleanup (≈2 min)
 

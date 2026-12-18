@@ -86,7 +86,6 @@ function swh_inbox_enqueue( string $hook ): void {
 	$version    = SWH_VERSION;
 
 	if ( file_exists( $asset_file ) ) {
-		// @phpstan-ignore-next-line include.fileNotFound
 		$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 		if ( is_array( $asset ) ) {
 			if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
@@ -129,6 +128,9 @@ function swh_inbox_enqueue( string $hook ): void {
 	// defaults and fail REST priority validation.
 	$statuses   = swh_get_statuses();
 	$priorities = swh_get_priorities();
+	$defs       = swh_get_defaults();
+	$closed     = swh_get_option( 'general', 'closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed' );
+	$closed     = is_array( $closed ) ? $closed : array( $closed );
 	wp_localize_script(
 		'swh-admin-inbox',
 		'swhInbox',
@@ -138,6 +140,7 @@ function swh_inbox_enqueue( string $hook ): void {
 			'currentUserId'  => get_current_user_id(),
 			'statusLabels'   => is_array( $statuses ) ? array_values( $statuses ) : array(),
 			'priorityLabels' => is_array( $priorities ) ? array_values( $priorities ) : array(),
+			'closedStatuses' => array_values( array_filter( array_map( 'strval', array_filter( $closed, 'is_scalar' ) ) ) ),
 		)
 	);
 }

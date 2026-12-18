@@ -134,7 +134,7 @@ def check_password_lengths() -> list[str]:
     """
     Compare runtime length of each LENGTH_CHECK_VARS value against the
     file-contents length. A mismatch usually means shell variable expansion
-    inside double quotes ate part of the value (e.g. `$66im4I58O` → `m4I58O`).
+    inside double quotes ate part of the value (e.g. `pa$sword` → `pa`).
 
     Returns a list of human-readable problem descriptions.
     """

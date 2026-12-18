@@ -51,7 +51,7 @@ swh_do_deprecated_action(
 
 ## 4.0.0 deprecations
 
-The following 8 pre-3.0 filter hooks are now wrapped in `swh_apply_deprecated_filter()`. They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` in `WP_DEBUG` environments. Earliest removal: SWH 4.2 (per the 2-minor window policy above).
+The following 8 pre-3.0 filter hooks are now wrapped in `swh_apply_deprecated_filter()`. They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` in `WP_DEBUG` environments. Earliest removal: SWH 5.0 (the next major release; they still work in 4.2).
 
 | Hook | Location | Replacement |
 |---|---|---|

@@ -78,7 +78,7 @@ Tokens also rotate automatically on each lookup. If a client bookmarks a link, i
 
 1. For **reCAPTCHA v2** and **Turnstile**, confirm both the Site Key and Secret Key are saved in **Settings → Anti-Spam**.
 2. Check for Content Security Policy (CSP) headers on your site that may be blocking scripts from `google.com` or `challenges.cloudflare.com`.
-3. The widget only renders on the submission form, lookup form, and portal reply form — not on other pages.
+3. The widget only renders on the new ticket form. The lookup form and the portal have no CAPTCHA.
 
 ---
 
@@ -101,9 +101,52 @@ For full webhook setup, response codes (`sender_mismatch`, `no_ticket_id`, etc.)
 
 ---
 
+## Outbound webhooks arrive late or not at all
+
+Webhooks are not sent while the ticket is being saved. They wait in a queue that WordPress cron empties once a minute. WordPress cron only runs when somebody visits the site, so on a quiet site **webhooks wait until the next visit**. If `DISABLE_WP_CRON` is set in `wp-config.php` and no system cron replaces it, **they are never sent**.
+
+Set up a system cron job that runs every minute:
+
+1. Add this line to the server's crontab, with your own address:
+
+   ```bash
+   * * * * * curl -s "https://yoursite.com/wp-cron.php?doing_wp_cron" > /dev/null
+   ```
+
+   If you use WP-CLI, run this instead as the web server user:
+
+   ```bash
+   * * * * * cd /path/to/wordpress && wp cron event run --due-now > /dev/null 2>&1
+   ```
+
+2. Add this to `wp-config.php`, so that visits no longer start cron as well:
+
+   ```php
+   define( 'DISABLE_WP_CRON', true );
+   ```
+
+3. Check that the sender is scheduled. The event exists only while a webhook is enabled, and opening any admin page restores it if it is missing:
+
+   ```bash
+   wp cron event list --fields=hook,next_run_relative,recurrence | grep swh_webhook_dispatch
+   ```
+
+If cron works and webhooks still do not arrive:
+
+- **The receiver answers 429 or 5xx, or cannot be reached.** The plugin tries again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours, then gives up.
+- **The receiver answers anything else that is not 2xx**, including a redirect. The plugin does not try again. Use the final URL.
+- **The webhook was paused.** After 20 failed deliveries in a row the plugin pauses a webhook and drops what it had queued. Enable it again once the receiver works.
+- **The queue is full.** When 1,000 deliveries are waiting, a webhook that has its equal share of them queued gets no more. Its new deliveries fail with `queue_full`. This usually means that cron does not run or that the receiver is down.
+
+A delivery can arrive twice if the server crashes at the wrong moment. Use the `X-SWH-Delivery-ID` header to ignore repeats.
+
+If you write the receiving service, read [Receiving webhooks](developer/webhooks): it covers verifying the signature, the retry schedule, and the mistakes that make every signature fail.
+
+---
+
 ## Rate limiting is blocking legitimate users
 
-The default cooldown is 30 seconds per action per IP. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.
+The default cooldown is 30 seconds per action per IP. Clients who reply again too soon see "Please wait a moment before submitting again." and can resend after that. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.
 
 Use the [`swh_rate_limit_ttl`](hooks#swh_rate_limit_ttl) filter to reduce the TTL, or inspect `wp_options` rows with the prefix `swh_rl_` to identify which IPs are being throttled.
 
@@ -113,7 +156,7 @@ Use the [`swh_rate_limit_ttl`](hooks#swh_rate_limit_ttl) filter to reduce the TT
 
 Report data is cached for one hour. On a fresh install with no tickets, the charts will be empty. Once tickets exist and the cache expires, data will appear.
 
-If data is present but charts are blank, check the browser console for JavaScript errors — Chart.js may have failed to load.
+If data is present but charts are blank, check the browser console for JavaScript errors. Chart.js is part of the plugin (`assets/vendor/chartjs/chart.umd.min.js`), so it does not come from another server. A blank chart can mean that the file was blocked or did not upload completely. Possible causes are a security plugin, a cache or minify plugin, or a copy of the plugin that is missing files. Reinstall the plugin, and exclude it from minify and combine settings.
 
 ---
 
@@ -135,7 +178,7 @@ Yes. The shortcodes are scoped under `.swh-helpdesk-wrapper` for compatibility w
 Yes. Use the [`swh_allowed_file_types`](hooks#swh_allowed_file_types) filter to add extensions. MIME validation is handled by WordPress's `wp_handle_upload()`.
 
 **Can technicians be restricted to only their assigned tickets?**
-Yes. Enable **Restrict Technicians** in **Settings → General**. Technicians will only see tickets assigned to them. Admins always see all tickets.
+Yes. Enable **Restrict Technicians** in **Settings → Assignment & Routing**. Technicians will only see and open tickets assigned to them, everywhere in the helpdesk and in the REST API. Admins always see all tickets.
 
 **How do I report a security vulnerability?**
 Use [GitHub Security Advisories](https://github.com/seanmousseau/Simple-WP-Helpdesk/security/advisories/new) to report privately. Do not open a public issue for security concerns.
