@@ -210,6 +210,14 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$this->assertSame( 'https://example.com/wp-content/uploads/gone.txt', $items[2]['url'] );
 	}
 
+	public function test_a_plugin_folder_url_whose_file_is_missing_still_gets_the_route_url(): void {
+		$this->add_reply( 7, array( $this->url( 'missing.txt' ) ) );
+
+		$items = Reply::from_comment( $this->comments[7] )['attachments'];
+
+		$this->assertSame( 'https://example.com/wp-json/swh/v1/tickets/42/replies/7/attachments/0', $items[0]['url'], 'The raw address of a protected folder is never given out.' );
+	}
+
 	public function test_the_route_is_registered_with_the_read_scope_callback(): void {
 		$registered = array();
 		WP_Mock::userFunction(

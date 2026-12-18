@@ -8,7 +8,8 @@ use WP_Comment;
 use function get_comment_meta;
 use function get_userdata;
 use function rest_url;
-use function swh_resolve_upload_url;
+use function swh_upload_url_to_relative_path;
+use function wp_get_upload_dir;
 use function wp_attachment_is;
 
 /**
@@ -175,10 +176,11 @@ final class Reply {
 				if ( ! is_string( $url ) || '' === $url ) {
 					continue;
 				}
-				// Only a file in the plugin's own folder has a route; swh_resolve_upload_url() is the
-				// test the route applies, so the two agree. A Media Library file keeps its own address.
-				$file          = swh_resolve_upload_url( $url );
-				$link          = null !== $file && str_starts_with( $file['name'], 'swh-helpdesk/' )
+				// Decided by the stored path, not by the file on disk: anything in the plugin's own
+				// folder always gets the route (it answers 404 when the file cannot be found), so the
+				// raw address of the protected folder is never given out. Other files keep their address.
+				$relative      = swh_upload_url_to_relative_path( $url, (string) wp_get_upload_dir()['baseurl'] );
+				$link          = str_starts_with( $relative, 'swh-helpdesk/' )
 					? rest_url( self::REST_NAMESPACE . '/tickets/' . $ticket_id . '/replies/' . $id . '/attachments/' . $index )
 					: $url;
 				$attachments[] = array(
