@@ -10,6 +10,8 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+## [4.2.1] — 2026-12-18 — Correctness patch
+
 ### Fixed
 
 - Portal v2 composer: the Remove buttons of the chosen files are disabled while a reply is sending, and a reply that gets no answer in 120 seconds ends with a message that it may already be sent, keeping the text and files, so the composer is not stuck (#599).
@@ -21,8 +23,7 @@ starting from the next release after 1.8.
 ### Changed
 
 - REST and webhook: a reply's `attachments[].url` now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. A webhook receiver that downloads a reply file needs an API key with `read` scope (#583).
-
-### Fixed
+- Webhooks: a reply to a resolved ticket from the classic portal now sends `ticket.replied` with status "Resolved", the status it had when the reply was saved; before, it carried the re-opened status. The re-open follows as its own `ticket.reopened` event, as with portal v2 (#599).
 
 - Saves that fail leave nothing behind: a reply whose file links cannot be stored is deleted, and the uploaded files of a failed classic portal reply, drawer reply or ticket-editor reply are removed (the classic portal emails staff the text without file links). A merge that cannot save its file grants or link moves nothing, and a retention note without its marker is deleted instead of announced (#588, #599).
 - Deletes: a ticket's files are all checked before any is deleted, so a database error leaves the ticket and its files as they were. A file that cannot be deleted is reported ("Some files may remain") and attachment retention keeps its reference and tries again. Ticket retention re-checks for a new reply just before it deletes. A `wp_delete_post()` that does not return the post, and a factory reset or uninstall that cannot read the setting names, stop and say so (#588).

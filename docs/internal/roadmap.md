@@ -36,6 +36,8 @@ Ideas that violate identity don't make the roadmap — they go to `parked_featur
 
 ## Now
 
+**v4.2.1 — Correctness patch.** Shipped 2026-12-18. A sweep of saves, deletes, upgrades, SLA, webhooks and the REST API so that a failed step no longer leaves half-saved data or a wrong answer. No new features. Its plan is `plan_v4.2.1.md`.
+
 **v4.2.0 — Outbound webhooks and signing.**
 
 Signed HTTPS requests to an operator's own service when a ticket event happens: a management screen, a queue with retries, a delivery log with Resend, an address check that keeps webhooks off the private network, and [a guide for the developer who receives them](../developer/webhooks.md). Ships after the release gates in `planning-and-release-process.md`.

@@ -91,7 +91,7 @@ The `reply` object:
 | `attachments` | list | Each item has `id`, `url`, `filename`, `mime` and `size`. `id`, `mime` and `size` are always `null`. `filename` is `null` when the original name is not known. `url` is the address of the REST download route for the file, `GET /wp-json/swh/v1/tickets/<ticket>/replies/<reply>/attachments/<index>`, as in the REST API. It is not a portal link. Send an [API key](../api-keys) with `read` scope in the `Authorization: Bearer` header to download the file; without a key the answer is `401`. Before 4.2.1 this was the stored upload address, which the protected uploads folder refuses. |
 | `links` | object | `self` and `ticket`: REST API URLs. |
 
-**Internal notes are never sent.** Neither the note nor an event caused by it leaves the site. The automatic lines "ticket closed by client" and "re-opened by client" are not sent as replies either; the status events cover them. A re-open that comes with a message from the client is sent as `ticket.replied`.
+**Internal notes are never sent.** Neither the note nor an event caused by it leaves the site. The automatic lines "ticket closed by client" and "re-opened by client" are not sent as replies either; the status events cover them. A re-open that comes with a message from the client is sent as `ticket.replied`. Since 4.2.1, the `ticket.replied` of a reply to a resolved ticket from the classic portal carries the status the ticket had when the reply was saved (Resolved); the re-open follows as its own `ticket.reopened` event, as it does with portal v2. Before 4.2.1 that event carried the re-opened status.
 
 The body holds personal data: names, email addresses and the text of replies. Treat it like the tickets themselves. Keep it only as long as you need it.
 

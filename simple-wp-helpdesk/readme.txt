@@ -3,7 +3,7 @@ Contributors: seanmousseau
 Tags: helpdesk, tickets, support, customer service, ticketing
 Requires at least: 6.0
 Tested up to: 6.7
-Stable tag: 4.2.0
+Stable tag: 4.2.1
 Requires PHP: 8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -73,6 +73,15 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 5. Settings page — Email Templates tab
 
 == Changelog ==
+
+= 4.2.1 =
+* Fixed: Correctness patch. Saves that fail now leave nothing behind (uploaded files, half-saved replies); deletes check every file first; attachment retention parks a file it cannot delete for a day instead of blocking. (#588, #599)
+* Fixed: Upgrades from old versions now run the skipped assignee step once, and the hourly events are retried if scheduling fails. (#580, #589)
+* Fixed: SLA breaches that cannot be stored are retried, not announced; busy sites no longer miss new warnings. (#581, #589)
+* Fixed: Webhook delivery store reports database errors, and the webhook screen handles failed loads, resends and edits. (#586, #599)
+* Changed: A reply's attachment `url` in REST and webhooks points at an access-checked download route; a receiver needs an API key with `read` scope. (#583)
+* Changed: A classic-portal reply to a resolved ticket sends `ticket.replied` with status Resolved, then `ticket.reopened`. (#599)
+* Security: Files are served with `Cache-Control: no-store, private` and the folder check uses a directory separator. (#599)
 
 = 4.2.0 =
 * Added: Outbound webhooks. Send a signed HTTPS request to your own service when a ticket is created, replied to, changes status, is assigned, is closed or re-opened, breaches its SLA, or gets a satisfaction rating. Manage them under Settings → Integrations → Outbound webhooks. (#371, #372, #376)
@@ -407,6 +416,9 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: Internationalization (i18n) support
 
 == Upgrade Notice ==
+
+= 4.2.1 =
+Correctness patch. A reply's attachment link in REST and webhooks now needs an API key with read scope to download. No data-shape changes; safe drop-in upgrade.
 
 = 4.2.0 =
 Attachment Retention Days, if on, now deletes files of old replies. A ticket link opens only its own files; links of tickets merged earlier lose their files. Wrongly stored statuses are repaired once. Back up first.
