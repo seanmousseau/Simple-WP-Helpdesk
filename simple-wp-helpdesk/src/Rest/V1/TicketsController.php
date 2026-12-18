@@ -7,6 +7,7 @@ use SWH\Admin\ApiAccessLog;
 use SWH\Concurrency\TicketVersion;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
+use SWH\Rest\RequestState;
 use SWH\Rest\V1\Schemas\Ticket as TicketSchema;
 use WP_Post;
 use WP_Query;
@@ -533,7 +534,7 @@ final class TicketsController extends WP_REST_Controller {
 	 * @param WP_REST_Request $request   Current request (for key attribution + route).
 	 */
 	private function record_access( int $ticket_id, string $action, WP_REST_Request $request ): void {
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		ApiAccessLog::record(
 			$ticket_id,
 			$action,
@@ -572,7 +573,7 @@ final class TicketsController extends WP_REST_Controller {
 			'source'   => 'rest_v1',
 			'actor_id' => (int) get_current_user_id(),
 		);
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		if ( is_array( $api_key ) && isset( $api_key['id'] ) && is_string( $api_key['id'] ) ) {
 			$context['api_key_id'] = $api_key['id'];
 		}

@@ -102,7 +102,7 @@ final class BootstrapTest extends TestCase {
 		$result                 = Bootstrap::settings_public_permission( $request );
 		$this->assertTrue( $result );
 
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' );
 		$this->assertIsArray( $state );
 		$this->assertSame( 20, $state['limit'] );
 		$this->assertSame( 19, $state['remaining'] );
@@ -120,9 +120,30 @@ final class BootstrapTest extends TestCase {
 		$this->assertSame( Errors::RATE_LIMITED, $result->get_error_code() );
 		$this->assertSame( 429, $result->get_error_data()['status'] );
 
-		$state = $req->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $req, 'rate_limit_state' );
 		$this->assertIsArray( $state );
 		$this->assertFalse( $state['allowed'] );
+	}
+
+	public function test_forged_result_param_does_not_skip_the_per_ip_limit(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+		// {"_swh_settings_public_auth_result": true} in the body, and a forged state.
+		$forge = static function ( WP_REST_Request $r ): void {
+			$r->set_param( '_swh_settings_public_auth_result', true );
+			$r->set_param( '_swh_rate_limit_state', array( 'allowed' => true, 'remaining' => 99, 'reset' => 1, 'limit' => 99 ) );
+		};
+		for ( $i = 0; $i < 20; $i++ ) {
+			$req = new WP_REST_Request();
+			$forge( $req );
+			$this->assertTrue( Bootstrap::settings_public_permission( $req ) );
+			$this->assertSame( 19 - $i, \SWH\Rest\RequestState::get( $req, 'rate_limit_state' )['remaining'], 'The limiter still counts.' );
+		}
+		$req = new WP_REST_Request();
+		$forge( $req );
+		$result = Bootstrap::settings_public_permission( $req );
+		$this->assertInstanceOf( WP_Error::class, $result, 'Request 21 is still refused.' );
+		$this->assertSame( 429, $result->get_error_data()['status'] );
 	}
 
 	public function test_ip_is_hashed_before_being_used_as_bucket_key(): void {
@@ -156,7 +177,7 @@ final class BootstrapTest extends TestCase {
 		$this->assertTrue( Bootstrap::settings_public_permission( $request ) );
 		$this->assertTrue( Bootstrap::settings_public_permission( $request ) );
 
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = \SWH\Rest\RequestState::get( $request, 'rate_limit_state' );
 		$this->assertIsArray( $state );
 		$this->assertSame( 20, $state['limit'] );
 		$this->assertSame( 19, $state['remaining'], 'IP bucket decremented exactly once, not three times' );
@@ -179,15 +200,12 @@ final class BootstrapTest extends TestCase {
 
 	public function test_attach_headers_writes_x_ratelimit_on_200(): void {
 		$request = new WP_REST_Request();
-		$request->set_param(
-			'_swh_rate_limit_state',
-			array(
+		\SWH\Rest\RequestState::set( $request, 'rate_limit_state', array(
 				'allowed'   => true,
 				'remaining' => 7,
 				'reset'     => 1779900000,
 				'limit'     => 20,
-			)
-		);
+			) );
 		$response = new WP_REST_Response( null, 200 );
 		Bootstrap::attach_rate_limit_headers( $response, null, $request );
 
@@ -200,15 +218,12 @@ final class BootstrapTest extends TestCase {
 
 	public function test_attach_headers_emits_retry_after_on_429(): void {
 		$request = new WP_REST_Request();
-		$request->set_param(
-			'_swh_rate_limit_state',
-			array(
+		\SWH\Rest\RequestState::set( $request, 'rate_limit_state', array(
 				'allowed'   => false,
 				'remaining' => 0,
 				'reset'     => time() + 30,
 				'limit'     => 20,
-			)
-		);
+			) );
 		$response = new WP_REST_Response( null, 429 );
 		Bootstrap::attach_rate_limit_headers( $response, null, $request );
 

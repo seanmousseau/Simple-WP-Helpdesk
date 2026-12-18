@@ -132,7 +132,7 @@ final class OpenApiControllerTest extends TestCase {
 		// Phase 7 contract: when the request carries _swh_rate_limit_state, the
 		// controller's response must surface the X-RateLimit-* headers.
 		$request = new WP_REST_Request( 'GET', '/swh/v1/openapi.json' );
-		$request->set_param( '_swh_rate_limit_state', array(
+		\SWH\Rest\RequestState::set( $request, 'rate_limit_state', array(
 			'limit'     => 20,
 			'remaining' => 17,
 			'reset'     => 1716748800,

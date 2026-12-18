@@ -24,7 +24,7 @@ starting from the next release after 1.8.
 
 ### Security
 
-- **A crafted request could skip the REST API's authentication check (fixed)** — The public REST API (`swh/v1`) remembered its permission answer for a request in a request parameter that a client could also send, in a JSON body, the query string or a form. A request carrying `_swh_auth_result_read` or `_swh_auth_result_write` as `true` passed the check without an API key or login. The answer is now kept where a client cannot reach it. Affects 4.1.0 and 4.1.1.
+- **A crafted request could skip the REST API's authentication check (fixed)** — The public REST API (`swh/v1`) remembered its permission answer for a request in a request parameter that a client could also send, in a JSON body, the query string or a form. A request carrying `_swh_auth_result_read` or `_swh_auth_result_write` as `true` passed the check without an API key or login. The answer is now kept where a client cannot reach it. Affects 4.1.0 and 4.1.1. The same mistake let an API-key caller skip its own per-key rate limit, and anyone skip the per-IP limit of `GET /swh/v1/settings/public`, by sending `_swh_rate_limit_state` or `_swh_settings_public_auth_result` in the request; a logged-in user could also put a made-up API key into the access log. No state the server decides is kept in request parameters any more (auth result, rate-limit state, API-key entry, settings result). A key could not gain access this way, only skip its own limit.
 
 ### Fixed
 

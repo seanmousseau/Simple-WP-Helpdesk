@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace SWH\Rest\V1;
 
+use SWH\Rest\RequestState;
+
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -15,7 +17,7 @@ use WP_REST_Response;
  *
  * The state is set by {@see \SWH\Rest\Auth::check_request()} (key bucket) or
  * by the public `settings/public` permission wrapper (IP bucket) via
- * `WP_REST_Request::set_param( '_swh_rate_limit_state', $state )`. Controllers
+ * `RequestState::set( $request, 'rate_limit_state', $state )`. Controllers
  * never construct rate-limit state themselves.
  *
  * @since 4.1.0
@@ -37,7 +39,7 @@ final class ResponseDecorator {
 		WP_REST_Response $response,
 		WP_REST_Request $request
 	): WP_REST_Response {
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = RequestState::get( $request, 'rate_limit_state' );
 		if ( ! is_array( $state ) ) {
 			return $response;
 		}

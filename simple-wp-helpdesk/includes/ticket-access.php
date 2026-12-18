@@ -188,6 +188,11 @@ function swh_ticket_access_count_comments( $stats, $post_id ) {
 	if ( (int) $post_id > 0 || ! swh_is_restricted_to_assigned() ) {
 		return $stats;
 	}
+	// The Comments menu bubble asks on every admin page; count once per request.
+	static $cached = null;
+	if ( null !== $cached ) {
+		return $cached;
+	}
 	global $wpdb;
 	$rows  = $wpdb->get_results(
 		$wpdb->prepare(
@@ -214,7 +219,9 @@ function swh_ticket_access_count_comments( $stats, $post_id ) {
 			}
 		}
 	}
-	$count['all']            = $total;
-	$count['total_comments'] = array_sum( array_intersect_key( $count, array_flip( array( 'moderated', 'approved', 'spam', 'trash', 'post-trashed' ) ) ) );
-	return (object) $count;
+	$count['all'] = $total;
+	// As core: total_comments leaves out Trash and comments on trashed posts.
+	$count['total_comments'] = $count['moderated'] + $count['approved'] + $count['spam'];
+	$cached                  = (object) $count;
+	return $cached;
 }

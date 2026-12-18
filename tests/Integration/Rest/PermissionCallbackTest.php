@@ -51,7 +51,8 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		$json->set_body( '{"_swh_auth_result_read": true, "_swh_auth_result_write": true}' );
 		$this->assertEquals( 401, rest_do_request( $json )->get_status(), 'A forged JSON cache flag must not pass.' );
 
-		// Query string and form body.
+		// Query string and form body. Only the JSON case above can pass a value that the old
+		// check accepted (a boolean true); these two are regression guards.
 		$query = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
 		$query->set_query_params( array( '_swh_auth_result_read' => '1' ) );
 		$this->assertEquals( 401, rest_do_request( $query )->get_status() );

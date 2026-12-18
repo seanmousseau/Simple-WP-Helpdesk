@@ -30,9 +30,9 @@ use function is_user_logged_in;
  *     the request for downstream attribution, return `true`.
  *
  * **API key attribution.** A successful API-key auth stashes the full key
- * entry on the request via `WP_REST_Request::set_param( '_swh_api_key', $entry )`.
+ * entry in {@see RequestState} (never in a request parameter, which a client can forge).
  * This is intentional — Phase 9's audit log will read the entry from the
- * controller (`$request->get_param( '_swh_api_key' )`) without re-resolving
+ * controller (`RequestState::get( $request, 'api_key' )`) without re-resolving
  * the token. The leading underscore signals "internal, not a public param";
  * the JSON schema for every controller route excludes underscore-prefixed
  * params from documented input.
@@ -54,8 +54,8 @@ use function is_user_logged_in;
  * filter to opt out — it is part of WP's REST contract.
  *
  * The naive implementation therefore ran `password_verify()` (bcrypt cost 12),
- * `RateLimiter::check()` (rate-limit increment), and the `_swh_api_key` +
- * `_swh_rate_limit_state` stash 2-3× per request. Effective rate-limit became
+ * `RateLimiter::check()` (rate-limit increment), and the api key +
+ * rate-limit state stash 2-3× per request. Effective rate-limit became
  * 30/min instead of the documented 60/min.
  *
  * Fix: cache the per-scope result in a private static `WeakMap` keyed by the request
@@ -241,7 +241,7 @@ final class Auth {
 		}
 
 		// 7b: stash the entry on the request. Phase 9 audit log reads this.
-		$request->set_param( '_swh_api_key', $entry );
+		RequestState::set( $request, 'api_key', $entry );
 
 		// 8: per-key rate limit (Phase 7, #367). The per-key override on the
 		// entry wins over the 60/min default. State is always stashed on the
@@ -258,10 +258,10 @@ final class Auth {
 		// cache-miss paths (one per scope) for a key that satisfies both.
 		// Without this guard, write-scope keys would get half their
 		// documented rate-limit budget on dual-handler routes. The
-		// `_swh_rate_limit_state` request param is the dedup marker: if
+		// rate-limit state in RequestState is the dedup marker: if
 		// any earlier invocation in this request already counted, reuse
 		// that state instead of incrementing again.
-		$existing_state = $request->get_param( '_swh_rate_limit_state' );
+		$existing_state = RequestState::get( $request, 'rate_limit_state' );
 		if (
 			is_array( $existing_state )
 			&& isset( $existing_state['allowed'], $existing_state['remaining'], $existing_state['reset'], $existing_state['limit'] )
@@ -282,7 +282,7 @@ final class Auth {
 				: 0;
 			$limit    = $override > 0 ? $override : self::DEFAULT_RATE_LIMIT;
 			$state    = RateLimiter::check( 'swh_rl_api_' . $id, $limit );
-			$request->set_param( '_swh_rate_limit_state', $state );
+			RequestState::set( $request, 'rate_limit_state', $state );
 		}
 
 		if ( ! $state['allowed'] ) {

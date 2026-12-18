@@ -60,6 +60,7 @@ require_once SWH_PLUGIN_DIR . 'src/Webhooks/Events.php';
 // namespace owner; Phase 3+ controllers plug in via Bootstrap::register_controller().
 // Production single-plugin installs may not ship vendor/autoload.php, so explicitly
 // require the Bootstrap class file before calling its static boot() method.
+require_once SWH_PLUGIN_DIR . 'src/Rest/RequestState.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/Bootstrap.php';
 \SWH\Rest\Bootstrap::boot();
 

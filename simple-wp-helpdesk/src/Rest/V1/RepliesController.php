@@ -6,6 +6,7 @@ namespace SWH\Rest\V1;
 use SWH\Admin\ApiAccessLog;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
+use SWH\Rest\RequestState;
 use SWH\Rest\V1\Schemas\Reply as ReplySchema;
 use WP_Comment;
 use WP_Post;
@@ -188,7 +189,7 @@ final class RepliesController extends WP_REST_Controller {
 		$author_email   = '';
 		$author_name    = '';
 		if ( 0 === $author_user_id ) {
-			$api_key = $request->get_param( '_swh_api_key' );
+			$api_key = RequestState::get( $request, 'api_key' );
 			if ( is_array( $api_key ) ) {
 				$author_name = isset( $api_key['label'] ) && is_string( $api_key['label'] )
 					? $api_key['label']
@@ -247,7 +248,7 @@ final class RepliesController extends WP_REST_Controller {
 	 * @param WP_REST_Request $request   Current request (for key attribution + route).
 	 */
 	private function record_access( int $ticket_id, string $action, WP_REST_Request $request ): void {
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		ApiAccessLog::record(
 			$ticket_id,
 			$action,
@@ -265,7 +266,7 @@ final class RepliesController extends WP_REST_Controller {
 		if ( is_user_logged_in() && current_user_can( 'edit_posts' ) ) {
 			return true;
 		}
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		if ( is_array( $api_key ) && isset( $api_key['scope'] ) && 'write' === $api_key['scope'] ) {
 			return true;
 		}
@@ -282,7 +283,7 @@ final class RepliesController extends WP_REST_Controller {
 			'source'   => 'rest_v1',
 			'actor_id' => (int) get_current_user_id(),
 		);
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		if ( is_array( $api_key ) && isset( $api_key['id'] ) && is_string( $api_key['id'] ) ) {
 			$context['api_key_id'] = $api_key['id'];
 		}

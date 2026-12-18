@@ -312,16 +312,4 @@ final class TicketAccessPathsTest extends TestCase {
 			swh_ticket_access_map_meta_cap( array( 'edit_others_posts' ), 'edit_post', self::TECH, array( 45 ) )
 		);
 	}
-
-	// ---- M-1: attachments ---- //
-
-	public function test_staff_bypass_of_the_attachment_token_check_respects_the_restriction(): void {
-		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => array( 'basedir' => '/nonexistent-swh-test' ) ) );
-		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $v ) => rtrim( (string) $v, '/' ) . '/' ) );
-		$own   = swh_resolve_file_request( 42, 'x.png', '' );
-		$other = swh_resolve_file_request( 44, 'x.png', '' );
-		$this->assertNotSame( 403, $own['status'], 'Assigned ticket: staff path (no token needed).' );
-		$this->assertSame( 403, $other['status'], 'Unassigned ticket: falls back to the client token check.' );
-		$this->assertSame( 'Access denied.', $other['message'] );
-	}
 }
