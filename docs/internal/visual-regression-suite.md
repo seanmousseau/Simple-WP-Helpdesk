@@ -59,6 +59,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `07-webhooks-table` | Settings → Integrations → Outbound webhooks | At least two webhooks: one enabled, one paused |
 | `07-webhooks-log` | Same, Deliveries open on one webhook | Delivered, failed and queued rows visible |
 | `07-webhooks-secret` | Same, after saving a new webhook | Shown-once secret dialog. The secret is real: mask or crop it before the image is saved, keep the visual output folder out of version control, and delete the test webhook or choose **New secret** after the capture |
+| `07-webhooks-warning` | Same, after a delete that returned a warning | Integrations after a delete that answered with the `log_not_cleared` warning. Force it with a filter or a read-only database user for the delivery table |
 | `07-webhooks-confirm` | Same, after choosing Delete | Confirmation dialog |
 | `08-canned` | Settings → Canned Responses | At least one entry |
 | `09-templates` | Settings → Templates | At least one entry |

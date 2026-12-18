@@ -173,6 +173,10 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | The ticket lookup fails while storing | The row is deleted and `ticket_unreadable` is thrown. | Nothing is kept; `Events` logs it. |
 | The log query fails | `for_subscription()` throws `log_unreadable`. | The caller shows an error, not an empty log. |
 | The receiver answered 2xx but the result cannot be stored | `finish()` returns false. The delivery stays `swh_sending`. | Re-sent after the 5-minute stale window with the same delivery ID, so receivers drop it as a repeat. After the attempt limit or 3 days it fails as `interrupted` and counts toward auto-pause. |
+| The subscription list cannot be read | `Subscriptions::is_gone()` is false for a failed read, so `Dispatcher` never deletes a queue or fails a delivery as "deleted" on one. `may_send()` answers "not now" and changes nothing; `attempt()` returns a retry with `subscription_unreadable`. | The next run reads again. |
+| The cron event cannot be scheduled | `Dispatcher::sync_schedule()` returns false (WordPress refused, or the list was unreadable). `ping()` then stores the ping as failed with `save_failed` and sends nothing, because no run could clean up after it. The sync after a ping is logged and never changes its result. | The admin tries again. |
+| A pause cannot fail every queued delivery | `set_enabled( $id, false )` still returns true: the webhook is paused. `Dispatcher::last_cleanup_complete()` is false, and the screen warns `queue_cleanup_pending`. | `may_send()` fails the rest on the next run, within a minute. |
+| A deleted webhook's log cannot be cleared | The webhook is gone and the screen warns `log_not_cleared`. | Left until a factory reset (an orphan sweep is planned for v4.2.2, #593). |
 | A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
 
 **Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.

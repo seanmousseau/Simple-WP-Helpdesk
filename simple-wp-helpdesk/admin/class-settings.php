@@ -245,8 +245,12 @@ function swh_handle_settings_save() {
 			swh_redirect_deletion_failed( $e );
 		}
 		// Webhook subscriptions hold signing secrets and are not in the defaults list.
-		\SWH\Webhooks\Subscriptions::purge_all();
-		\SWH\Webhooks\Deliveries::delete_all();
+		// Both run even when the first fails, so as much as possible is removed; the result says whether all of it went.
+		$webhooks_purged   = \SWH\Webhooks\Subscriptions::purge_all();
+		$deliveries_purged = \SWH\Webhooks\Deliveries::delete_all();
+		if ( ! ( $webhooks_purged && $deliveries_purged ) ) {
+			swh_redirect_deletion_failed( new RuntimeException( 'Webhook data could not be fully deleted.' ) );
+		}
 		if ( ! swh_reset_settings() ) {
 			swh_redirect_deletion_failed( new RuntimeException( 'Settings could not be reset.' ) );
 		}

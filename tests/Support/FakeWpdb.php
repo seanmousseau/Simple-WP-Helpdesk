@@ -20,6 +20,9 @@ final class FakeWpdb {
 	public string $comments    = 'wp_comments';
 	public string $commentmeta = 'wp_commentmeta';
 
+	/** @var (callable(string): bool)|null Queries for which this returns true fail like a database error: empty result, last_error set. */
+	public $fails = null;
+
 	/** @var array<int, string> Every query seen, with %s already filled in. */
 	public array $queries = array();
 
@@ -47,12 +50,53 @@ final class FakeWpdb {
 			return array();
 		}
 		$this->queries[] = $query;
+		if ( $this->failed( $query ) ) {
+			return array();
+		}
 		if ( 1 !== preg_match( "/LIKE '(.*)%'\$/", $query, $m ) ) {
 			return array();
 		}
-		// LIKE semantics: an escaped character is literal, an unescaped _ is any one character and % any run.
+		return $this->names_like( $m[1] );
+	}
+
+	/**
+	 * The one COUNT(*) the webhook purge runs: options named by prefix (LIKE 'x%') or exactly (IN ('a', 'b')).
+	 *
+	 * @return string|null The count, or null after a failed query.
+	 */
+	public function get_var( string $query ) {
+		$this->queries[] = $query;
+		if ( $this->failed( $query ) ) {
+			return null;
+		}
+		$names = array();
+		if ( false !== preg_match_all( "/LIKE '(.*?)%'/", $query, $likes ) ) {
+			foreach ( $likes[1] as $pattern ) {
+				$names = array_merge( $names, $this->names_like( $pattern ) );
+			}
+		}
+		if ( 1 === preg_match( '/IN \\((.*?)\\)/', $query, $in ) && false !== preg_match_all( "/'(.*?)'/", $in[1], $exact ) ) {
+			foreach ( $exact[1] as $name ) {
+				if ( array_key_exists( $name, $this->store->options ) ) {
+					$names[] = $name;
+				}
+			}
+		}
+		return (string) count( array_unique( $names ) );
+	}
+
+	private function failed( string $query ): bool {
+		$this->last_error = null !== $this->fails && ( $this->fails )( $query ) ? 'simulated database error' : '';
+		return '' !== $this->last_error;
+	}
+
+	/**
+	 * LIKE semantics: an escaped character is literal, an unescaped _ is any one character and % any run.
+	 *
+	 * @return array<int, string>
+	 */
+	private function names_like( string $text ): array {
 		$regex = '';
-		$text  = $m[1];
 		for ( $i = 0, $n = strlen( $text ); $i < $n; $i++ ) {
 			$c = $text[ $i ];
 			if ( '\\' === $c && $i + 1 < $n ) {
@@ -65,7 +109,7 @@ final class FakeWpdb {
 				$regex .= preg_quote( $c, '/' );
 			}
 		}
-		return array_values( array_filter( array_keys( $this->store->options ), fn( $k ) => 1 === preg_match( '/^' . $regex . '/s', (string) $k ) ) );
+		return array_values( array_filter( array_map( 'strval', array_keys( $this->store->options ) ), fn( $k ) => 1 === preg_match( '/^' . $regex . '/s', $k ) ) );
 	}
 
 	public function query( string $sql ): int {

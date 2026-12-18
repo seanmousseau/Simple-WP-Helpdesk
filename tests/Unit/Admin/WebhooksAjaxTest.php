@@ -662,6 +662,48 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( array(), $this->cron );
 	}
 
+	public function test_delete_warns_when_the_delivery_log_could_not_be_cleared(): void {
+		$this->scheduled = 123;
+		$this->enqueue_for( $this->sub );
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'DELETE FROM wp_posts' );
+
+		$stop = $this->call( 'handle_delete', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertTrue( $stop->is_success, 'The webhook itself is deleted.' );
+		$this->assertSame( array(), $this->stored() );
+		$this->assertSame( $this->sub['id'], $stop->payload['id'] );
+		$this->assertSame( array( 'log_not_cleared' ), array_column( $stop->payload['warnings'], 'code' ) );
+		$this->assertStringContainsString( 'delivery log could not be removed', $stop->payload['warnings'][0]['message'] );
+		$this->assertSame( array( array( 'clear', 'swh_webhook_dispatch' ) ), $this->cron, 'The schedule is still synced.' );
+	}
+
+	public function test_a_clean_delete_has_an_empty_warnings_list(): void {
+		$stop = $this->call( 'handle_delete', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertSame( array(), $stop->payload['warnings'] );
+	}
+
+	public function test_pausing_warns_when_queued_deliveries_could_not_be_failed(): void {
+		$id              = $this->enqueue_for( $this->sub );
+		$this->db->fails = fn( $sql ) => str_contains( $sql, "SET post_status = 'swh_failed'" );
+
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'], 'enabled' => '0' ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertSame( 'paused', $stop->payload['subscription']['status'] );
+		$this->assertSame( array( 'queue_cleanup_pending' ), array_column( $stop->payload['warnings'], 'code' ) );
+		$this->assertStringContainsString( 'next run', $stop->payload['warnings'][0]['message'] );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+	}
+
+	public function test_pausing_cleanly_has_no_warning(): void {
+		$this->enqueue_for( $this->sub );
+
+		$stop = $this->call( 'handle_save', array( 'id' => $this->sub['id'], 'enabled' => '0' ) );
+
+		$this->assertSame( array(), $stop->payload['warnings'] );
+	}
+
 	public function test_delete_of_an_unknown_or_malformed_id(): void {
 		$missing = $this->call( 'handle_delete', array( 'id' => '99999999-9999-4999-8999-999999999999' ) );
 		$bad     = $this->call( 'handle_delete', array( 'id' => '../../x' ) );
@@ -1047,6 +1089,18 @@ final class WebhooksAjaxTest extends TestCase {
 			$this->assertSame( $fields, array_keys( $row ) );
 		}
 		$this->assertStringNotContainsString( 'leak', (string) json_encode( $rows ) );
+	}
+
+	public function test_log_answers_500_not_an_empty_list_when_its_query_fails(): void {
+		$this->finished();
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'INNER JOIN' );
+
+		$stop = $this->call( 'handle_log', array( 'id' => $this->sub['id'] ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( array( 500, 'swh_webhook_log_failed' ), array( $stop->status, $stop->payload['code'] ) );
+		$this->assertStringContainsString( 'could not be read', $stop->payload['message'] );
+		$this->assertArrayNotHasKey( 'deliveries', $stop->payload );
 	}
 
 	public function test_log_returns_at_most_100_rows_newest_first(): void {

@@ -40,6 +40,9 @@ final class DispatcherTest extends TestCase {
 	/** @var int|false Next run of the cron event. */
 	private $scheduled = false;
 
+	/** Whether clearing the cron event throws, as another plugin's hook may. */
+	private bool $clear_throws = false;
+
 	protected function setUp(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		$this->boot_queue();
@@ -68,6 +71,9 @@ final class DispatcherTest extends TestCase {
 			return true;
 		} ) );
 		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => function ( ...$args ) {
+			if ( $this->clear_throws ) {
+				throw new \RuntimeException( 'cron is down' );
+			}
 			$this->cron[]    = array( 'clear', ...$args );
 			$this->scheduled = false;
 			return 1;
@@ -805,7 +811,7 @@ final class DispatcherTest extends TestCase {
 		Dispatcher::boot();
 
 		$this->assertSame( array( Dispatcher::class, 'run' ), $this->bus->listeners['swh_webhook_dispatch'][0]['callback'] );
-		$this->assertSame( array( Dispatcher::class, 'sync_schedule' ), $this->bus->listeners['admin_init'][0]['callback'] );
+		$this->assertSame( array( Dispatcher::class, 'sync_on_admin_init' ), $this->bus->listeners['admin_init'][0]['callback'] );
 		$filter = $this->bus->listeners['cron_schedules'][0]['callback'];
 		$this->assertSame( 60, $filter( array( 'hourly' => array( 'interval' => 3600, 'display' => 'x' ) ) )['swh_every_minute']['interval'] );
 		$this->assertArrayHasKey( 'hourly', $filter( array( 'hourly' => array( 'interval' => 3600, 'display' => 'x' ) ) ) );
@@ -1035,6 +1041,75 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array(), $this->cron );
 	}
 
+	public function test_a_failed_subscription_read_does_not_delete_the_queue_in_may_send(): void {
+		$id = $this->enqueue();
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		$reads                   = 0;
+		$this->store->before_get = function ( string $key ) use ( &$reads ): void {
+			// The second read of the list, the one that decides gone or not, fails.
+			if ( 'swh_webhook_subscriptions' === $key && 2 === ++$reads ) {
+				$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+			}
+		};
+		$method = new \ReflectionMethod( Dispatcher::class, 'may_send' );
+		$method->setAccessible( true );
+
+		$this->assertNull( $method->invoke( null, $this->sub['id'] ), 'Not now: the answer is unknown.' );
+
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'Neither deleted as if the webhook were gone nor failed.' );
+	}
+
+	public function test_a_failed_subscription_read_does_not_fail_the_delivery_as_deleted_in_attempt(): void {
+		$id = $this->enqueue();
+		$this->assertTrue( Deliveries::claim( $id, $this->now ) );
+		$delivery = Deliveries::get( $id );
+		$this->assertNotNull( $delivery );
+		$reads                   = 0;
+		$this->store->before_get = function ( string $key ) use ( &$reads ): void {
+			// The first read (is_active) works; the read that fetches the subscription fails.
+			if ( 'swh_webhook_subscriptions' === $key && 2 === ++$reads ) {
+				$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+			}
+		};
+		$method = new \ReflectionMethod( Dispatcher::class, 'attempt' );
+		$method->setAccessible( true );
+
+		$result = $method->invoke( null, $delivery );
+
+		$this->assertSame( array( 'retry', 'subscription_unreadable' ), array( $result['outcome'], $result['error'] ) );
+		$this->assertSame( array(), $this->http->posts );
+	}
+
+	public function test_pause_succeeds_and_reports_pending_cleanup_when_a_queued_delivery_cannot_be_failed(): void {
+		$id                     = $this->enqueue();
+		$this->scheduled        = 1;
+		$this->db->fails        = fn( $sql ) => str_contains( $sql, "SET post_status = 'swh_failed'" );
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], false ), 'The pause itself was saved.' );
+
+		$this->assertFalse( Dispatcher::last_cleanup_complete() );
+		$this->assertFalse( Subscriptions::find( $this->sub['id'], true )['enabled'] );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+
+		$this->db->fails = null;
+		Dispatcher::run();
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ), 'The next run fails what is left.' );
+		$this->assertSame( array(), $this->http->posts );
+
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], true ) );
+		$this->assertTrue( Dispatcher::set_enabled( $this->sub['id'], false ) );
+		$this->assertTrue( Dispatcher::last_cleanup_complete(), 'Each pause starts clean.' );
+	}
+
+	public function test_sync_schedule_reports_whether_the_event_exists(): void {
+		$this->assertTrue( Dispatcher::sync_schedule() );
+		unset( $this->bus->listeners['cron_schedules'] );
+		$this->scheduled = false;
+		$this->assertFalse( Dispatcher::sync_schedule(), 'Core refused the schedule.' );
+		$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+		$this->assertFalse( Dispatcher::sync_schedule(), 'An unreadable list is not "no work".' );
+	}
+
 	// ---- Test ping ----------------------------------------------------------
 
 	public function test_ping_is_sent_at_once_signed_and_logged(): void {
@@ -1160,6 +1235,30 @@ final class DispatcherTest extends TestCase {
 		$this->receivers( array() );
 		Dispatcher::ping( $this->sub['id'] );
 		$this->assertFalse( $this->is_slow() );
+	}
+
+	public function test_ping_fails_without_sending_when_the_cleanup_event_cannot_be_scheduled(): void {
+		unset( $this->bus->listeners['cron_schedules'] );
+		$this->scheduled = false;
+
+		$result = Dispatcher::ping( $this->sub['id'] );
+
+		$this->assertSame( array( 'failed', 'save_failed' ), array( $result['outcome'], $result['error'] ) );
+		$this->assertSame( array(), $this->http->sent, 'A ping that no run could clean up is not sent.' );
+		$rows = $this->rows();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'swh_failed', $rows[0]['post_status'], 'The stored ping does not stay in swh_sending.' );
+	}
+
+	public function test_ping_returns_its_result_when_the_final_schedule_sync_throws(): void {
+		$this->edit_elsewhere( $this->sub, array( 'enabled' => false ) );
+		$this->scheduled = 1;
+		$this->clear_throws = true;
+
+		$result = Dispatcher::ping( $this->sub['id'] );
+
+		$this->assertSame( 'delivered', $result['outcome'] );
+		$this->assertStringContainsString( 'webhook event ping failed (RuntimeException)', $this->log() );
 	}
 
 	public function test_ping_works_when_the_queue_is_full(): void {

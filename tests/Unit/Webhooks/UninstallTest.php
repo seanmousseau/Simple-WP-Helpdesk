@@ -116,6 +116,24 @@ final class UninstallTest extends TestCase {
 		$this->assertSame( 0, (int) $this->wpdb->pdo->query( 'SELECT COUNT(*) FROM wp_postmeta' )->fetchColumn() );
 	}
 
+	public function test_uninstall_keeps_the_plugin_when_webhook_data_remains(): void {
+		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
+		$this->seed_webhooks();
+		$this->store->deletes_fail_prefix = 'swh_webhook_subscriptions';
+		WP_Mock::userFunction( 'esc_html__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'wp_die', array( 'return' => function ( $message ) {
+			throw new \RuntimeException( 'wp_die:' . $message );
+		} ) );
+
+		try {
+			swh_uninstall();
+			$this->fail( 'The uninstall should have stopped.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringStartsWith( 'wp_die:', $e->getMessage() );
+		}
+		$this->assertArrayHasKey( 'swh_settings_tools', $this->store->options, 'The switch stays, so the next uninstall tries again.' );
+	}
+
 	public function test_uninstall_and_deactivation_clear_every_cron_event(): void {
 		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
 		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );

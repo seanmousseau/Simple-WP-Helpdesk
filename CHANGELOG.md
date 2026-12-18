@@ -13,6 +13,7 @@ starting from the next release after 1.8.
 ### Fixed
 
 - A portal reply no longer reopens a ticket that was closed while the reply was being saved, and the portal v2 message page escapes its link label (#599).
+- Webhooks: a database error no longer looks like a deleted webhook, so a queue is never thrown away on a failed read. A test ping is not sent when the cron event cannot be scheduled. Deleting a webhook whose delivery log cannot be cleared still succeeds and says so; pausing one whose queue cannot be failed at once stays paused and says the next run finishes the job. The delivery log shows an error, not an empty list, when it cannot be read. A factory reset or uninstall now checks that every webhook option and delivery is gone, and reports the failure (#586, #599).
 
 ### Changed
 
