@@ -313,7 +313,8 @@ function swh_merge_orphan_assignees(): bool {
 	$orphan_rows = $wpdb->get_results(
 		"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned' AND meta_value <> ''"
 	);
-	if ( ! is_array( $orphan_rows ) ) {
+	// A failed query can come back as an empty array. Copying nothing and then deleting the old keys would lose the assignments.
+	if ( ! is_array( $orphan_rows ) || '' !== $wpdb->last_error ) {
 		return false;
 	}
 	foreach ( $orphan_rows as $row ) {

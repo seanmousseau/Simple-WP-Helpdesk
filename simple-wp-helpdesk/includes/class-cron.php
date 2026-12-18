@@ -211,7 +211,7 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 			}
 		} catch ( RuntimeException $e ) {
 			// Earlier files may be gone already. Only this one and the rest are still listed.
-			$damaged || swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ) );
+			swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged );
 			throw $e;
 		}
 	}
@@ -219,14 +219,14 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		try {
 			$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
 		} catch ( RuntimeException $e ) {
-			$damaged || swh_keep_only_failed_files( 'post', $ticket_id, $failed );
+			swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged );
 			throw $e;
 		}
 	}
 	if ( ! $deleted ) {
 		// Only the files that are still there stay listed. A name that was deleted is free again,
 		// and another ticket's upload may take it; this ticket's token must not open that file.
-		$damaged || swh_keep_only_failed_files( 'post', $ticket_id, $failed );
+		swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged );
 		swh_park_retention_row( 'post', $ticket_id );
 		return false;
 	}
@@ -298,14 +298,14 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 				}
 			} catch ( RuntimeException $e ) {
 				// Earlier files may be gone already. Only this one and the rest are still listed.
-				$damaged || swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ) );
+				swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged );
 				throw $e;
 			}
 		}
 		if ( ! $deleted ) {
 			// The reply keeps only the files that are still there, so a later run tries again
 			// and a freed name cannot be opened through this reply.
-			$damaged || swh_keep_only_failed_files( 'comment', $comment_id, $failed );
+			swh_keep_only_failed_files( 'comment', $comment_id, $failed, $damaged );
 			swh_park_retention_row( 'comment', $comment_id, $ticket_id );
 			return false;
 		}
@@ -333,18 +333,20 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 }
 
 /**
- * Cuts the stored file list of a ticket or reply down to the files that could not be deleted.
+ * Cuts the stored file lists of a ticket or reply down to the files that could not be deleted.
  *
- * The list and the original-name map keep only those URLs. When the write fails, the old
- * list stays and the failure is logged by ID.
+ * Each readable list keeps only those URLs, and so does the original-name map. A damaged
+ * value is never rewritten: it may still name files. When a write fails, the old list
+ * stays and the failure is logged by ID.
  *
  * @since 4.2.1
- * @param string   $type   `post` (a ticket) or `comment` (a reply).
- * @param int      $id     Ticket or reply ID.
- * @param string[] $failed URLs of the files that are still on disk.
+ * @param string   $type    `post` (a ticket) or `comment` (a reply).
+ * @param int      $id      Ticket or reply ID.
+ * @param string[] $failed  URLs of the files that are still on disk.
+ * @param bool     $damaged True when a stored value could not be read; the name map is then left as it is.
  * @return bool False when a list could not be written.
  */
-function swh_keep_only_failed_files( string $type, int $id, array $failed ): bool {
+function swh_keep_only_failed_files( string $type, int $id, array $failed, bool $damaged = false ): bool {
 	$post = 'post' === $type;
 	$keys = $post
 		? array(
@@ -362,17 +364,24 @@ function swh_keep_only_failed_files( string $type, int $id, array $failed ): boo
 	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
 	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
 
-	$failed  = array_values( array_unique( $failed ) );
+	$failed = array_values( array_unique( $failed ) );
+	// A list: keep the failed URLs. A single-URL value: keep it only when it failed.
 	$current = $get( $keys['list'] );
-	if ( $current !== $failed && ! ( array() === $failed && '' === $current ) ) {
-		$ok = ( array() === $failed ? $drop( $keys['list'] ) : $put( $keys['list'], $failed ) );
+	if ( is_array( $current ) ) {
+		$kept = array_values( array_intersect( array_filter( $current, 'is_string' ), $failed ) );
+		if ( $kept !== $current ) {
+			$ok = ( array() === $kept ? $drop( $keys['list'] ) : $put( $keys['list'], $kept ) );
+		}
 	}
-	// The single-URL format is folded into the list above, so it goes only after the list is written.
-	if ( $ok && '' !== $get( $keys['url'] ) ) {
-		$ok = $drop( $keys['url'] );
+	$single = $get( $keys['url'] );
+	if ( is_string( $single ) && '' !== $single ) {
+		$urls = swh_read_file_urls( $single );
+		if ( null !== $urls && array() !== $urls && array() === array_intersect( $urls, $failed ) ) {
+			$ok = $drop( $keys['url'] ) && $ok;
+		}
 	}
 	$names = $get( $keys['names'] );
-	if ( is_array( $names ) ) {
+	if ( ! $damaged && is_array( $names ) ) {
 		$kept = array_intersect_key( $names, array_flip( $failed ) );
 		if ( $kept !== $names ) {
 			$ok = ( array() === $kept ? $drop( $keys['names'] ) : $put( $keys['names'], $kept ) ) && $ok;

@@ -1251,13 +1251,24 @@ final class DataDeletionTest extends TestCase {
 		$this->assertStringNotContainsString( 'could not be cut down', is_file( $this->log ) ? (string) file_get_contents( $this->log ) : '' );
 	}
 
-	public function test_the_single_url_key_stays_when_the_list_cannot_be_written(): void {
+	public function test_the_single_url_key_of_a_file_that_is_still_there_stays(): void {
 		$url = $this->file( 'swh-helpdesk/stuck.txt' );
 		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $url ) );
 		$this->post_meta_write_fails = true;
-		$this->assertFalse( swh_keep_only_failed_files( 'post', 1, array( $url ) ) );
+		$this->assertTrue( swh_keep_only_failed_files( 'post', 1, array( $url ) ) );
 		$this->assertSame( $url, $this->meta( 'post', 1, '_ticket_attachment_url' ), 'Retention can still find the file.' );
-		$this->assertStringContainsString( 'could not be cut down', (string) file_get_contents( $this->log ) );
+	}
+
+	public function test_a_damaged_key_is_left_alone_and_the_readable_key_is_still_cut(): void {
+		$gone    = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck   = $this->file( 'swh-helpdesk/stuck.txt' );
+		$damaged = 'a:1:{i:0;s:99:"' . self::URL . 'swh-helpdesk/cut-off.txt';
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $gone, $stuck ), '_ticket_attachment_url' => $damaged ) );
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( $stuck ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The deleted name is gone from the readable list.' );
+		$this->assertSame( $damaged, $this->meta( 'post', 1, '_ticket_attachment_url' ), 'The damaged value is not touched.' );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ) );
 	}
 
 	public function test_a_parked_reply_keeps_only_the_files_that_are_still_there(): void {

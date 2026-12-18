@@ -97,8 +97,11 @@ final class InstallerUpgradeTest extends TestCase {
 			public function get_results( string $q ) {
 				$this->test->record_query( $q );
 				if ( $this->get_results_fails ) {
-					return null;
+					// Like WordPress 6.9: an error gives an empty array, not null.
+					$this->last_error = 'Lookup failed';
+					return array();
 				}
+				$this->last_error = '';
 				$rows = array();
 				foreach ( $this->test->orphans as $post_id => $user_id ) {
 					$rows[] = (object) array(
@@ -323,6 +326,7 @@ final class InstallerUpgradeTest extends TestCase {
 		$GLOBALS['wpdb']->get_results_fails = true;
 		swh_run_upgrade_routine();
 		$this->assertArrayNotHasKey( 'swh_assignee_merge_v1', $this->options->options );
+		$this->assertSame( array( 5 => 7 ), $this->orphans, 'The old rows are the only copy and stay.' );
 		$this->assertSame( '4.0.1', $this->options->options['swh_db_version'] );
 
 		$this->new_request();
