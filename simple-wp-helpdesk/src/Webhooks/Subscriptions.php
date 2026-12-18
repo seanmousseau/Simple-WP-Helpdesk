@@ -427,14 +427,21 @@ final class Subscriptions {
 	 *
 	 * A real delivery clears the failure count. A test ping only proves the
 	 * receiver is reachable, so it leaves the count alone.
+	 *
+	 * @param string      $id      Subscription ID.
+	 * @param bool        $is_ping Whether it was a test ping.
+	 * @param string|null $url     URL the delivery was sent to. When the subscription has another URL by now, nothing changes.
 	 */
-	public static function record_success( string $id, bool $is_ping ): void {
+	public static function record_success( string $id, bool $is_ping, ?string $url = null ): void {
 		if ( null === self::locate( $id, true ) ) {
 			return;
 		}
 		self::write_state(
 			$id,
-			static function ( array $stored ) use ( $is_ping ): array {
+			static function ( array $stored ) use ( $is_ping, $id, $url ): ?array {
+				if ( ! self::still_sent_to( $id, $url ) ) {
+					return null;
+				}
 				$state                     = self::normalise_state( $stored );
 				$state['last_delivery_at'] = time();
 				$state['ever_delivered']   = true;
@@ -452,9 +459,11 @@ final class Subscriptions {
 	 * Writes only the state option. An auto-pause sets `auto_paused` there and
 	 * leaves the subscription itself alone; see {@see is_active()}.
 	 *
+	 * @param string      $id  Subscription ID.
+	 * @param string|null $url URL the delivery was sent to. When the subscription has another URL by now, the failure is not counted.
 	 * @return bool True only when this failure auto-paused the subscription.
 	 */
-	public static function record_failure( string $id ): bool {
+	public static function record_failure( string $id, ?string $url = null ): bool {
 		$sub = self::locate( $id, true );
 		if ( null === $sub ) {
 			return false;
@@ -464,7 +473,11 @@ final class Subscriptions {
 		// The count and the pause are one write, decided on the state as stored at that moment.
 		$stored = self::write_state(
 			$id,
-			static function ( array $raw ) use ( $sub, $threshold, &$pause ): array {
+			static function ( array $raw ) use ( $sub, $threshold, $id, $url, &$pause ): ?array {
+				$pause = false;
+				if ( ! self::still_sent_to( $id, $url ) ) {
+					return null;
+				}
 				$state = self::normalise_state( $raw );
 				++$state['failures'];
 				$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= $threshold;
@@ -476,6 +489,20 @@ final class Subscriptions {
 		);
 		// Report a pause only when it was really stored.
 		return $stored && $pause;
+	}
+
+	/**
+	 * Whether a result for `$url` still belongs to the subscription. Reads the URL fresh, and only reads.
+	 *
+	 * @param string      $id  Subscription ID.
+	 * @param string|null $url URL the delivery was sent to; null when the caller does not know.
+	 */
+	private static function still_sent_to( string $id, ?string $url ): bool {
+		if ( null === $url ) {
+			return true;
+		}
+		$sub = self::locate( $id, true );
+		return null !== $sub && $sub['target_url'] === $url;
 	}
 
 	/**
@@ -799,14 +826,19 @@ final class Subscriptions {
 		if ( ! isset( $entry['id'], $entry['label'], $entry['target_url'], $entry['secret'], $entry['events'], $entry['enabled'], $entry['created_at'] ) ) {
 			return null;
 		}
-		$id     = $entry['id'];
-		$label  = $entry['label'];
-		$url    = $entry['target_url'];
-		$secret = $entry['secret'];
+		$id = $entry['id'];
+		if ( is_string( $id ) ) {
+			$id = strtolower( $id ); // An upper-case UUID is the same ID.
+		}
+		$enabled = self::coerce_enabled( $entry['enabled'] );
+		$created = self::coerce_created_at( $entry['created_at'] );
+		$label   = $entry['label'];
+		$url     = $entry['target_url'];
+		$secret  = $entry['secret'];
 		if ( ! is_string( $id ) || ! self::is_uuid( $id ) || ! is_string( $label ) || ! is_string( $url ) || ! is_string( $secret ) ) {
 			return null;
 		}
-		if ( 1 !== preg_match( self::SECRET_RE, $secret ) || ! is_array( $entry['events'] ) || ! is_bool( $entry['enabled'] ) || ! is_int( $entry['created_at'] ) ) {
+		if ( 1 !== preg_match( self::SECRET_RE, $secret ) || ! is_array( $entry['events'] ) || null === $enabled || null === $created ) {
 			return null;
 		}
 		$length = mb_strlen( $label );
@@ -823,9 +855,36 @@ final class Subscriptions {
 			'target_url' => $url,
 			'secret'     => $secret,
 			'events'     => $events,
-			'enabled'    => $entry['enabled'],
-			'created_at' => $entry['created_at'],
+			'enabled'    => $enabled,
+			'created_at' => $created,
 		);
+	}
+
+	/**
+	 * `enabled` as a bool from true, false, 1, 0, '1' or '0'; null for anything else.
+	 *
+	 * @param mixed $value Stored value.
+	 */
+	private static function coerce_enabled( $value ): ?bool {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( 1 === $value || '1' === $value ) {
+			return true;
+		}
+		return ( 0 === $value || '0' === $value ) ? false : null;
+	}
+
+	/**
+	 * `created_at` as an int from an int or a string of digits; null for anything else.
+	 *
+	 * @param mixed $value Stored value.
+	 */
+	private static function coerce_created_at( $value ): ?int {
+		if ( is_int( $value ) ) {
+			return $value;
+		}
+		return ( is_string( $value ) && 1 === preg_match( '/\A\d{1,18}\z/', $value ) ) ? (int) $value : null;
 	}
 
 	private static function clean_label( string $label ): ?string {

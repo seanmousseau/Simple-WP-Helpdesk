@@ -660,6 +660,28 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( 'sha256=' . hash_hmac( 'sha256', $this->now . '.' . $second['args']['body'], $secret ), $second['args']['headers']['X-SWH-Signature'] );
 	}
 
+	public function test_a_failure_at_the_old_url_after_a_url_change_is_not_counted(): void {
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$first  = $this->enqueue();
+		$second = $this->enqueue();
+		$this->http->response = function (): array {
+			static $edited = false;
+			if ( ! $edited ) {
+				$edited = true;
+				$this->edit_elsewhere( $this->sub, array( 'target_url' => 'https://new.example.com/y' ) );
+				return array( 'response' => array( 'code' => 410 ) );
+			}
+			return array( 'response' => array( 'code' => 200 ) );
+		};
+
+		Dispatcher::run();
+
+		$state = Subscriptions::state( $this->sub['id'] );
+		$this->assertSame( array( 0, false ), array( $state['failures'], $state['auto_paused'] ) );
+		$this->assertNotSame( 'subscription_paused', $this->result_of( $second )[2] ?? '', 'The queue is not failed by a pause that never happened.' );
+		$this->assertSame( 'swh_failed', $this->status_of( $first ) );
+	}
+
 	/** Run a callback once, right after the claim of a delivery. */
 	private function after_claim( callable $callback ): void {
 		$claimed                = false;

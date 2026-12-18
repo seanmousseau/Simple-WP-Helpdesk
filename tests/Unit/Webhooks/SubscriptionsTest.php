@@ -279,8 +279,9 @@ final class SubscriptionsTest extends TestCase {
 			array_merge( $base, array( 'events' => 'ticket.created' ) ),
 			array_merge( $base, array( 'events' => array() ) ),
 			array_merge( $base, array( 'events' => array( 'ticket.created', 'ticket.bogus' ) ) ),
-			array_merge( $base, array( 'enabled' => 1 ) ),
-			array_merge( $base, array( 'created_at' => '123' ) ),
+			array_merge( $base, array( 'enabled' => 'yes' ) ),
+			array_merge( $base, array( 'enabled' => 2 ) ),
+			array_merge( $base, array( 'created_at' => 'soon' ) ),
 		);
 		$this->store->seed( 'swh_webhook_subscriptions', array_merge( array( $base ), $broken ) );
 
@@ -303,6 +304,50 @@ final class SubscriptionsTest extends TestCase {
 		$raw = $this->store->options['swh_webhook_subscriptions'];
 		$this->assertContains( $damaged, $raw, 'A damaged entry is not silently destroyed when another one is saved.' );
 		$this->assertCount( 2, $raw );
+		$this->assertCount( 1, Subscriptions::all() );
+	}
+
+	public function test_an_entry_with_string_enabled_and_created_at_is_listed_and_repaired_on_save(): void {
+		$first  = $this->make( 'A' )['subscription'];
+		$entry  = $this->store->options['swh_webhook_subscriptions'][0];
+		$stored = array_merge( $entry, array( 'enabled' => '0', 'created_at' => '1700000000' ) );
+		$this->store->seed( 'swh_webhook_subscriptions', array( $stored ) );
+
+		$listed = Subscriptions::all();
+		$this->assertCount( 1, $listed );
+		$this->assertFalse( $listed[0]['enabled'] );
+		$this->assertSame( 1700000000, $listed[0]['created_at'] );
+
+		Subscriptions::update( $first['id'], array( 'label' => 'B' ) );
+
+		$raw = $this->store->options['swh_webhook_subscriptions'][0];
+		$this->assertFalse( $raw['enabled'], 'The save writes the repaired types.' );
+		$this->assertSame( 1700000000, $raw['created_at'] );
+		$this->assertSame( 'B', $raw['label'] );
+	}
+
+	public function test_an_upper_case_id_is_lower_cased(): void {
+		$first = $this->make( 'A' )['subscription'];
+		$list  = $this->store->options['swh_webhook_subscriptions'];
+		$this->store->seed( 'swh_webhook_subscriptions', array( array_merge( $list[0], array( 'id' => strtoupper( $first['id'] ) ) ) ) );
+
+		$all = Subscriptions::all();
+
+		$this->assertCount( 1, $all );
+		$this->assertSame( $first['id'], $all[0]['id'] );
+		$this->assertNotNull( Subscriptions::find( $first['id'] ) );
+	}
+
+	public function test_an_entry_that_cannot_be_coerced_is_still_kept_untouched(): void {
+		$first   = $this->make( 'A' )['subscription'];
+		$list    = $this->store->options['swh_webhook_subscriptions'];
+		$damaged = array_merge( $list[0], array( 'id' => '33333333-3333-4333-8333-333333333333', 'enabled' => 'maybe', 'created_at' => 'soon' ) );
+		$this->store->seed( 'swh_webhook_subscriptions', array( $damaged, $list[0] ) );
+
+		Subscriptions::update( $first['id'], array( 'label' => 'B' ) );
+
+		$raw = $this->store->options['swh_webhook_subscriptions'];
+		$this->assertContains( $damaged, $raw );
 		$this->assertCount( 1, Subscriptions::all() );
 	}
 
