@@ -80,12 +80,12 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Behavior:**
 1. If `days <= 0`, exit.
 2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included.
-3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes.
+3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes. Exception: a pre-1.0 ticket's `_ticket_attachment_id` item is deleted from the Media Library when no other post or ticket uses it.
 4. Add a "System Maintenance" internal note for the ticket or the reply (`swh_add_retention_note()`). **The text of a reply is never changed:** under cron, `wp_update_comment()` strips HTML and backslashes from it.
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
 
-**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again.
+**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again. If `delete_post_meta()` fails for a key, the ticket's file step stops without a log and the job goes on to reply cleanup. Earlier keys of that ticket may already be cleared, and the files that were eligible may already be deleted, including a pre-1.0 `_ticket_attachment_id` Media Library item; other shared and Media Library files stay.
 
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
@@ -150,7 +150,7 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 
 **Slow receivers go last.** An attempt that takes 5 seconds or more, DNS lookup included and whatever its result, marks the subscription as slow in the option `swh_webhook_slow_{id}`. A faster attempt clears it. Test pings count too. A run first sends everything due for the other subscriptions. Slow ones share the rest of the 30 seconds and the 50 deliveries: each gets one delivery per round, the one waiting longest first. Turns are not remembered between runs, so when three or more receivers hang at once, a webhook that works but is slow can wait hours, until the hanging ones are auto-paused. Nothing is lost. The mark never pauses anything. A receiver that refuses at once is not slow.
 
-**Queue limit.** A new delivery fails as `queue_full` only when the site has 1,000 queued and its own subscription has its equal share of that queued. So a slow or dead receiver with a long backlog cannot cost the other webhooks their events. See `data-dictionary.md`.
+**Queue limit.** A new delivery fails as `queue_full` only when the site has 1,000 queued and its own subscription has its equal share of that queued. That guarantees each webhook only its equal share of queued deliveries, not every event: once a webhook has its share queued, further deliveries fail as `queue_full` even if a dead receiver's backlog caused the site total to reach 1,000. See `data-dictionary.md`.
 
 **No run lock.** Runs may overlap. Claiming is one conditional `UPDATE`, so only one run can send a delivery, and it also refuses a delivery that another run has just rescheduled. A lock left behind by a crash would stop all sending.
 
@@ -210,7 +210,8 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | PHP dies between saving a pause and failing the queue | The queued deliveries fail as `subscription_paused` in the next run, or when the webhook is enabled again. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
 | Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
-| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. |
+| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. Files deleted before the error stay deleted. |
+| `delete_post_meta()` fails while clearing a ticket's attachment keys | Nothing is logged. Keys cleared before the failure stay cleared, and the job continues with the reply cleanup. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |
 
 ---

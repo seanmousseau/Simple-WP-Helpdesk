@@ -75,7 +75,7 @@ Validation sequence:
 
 1. All three query params (`swh_file`, `swh_ticket`, `token`) must be present and non-empty.
 2. Sanitize filename via `sanitize_file_name()`.
-3. Confirm ticket exists and is `helpdesk_ticket`. A missing file and a file that belongs to another ticket both answer 404 "File not found."
+3. Confirm ticket exists and is `helpdesk_ticket`. A missing file answers 404 "File not found." So does a file that belongs to another ticket, but only for token users and technicians restricted to assigned tickets; other staff skip that check and can fetch any existing file by name.
 4. Confirm caller authority:
    - Logged-in staff with the `edit_posts` capability → allowed.
    - Anonymous → verify `token` against the ticket's `_ticket_token` meta with `hash_equals()`.
@@ -122,7 +122,7 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file |
 | Outside the uploads folder | Never touched |
 
-If the check for other users fails with a database error, nothing is deleted and the tool stops.
+If the check for other users fails with a database error, the tool stops. Files it deleted before the error stay deleted; the file being checked, and those after it, are kept.
 
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 
