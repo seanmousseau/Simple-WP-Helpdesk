@@ -475,9 +475,14 @@ function swh_uninstall() {
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_swh\_%' OR option_name LIKE '_transient_timeout_swh\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	// Outbound webhooks: subscriptions (they hold signing secrets), the pause threshold and
 	// every state option, including ones left by an entry that no longer parses.
-	\SWH\Webhooks\Subscriptions::purge_all();
+	$webhooks_purged = \SWH\Webhooks\Subscriptions::purge_all();
 	// Deliveries hold ticket data. Those of deleted tickets are gone already; this takes the rest.
-	\SWH\Webhooks\Deliveries::delete_all();
+	$deliveries_purged = \SWH\Webhooks\Deliveries::delete_all();
+	if ( ! ( $webhooks_purged && $deliveries_purged ) ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
+		error_log( 'Simple WP Helpdesk: uninstall stopped. The webhook data could not be deleted.' );
+		wp_die( esc_html__( 'A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
+	}
 	// Delete migration flags.
 	delete_option( 'swh_tech_caps_v2' );
 	delete_option( 'swh_comment_type_migrated' );

@@ -464,6 +464,12 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 
 - **Do:** Delete the webhook and the test ticket.
 
+### 8.6.4 — Pause and delete report their clean-up
+
+- **Do:** Pause a webhook that has queued deliveries (take its receiver offline first so some stay queued), then delete it.
+- **Expect:** The pause shows "Paused" and the log lists the queued rows as failed (`subscription_paused`). After the delete the webhook and its log are gone. If a database error stops part of the clean-up, the screen instead shows a warning: "Paused. A few queued deliveries will be marked failed by the next run (within a minute)." after a pause, or "The webhook was deleted, but some of its delivery log could not be removed. ..." after a delete.
+- **Verify:** After the warning on a pause, wait one minute: the log shows the rest as failed.
+
 - [ ] Section 8.6 complete.
 
 ## Section 8.7 — Upgrade from an old version (v4.2.1+) (≈10 min)

@@ -54,6 +54,9 @@
 
 	/** `enabled` of the form when it was opened, or last followed its row. Only a change is sent. */
 	var formEnabled = true;
+	var formLabel   = '';
+	var formUrl     = '';
+	var formEvents  = '';
 
 	/** Where focus goes when the running request ends. Controls are disabled until then, so they cannot take it. */
 	var pendingFocus = null;
@@ -218,6 +221,23 @@
 	function notifyError( message ) {
 		announce( message );
 		toast( message, 'error' );
+	}
+
+	/** The warnings of a success answer as one string, or ''. Plain text; it is never inserted as HTML. */
+	function warningText( data ) {
+		return ( ( data && data.warnings ) || [] ).map( function ( warning ) {
+			return warning.message;
+		} ).join( ' ' );
+	}
+
+	/** A success with warnings is announced and shown as an error, so the warning is not missed. */
+	function notifyWithWarnings( message, data ) {
+		var extra = warningText( data );
+		if ( extra ) {
+			notifyError( message + ' ' + extra );
+		} else {
+			notifyOk( message );
+		}
 	}
 
 	/**
@@ -625,6 +645,9 @@
 				if ( ! loaded ) {
 					focusLogControl( id, 'swh-webhook-log-retry' );
 				}
+			}, function ( err ) {
+				focusLogControl( id, 'swh-webhook-log-retry' );
+				throw err;
 			} );
 		} );
 	}
@@ -635,6 +658,10 @@
 			return loadLog( id ).then( function ( loaded ) {
 				announceLog( id, loaded );
 				focusLogControl( id, loaded ? 'swh-webhook-log-refresh' : 'swh-webhook-log-retry' );
+			}, function ( err ) {
+				// No usable answer. The panel shows its error state, so focus goes to Try again, not <body>.
+				focusLogControl( id, 'swh-webhook-log-retry' );
+				throw err;
 			} );
 		} );
 	}
@@ -673,12 +700,22 @@
 					}
 					focusLogControl( id, loaded ? selector.slice( 1 ) : 'swh-webhook-log-retry' );
 				} );
-			}, function ( err ) {
-				// The request never produced an answer: the action did not run, so the label must not say it does.
+			}, function () {
+				// No answer came back, so the outcome is unknown: the copy may already be queued. Reload the
+				// log so the admin can see, say so, and never resend on their behalf.
 				if ( btn ) {
 					btn.textContent = i18n.resend;
 				}
-				throw err;
+				if ( ! logOf( id ) ) {
+					notifyError( i18n.resendUnknown );
+					return;
+				}
+				return loadLog( id, true ).catch( function () {
+					return false;
+				} ).then( function ( loaded ) {
+					notifyError( i18n.resendUnknown );
+					focusLogControl( id, loaded ? selector.slice( 1 ) : 'swh-webhook-log-retry' );
+				} );
 			} );
 		} );
 	}
@@ -814,6 +851,9 @@
 		} );
 		refs.enabledBox.checked = row ? !! row.active : true;
 		formEnabled = refs.enabledBox.checked;
+		formLabel   = refs.labelInput.value;
+		formUrl     = refs.urlInput.value;
+		formEvents  = checkedEvents().join( ',' );
 		refs.saveBtn.textContent = i18n.save;
 		refs.panel.hidden = false;
 		refs.addBtn.setAttribute( 'aria-expanded', 'true' );
@@ -840,19 +880,34 @@
 		moveFocus( target );
 	}
 
+	function checkedEvents() {
+		return eventBoxes().filter( function ( box ) {
+			return box.checked;
+		} ).map( function ( box ) {
+			return box.value;
+		} );
+	}
+
 	function onSave() {
 		clearFieldErrors();
 		var payload = {
 			label: refs.labelInput.value.trim(),
 			target_url: refs.urlInput.value.trim(),
-			events: eventBoxes().filter( function ( box ) {
-				return box.checked;
-			} ).map( function ( box ) {
-				return box.value;
-			} ),
+			events: checkedEvents(),
 		};
 		if ( editing ) {
 			payload.id = editing;
+			// An edit sends only what the admin changed, so a change made elsewhere since the form opened
+			// (a new URL, say) is not written back over with the old value.
+			if ( refs.labelInput.value === formLabel ) {
+				delete payload.label;
+			}
+			if ( refs.urlInput.value === formUrl ) {
+				delete payload.target_url;
+			}
+			if ( payload.events.join( ',' ) === formEvents ) {
+				delete payload.events;
+			}
 			// An edit sends `enabled` only when the admin changed the box. Otherwise the server leaves
 			// the state alone, so a pause or auto-pause since the form opened is not undone.
 			if ( refs.enabledBox.checked !== formEnabled ) {
@@ -862,6 +917,11 @@
 			payload.enabled = refs.enabledBox.checked ? '1' : '0';
 		}
 		var editedId = editing;
+		if ( editing && Object.keys( payload ).length === 1 ) {
+			// Only the id is left: nothing changed, so there is nothing to send.
+			notifyOk( i18n.nothingToSave );
+			return Promise.resolve();
+		}
 		refs.saveBtn.textContent = i18n.saving;
 
 		return run( function () {
@@ -980,7 +1040,7 @@
 					return;
 				}
 				upsert( res.body.data.subscription );
-				notifyOk( enable ? i18n.resumed : i18n.paused );
+				notifyWithWarnings( enable ? i18n.resumed : i18n.paused, res.body.data );
 				focusRowControl( id, enable ? 'swh-webhook-pause' : 'swh-webhook-resume' );
 			} );
 		} );
@@ -1000,7 +1060,7 @@
 				removeRow( id );
 				closeConfirm( false );
 				moveFocus( refs.addBtn );
-				notifyOk( i18n.deleted );
+				notifyWithWarnings( i18n.deleted, res.body.data );
 			} );
 		} );
 	}
@@ -1125,6 +1185,11 @@
 				}
 			}, 2000 );
 		}
+		function copyFailed() {
+			// The secret stays visible and selectable. The live region tells a screen reader what to do.
+			refs.secretLive.textContent = i18n.copyFailedLive;
+			toast( i18n.copyFailed, 'error' );
+		}
 		function fallback() {
 			if ( stale() ) {
 				return;
@@ -1135,10 +1200,10 @@
 				if ( document.execCommand( 'copy' ) ) {
 					afterCopy();
 				} else {
-					toast( i18n.copyFailed, 'error' );
+					copyFailed();
 				}
 			} catch ( e ) {
-				toast( i18n.copyFailed, 'error' );
+				copyFailed();
 			}
 		}
 		if ( window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText ) {

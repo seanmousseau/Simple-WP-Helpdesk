@@ -89,6 +89,35 @@ final class FactoryResetTest extends TestCase {
 		$this->assertSame( 0, (int) $GLOBALS['wpdb']->pdo->query( 'SELECT COUNT(*) FROM wp_postmeta' )->fetchColumn() );
 	}
 
+	public function test_factory_reset_reports_failure_when_webhook_data_remains(): void {
+		$id = Subscriptions::create( 'CRM', 'https://hooks.example.com/x', array( 'ticket.created' ), true )['subscription']['id'];
+		$this->store->deletes_fail_prefix = 'swh_webhook_subscriptions';
+		$_POST                            = array( 'swh_factory_reset' => '1', 'swh_danger_nonce' => 'n' );
+
+		try {
+			swh_handle_settings_save();
+			$this->fail( 'The reset should have redirected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'swh_notice=delete_failed', $e->getMessage() );
+			$this->assertStringNotContainsString( 'swh_notice=reset', $e->getMessage() );
+		}
+		$this->assertNotNull( Subscriptions::find( $id, true ), 'Nothing says it was reset while a signing secret is left.' );
+	}
+
+	public function test_factory_reset_reports_failure_when_a_delivery_remains(): void {
+		$post = $GLOBALS['wpdb']->seed( 'wp_posts', array( 'post_type' => 'swh_webhook_delivery', 'post_status' => 'swh_failed', 'post_parent' => 999 ) );
+		$GLOBALS['wpdb']->seed( 'wp_postmeta', array( 'post_id' => $post, 'meta_key' => '_swh_webhook_event', 'meta_value' => 'ticket.created' ) );
+		$GLOBALS['wpdb']->fails = fn( $sql ) => str_starts_with( $sql, 'DELETE FROM wp_posts' );
+		$_POST                  = array( 'swh_factory_reset' => '1', 'swh_danger_nonce' => 'n' );
+
+		try {
+			swh_handle_settings_save();
+			$this->fail( 'The reset should have redirected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'swh_notice=delete_failed', $e->getMessage() );
+		}
+	}
+
 	public function test_a_settings_save_without_reset_leaves_webhook_options(): void {
 		Subscriptions::create( 'CRM', 'https://hooks.example.com/x', array( 'ticket.created' ), true );
 		$_POST = array();

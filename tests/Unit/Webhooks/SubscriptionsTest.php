@@ -890,6 +890,39 @@ final class SubscriptionsTest extends TestCase {
 		$left = array_keys( $this->store->options );
 		$this->assertSame( array( 'swh_unrelated', 'swhXwebhookXstateXexample', 'swhXwebhookXslowXexample' ), $left );
 	}
+
+	public function test_purge_all_returns_false_while_an_option_is_left(): void {
+		$id = $this->make( 'A' )['subscription']['id'];
+		Subscriptions::record_failure( $id );
+		$this->store->deletes_fail_prefix = 'swh_webhook_state_';
+
+		$this->assertFalse( Subscriptions::purge_all(), 'A state option survived, so the secrets-bearing data is not all gone.' );
+		$this->assertArrayHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+
+		$this->store->deletes_fail_prefix = null;
+		$this->assertTrue( Subscriptions::purge_all() );
+		$this->assertSame( array(), array_keys( $this->store->options ) );
+	}
+
+	public function test_purge_all_returns_false_when_the_subscription_list_is_left(): void {
+		$this->make( 'A' );
+		$this->store->deletes_fail_prefix = 'swh_webhook_subscriptions';
+
+		$this->assertFalse( Subscriptions::purge_all() );
+	}
+
+	public function test_purge_all_returns_false_when_the_name_query_fails(): void {
+		$this->make( 'A' );
+		$GLOBALS['wpdb']->fails = fn( string $sql ) => str_starts_with( $sql, 'SELECT option_name' );
+
+		$this->assertFalse( Subscriptions::purge_all() );
+	}
+
+	public function test_purge_all_returns_false_when_the_final_count_fails(): void {
+		$GLOBALS['wpdb']->fails = fn( string $sql ) => str_starts_with( $sql, 'SELECT COUNT' );
+
+		$this->assertFalse( Subscriptions::purge_all(), 'An unread count proves nothing.' );
+	}
 }
 
 /** JSON for assertion messages; never fatals. @param mixed $v */

@@ -312,7 +312,7 @@ Check **Delete all Plugin Data when uninstalled** to permanently remove all tick
 | **Delete Client Data** | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
 | **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. If it cannot read or delete the settings, it stops with a "deletion stopped" notice; run it again, because some settings may already be deleted. API keys, the inbound webhook secret, and shared views are deleted |
 
-If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
+If webhook settings or delivery records cannot be fully deleted, a factory reset also stops with the "deletion stopped" notice and keeps your settings; run it again. If the database fails while one of these runs, it stops and shows an error. Tickets that were already deleted stay deleted, and a factory reset then keeps your settings. Run it again to finish.
 
 ---
 

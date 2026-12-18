@@ -83,6 +83,8 @@ Enumerated from `grep -rn "apply_filters(\s*['\"]swh_" simple-wp-helpdesk/`:
 | `swh_sla_open_statuses` | `(string[] $statuses) -> string[]` | Statuses considered "open" by the SLA cron. | post-3.0 | — | `includes/class-cron.php` |
 | `swh_webhook_allowed_hosts` | `(string[] $hosts) -> string[]` | Hosts that outbound webhooks may reach over HTTP or at a private address. Exact match, default empty. See `security-model.md`. | 4.2.0 | — | `src/Webhooks/UrlGuard.php` |
 
+**Webhook storage (4.2.1, #586):** no hook changed. `swh_webhook_failed` does not fire for a failure that could not be stored (a `queue_full` refusal that cannot be saved removes the delivery instead). `Deliveries` methods now return `bool` or throw `RuntimeException` codes on database errors; see `contract-cron.md`.
+
 **Note:** 8 of the 10 filters listed above were wrapped in `swh_apply_deprecated_filter()` in v4.0.0 (#360). They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` notices in `WP_DEBUG` environments. Earliest removal: v5.0. `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are supported.
 
 ## Public REST API v1
@@ -414,6 +416,8 @@ Registered at `simple-wp-helpdesk/simple-wp-helpdesk.php:213`. Handler at `simpl
 | `wp_ajax_swh_send_test_email` | `manage_options` + nonce | Admin-only test email sender. **Internal.** |
 | `wp_ajax_swh_report_data` | `manage_options` + nonce | Reporting data fetch with transient caching. **Internal.** |
 | `wp_ajax_swh_webhook_save`, `_delete`, `_regenerate`, `_ping`, `_threshold`, `_log`, `_redeliver` | `manage_options` + nonce `swh_webhooks` (field `_nonce`) | Outbound webhook management (4.2.0). The signing secret is returned only by create and regenerate. `_log` returns the newest 100 deliveries of one webhook with a fixed list of fields and no body; `_redeliver` queues a copy of one finished delivery, 10 per minute per admin (429 beyond that), and refuses pings, queued or sending deliveries and paused webhooks. See `contract-settings.md` → Outbound webhooks section. **Internal.** |
+
+**Webhook AJAX codes and warnings (4.2.1, #586).** New error: `swh_webhook_log_failed` (500) from `_log` when the delivery log cannot be read: `{ code, message }` only, no rows and no file names, and the screen shows its error state, never the empty one. A success response may carry `warnings`, always the same shape: `data.warnings` is a list of `{ code, message[, field] }`, where `message` is translated plain text for the browser to show escaped (an empty list when there is nothing to say). `_save` already used it for `swh_webhook_url_dns_failure`. New codes: `log_not_cleared` (from `_delete`: the webhook is deleted, part of its delivery log could not be removed and stays until a factory reset) and `queue_cleanup_pending` (from `_save` when it pauses: the webhook is paused, a few queued deliveries are failed by the next cron run, within a minute). `_delete` now answers `{ id, warnings }`.
 
 > **Reports v2 (#359):** `swh_report_data` action accepts optional params:
 > - `range_start`, `range_end` (ISO `Y-m-d` dates) — constrain the reporting window.
