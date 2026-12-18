@@ -778,7 +778,7 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 'swh_queued', 0, 'subscription_unreadable', 1 ), $this->result_of( $id ) );
 	}
 
-	public function test_meta_that_cannot_be_read_after_the_claim_is_a_retry(): void {
+	public function test_meta_that_cannot_be_read_after_the_claim_is_reclaimed_and_retried(): void {
 		$id                     = $this->enqueue();
 		$this->db->before_query = function ( string $sql ): void {
 			// From the read after the claim until the result is stored.
@@ -792,8 +792,9 @@ final class DispatcherTest extends TestCase {
 		$this->db->before_query = null;
 
 		$this->assertSame( array(), $this->http->posts );
-		$this->assertSame( array( 'swh_queued', 0, 'delivery_unreadable', 1 ), $this->result_of( $id ) );
-		$this->now += 60;
+		// The result cannot be stored while the meta cannot be read back: the delivery stays claimed and is reclaimed.
+		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
+		$this->now += 400;
 		Dispatcher::run();
 		$this->assertSame( 'swh_delivered', $this->status_of( $id ) );
 	}
@@ -1283,5 +1284,30 @@ final class DispatcherTest extends TestCase {
 
 		$this->assertCount( 2, $this->rows() );
 		$this->assertSame( array( 'swh_failed', 'swh_failed' ), array_column( $this->rows(), 'post_status' ) );
+	}
+
+	public function test_a_queued_delivery_of_a_deleted_ticket_is_deleted_not_sent(): void {
+		$id = $this->enqueue();
+		$this->db->pdo->exec( 'DELETE FROM wp_posts WHERE ID = 42' ); // Both clean-up queries failed earlier.
+
+		Dispatcher::run();
+
+		$this->assertSame( array(), $this->http->sent, 'A deleted ticket\'s data is never sent.' );
+		$this->assertNull( Deliveries::get( $id ) );
+	}
+
+	public function test_a_delivery_whose_ticket_cannot_be_read_stays_queued(): void {
+		$id              = $this->enqueue();
+		$this->db->fails = fn( $sql ) => str_contains( $sql, "post_type = 'helpdesk_ticket'" );
+
+		Dispatcher::run();
+
+		$this->db->fails = null;
+		$this->assertSame( array(), $this->http->sent );
+		$this->assertSame( 'swh_queued', $this->status_of( $id ) );
+
+		Dispatcher::run();
+
+		$this->assertCount( 1, $this->http->sent, 'Sent once the ticket can be read.' );
 	}
 }

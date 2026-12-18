@@ -161,7 +161,20 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 
 **Schedule upkeep.** `swh_activate()` calls `Dispatcher::sync_schedule()` too, so a reactivated site gets the event back, and the one-minute schedule is already known then, because `Dispatcher::boot()` runs as the plugin file loads. A test ping that is open counts as work to do, so an interrupted ping is cleaned up even when no subscription is enabled; `run()` and `ping()` call `sync_schedule()` after they settle. Before it claims a delivery, a run checks the 30-second budget again, because selecting the next one can take long. A successful result is recorded for the subscription only when the delivery was really finished by this run.
 
-**Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
+**Database errors (4.2.1, #586).** `Deliveries` reports a failed read or write; it never treats one as "nothing there".
+
+| Case | What `Deliveries` does | What is retried |
+|---|---|---|
+| A `DELETE` on `wp_posts` fails | `remove()` returns false at once; the `wp_postmeta` `DELETE` does not run, so a row never loses its meta while it keeps its ticket data. The delete methods return false. | The delivery stays listed and findable; the next delete or the send-time check removes it. |
+| The ID query of a delete fails | `delete_for_subscription()`, `delete_for_ticket()` and `fail_queued()` return false. | The caller can repeat the call. |
+| `delete_all()` | Returns true only when a fresh count finds no delivery post and none of the eight meta keys. | Repeat the call. |
+| The result of a send cannot be stored | `finish()` and `reschedule()` return false before the status changes. The delivery stays `swh_sending` under its claim. | Reclaimed after five minutes and sent again. |
+| The `queue_full` failure cannot be stored | The new row is deleted and `save_failed` is thrown; no `swh_webhook_failed` fires. | Nothing is kept; `Events` logs it. |
+| The ticket lookup fails while storing | The row is deleted and `ticket_unreadable` is thrown. | Nothing is kept; `Events` logs it. |
+| The log query fails | `for_subscription()` throws `log_unreadable`. | The caller shows an error, not an empty log. |
+| A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
+
+ `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
 
 ---
 

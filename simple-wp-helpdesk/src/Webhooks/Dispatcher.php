@@ -309,6 +309,17 @@ final class Dispatcher {
 		if ( '' !== $subscription_id && true !== self::may_send( $subscription_id ) ) {
 			return $subscription_id;
 		}
+		// Deliveries hold the ticket's personal data: a deleted ticket's are never sent, even when the
+		// clean-up at deletion failed. A ticket that cannot be read is not "deleted": the delivery stays queued.
+		if ( $listed['ticket_id'] > 0 ) {
+			if ( Deliveries::ticket_gone( $listed['ticket_id'] ) ) {
+				Deliveries::delete_for_ticket( $listed['ticket_id'] );
+				return $subscription_id;
+			}
+			if ( self::read_failed() ) {
+				return $subscription_id; // The ticket could not be read: not now.
+			}
+		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;
 		}

@@ -27,7 +27,8 @@ starting from the next release after 1.8.
 - SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).
 - REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
 - REST: reply attachment links no longer lead to an address that answers `403`; the new download route has the same access rules as reading the reply (internal notes need `write` scope, restricted technicians see only their tickets) (#583).
-- SLA: on busy sites, tickets that already carry a warning no longer fill the 20-ticket batch, so new warnings and breaches are found on time (#581).
+- Webhooks: the delivery store reports database errors instead of hiding them. A delete that fails leaves the delivery listed (and its data with it, never half-deleted); a result or next attempt that cannot be stored leaves the delivery claimed so it is retried; a queue-full failure that cannot be stored removes the new row; an unreadable ticket or log is an error, not "deleted" or "empty". A queued delivery of a deleted ticket is deleted instead of sent, even if the clean-up at deletion failed (#586).
+ no longer fill the 20-ticket batch, so new warnings and breaches are found on time (#581).
 - SLA: a breach is no longer held back until the warning time when the warning hours are greater than the breach hours. In that case warnings are skipped and the General settings tab shows a notice (#582).
 - Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
 
