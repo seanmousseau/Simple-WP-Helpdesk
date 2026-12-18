@@ -242,3 +242,7 @@ Each requires `manage_options`. Each must be approved by the user in the operato
 | Touch the save handler | This doc + `security-model.md` (nonce + sanitisation) |
 | Touch the toast | `component-inventory.md` + this doc |
 | Add a dangerous action | This doc + `security-model.md` (capability + confirmation) |
+
+## Restrict technicians to assigned tickets
+
+The Assignment & Routing checkbox `swh_restrict_to_assigned` is stored as `swh_settings_routing[restrict_to_assigned]` (`yes`/`no`; the legacy flat key is mirrored). Since 4.2.0 it covers every surface, not only the classic list: see `security-model.md` and `includes/ticket-access.php`. A save that leaves the box unticked stores `no`. Readers must use `swh_get_option( 'routing', 'restrict_to_assigned', 'no' )` (through `swh_is_restricted_to_assigned()`), not the flat key.

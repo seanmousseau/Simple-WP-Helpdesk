@@ -120,10 +120,9 @@ final class Bootstrap {
 		// to build the `Allow:` header (wp-includes/rest-api.php:866-898),
 		// which means RateLimiter::check would otherwise increment twice for
 		// every single HTTP GET — halving the effective per-IP budget.
-		// Cache the computed result on the request and short-circuit.
+		// Cache the computed result in RequestState (not in a request parameter: a client could forge it) and short-circuit.
 		// See Auth::check_request() for the same pattern with scope-aware keys.
-		$cache_key = '_swh_settings_public_auth_result';
-		$cached    = $request->get_param( $cache_key );
+		$cached = RequestState::get( $request, 'settings_public_auth_result' );
 		if ( true === $cached || $cached instanceof WP_Error ) {
 			return $cached;
 		}
@@ -140,7 +139,7 @@ final class Bootstrap {
 		}
 		$hashed = hash_hmac( 'sha256', $raw_ip, wp_salt( 'nonce' ) );
 		$state  = RateLimiter::check( 'swh_rl_ip_' . $hashed, self::PUBLIC_IP_RATE_LIMIT );
-		$request->set_param( '_swh_rate_limit_state', $state );
+		RequestState::set( $request, 'rate_limit_state', $state );
 
 		if ( ! $state['allowed'] ) {
 			$retry_after = max( 1, $state['reset'] - time() );
@@ -152,11 +151,11 @@ final class Bootstrap {
 					'retry_after' => $retry_after,
 				)
 			);
-			$request->set_param( $cache_key, $err );
+			RequestState::set( $request, 'settings_public_auth_result', $err );
 			return $err;
 		}
 
-		$request->set_param( $cache_key, true );
+		RequestState::set( $request, 'settings_public_auth_result', true );
 		return true;
 	}
 
@@ -178,7 +177,7 @@ final class Bootstrap {
 		if ( ! $response instanceof WP_REST_Response || ! $request instanceof WP_REST_Request ) {
 			return $response;
 		}
-		$state = $request->get_param( '_swh_rate_limit_state' );
+		$state = RequestState::get( $request, 'rate_limit_state' );
 		if ( ! is_array( $state ) || ! isset( $state['limit'], $state['remaining'], $state['reset'] ) ) {
 			return $response;
 		}

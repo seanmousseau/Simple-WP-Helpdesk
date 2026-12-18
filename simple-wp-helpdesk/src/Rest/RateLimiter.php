@@ -19,7 +19,7 @@ use function update_option;
  *  - {@see Auth::check_request()} — successful API-key auth calls
  *    `RateLimiter::check( "swh_rl_api_{$key_id}", $limit )` and stashes the
  *    returned state on the request via
- *    `WP_REST_Request::set_param( '_swh_rate_limit_state', $state )`.
+ *    `RequestState::set( $request, 'rate_limit_state', $state )`.
  *  - {@see Bootstrap::settings_public_permission()} — wraps the
  *    `settings/public` route's permission callback to call
  *    `RateLimiter::check( "swh_rl_ip_" . hash_hmac('sha256', $ip, wp_salt('nonce')), 20 )`

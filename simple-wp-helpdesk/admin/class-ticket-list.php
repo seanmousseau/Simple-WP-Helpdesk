@@ -200,7 +200,8 @@ add_action( 'pre_get_posts', 'swh_ticket_list_query' );
 /**
  * Modifies the admin ticket list query for sorting and status/priority filter dropdowns.
  *
- * Also restricts technicians to their assigned tickets when `swh_restrict_to_assigned` is enabled.
+ * The "restrict technicians to assigned tickets" setting is applied to every ticket query by
+ * swh_ticket_access_restrict_query() in includes/ticket-access.php, not here.
  *
  * @since 2.0.0
  * @param WP_Query $query The current query object.
@@ -260,23 +261,6 @@ function swh_ticket_list_query( $query ) {
 		$meta_query['relation'] = 'AND';
 		$query->set( 'meta_query', $meta_query );
 	}
-
-	// Restrict technicians to assigned tickets if enabled.
-	if ( 'yes' === swh_get_string_option( 'swh_restrict_to_assigned', 'no' ) ) {
-		$current_user = wp_get_current_user();
-		if ( in_array( 'technician', (array) $current_user->roles, true ) ) {
-			$meta_query_raw = $query->get( 'meta_query' );
-			$meta_query     = is_array( $meta_query_raw ) ? $meta_query_raw : array();
-			$meta_query[]   = array(
-				'key'   => '_ticket_assigned_to',
-				'value' => $current_user->ID,
-			);
-			if ( empty( $meta_query['relation'] ) ) {
-				$meta_query['relation'] = 'AND';
-			}
-			$query->set( 'meta_query', $meta_query );
-		}
-	}
 }
 
 /**
@@ -295,23 +279,12 @@ add_action( 'load-post.php', 'swh_restrict_ticket_edit' );
  * @return void
  */
 function swh_restrict_ticket_edit() {
-	if ( 'yes' !== swh_get_option( 'routing', 'restrict_to_assigned', 'no' ) ) {
-		return;
-	}
-	$user = wp_get_current_user();
-	if ( ! in_array( 'technician', (array) $user->roles, true ) ) {
-		return;
-	}
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Admin read-only GET param; capability check already performed above.
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Admin read-only GET param; the access check below decides.
 	$post_id = isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
 	if ( ! $post_id ) {
 		return;
 	}
-	$post = get_post( $post_id );
-	if ( ! $post || 'helpdesk_ticket' !== $post->post_type ) {
-		return;
-	}
-	if ( swh_get_int_meta( $post_id, '_ticket_assigned_to' ) !== $user->ID ) {
+	if ( ! swh_user_can_access_ticket( $post_id ) ) {
 		wp_die( esc_html__( 'You are not assigned to this ticket.', 'simple-wp-helpdesk' ), 403 );
 	}
 }

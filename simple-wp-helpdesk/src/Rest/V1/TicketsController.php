@@ -7,6 +7,7 @@ use SWH\Admin\ApiAccessLog;
 use SWH\Concurrency\TicketVersion;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
+use SWH\Rest\RequestState;
 use SWH\Rest\V1\Schemas\Ticket as TicketSchema;
 use WP_Post;
 use WP_Query;
@@ -30,6 +31,7 @@ use function swh_get_string_option;
 use function swh_rest_require;
 use function swh_set_ticket_status;
 use function swh_ticket_fields_snapshot;
+use function swh_user_can_access_ticket;
 use function swh_update_ticket_fields;
 use function update_post_meta;
 use function wp_delete_post;
@@ -532,7 +534,7 @@ final class TicketsController extends WP_REST_Controller {
 	 * @param WP_REST_Request $request   Current request (for key attribution + route).
 	 */
 	private function record_access( int $ticket_id, string $action, WP_REST_Request $request ): void {
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		ApiAccessLog::record(
 			$ticket_id,
 			$action,
@@ -571,7 +573,7 @@ final class TicketsController extends WP_REST_Controller {
 			'source'   => 'rest_v1',
 			'actor_id' => (int) get_current_user_id(),
 		);
-		$api_key = $request->get_param( '_swh_api_key' );
+		$api_key = RequestState::get( $request, 'api_key' );
 		if ( is_array( $api_key ) && isset( $api_key['id'] ) && is_string( $api_key['id'] ) ) {
 			$context['api_key_id'] = $api_key['id'];
 		}
@@ -581,6 +583,9 @@ final class TicketsController extends WP_REST_Controller {
 	/**
 	 * Resolve a post ID to a `helpdesk_ticket` post, or return null when not
 	 * found or wrong type.
+	 *
+	 * A ticket the caller may not open (the "restrict technicians to assigned tickets"
+	 * setting) answers null too, so it looks exactly like a ticket that does not exist.
 	 */
 	private function resolve_ticket( int $id ): ?WP_Post {
 		if ( $id <= 0 ) {
@@ -588,6 +593,9 @@ final class TicketsController extends WP_REST_Controller {
 		}
 		$post = get_post( $id );
 		if ( ! $post instanceof WP_Post || 'helpdesk_ticket' !== $post->post_type ) {
+			return null;
+		}
+		if ( ! swh_user_can_access_ticket( $id ) ) {
 			return null;
 		}
 		return $post;

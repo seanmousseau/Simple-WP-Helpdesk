@@ -26,6 +26,9 @@ final class FileAccessTest extends TestCase {
 	private string $uploads;
 	private bool $staff = false;
 	private int $token_days = 90;
+	private bool $restricted = false;
+	/** @var array<int,string> Ticket ID => assignee, for restricted mode. */
+	private array $assignees = array();
 
 	/** @var array<int, array<string, mixed>> */
 	private array $meta = array();
@@ -41,6 +44,8 @@ final class FileAccessTest extends TestCase {
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
 		$this->staff      = false;
 		$this->token_days = 90;
+		$this->restricted = false;
+		$this->assignees  = array();
 		$this->meta       = array();
 
 		$stubs = array(
@@ -48,9 +53,19 @@ final class FileAccessTest extends TestCase {
 				$rows = $this->db->get_col( "SELECT post_type FROM wp_posts WHERE ID = $id" );
 				return array() === $rows ? null : (object) array( 'ID' => $id, 'post_type' => $rows[0] );
 			},
-			'get_post_meta'     => fn( $id, $key = '', $single = false ) => $this->meta[ $id ][ $key ] ?? '',
+			'get_post_meta'     => fn( $id, $key = '', $single = false ) => '_ticket_assigned_to' === $key ? ( $this->assignees[ $id ] ?? '' ) : ( $this->meta[ $id ][ $key ] ?? '' ),
 			'current_user_can'  => fn( $cap ) => $this->staff && 'edit_posts' === $cap,
-			'get_option'        => fn( $key, $fallback = false ) => 'swh_token_expiration_days' === $key ? $this->token_days : $fallback,
+			'get_option'        => function ( $key, $fallback = false ) {
+				if ( 'swh_settings_routing' === $key ) {
+					return array( 'restrict_to_assigned' => $this->restricted ? 'yes' : 'no' );
+				}
+				return 'swh_token_expiration_days' === $key ? $this->token_days : $fallback;
+			},
+			'get_current_user_id' => fn() => 7,
+			'get_userdata'      => fn( $id ) => (object) array( 'ID' => $id, 'roles' => array( 'technician' ) ),
+			'get_post_type'     => fn( $id ) => 'helpdesk_ticket',
+			'get_post_status'   => fn( $id ) => 'publish',
+			'get_post_field'    => fn( $f, $id ) => 0,
 			'maybe_unserialize' => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			'wp_get_upload_dir' => fn() => array( 'basedir' => $this->uploads, 'baseurl' => 'https://example.com/up' ),
 			'trailingslashit'   => fn( $s ) => rtrim( $s, '/' ) . '/',
@@ -458,5 +473,40 @@ final class FileAccessTest extends TestCase {
 		$this->ticket( 1 );
 		$this->reply( 1, 10, '' );
 		$this->assertSame( 404, $this->request( 1, 'own.pdf' )['status'] );
+	}
+
+	// ---- Restricted technician (restrict-to-assigned) ---- //
+
+	public function test_restricted_technician_opens_files_of_their_own_ticket_including_notes(): void {
+		$this->file( 'mine.pdf' );
+		$this->file( 'note.pdf' );
+		$this->ticket( 1, 'tok', array( '_ticket_attachments' => array( $this->url( 'mine.pdf' ) ) ) );
+		$this->reply( 1, 10, array( $this->url( 'note.pdf' ) ), true );
+		$this->staff      = true;
+		$this->restricted = true;
+		$this->assignees  = array( 1 => '7' );
+		$this->assertSame( 200, $this->request( 1, 'mine.pdf', '' )['status'] );
+		$this->assertSame( 200, $this->request( 1, 'note.pdf', '' )['status'], 'Staff may open internal-note files of a ticket that is theirs.' );
+	}
+
+	public function test_restricted_technician_cannot_use_their_own_ticket_link_for_another_tickets_file(): void {
+		$this->file( 'secret-b.pdf' );
+		$this->ticket( 1, 'tok' );
+		$this->ticket( 2, 'tok2', array( '_ticket_attachments' => array( $this->url( 'secret-b.pdf' ) ) ) );
+		$this->staff      = true;
+		$this->restricted = true;
+		$this->assignees  = array( 1 => '7', 2 => '' );
+		$r = $this->request( 1, 'secret-b.pdf', 'x' );
+		$this->assertSame( 404, $r['status'], 'Ticket A in the link, ticket B\'s file: refused.' );
+		$this->assertSame( '', $r['path'] );
+		$this->assertSame( 403, $this->request( 2, 'secret-b.pdf', 'x' )['status'], 'Ticket B in the link: not theirs.' );
+	}
+
+	public function test_unrestricted_staff_still_open_any_file(): void {
+		$this->file( 'any.pdf' );
+		$this->ticket( 1, 'tok' );
+		$this->ticket( 2, 'tok2', array( '_ticket_attachments' => array( $this->url( 'any.pdf' ) ) ) );
+		$this->staff = true;
+		$this->assertSame( 200, $this->request( 1, 'any.pdf', '' )['status'], 'Setting off: staff open every file, as before.' );
 	}
 }

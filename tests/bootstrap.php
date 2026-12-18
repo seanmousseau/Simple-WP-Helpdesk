@@ -531,3 +531,7 @@ if ( ! function_exists( 'sanitize_key' ) ) {
 		return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
 	}
 }
+
+// The ticket access helpers (restrict technicians to assigned tickets) are called by the REST
+// controllers and helpers; load them once for every test, as the plugin file does.
+require_once SWH_PLUGIN_DIR . 'includes/ticket-access.php';

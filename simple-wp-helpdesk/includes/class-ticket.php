@@ -214,10 +214,11 @@ function swh_merged_grant_holds( int $ticket_id, string $name ): bool {
  * @since 4.2.0
  * @param int    $ticket_id Ticket post ID.
  * @param string $name      File name in the `swh-helpdesk/` folder, as requested.
+ * @param bool   $include_internal Also count the files of internal notes and of replies in the Trash or marked as spam (staff only).
  * @return bool False when the file is not the ticket's, and also when the database or a
  *              stored value is damaged: the answer must never be "yes" by mistake.
  */
-function swh_ticket_has_file( int $ticket_id, string $name ): bool {
+function swh_ticket_has_file( int $ticket_id, string $name, bool $include_internal = false ): bool {
 	global $wpdb;
 	if ( '' === $name || $ticket_id <= 0 ) {
 		return false;
@@ -229,7 +230,7 @@ function swh_ticket_has_file( int $ticket_id, string $name ): bool {
 			swh_query_file_urls(
 				(string) $wpdb->prepare(
 					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- The condition is built from literals.
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ),
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_post_ID = %d AND m.meta_key IN ('_attachments', '_attachment_url') AND " . ( $include_internal ? "c.comment_type = 'helpdesk_reply'" : swh_client_visible_reply_sql( 'c' ) ),
 					$ticket_id
 				),
 				$ticket_id,
@@ -270,7 +271,13 @@ function swh_resolve_file_request( int $ticket_id, string $filename, string $tok
 		return $deny( 404, __( 'Invalid ticket.', 'simple-wp-helpdesk' ) );
 	}
 
-	$is_staff = current_user_can( 'edit_posts' );
+	// Staff skip the token, except a technician restricted to assigned tickets, who may open only
+	// the files of a ticket that is theirs: the file must belong to the ticket in the link, or a
+	// link to their own ticket would open the files of every other ticket.
+	$is_staff = current_user_can( 'edit_posts' ) && swh_user_can_access_ticket( $ticket_id );
+	if ( $is_staff && swh_is_restricted_to_assigned() && ! swh_ticket_has_file( $ticket_id, $filename, true ) ) {
+		return $deny( 404, __( 'File not found.', 'simple-wp-helpdesk' ) );
+	}
 	if ( ! $is_staff ) {
 		$db_token = swh_get_string_meta( $ticket_id, '_ticket_token' );
 		if ( ! $db_token || ! hash_equals( $db_token, $token ) ) {

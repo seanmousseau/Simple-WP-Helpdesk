@@ -203,13 +203,10 @@ final class ApiAccessLogWiringTest extends TestCase {
 
 		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
-		$req->set_param(
-			'_swh_api_key',
-			array(
+		\SWH\Rest\RequestState::set( $req, 'api_key', array(
 				'id'    => 'k_abc',
 				'label' => 'CI',
-			)
-		);
+			) );
 
 		( new TicketsController() )->get_item( $req );
 
@@ -220,17 +217,28 @@ final class ApiAccessLogWiringTest extends TestCase {
 		$this->assertSame( 'k_abc', $entry['key_id'] );
 	}
 
+	public function test_forged_api_key_param_is_not_written_to_the_audit_log(): void {
+		$this->enable_toggle();
+		WP_Mock::userFunction( 'get_post', array( 'args' => array( 42 ), 'return' => $this->fake_post( 42 ) ) );
+		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		// A logged-in user sends {"_swh_api_key": {"id": "k_forged"}}; no key was used.
+		$req->set_param( '_swh_api_key', array( 'id' => 'k_forged', 'label' => 'forged' ) );
+
+		( new TicketsController() )->get_item( $req );
+
+		$this->assertCount( 1, self::$audit_writes );
+		$this->assertNotSame( 'k_forged', self::$audit_writes[0]['value'][0]['key_id'] );
+	}
+
 	public function test_get_tickets_list_does_not_record(): void {
 		$this->enable_toggle();
 
 		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
-		$req->set_param(
-			'_swh_api_key',
-			array(
+		\SWH\Rest\RequestState::set( $req, 'api_key', array(
 				'id'    => 'k_abc',
 				'label' => 'CI',
-			)
-		);
+			) );
 
 		( new TicketsController() )->get_items( $req );
 
@@ -249,13 +257,10 @@ final class ApiAccessLogWiringTest extends TestCase {
 
 		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
-		$req->set_param(
-			'_swh_api_key',
-			array(
+		\SWH\Rest\RequestState::set( $req, 'api_key', array(
 				'id'    => 'k_abc',
 				'label' => 'CI',
-			)
-		);
+			) );
 
 		( new TicketsController() )->get_item( $req );
 
@@ -275,13 +280,10 @@ final class ApiAccessLogWiringTest extends TestCase {
 		$req = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
 		// Empty patch — controller still resolves to a write on this ticket id.
-		$req->set_param(
-			'_swh_api_key',
-			array(
+		\SWH\Rest\RequestState::set( $req, 'api_key', array(
 				'id'    => 'k_abc',
 				'label' => 'CI',
-			)
-		);
+			) );
 
 		( new TicketsController() )->update_item( $req );
 

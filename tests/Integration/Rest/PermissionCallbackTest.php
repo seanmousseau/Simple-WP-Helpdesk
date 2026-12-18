@@ -42,6 +42,26 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		);
 	}
 
+	public function test_forged_auth_cache_params_do_not_authenticate(): void {
+		wp_set_current_user( 0 );
+
+		// JSON body.
+		$json = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
+		$json->set_header( 'content-type', 'application/json' );
+		$json->set_body( '{"_swh_auth_result_read": true, "_swh_auth_result_write": true}' );
+		$this->assertEquals( 401, rest_do_request( $json )->get_status(), 'A forged JSON cache flag must not pass.' );
+
+		// Query string and form body. Only the JSON case above can pass a value that the old
+		// check accepted (a boolean true); these two are regression guards.
+		$query = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
+		$query->set_query_params( array( '_swh_auth_result_read' => '1' ) );
+		$this->assertEquals( 401, rest_do_request( $query )->get_status() );
+
+		$form = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/1' );
+		$form->set_body_params( array( '_swh_auth_result_write' => '1' ) );
+		$this->assertEquals( 401, rest_do_request( $form )->get_status() );
+	}
+
 	public function test_inbox_endpoint_accepts_admin(): void {
 		$admin_id = $this->factory()->user->create( array( 'role' => 'administrator' ) );
 		wp_set_current_user( $admin_id );
@@ -96,11 +116,24 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		$request->set_param( 'id', $ticket );
 		$response = rest_do_request( $request );
 
-		$this->assertEquals(
-			403,
-			$response->get_status(),
-			'Technician without edit_post on this ticket must be rejected in restricted-to-assigned mode.'
-		);
+		// swh/v1: an unreachable ticket answers exactly like a missing one (4.2.0).
+		$missing = new WP_REST_Request( 'GET', '/swh/v1/tickets/999999999' );
+		$missing->set_param( 'id', 999999999 );
+		$missing_response = rest_do_request( $missing );
+		$this->assertEquals( 404, $response->get_status(), 'Restricted technician must get not-found for an unassigned ticket.' );
+		$this->assertEquals( $missing_response->get_status(), $response->get_status() );
+		$this->assertEquals( $missing_response->get_data()['code'] ?? null, $response->get_data()['code'] ?? null );
+
+		// swh-admin/v1 (drawer): refused by the per-ticket edit_post gate.
+		$drawer = new WP_REST_Request( 'GET', "/swh-admin/v1/tickets/{$ticket}" );
+		$drawer->set_param( 'id', $ticket );
+		$this->assertEquals( 403, rest_do_request( $drawer )->get_status(), 'Drawer endpoint must refuse the unassigned ticket.' );
+
+		// The assignee still reads it.
+		wp_set_current_user( $user_a );
+		$own = new WP_REST_Request( 'GET', "/swh/v1/tickets/{$ticket}" );
+		$own->set_param( 'id', $ticket );
+		$this->assertEquals( 200, rest_do_request( $own )->get_status() );
 
 		// Cleanup so other tests don't inherit the setting.
 		delete_option( 'swh_settings_routing' );

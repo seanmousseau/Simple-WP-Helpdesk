@@ -36,7 +36,7 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 | **Max Files Per Upload** | Maximum number of files per submission (0 = unlimited) | `5` |
 | **SLA Warn Hours** | Hours before a ticket is flagged as an SLA warning | `0` (disabled) |
 | **SLA Breach Hours** | Hours before a ticket is flagged as an SLA breach | `0` (disabled) |
-| **Restrict Technicians** | When enabled, technicians only see tickets assigned to them | Off |
+| **Restrict Technicians** | When enabled, technicians only see and open tickets assigned to them: in the inbox, search, ticket screens, bulk actions and the REST API. Administrators always see every ticket | Off |
 
 The General tab also exposes optional **Violet Theme** for admin chrome accents.
 

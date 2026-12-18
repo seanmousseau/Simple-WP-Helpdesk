@@ -389,7 +389,7 @@ final class TicketsControllerTest extends TestCase {
 		$req = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
 		$req->set_param( 'status', 'Resolved' );
-		$req->set_param( '_swh_api_key', array( 'id' => 'k_abc' ) );
+		\SWH\Rest\RequestState::set( $req, 'api_key', array( 'id' => 'k_abc' ) );
 
 		$response = ( new TicketsController() )->update_item( $req );
 		$this->assertSame( 200, $response->get_status() );

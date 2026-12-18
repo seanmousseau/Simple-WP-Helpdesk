@@ -29,12 +29,12 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		$pattern = '/hash_equals\s*\(/';
 		// Allow-list — every legitimate constant-time comparison in the plugin:
 		//   class-portal.php:143 — portal page render
-		//   class-portal.php:646 — portal reply
-		//   class-portal.php:788 — portal close
-		//   class-portal.php:874 — portal reopen
-		//   class-portal.php:955 — portal v2 CSAT redirect
+		//   class-portal.php:647 — portal reply
+		//   class-portal.php:789 — portal close
+		//   class-portal.php:875 — portal reopen
+		//   class-portal.php:956 — portal v2 CSAT redirect
 		//   class-ticket.php:169 — merged-file grant fingerprint (a file hash, not a token)
-		//   class-ticket.php:276 — file proxy token check
+		//   class-ticket.php:283 — file proxy token check
 		//   class-email.php:247  — inbound-email bearer auth
 		//   class-email.php:310  — inbound-email From-address match
 		//   src/Rest/ApiKeys.php:157 — API key prefix comparison (v4.1.0 #365;
@@ -45,12 +45,12 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		// the gap that the v4.0.3 settings UI couldn't surface; no semantic change.
 		$allow = array(
 			'frontend/class-portal.php:143',
-			'frontend/class-portal.php:646',
-			'frontend/class-portal.php:788',
-			'frontend/class-portal.php:874',
-			'frontend/class-portal.php:955',
+			'frontend/class-portal.php:647',
+			'frontend/class-portal.php:789',
+			'frontend/class-portal.php:875',
+			'frontend/class-portal.php:956',
 			'includes/class-ticket.php:169',
-			'includes/class-ticket.php:276',
+			'includes/class-ticket.php:283',
 			'includes/class-email.php:247',
 			'includes/class-email.php:310',
 			'src/Rest/ApiKeys.php:157',

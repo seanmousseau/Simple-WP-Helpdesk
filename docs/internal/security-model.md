@@ -31,7 +31,7 @@
                        └──────────────────────┘
 
                        ┌──────────────────────┐
-  Technician           ┤ Admin ticket editor  │── edit_post + (optional) restrict-to-assigned
+  Technician           ┤ Admin ticket editor  │── edit_post + (optional) restrict-to-assigned (all surfaces)
                        │                      │
                        └──────────────────────┘
 
@@ -77,7 +77,8 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | Reopen own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_reopen_*` — distinct from close so immediate reopen is not blocked) |
 | Submit CSAT rating | none (nopriv AJAX) | nonce + ticket_id match |
 | View "My Tickets" dashboard | logged-in user | `wp_get_current_user()->user_email` equals `_ticket_email` of each shown ticket |
-| Edit a ticket (admin) | `edit_post` on the ticket | (optional) `swh_restrict_to_assigned=yes` filters to the technician's own tickets in the list query and direct `load-post.php` |
+| Edit a ticket (admin) | `edit_post` on the ticket | (optional) `routing/restrict_to_assigned = yes` (4.2.0+): a `technician` who is not an `administrator` gets `do_not_allow` for `read_post`, `edit_post` and `delete_post` on a ticket not assigned to them (`map_meta_cap`), and every ticket query is narrowed by `pre_get_posts` (see `includes/ticket-access.php`). Covers the classic list and edit screen, the inbox, palette, drawer, bulk actions and REST. |
+| Read or change a ticket (REST `swh/v1`) | logged-in `edit_posts`, or API key | A restricted technician gets 404 `swh_rest_not_found` for a ticket not assigned to them, the same answer as a missing ticket. The `swh-admin/v1` routes answer 403 through the `edit_post` check. API keys and other callers with no technician as current user are not narrowed. |
 | Bulk status change | `edit_post` on each ticket | nonce |
 | Inbound email webhook | none (Bearer-authenticated) | `Authorization: Bearer` + subject `[TKT-XXXX]` + sender `hash_equals` |
 | Merge tickets | `manage_options` | nonce |
@@ -87,6 +88,8 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | Read reporting | `manage_options` | nonce on AJAX |
 
 ## REST authentication
+
+**Per-request permission cache (4.2.0).** `Auth::check_request()` caches its answer per request and scope (WP calls `permission_callback` again to build the `Allow:` header). The cache is a private static `WeakMap` keyed by the request object. It must never live in request parameters: `get_param()` also reads the client's JSON body, query string and form body, so a parameter-based cache could be forged (`{"_swh_auth_result_write": true}` passed the check in 4.1.0 and 4.1.1). **Rule: no server state in request parameters.** The auth result, the rate-limit state, the API-key entry and the `settings/public` result live in `SWH\Rest\RequestState` (a `WeakMap` keyed by the request). Never `set_param()` a value the server decided, and never `get_param()` a name the server writes. Forged `_swh_rate_limit_state`, `_swh_api_key` and `_swh_settings_public_auth_result` values are covered by unit tests. Staff file serving: a technician restricted to assigned tickets opens a file only if it belongs to the ticket in the link (internal-note files included) and the ticket is theirs.
 
 All `swh/v1` endpoints authenticate via standard WP REST `permission_callback` (except `inbound-email`, which uses a `Bearer` token in the header — see #441 / #442 callouts in `api-contract.md`). This means:
 

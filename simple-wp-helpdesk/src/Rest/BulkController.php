@@ -134,7 +134,7 @@ class BulkController extends WP_REST_Controller {
 			if ( ! current_user_can( 'edit_post', $id ) ) {
 				$conflicts[] = array(
 					'id'          => $id,
-					'version_now' => TicketVersion::current( $id ),
+					'version_now' => 0, // No ticket data for a ticket the caller may not open.
 					'error'       => 'forbidden',
 				);
 				continue;

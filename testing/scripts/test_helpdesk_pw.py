@@ -891,24 +891,32 @@ def test_10_portal_close_reopen(page: Page):
     check("portal: reopen marks the ticket unread", _post_meta(pid, "_swh_unread") == "1")
 
 
+def _get_restrict_setting() -> str:
+    """Current routing/restrict_to_assigned value ('no' when never saved)."""
+    return wpcli("eval \"echo swh_get_option('routing','restrict_to_assigned','no');\"").strip() or "no"
+
+
+def _set_restrict_setting(value: str) -> None:
+    """Set routing/restrict_to_assigned (grouped option, mirrored to the legacy flat key)."""
+    wpcli(f"eval \"swh_set_option('routing','restrict_to_assigned','{value}');\"")
+
+
 def test_11_access_control(page: Page):
     print("\n[11] Access Control: Unassigned Ticket + Technician Restriction")
 
-    restriction_was = wpcli("option get swh_restrict_to_assigned 2>/dev/null")
-    wpcli("option update swh_restrict_to_assigned yes")
+    restriction_was = _get_restrict_setting()
+    _set_restrict_setting("yes")
 
-    with as_user(page, TECH2_USER, TECH2_PASS):
-        _navigate_admin_list(page)
-        check("access control: tech2 (unassigned) cannot see tech1's ticket",
-              TEST_TICKET_TITLE not in page.inner_text("body"),
-              "ticket should be hidden from unassigned technician")
-        screenshot(page, "16_tech2_restricted_list")
-
-    wp_login(page, ADMIN_USER, ADMIN_PASS)
-    if restriction_was in ("", "no"):
-        wpcli("option delete swh_restrict_to_assigned 2>/dev/null")
-    else:
-        wpcli(f"option update swh_restrict_to_assigned {restriction_was}")
+    try:
+        with as_user(page, TECH2_USER, TECH2_PASS):
+            _navigate_admin_list(page)
+            check("access control: tech2 (unassigned) cannot see tech1's ticket",
+                  TEST_TICKET_TITLE not in page.inner_text("body"),
+                  "ticket should be hidden from unassigned technician")
+            screenshot(page, "16_tech2_restricted_list")
+    finally:
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _set_restrict_setting(restriction_was)
 
 
 def test_12_ticket_list_filters(page: Page):
@@ -6554,6 +6562,202 @@ def test_86_webhooks_ssrf(page: Page):
             wh.reset_receiver()
 
 
+def test_87_restrict_assigned_everywhere(page: Page):
+    """v4.2.0 — "Restrict technicians to assigned tickets" covers the inbox, drawer and REST API.
+
+    With the setting on, technician 1 (assigned to ticket A, not to B) must:
+    - see only A in the inbox list (swh-admin/v1) and be refused B's drawer data (403);
+    - get B from the public REST API exactly as a ticket that does not exist (404);
+    - be refused B's classic edit screen;
+    - see their own name in the drawer's Assignee list (the list was empty before 4.2.0).
+    An administrator still sees both. The setting is put back at the end.
+    """
+    print("\n[87] Restrict to assigned: inbox, drawer, REST")
+
+    tech1_id = wpcli(f"user get {TECH1_USER} --field=ID 2>/dev/null").strip()
+    if not tech1_id.isdigit():
+        skip("87 restrict: setup", "could not resolve technician 1")
+        return
+
+    ids = {}
+    for label, assigned in (("A", tech1_id), ("B", "")):
+        raw = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f'--post_title="Restrict test {label} {_ts}" --porcelain'
+        ).strip()
+        if not raw.isdigit():
+            skip("87 restrict: setup", f"could not create ticket {label}")
+            for made in ids.values():
+                wpcli(f"post delete {made} --force")
+            return
+        ids[label] = raw
+        wpcli(f"post meta update {raw} _ticket_status Open")
+        wpcli(f"post meta update {raw} _ticket_email restrict87@example.com")
+        wpcli(f"post meta update {raw} _swh_version 1")
+        wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+        wpcli(f"post meta update {raw} _ticket_assigned_to {assigned}")
+    a_id, b_id = ids["A"], ids["B"]
+
+    def rest_status(pg, path, nonce, method="GET", body=None):
+        return pg.evaluate(
+            """async ([path, nonce, method, body]) => {
+                const headers = { 'X-WP-Nonce': nonce, 'Accept': 'application/json' };
+                if (body !== null) { headers['Content-Type'] = 'application/json'; }
+                const r = await fetch('/wp-json' + path, {
+                    method, credentials: 'same-origin', headers,
+                    body: body === null ? undefined : JSON.stringify(body),
+                });
+                let data = null;
+                try { data = await r.json(); } catch (e) {}
+                return { status: r.status, body: data };
+            }""",
+            [path, nonce, method, body],
+        )
+
+    # A reply on ticket B, to look for on the Comments screen.
+    secret = f"SECRET87-{_ts}"
+    wpcli(f'comment create --comment_post_ID={b_id} --comment_content="{secret}" '
+          '--comment_type=helpdesk_reply --comment_approved=1 --porcelain')
+
+    restriction_was = _get_restrict_setting()
+    try:
+        # Administrators see both tickets, with the setting on.
+        _set_restrict_setting("yes")
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        admin_nonce = page.evaluate(
+            "fetch('/wp-admin/admin-ajax.php?action=rest-nonce',{credentials:'same-origin'}).then(r=>r.text())"
+        ).strip()
+        r = rest_status(page, f"/swh-admin/v1/tickets/{b_id}", admin_nonce)
+        check("87 restrict: administrator opens the unassigned ticket's drawer data",
+              r["status"] == 200, f"got {r['status']}")
+        wp_logout(page)
+
+        with as_user(page, TECH1_USER, TECH1_PASS):
+            nonce = page.evaluate(
+                "fetch('/wp-admin/admin-ajax.php?action=rest-nonce',{credentials:'same-origin'}).then(r=>r.text())"
+            ).strip()
+
+            # Inbox list (swh-admin/v1).
+            r = rest_status(page, "/swh-admin/v1/tickets?view=all&per_page=200", nonce)
+            listed = {str(t.get("id")) for t in (r["body"] or {}).get("tickets", [])}
+            check("87 restrict: inbox list holds the assigned ticket", a_id in listed, f"status {r['status']}")
+            check("87 restrict: inbox list hides the unassigned ticket", b_id not in listed)
+
+            # Drawer data.
+            r = rest_status(page, f"/swh-admin/v1/tickets/{a_id}", nonce)
+            check("87 restrict: drawer data for the assigned ticket → 200", r["status"] == 200, f"got {r['status']}")
+            r = rest_status(page, f"/swh-admin/v1/tickets/{b_id}", nonce)
+            check("87 restrict: drawer data for the unassigned ticket → 403", r["status"] == 403, f"got {r['status']}")
+
+            # Public REST: an unreachable ticket answers like a missing one.
+            hidden = rest_status(page, f"/swh/v1/tickets/{b_id}", nonce)
+            missing = rest_status(page, "/swh/v1/tickets/999999999", nonce)
+            check("87 restrict: REST v1 unassigned ticket → 404", hidden["status"] == 404, f"got {hidden['status']}")
+            check("87 restrict: REST v1 unassigned answers exactly like a missing ticket",
+                  hidden["status"] == missing["status"]
+                  and (hidden["body"] or {}).get("code") == (missing["body"] or {}).get("code")
+                  and (hidden["body"] or {}).get("message") == (missing["body"] or {}).get("message"),
+                  f"{hidden['body']} vs {missing['body']}")
+            r = rest_status(page, f"/swh/v1/tickets/{a_id}", nonce)
+            check("87 restrict: REST v1 assigned ticket → 200", r["status"] == 200, f"got {r['status']}")
+            r = rest_status(page, "/swh/v1/tickets?per_page=100", nonce)
+            v1_ids = {str(t.get("id")) for t in (r["body"] or [])} if isinstance(r["body"], list) else set()
+            check("87 restrict: REST v1 list holds only assigned tickets",
+                  a_id in v1_ids and b_id not in v1_ids, f"status {r['status']}")
+
+            # Palette search, bulk action and drawer reply on the unassigned ticket.
+            r = rest_status(page, f"/swh/v1/palette/suggest?q={b_id}", nonce)
+            check("87 restrict: palette search by ID does not find the unassigned ticket",
+                  r["status"] == 200 and all(str(t.get("id")) != b_id for t in (r["body"] or {}).get("tickets", [])))
+            r = rest_status(page, "/swh/v1/bulk-action", nonce, "POST",
+                            {"action": "priority", "params": {"priority": "High"},
+                             "ticket_ids": [int(b_id)], "version_map": {b_id: 1}})
+            conflicts = (r["body"] or {}).get("conflicts", [])
+            check("87 restrict: bulk action on the unassigned ticket is refused without its version",
+                  r["status"] == 200 and len(conflicts) == 1 and conflicts[0].get("error") == "forbidden"
+                  and conflicts[0].get("version_now") == 0, str(r["body"]))
+            r = rest_status(page, f"/swh-admin/v1/tickets/{b_id}/reply", nonce, "POST",
+                            {"body": "should not be stored", "expected_version": 1})
+            check("87 restrict: drawer reply to the unassigned ticket → 403", r["status"] == 403, f"got {r['status']}")
+            r = rest_status(page, f"/swh/v1/tickets/{b_id}/replies", nonce)
+            check("87 restrict: REST v1 replies of the unassigned ticket → 404", r["status"] == 404, f"got {r['status']}")
+            r = rest_status(page, f"/swh/v1/tickets/{b_id}/replies", nonce, "POST", {"body": "nope"})
+            check("87 restrict: REST v1 reply to the unassigned ticket → 404", r["status"] == 404, f"got {r['status']}")
+
+            # Comments screen: replies and notes of tickets are not listed.
+            for url in (f"{WP_ADMIN_URL}edit-comments.php?comment_type=helpdesk_reply",
+                        f"{WP_ADMIN_URL}edit-comments.php?p={b_id}"):
+                page.goto(url)
+                page.wait_for_load_state("load")
+                check(f"87 restrict: Comments screen hides ticket replies ({url.split('?')[1]})",
+                      secret not in page.content())
+
+            # Classic Add New: a restricted technician can create a ticket; it is assigned to them.
+            new_title = f"Restrict 87 own ticket {_ts}"
+            page.goto(f"{WP_ADMIN_URL}post-new.php?post_type=helpdesk_ticket")
+            page.wait_for_load_state("load")
+            if page.locator("#title").count() > 0:
+                page.fill("#title", new_title)
+                with suppress(PlaywrightTimeoutError):
+                    page.locator("#publish").click(timeout=5000)
+                    page.wait_for_load_state("load")
+                made = wpcli(f'post list --post_type=helpdesk_ticket --post_status=any --s="{new_title}" --field=ID').strip()
+                if made.split():
+                    own_id = made.split()[0]
+                    ids["own"] = own_id
+                    check("87 restrict: Add New saves and assigns the ticket to its creator",
+                          _post_meta(own_id, "_ticket_assigned_to") == tech1_id,
+                          f"assigned={_post_meta(own_id, '_ticket_assigned_to')!r}")
+                    page.goto(f"{WP_ADMIN_URL}post.php?post={own_id}&action=edit")
+                    check("87 restrict: the creator can open their new ticket",
+                          "not assigned to this ticket" not in page.inner_text("body").lower())
+                else:
+                    check("87 restrict: Add New saves the ticket", False, "ticket not found after publish")
+            else:
+                skip("87 restrict: Add New", "title field not found")
+
+            # Classic edit screen.
+            page.goto(f"{WP_ADMIN_URL}post.php?post={b_id}&action=edit")
+            page.wait_for_load_state("load")
+            check("87 restrict: classic edit screen refuses the unassigned ticket",
+                  "not assigned to this ticket" in page.inner_text("body").lower())
+
+            # Inbox UI: the assigned ticket opens, and its Assignee list names the technician.
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            page.wait_for_load_state("load")
+            with suppress(PlaywrightTimeoutError):
+                inbox_root(page).wait_for(timeout=10000)
+            all_link = page.locator(".swh-inbox-view-link").filter(has_text="All").first
+            if all_link.count() > 0:
+                all_link.click()
+            row = ticket_row(page, a_id)
+            row_found = False
+            with suppress(PlaywrightTimeoutError):
+                row.wait_for(timeout=8000)
+                row_found = True
+            check("87 restrict: inbox shows the assigned ticket", row_found)
+            check("87 restrict: inbox does not show the unassigned ticket", ticket_row(page, b_id).count() == 0)
+            if row_found:
+                row.click()
+                dlg = drawer(page)
+                with suppress(PlaywrightTimeoutError):
+                    dlg.get_by_role("heading", level=2).filter(has_text=f"#{a_id}").wait_for(timeout=8000)
+                assignee = dlg.get_by_label("Assignee")
+                tech1_name = wpcli(f"user get {TECH1_USER} --field=display_name 2>/dev/null").strip()
+                # The technician list is a separate request: wait for it, do not read it once.
+                with suppress(PlaywrightTimeoutError):
+                    assignee.locator("option", has_text=tech1_name).first.wait_for(state="attached", timeout=8000)
+                names = assignee.locator("option").all_inner_texts() if assignee.count() > 0 else []
+                check("87 restrict: drawer Assignee list names the technician",
+                      tech1_name != "" and any(tech1_name in n for n in names), f"options={names!r}")
+            screenshot(page, "87_restrict_assigned")
+    finally:
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _set_restrict_setting(restriction_was)
+        for made in ids.values():
+            wpcli(f"post delete {made} --force")
+
+
 # ── Section registry ──────────────────────────────────────────────────────────
 
 SECTIONS = [
@@ -6640,6 +6844,7 @@ SECTIONS = [
     test_84_webhooks_signing,                  # 84 — v4.2.0 signing + payload (#372)
     test_85_webhooks_retry,                    # 85 — v4.2.0 retries + resend (#373, #375)
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
+    test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_28_cleanup,                  # 28 — always last
 ]
 

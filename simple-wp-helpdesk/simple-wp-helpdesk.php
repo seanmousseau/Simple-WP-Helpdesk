@@ -34,6 +34,7 @@ if ( file_exists( SWH_PLUGIN_DIR . 'vendor/autoload.php' ) ) {
 // Core includes (always loaded).
 require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
+require_once SWH_PLUGIN_DIR . 'includes/ticket-access.php';
 require_once SWH_PLUGIN_DIR . 'includes/insert-helpdesk-reply.php';
 require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
@@ -59,6 +60,7 @@ require_once SWH_PLUGIN_DIR . 'src/Webhooks/Events.php';
 // namespace owner; Phase 3+ controllers plug in via Bootstrap::register_controller().
 // Production single-plugin installs may not ship vendor/autoload.php, so explicitly
 // require the Bootstrap class file before calling its static boot() method.
+require_once SWH_PLUGIN_DIR . 'src/Rest/RequestState.php';
 require_once SWH_PLUGIN_DIR . 'src/Rest/Bootstrap.php';
 \SWH\Rest\Bootstrap::boot();
 
