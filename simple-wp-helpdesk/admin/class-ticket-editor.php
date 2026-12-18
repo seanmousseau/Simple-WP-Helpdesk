@@ -387,12 +387,14 @@ function swh_conversation_meta_box_html( $post ) {
 
 			$attachments = get_comment_meta( (int) $comment->comment_ID, '_attachments', true );
 			if ( ! empty( $attachments ) && is_array( $attachments ) ) {
+				$reply_names = get_comment_meta( (int) $comment->comment_ID, '_swh_reply_orignames', true );
+				$reply_names = is_array( $reply_names ) ? $reply_names : array();
 				echo '<div class="swh-bubble-attachments">';
 				foreach ( $attachments as $url ) {
 					if ( ! is_string( $url ) ) {
 						continue;
 					}
-					echo '<a href="' . esc_url( swh_get_file_proxy_url( $url, $post->ID ) ) . '" target="_blank" class="button button-small" style="margin-right:5px;">' . esc_html( basename( $url ) ) . '</a>';
+					echo '<a href="' . esc_url( swh_get_file_proxy_url( $url, $post->ID ) ) . '" target="_blank" class="button button-small" style="margin-right:5px;">' . esc_html( ! empty( $reply_names[ $url ] ) && is_string( $reply_names[ $url ] ) ? $reply_names[ $url ] : basename( $url ) ) . '</a>';
 				}
 				echo '</div>';
 			}
@@ -749,9 +751,10 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		}
 	}
 
-	$just_replied = false;
-	$attach_urls  = array();
-	$reply_text   = isset( $_POST['swh_tech_reply_text'] ) && is_string( $_POST['swh_tech_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['swh_tech_reply_text'] ) ) : '';
+	$just_replied   = false;
+	$attach_urls    = array();
+	$tech_orignames = null;
+	$reply_text     = isset( $_POST['swh_tech_reply_text'] ) && is_string( $_POST['swh_tech_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['swh_tech_reply_text'] ) ) : '';
 
 	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 	$files_raw  = isset( $_FILES['swh_tech_reply_attachments'] ) && is_array( $_FILES['swh_tech_reply_attachments'] ) ? $_FILES['swh_tech_reply_attachments'] : array();
@@ -765,8 +768,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// below (reply + status-change branching). The helper accepts the
 		// pre-uploaded URL set so the admin path remains the one place that
 		// owns the $_FILES pipeline.
-		$tech_orignames = null;
-		$tech_skipped   = 0;
+		$tech_skipped = 0;
 		// $_FILES array is validated and sanitized inside swh_handle_multiple_uploads(); cannot apply sanitize_text_field() to a file array.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$attach_urls = ! empty( $files_raw ) ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
@@ -810,20 +812,23 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	$status_changed = ( $update && $old_status !== $new_status );
 	$is_resolving   = ( $resolved_status === $new_status );
 
-	$proxy_attach_urls = array_map(
-		function ( $url ) use ( $post_id ) {
-			return swh_get_file_proxy_url( $url, $post_id );
-		},
-		$attach_urls
-	);
+	$proxy_attach_urls  = array();
+	$proxy_attach_names = array();
+	foreach ( $attach_urls as $url ) {
+		$proxy               = swh_get_file_proxy_url( $url, $post_id );
+		$proxy_attach_urls[] = $proxy;
+		if ( is_array( $tech_orignames ) && ! empty( $tech_orignames[ $url ] ) ) {
+			$proxy_attach_names[ $proxy ] = $tech_orignames[ $url ];
+		}
+	}
 
 	if ( $data['email'] ) {
 		if ( $just_replied && $status_changed && $is_resolving ) {
-			swh_send_email( $data['email'], 'swh_em_user_resolved_sub', 'swh_em_user_resolved_body', $data, $proxy_attach_urls, $post_id );
+			swh_send_email( $data['email'], 'swh_em_user_resolved_sub', 'swh_em_user_resolved_body', $data, $proxy_attach_urls, $post_id, $proxy_attach_names );
 		} elseif ( $just_replied && $status_changed ) {
-			swh_send_email( $data['email'], 'swh_em_user_reply_status_sub', 'swh_em_user_reply_status_body', $data, $proxy_attach_urls, $post_id );
+			swh_send_email( $data['email'], 'swh_em_user_reply_status_sub', 'swh_em_user_reply_status_body', $data, $proxy_attach_urls, $post_id, $proxy_attach_names );
 		} elseif ( $just_replied ) {
-			swh_send_email( $data['email'], 'swh_em_user_reply_sub', 'swh_em_user_reply_body', $data, $proxy_attach_urls, $post_id );
+			swh_send_email( $data['email'], 'swh_em_user_reply_sub', 'swh_em_user_reply_body', $data, $proxy_attach_urls, $post_id, $proxy_attach_names );
 		} elseif ( $status_changed ) {
 			$data['message'] = __( 'No additional notes provided.', 'simple-wp-helpdesk' );
 			if ( $is_resolving ) {

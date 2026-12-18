@@ -10,6 +10,10 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Fixed
+
+- File names: a new upload is stored as `<name>-<16 random hex characters>.<ext>`, so a name that retention deleted is never issued again and an old link can never open another ticket's file with the same name. The original name is still shown in the portal, the admin and in emails; files uploaded before this version keep their names (#619).
+
 ## [4.2.1] — 2026-12-18 — Correctness patch
 
 ### Changed

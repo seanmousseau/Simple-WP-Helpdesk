@@ -541,6 +541,46 @@ function swh_get_file_proxy_url( $url, $ticket_id ) {
 }
 
 /**
+ * Picks the stored name of a new upload: `<sanitized stem>-<16 hex><ext>`.
+ *
+ * Used as the `unique_filename_callback` of wp_handle_upload(). The random suffix means a name
+ * that was issued once (and whose file retention later deleted) is never issued again, so an old
+ * link can never open a different ticket's file that happens to carry the same name (#619).
+ * Draws again up to 5 times if the name already exists in $dir, then falls back to
+ * wp_unique_filename(). Files stored before 4.2.2 keep their names.
+ *
+ * @since 4.2.2
+ * @param string $dir  Destination directory.
+ * @param string $name Original file name, without a directory.
+ * @param string $ext  Extension including the leading dot, or an empty string.
+ * @return string The file name to store.
+ */
+function swh_unique_upload_name( $dir, $name, $ext ) {
+	$ext  = (string) $ext;
+	$stem = sanitize_file_name( pathinfo( (string) $name, PATHINFO_FILENAME ) );
+	$stem = pathinfo( $stem, PATHINFO_FILENAME );
+	if ( '' === $stem ) {
+		$stem = 'file';
+	}
+	// 255-byte file name limit: keep room for "-", 16 hex characters and the extension.
+	$room = 255 - 17 - strlen( $ext );
+	if ( strlen( $stem ) > $room ) {
+		$stem = rtrim( substr( $stem, 0, max( 1, $room ) ), '-._ ' );
+		if ( '' === $stem ) {
+			$stem = 'file';
+		}
+	}
+	$dir = trailingslashit( (string) $dir );
+	for ( $i = 0; $i < 5; $i++ ) {
+		$candidate = $stem . '-' . bin2hex( random_bytes( 8 ) ) . $ext;
+		if ( ! file_exists( $dir . $candidate ) ) {
+			return $candidate;
+		}
+	}
+	return wp_unique_filename( $dir, $stem . $ext );
+}
+
+/**
  * Handles uploading one or more files from a $_FILES sub-array to the protected directory.
  *
  * Validates file count, size, and MIME type. Uses wp_handle_upload() with a temporary
@@ -589,8 +629,9 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 		'txt'          => 'text/plain',
 	);
 	$overrides     = array(
-		'test_form' => false,
-		'mimes'     => $allowed_mimes,
+		'test_form'                => false,
+		'mimes'                    => $allowed_mimes,
+		'unique_filename_callback' => 'swh_unique_upload_name',
 	);
 	/* @var string[] $uploaded_urls */ // phpcs:ignore Squiz.PHP.CommentedOutCode.Found -- PHPStan type annotation
 	$uploaded_urls = array();

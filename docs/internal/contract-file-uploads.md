@@ -12,7 +12,7 @@ Attachments on tickets and replies. End-to-end: client upload → MIME validatio
 |---|---|
 | Directory | `wp-content/uploads/swh-helpdesk/` |
 | Protection | `.htaccess` with `Deny from all` (Apache) — direct URL access returns 403 |
-| Filenames | Original filename preserved, deduplicated by WP's `wp_unique_filename` |
+| Filenames | Stored as `<sanitized stem>-<16 lower-case hex from random_bytes(8)><ext>` since 4.2.2 (`swh_unique_upload_name()`, the `unique_filename_callback`; a 250-character stem is shortened so the name fits 255 bytes; after 5 name clashes it falls back to `wp_unique_filename()`). The original name is kept in `_swh_attachment_orignames` / `_swh_reply_orignames` and is the label everywhere. Files stored before 4.2.2 keep their names. |
 | Attachment posts | Standard WP attachment CPT (`attachment` post type, `post_parent` = ticket ID) |
 | Per-ticket meta | `_ticket_attachments` on the ticket — array of file URLs (root-level attachments). See `data-dictionary.md` for the canonical shape. |
 
