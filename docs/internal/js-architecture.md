@@ -140,3 +140,7 @@ npm run format              # Prettier via wp-scripts
 - `accessibility.md` — every JS-rendered UI must satisfy the same WCAG 2.2 AA bar as PHP-rendered UI.
 - `i18n.md` — translation function imports + `wp_set_script_translations()` wiring.
 - `component-inventory.md` — UI primitives shared across JS + CSS.
+
+## Drawer store: error ownership (4.2.1)
+
+The drawer store (`admin-inbox/store/drawer.js`) owns one `error` string. `SAVE_START` and `FETCH_START` clear it; `SAVE_SUCCESS` does not, so with two saves in flight a later success cannot hide an earlier failure. `sendReply` treats a response with `resolve_error` as saved: it dispatches `SAVE_SUCCESS` (new ticket and version), `CLEAR_DRAFT`, then `SAVE_ERROR` with the message. `MetaRow.jsx` lists a status or priority label once when two labels tokenize alike.

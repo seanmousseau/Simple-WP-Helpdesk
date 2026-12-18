@@ -77,6 +77,17 @@ function swh_add_note_failed_arg( $location ) {
 }
 
 /**
+ * Adds the flag that makes the editor show the "reply not saved" notice after the save redirect.
+ *
+ * @since 4.2.1
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_reply_failed_arg( $location ) {
+	return add_query_arg( array( 'swh_reply_failed' => '1' ), is_string( $location ) ? $location : '' );
+}
+
+/**
  * Hooks into admin_notices to tell staff that an internal note was not saved.
  *
  * @since 4.2.0
@@ -98,6 +109,25 @@ function swh_note_not_saved_notice() {
 	}
 	echo '<div class="notice notice-error is-dismissible"><p>';
 	echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	echo '</p></div>';
+}
+
+add_action( 'admin_notices', 'swh_reply_not_saved_notice' );
+/**
+ * Displays an error notice after the post-save redirect when the reply could not be saved.
+ *
+ * Reads the `swh_reply_failed` GET parameter set by `swh_save_ticket_data()`.
+ *
+ * @since 4.2.1
+ * @return void
+ */
+function swh_reply_not_saved_notice() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	if ( ! isset( $_GET['swh_reply_failed'] ) ) {
+		return;
+	}
+	echo '<div class="notice notice-error is-dismissible"><p>';
+	echo esc_html__( 'The reply was not saved or sent. Please send it again.', 'simple-wp-helpdesk' );
 	echo '</p></div>';
 }
 
@@ -768,6 +798,12 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		if ( $reply_result && ! is_wp_error( $reply_result ) ) {
 			$just_replied    = true;
 			$data['message'] = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
+		} else {
+			// Nothing links to this request's uploads, so remove them.
+			swh_discard_uploads( $attach_urls );
+			$attach_urls = array();
+			// Tell the staff member after the redirect; the reply text is gone with the request.
+			add_filter( 'redirect_post_location', 'swh_add_reply_failed_arg', 20 );
 		}
 	}
 

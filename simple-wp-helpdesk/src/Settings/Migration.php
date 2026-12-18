@@ -9,7 +9,7 @@ use function version_compare;
 
 /**
  * One-shot settings schema migration from flat `swh_<key>` options to
- * grouped `swh_settings_<group>` arrays. Idempotent via `swh_db_version`.
+ * grouped `swh_settings_<group>` arrays. Idempotent via `swh_settings_version`.
  *
  * --- Task 3.1 audit findings (2026-05-21) ---
  *
@@ -38,6 +38,9 @@ use function version_compare;
 final class Migration {
 
 	private const TARGET_VERSION = '4.1.0';
+
+	/** Option that records the settings migration; separate from `swh_db_version`, which the installer owns. */
+	private const VERSION_OPTION = 'swh_settings_version';
 
 	/**
 	 * Net-new grouped option defaults introduced after the legacy MAP.
@@ -200,11 +203,19 @@ final class Migration {
 	 * @return void
 	 */
 	public function run(): void {
-		$current = get_option( 'swh_db_version', '0' );
+		$current = get_option( self::VERSION_OPTION, '0' );
 		if ( ! is_string( $current ) ) {
 			$current = '0';
 		}
 		if ( version_compare( $current, self::TARGET_VERSION, '>=' ) ) {
+			return;
+		}
+
+		// A site that has not stored its own marker but whose database version is
+		// already 4.1.0 or later has been migrated: this runs first, on every request.
+		$db_version = get_option( 'swh_db_version', '0' );
+		if ( is_string( $db_version ) && version_compare( $db_version, self::TARGET_VERSION, '>=' ) ) {
+			update_option( self::VERSION_OPTION, self::TARGET_VERSION );
 			return;
 		}
 
@@ -248,7 +259,7 @@ final class Migration {
 			update_option( 'swh_settings_' . $group, $bag );
 		}
 
-		update_option( 'swh_db_version', self::TARGET_VERSION );
+		update_option( self::VERSION_OPTION, self::TARGET_VERSION );
 	}
 
 	/**

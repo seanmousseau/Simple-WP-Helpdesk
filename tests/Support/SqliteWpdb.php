@@ -97,7 +97,7 @@ final class SqliteWpdb {
 			return $this->last_result;
 		}
 		if ( str_contains( $sql, $this->options ) ) {
-			return $this->option_queries->get_col( $sql );
+			return $this->option_read( fn( FakeWpdb $db ) => $db->get_col( $sql ), $sql, array() );
 		}
 		$result = $this->run( $sql );
 		return null === $result ? array() : $result->fetchAll( \PDO::FETCH_COLUMN );
@@ -105,6 +105,9 @@ final class SqliteWpdb {
 
 	/** @return string|null */
 	public function get_var( string $sql ) {
+		if ( str_contains( $sql, $this->options ) ) {
+			return $this->option_read( fn( FakeWpdb $db ) => $db->get_var( $sql ), $sql, null );
+		}
 		$result = $this->run( $sql );
 		$value  = null === $result ? false : $result->fetchColumn();
 		return false === $value ? null : $value;
@@ -140,6 +143,23 @@ final class SqliteWpdb {
 		return array_values( array_filter( $this->queries, fn( $q ) => 0 === strpos( $q, $start ) ) );
 	}
 
+	/**
+	 * A read of the options table, answered from the option store. `$fails` applies to it too.
+	 *
+	 * @param callable(FakeWpdb): mixed $read     Asks the option store.
+	 * @param mixed                     $on_error What a failed query returns.
+	 * @return mixed
+	 */
+	private function option_read( callable $read, string $sql, $on_error ) {
+		$this->queries[]  = $sql;
+		$this->last_error = '';
+		if ( null !== $this->fails && ( $this->fails )( $sql ) ) {
+			$this->last_error = 'simulated database error';
+			return $on_error;
+		}
+		return $read( $this->option_queries );
+	}
+
 	/** Null stands for a database error. */
 	private function run( string $sql ): ?\PDOStatement {
 		if ( null !== $this->before_query ) {
@@ -155,7 +175,7 @@ final class SqliteWpdb {
 			$this->pdo->exec( 'DELETE FROM wp_commentmeta' );
 			foreach ( ( $this->comment_meta )() as $comment_id => $meta ) {
 				foreach ( $meta as $key => $value ) {
-					$this->seed( 'wp_commentmeta', array( 'comment_id' => $comment_id, 'meta_key' => $key, 'meta_value' => (string) $value ) );
+					$this->seed( 'wp_commentmeta', array( 'comment_id' => $comment_id, 'meta_key' => $key, 'meta_value' => is_scalar( $value ) ? (string) $value : serialize( $value ) ) );
 				}
 			}
 		}

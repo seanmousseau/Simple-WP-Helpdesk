@@ -553,6 +553,31 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$this->assertSame( '1', $seen['_is_user_reply'] ?? null );
 	}
 
+	public function test_a_reply_whose_attachment_link_is_not_stored_is_deleted_and_fails(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5010 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => fn( $cid, $key ) => '_attachments' !== $key,
+		) );
+		WP_Mock::userFunction( 'wp_delete_comment', array( 'times' => 1, 'args' => array( 5010, true ), 'return' => true ) );
+		$fired = false;
+		WP_Mock::onAction( 'swh_ticket_replied' )->with( 42, 5010, false )->perform( function () use ( &$fired ) {
+			$fired = true;
+		} );
+
+		$result = swh_insert_helpdesk_reply( 42, array(
+			'body'            => 'See file',
+			'author_email'    => 'client@example.com',
+			'attachment_urls' => array( 'https://example.com/wp-content/uploads/a.png' ),
+			'dispatch_email'  => false,
+		) );
+		$this->assertFalse( $result );
+		$this->assertFalse( $fired, 'Nothing may announce a reply that was removed.' );
+		$this->assertArrayHasKey( 'attachments', $GLOBALS['_swh_insert_reply_last_error'] );
+	}
+
 	public function test_mark_unread_false_suppresses_unread_flag(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5010 ) );

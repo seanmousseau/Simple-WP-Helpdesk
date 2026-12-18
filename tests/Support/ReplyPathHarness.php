@@ -83,6 +83,9 @@ trait ReplyPathHarness {
 	/** @var bool|callable(): bool When true, wp_insert_comment() returns false. */
 	private $insert_fails = false;
 
+	/** @var callable|null Runs when the post-meta cache is cleared, to change the ticket as another request would. */
+	private $on_meta_cache_clear = null;
+
 	/** @var callable(string): bool|null Called with the meta key: true makes update_comment_meta() fail (return false). */
 	private $comment_meta_fails = null;
 
@@ -128,6 +131,7 @@ trait ReplyPathHarness {
 		$this->comment_meta = array();
 		$this->events       = array();
 		$this->insert_fails = false;
+		$this->on_meta_cache_clear = null;
 		$this->comment_meta_fails = null;
 		$this->terms        = array();
 		$this->delete_comment_fails = false;
@@ -144,6 +148,12 @@ trait ReplyPathHarness {
 				? new \WP_Post( array( 'ID' => (int) $id, 'post_type' => 'helpdesk_ticket', 'post_title' => $this->inserted[ $id ]['post_title'] ?? 'Subject', 'post_content' => $this->inserted[ $id ]['post_content'] ?? 'Body' ) )
 				: null,
 			'get_post_meta'         => fn( $id, $key = '', $single = false ) => $this->post_meta[ $id ][ $key ] ?? '',
+			'wp_cache_delete'       => function ( $id, $group = '' ) {
+				if ( 'post_meta' === $group && is_callable( $this->on_meta_cache_clear ) ) {
+					( $this->on_meta_cache_clear )( $id );
+				}
+				return true;
+			},
 			'update_post_meta'      => function ( $id, $key, $value ) {
 				$this->post_meta[ $id ][ $key ] = $value;
 				$this->events[]                 = array( 'post_meta', $id, $key, $value );

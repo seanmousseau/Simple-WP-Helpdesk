@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Simple WP Helpdesk REST API",
-    "version": "4.2.0",
+    "version": "4.2.1",
     "description": "Public REST API for the [Simple WP Helpdesk](https://github.com/seanmousseau/Simple-WP-Helpdesk)\nWordPress plugin (`swh/v1` namespace).\n\nAll authenticated endpoints accept a custom bearer API key (Settings \u2192\nIntegrations \u2192 API Keys, format `swhk_<32 chars>`). Logged-in WordPress\nusers with `edit_posts` are also accepted transparently \u2014 including\nsessions established by WordPress core's Application Passwords feature.\nA single public endpoint (`/settings/public`) requires no auth.\n\nEvery successful response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`,\nand `X-RateLimit-Reset` headers. Over-limit responses also include\n`Retry-After`. List endpoints add `X-WP-Total` + `X-WP-TotalPages`.\n\nError envelope is uniform across the namespace: `{ code, message, data }`\nwhere `data.status` mirrors the HTTP status code.\n",
     "license": {
       "name": "GPL-2.0-or-later",
@@ -496,6 +496,71 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Parent ticket ID.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "reply_id",
+          "in": "path",
+          "required": true,
+          "description": "Reply ID. It must be a reply on this ticket.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "description": "Zero-based position of the file in the reply's `attachments` list.",
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Replies"
+        ],
+        "summary": "Download a reply attachment",
+        "description": "Sends one file of a reply as a download (`Content-Disposition: attachment`,\n`Cache-Control: no-store, private`, `X-Content-Type-Options: nosniff`).\nThe caller needs what reading the reply needs: `read` scope, and a ticket\na technician restricted to assigned tickets may open. The file of an internal\nnote needs `write` scope. A reply in the Trash or marked as spam, a reply of\nanother ticket, an index that does not exist and a file outside the plugin's\nupload folder all answer `404`, with no file name in the error.\n",
+        "operationId": "downloadReplyAttachment",
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -1205,7 +1270,7 @@
           "expected_version": {
             "type": "integer",
             "minimum": 1,
-            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. A value that is\nnot a whole number of 1 or more is a `400`.\n"
+            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. A value that is\nnot a whole number of 1 or more is a `400`. Leave the key out to skip\nthe check. `null` is a `400`.\n"
           }
         }
       },
@@ -1279,7 +1344,8 @@
                 },
                 "url": {
                   "type": "string",
-                  "format": "uri"
+                  "format": "uri",
+                  "description": "Address of the download route for a file in the plugin's folder (needs the same API key). A Media Library file has no route, and keeps its own upload address."
                 },
                 "filename": {
                   "type": [

@@ -452,4 +452,16 @@ final class EventsTest extends TestCase {
 		$this->assertSame( array(), $this->db->queries );
 		$this->assertCount( 1, $this->rows() );
 	}
+
+	public function test_forget_ticket_logs_when_the_cleanup_fails(): void {
+		$sub = $this->subscribe();
+		Deliveries::enqueue( $sub, 'ticket.closed', 42, 1700000000, array() );
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'DELETE FROM wp_posts' );
+
+		do_action( 'before_delete_post', 42, get_post( 42 ) );
+
+		$this->db->fails = null;
+		$this->assertCount( 1, $this->rows(), 'The delivery is still listed, not "done".' );
+		$this->assertStringContainsString( 'Simple WP Helpdesk: webhook deliveries of ticket 42 could not be deleted.', $this->log() );
+	}
 }

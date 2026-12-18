@@ -73,6 +73,22 @@ final class TicketTablesWpdb {
 		return $this->last_result;
 	}
 
+	/**
+	 * Like core: the first column of the first row. Null when there is none, or the query failed.
+	 *
+	 * @return string|null
+	 */
+	public function get_var( string $sql ) {
+		$this->query( $sql );
+		$value = $this->last_result[0] ?? null;
+		return null === $value ? null : (string) $value;
+	}
+
+	/** @return array<int, object> No rows: the upgrade routine's assignee step finds nothing to move. */
+	public function get_results( string $sql ): array {
+		return array();
+	}
+
 	/** @return int|bool Number of rows, or false on an error. */
 	public function query( string $sql ) {
 		$this->last_result = array();

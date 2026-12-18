@@ -348,8 +348,8 @@ class TicketController extends WP_REST_Controller {
 		}
 
 		// Upload first so the reply helper stores the files before it fires
-		// `swh_ticket_replied`. As in the ticket editor, uploaded files stay on
-		// disk if the insert fails.
+		// `swh_ticket_replied`. If the insert fails, this request's uploads
+		// are deleted again below, so a failed reply leaves no stray file.
 		$attach_urls  = array();
 		$attach_names = null;
 		$skipped      = 0;
@@ -392,6 +392,7 @@ class TicketController extends WP_REST_Controller {
 			);
 			// Never resolve, email or report success for a reply that was not saved.
 			if ( ! $comment_id ) {
+				swh_discard_uploads( $attach_urls );
 				return new WP_REST_Response(
 					array(
 						'error'   => 'comment_insert_failed',
@@ -444,15 +445,28 @@ class TicketController extends WP_REST_Controller {
 		}
 
 		if ( $mark_resolved && ! $resolved ) {
-			return new WP_REST_Response(
-				array(
-					'error'   => 'resolve_failed',
-					'message' => $has_reply
-						? __( 'The reply was saved, but the ticket could not be marked resolved. Check the Resolved status in the helpdesk settings.', 'simple-wp-helpdesk' )
-						: __( 'The ticket could not be marked resolved. Check the Resolved status in the helpdesk settings.', 'simple-wp-helpdesk' ),
-				),
-				500
+			$message = $has_reply
+				? __( 'The reply was saved, but the ticket could not be marked resolved. Check the Resolved status in the helpdesk settings.', 'simple-wp-helpdesk' )
+				: __( 'The ticket could not be marked resolved. Check the Resolved status in the helpdesk settings.', 'simple-wp-helpdesk' );
+			if ( ! $has_reply ) {
+				return new WP_REST_Response(
+					array(
+						'error'   => 'resolve_failed',
+						'message' => $message,
+					),
+					500
+				);
+			}
+			// The reply exists, so the client gets the new ticket (and version) with the
+			// resolve failure beside it. Its uploads stay: the saved reply references them.
+			$response              = $this->get_item( $request );
+			$data                  = $response->get_data();
+			$data                  = is_array( $data ) ? $data : array();
+			$data['resolve_error'] = array(
+				'code'    => 'resolve_failed',
+				'message' => $message,
 			);
+			return new WP_REST_Response( $data, 200 );
 		}
 
 		return $this->get_item( $request );

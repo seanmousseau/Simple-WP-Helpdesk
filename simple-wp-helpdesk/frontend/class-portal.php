@@ -277,13 +277,13 @@ function swh_render_client_portal() {
 				swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reopen', is_string( $defs['swh_msg_success_reopen'] ) ? $defs['swh_msg_success_reopen'] : '' ) ) . '</div>';
 			} else {
-				// The ticket is open again and the admin email carries the message.
-				$emailed = false;
+				// The ticket is open again and the admin email carries the text. It has no
+				// file links, because the files are removed below.
 				if ( swh_portal_may_email_unsaved( $rl_key ) ) {
-					$emailed = swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
+					swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data );
 					swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 				}
-				swh_portal_discard_unsaved( $rl_key, $emailed ? array() : $attach_urls );
+				swh_portal_discard_unsaved( $rl_key, $attach_urls );
 				echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your ticket was re-opened, but your message could not be saved. Please send it again as a reply.', 'simple-wp-helpdesk' ) . '</div>';
 			}
 			$reopen_notice = swh_upload_rejection_message( $reopen_rejected );
@@ -307,11 +307,6 @@ function swh_render_client_portal() {
 			$attach_urls = swh_handle_multiple_uploads( $reply_files, $reply_orignames, $reply_skipped, $reply_rejected );
 			$has_files   = ! empty( $attach_urls ); // Derive from actual upload result, not raw file names.
 			if ( $reply_text || $has_files ) {
-				if ( $resolved_status === $data['status'] ) {
-					$data['status'] = $reopened_status;
-					swh_set_ticket_status( $ticket_id, $reopened_status );
-					delete_post_meta( $ticket_id, '_resolved_timestamp' );
-				}
 				$comment_content = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 				$comment_id      = swh_portal_insert_reply(
 					$ticket_id,
@@ -323,6 +318,13 @@ function swh_render_client_portal() {
 						'attachment_names' => is_array( $reply_orignames ) ? $reply_orignames : array(),
 					)
 				);
+				// A reply to a resolved ticket re-opens it, but only when the reply is saved
+				// and the ticket is still resolved now (it may have been closed meanwhile).
+				if ( $comment_id && $resolved_status === $data['status'] && swh_portal_status_is( $ticket_id, $resolved_status ) ) {
+					$data['status'] = $reopened_status;
+					swh_set_ticket_status( $ticket_id, $reopened_status );
+					delete_post_meta( $ticket_id, '_resolved_timestamp' );
+				}
 				$data['message'] = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 				$admin_email     = swh_get_admin_email( $ticket_id );
 				$proxy_urls      = array_map(
@@ -335,9 +337,12 @@ function swh_render_client_portal() {
 					swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
 					echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reply', is_string( $defs['swh_msg_success_reply'] ) ? $defs['swh_msg_success_reply'] : '' ) ) . '</div>';
 				} else {
-					// The admin email carries the message, so the text is not lost.
-					$emailed = swh_portal_may_email_unsaved( $rl_key ) && swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
-					swh_portal_discard_unsaved( $rl_key, $emailed ? array() : $attach_urls );
+					// The admin email carries the text, so it is not lost. It has no file
+					// links, because the files are removed below.
+					if ( swh_portal_may_email_unsaved( $rl_key ) ) {
+						swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
+					}
+					swh_portal_discard_unsaved( $rl_key, $attach_urls );
 					echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply could not be saved. Please try again.', 'simple-wp-helpdesk' ) . '</div>';
 				}
 				$reply_notice = swh_upload_rejection_message( $reply_rejected );
@@ -552,9 +557,7 @@ function swh_portal_may_email_unsaved( string $rl_key ): bool {
  * @return void
  */
 function swh_portal_discard_unsaved( string $rl_key, array $file_urls ): void {
-	foreach ( $file_urls as $url ) {
-		swh_delete_file_by_url( $url );
-	}
+	swh_discard_uploads( $file_urls );
 	swh_release_rate_limit( $rl_key );
 }
 
@@ -594,6 +597,22 @@ function swh_portal_v2_refuse( string $message, int $status, $portal_url = '' ) 
 }
 
 /**
+ * Tells whether a ticket has the given status right now.
+ *
+ * Clears the post-meta cache for the ticket first, so the answer is read from the
+ * database and not from a copy loaded earlier in this request.
+ *
+ * @since 4.2.1
+ * @param int    $ticket_id Ticket ID.
+ * @param string $status    Status to compare with.
+ * @return bool
+ */
+function swh_portal_status_is( int $ticket_id, string $status ): bool {
+	wp_cache_delete( $ticket_id, 'post_meta' );
+	return swh_get_string_meta( $ticket_id, '_ticket_status' ) === $status;
+}
+
+/**
  * Ends a portal v2 request with a plain message page that links back to the ticket.
  *
  * @since 4.2.0
@@ -606,9 +625,9 @@ function swh_portal_v2_message_page( string $message, int $status, $portal_url )
 	$args = array( 'response' => $status );
 	if ( $portal_url ) {
 		$args['link_url']  = $portal_url;
-		$args['link_text'] = __( 'Back to your ticket', 'simple-wp-helpdesk' );
+		$args['link_text'] = esc_html( __( 'Back to your ticket', 'simple-wp-helpdesk' ) );
 	}
-	wp_die( esc_html( $message ), '', $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $args holds a status code, a URL and a label that wp_die() escapes.
+	wp_die( esc_html( $message ), '', $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $args holds a status code, a URL (escaped by wp_die()) and a label escaped above; WordPress 6.0 escapes link_url only.
 }
 
 // ── admin-post.php handlers for portal v2 actions ────────────────────────────
@@ -708,7 +727,7 @@ function swh_handle_portal_v2_reply() {
 
 	// A reply to a resolved ticket re-opens it, but only once the reply is saved: a
 	// request that saves nothing must leave the ticket as it was (#50).
-	if ( $comment_id && $resolved_status === $meta_status ) {
+	if ( $comment_id && $resolved_status === $meta_status && swh_portal_status_is( $ticket_id, $resolved_status ) ) {
 		swh_set_ticket_status( $ticket_id, $reopened_status );
 		delete_post_meta( $ticket_id, '_resolved_timestamp' );
 	}

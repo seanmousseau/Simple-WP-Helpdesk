@@ -10,7 +10,7 @@ use WP_Error;
 /**
  * Unit tests for {@see \SWH\Rest\Errors} — the unified v4.1.0 REST error envelope.
  *
- * Verifies the WP_Error → JSON envelope shape locked in plan_v4.1.0.md Phase 2:
+ * Verifies the WP_Error → JSON envelope shape locked in archive/plan_v4.1.0.md Phase 2:
  *
  * ```json
  * { "code": "swh_rest_<reason>", "message": "...", "data": { "status": <int> } }
@@ -58,7 +58,7 @@ final class ErrorsTest extends TestCase {
 	}
 
 	public function test_enum_codes_have_locked_string_values(): void {
-		// Locked by docs/internal/plan_v4.1.0.md Phase 2 — controllers and
+		// Locked by docs/internal/archive/plan_v4.1.0.md Phase 2 — controllers and
 		// integrators key off these exact strings. Anything that bumps a
 		// constant value is a breaking change.
 		$this->assertSame( 'swh_rest_auth_required', Errors::AUTH_REQUIRED );

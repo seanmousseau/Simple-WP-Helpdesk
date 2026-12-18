@@ -156,6 +156,16 @@ final class TicketEditorVersionTest extends TestCase {
 		$this->assertSame( 'https://x/edit?swh_note_failed=1', swh_add_note_failed_arg( 'https://x/edit' ) );
 	}
 
+	public function test_unsaved_public_reply_adds_an_error_to_the_redirect(): void {
+		$this->boot();
+		$this->insert_fails = true;
+		WP_Mock::expectFilterAdded( 'redirect_post_location', 'swh_add_reply_failed_arg', 20 );
+
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium', 'swh_tech_reply_text' => 'Hello' ) );
+
+		$this->assertSame( 'https://x/edit?swh_reply_failed=1', swh_add_reply_failed_arg( 'https://x/edit' ) );
+	}
+
 	public function test_saved_internal_note_adds_nothing_to_the_redirect(): void {
 		$this->boot();
 		WP_Mock::expectFilterNotAdded( 'redirect_post_location', 'swh_add_note_failed_arg', 20, 1 );

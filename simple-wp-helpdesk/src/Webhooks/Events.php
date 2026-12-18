@@ -157,7 +157,10 @@ final class Events {
 			$id   = self::id( $post_id );
 			$post = $post instanceof \WP_Post ? $post : get_post( $id );
 			if ( $post instanceof \WP_Post && 'helpdesk_ticket' === $post->post_type ) {
-				Deliveries::delete_for_ticket( $id );
+				if ( ! Deliveries::delete_for_ticket( $id ) ) {
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a clean-up that failed. ID only.
+					error_log( sprintf( 'Simple WP Helpdesk: webhook deliveries of ticket %d could not be deleted.', $id ) );
+				}
 			}
 		} catch ( \Throwable $e ) {
 			self::log( 'ticket deletion', $e );

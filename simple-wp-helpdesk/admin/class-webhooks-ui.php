@@ -101,6 +101,7 @@ function swh_webhooks_script_data(): array {
 			'copy'              => __( 'Copy', 'simple-wp-helpdesk' ),
 			'copied'            => __( 'Copied!', 'simple-wp-helpdesk' ),
 			'copyFailed'        => __( 'Copy failed. Select the field and copy it by hand.', 'simple-wp-helpdesk' ),
+			'copyFailedLive'    => __( 'Copy failed. Select the secret and copy it by hand.', 'simple-wp-helpdesk' ),
 			'copyAnnounced'     => __( 'Secret copied to clipboard.', 'simple-wp-helpdesk' ),
 			'secretCreated'     => __( 'Webhook created', 'simple-wp-helpdesk' ),
 			'secretRegenerated' => __( 'New signing secret', 'simple-wp-helpdesk' ),
@@ -149,6 +150,8 @@ function swh_webhooks_script_data(): array {
 			'ms'                => __( '%d ms', 'simple-wp-helpdesk' ),
 			'none'              => __( 'None', 'simple-wp-helpdesk' ),
 			'resend'            => __( 'Resend', 'simple-wp-helpdesk' ),
+			'resendUnknown'     => __( 'No answer. The copy may already be queued. Check the delivery log before you resend.', 'simple-wp-helpdesk' ),
+			'nothingToSave'     => __( 'Nothing to save. No field was changed.', 'simple-wp-helpdesk' ),
 			'resending'         => __( 'Resending…', 'simple-wp-helpdesk' ),
 			/* translators: %s: time of the delivery. */
 			'resendAria'        => __( 'Resend the delivery of %s', 'simple-wp-helpdesk' ),

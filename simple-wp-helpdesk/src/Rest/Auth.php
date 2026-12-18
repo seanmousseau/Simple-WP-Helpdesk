@@ -18,7 +18,7 @@ use function is_user_logged_in;
  * {@see swh_rest_require()} factory to install `check_request()` as its
  * `permission_callback`.
  *
- * Logic order (locked by docs/internal/plan_v4.1.0.md Phase 2):
+ * Logic order (locked by docs/internal/archive/plan_v4.1.0.md Phase 2):
  *
  *  1. Logged-in WP user with the `edit_posts` capability → `true`.
  *  2. Logged-in WP user without `edit_posts` → CAPABILITY_REQUIRED (403).

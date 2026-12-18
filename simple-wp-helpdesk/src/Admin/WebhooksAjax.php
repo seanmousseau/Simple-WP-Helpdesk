@@ -29,7 +29,7 @@ use function wp_unslash;
  *
  * Endpoints, all `wp_ajax_` only (never `nopriv`):
  *   - `swh_webhook_save`       create a webhook, or change one when `id` is given.
- *   - `swh_webhook_delete`     delete a webhook, its log and its schedule.
+ *   - `swh_webhook_delete`     delete a webhook, its log and its schedule. A log that could not be cleared is a warning.
  *   - `swh_webhook_regenerate` replace the signing secret.
  *   - `swh_webhook_ping`       send a test event now.
  *   - `swh_webhook_threshold`  set the auto-pause threshold.
@@ -81,6 +81,16 @@ final class WebhooksAjax {
 
 	/** Rate-limit bucket of resends; the admin's user ID is added. */
 	public const REDELIVER_BUCKET = 'swh_rl_wh_redeliver_';
+
+	/**
+	 * Warning code: the webhook was deleted but part of its delivery log could not be removed.
+	 *
+	 * Warnings ride in a success response as `warnings: [ { code, message[, field] } ]`; the message is translated plain text.
+	 */
+	public const WARNING_LOG_NOT_CLEARED = 'log_not_cleared';
+
+	/** Warning code: the webhook is paused but some queued deliveries are failed by the next cron run. */
+	public const WARNING_QUEUE_CLEANUP_PENDING = 'queue_cleanup_pending';
 
 	/** Longest label {@see Subscriptions} accepts. */
 	private const LABEL_MAX = 60;
@@ -155,10 +165,23 @@ final class WebhooksAjax {
 			self::error( 'swh_webhook_delete_failed', __( 'Could not delete the webhook. It was not removed.', 'simple-wp-helpdesk' ), 500 );
 		}
 		// After the webhook: when it could not be deleted, its log stays with it.
-		Deliveries::delete_for_subscription( $id );
+		$cleared = Deliveries::delete_for_subscription( $id );
 		Dispatcher::sync_schedule();
 
-		wp_send_json_success( array( 'id' => $id ) );
+		$warnings = array();
+		if ( ! $cleared ) {
+			// The webhook is gone; what is left of its log is for a later sweep (#593).
+			$warnings[] = array(
+				'code'    => self::WARNING_LOG_NOT_CLEARED,
+				'message' => __( 'The webhook was deleted, but some of its delivery log could not be removed. The entries stay until a factory reset.', 'simple-wp-helpdesk' ),
+			);
+		}
+		wp_send_json_success(
+			array(
+				'id'       => $id,
+				'warnings' => $warnings,
+			)
+		);
 	}
 
 	/**
@@ -239,7 +262,13 @@ final class WebhooksAjax {
 		$active = Subscriptions::is_active( $id );
 		$format = self::time_format();
 		$rows   = array();
-		foreach ( Deliveries::for_subscription( $id, self::LOG_LIMIT ) as $delivery ) {
+		try {
+			$deliveries = Deliveries::for_subscription( $id, self::LOG_LIMIT );
+		} catch ( \RuntimeException $e ) {
+			// An unreadable log is an error, never the empty state.
+			self::error( 'swh_webhook_log_failed', __( 'The delivery log could not be read. Try again.', 'simple-wp-helpdesk' ), 500 );
+		}
+		foreach ( $deliveries as $delivery ) {
 			$rows[] = self::present_delivery( $delivery, $active, $format );
 		}
 
@@ -384,7 +413,8 @@ final class WebhooksAjax {
 		}
 
 		// Compared with what is active, not with `enabled`: an auto-paused webhook is still enabled.
-		if ( null !== $enabled && Subscriptions::is_active( $id ) !== $enabled && ! Dispatcher::set_enabled( $id, $enabled ) ) {
+		$changed_state = null !== $enabled && Subscriptions::is_active( $id ) !== $enabled;
+		if ( $changed_state && ! Dispatcher::set_enabled( $id, (bool) $enabled ) ) {
 			$saved = array() !== $changes;
 			if ( $enabled ) {
 				$message = $saved
@@ -400,6 +430,14 @@ final class WebhooksAjax {
 				$message,
 				500,
 				array( 'subscription' => self::fresh_row( $id ) )
+			);
+		}
+
+		if ( $changed_state && false === $enabled && ! Dispatcher::last_cleanup_complete() ) {
+			// Paused for good; the next cron run fails the deliveries that could not be failed now.
+			$warnings[] = array(
+				'code'    => self::WARNING_QUEUE_CLEANUP_PENDING,
+				'message' => __( 'Paused. A few queued deliveries will be marked failed by the next run (within a minute).', 'simple-wp-helpdesk' ),
 			);
 		}
 

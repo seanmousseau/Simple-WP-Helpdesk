@@ -83,6 +83,8 @@ Enumerated from `grep -rn "apply_filters(\s*['\"]swh_" simple-wp-helpdesk/`:
 | `swh_sla_open_statuses` | `(string[] $statuses) -> string[]` | Statuses considered "open" by the SLA cron. | post-3.0 | — | `includes/class-cron.php` |
 | `swh_webhook_allowed_hosts` | `(string[] $hosts) -> string[]` | Hosts that outbound webhooks may reach over HTTP or at a private address. Exact match, default empty. See `security-model.md`. | 4.2.0 | — | `src/Webhooks/UrlGuard.php` |
 
+**Webhook storage (4.2.1, #586):** no hook changed. `swh_webhook_failed` does not fire for a failure that could not be stored (a `queue_full` refusal that cannot be saved removes the delivery instead). `Deliveries` methods now return `bool` or throw `RuntimeException` codes on database errors; see `contract-cron.md`.
+
 **Note:** 8 of the 10 filters listed above were wrapped in `swh_apply_deprecated_filter()` in v4.0.0 (#360). They continue to fire for existing listeners (back-compat preserved) but emit `_doing_it_wrong` notices in `WP_DEBUG` environments. Earliest removal: v5.0. `swh_sla_open_statuses` and `swh_webhook_allowed_hosts` are supported.
 
 ## Public REST API v1
@@ -207,7 +209,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 
 **PATCH `/swh/v1/tickets/{id}` body** — any subset of the keys above (no `subject` is required; PATCH is partial). Status / priority / assignee / category / subject / body / requester contact mutations all route through `swh_update_ticket_fields()` (invariant #19, design-document.md). Invalid values return `swh_rest_validation_failed`, but the valid fields in the same request may already be saved (see `expected_version` below), so a client must reload the ticket after a `400`.
 
-**`expected_version` (optional, v4.2.0)** — send the `version` from your last read. It is checked before anything is written, and before the empty-patch shortcut. A stale value returns `409` `swh_rest_version_conflict` with `data.current_version`; nothing is written and no event fires. A value that is not a whole number of 1 or more (`5.5`, `true`, `0`, `-1`, `"abc"`; the digit string `"5"` is accepted) returns `400` `swh_rest_validation_failed` with `data.errors.expected_version`. Omit it and the PATCH behaves as it did in v4.1. A PATCH raises `version` by one only when it actually changes a stored field (a status change already does, and is not counted twice); applying the value a field already has changes nothing. This includes a patch that changes a field and then returns `400` because another field was invalid: the helper writes the valid fields first, and a silent write would defeat the check.
+**`expected_version` (optional, v4.2.0)** — send the `version` from your last read. It is checked before anything is written, and before the empty-patch shortcut. A stale value returns `409` `swh_rest_version_conflict` with `data.current_version`; nothing is written and no event fires. A value that is not a whole number of 1 or more, `null` included (`null`, `5.5`, `true`, `0`, `-1`, `"abc"`; the digit string `"5"` is accepted) returns `400` `swh_rest_validation_failed` with `data.errors.expected_version`. Leave the key out and the PATCH behaves as it did in v4.1; a key sent as `null` is not "left out". A PATCH raises `version` by one only when it actually changes a stored field (a status change already does, and is not counted twice); applying the value a field already has changes nothing. This includes a patch that changes a field and then returns `400` because another field was invalid: the helper writes the valid fields first, and a silent write would defeat the check.
 
 **Error codes** (in addition to the standard `swh_rest_*` envelope from §"Error envelope"):
 
@@ -223,6 +225,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 |---|---|---|---|---|
 | GET | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `read` | 200 + array of reply payloads / 404 if ticket unknown |
 | POST | `/swh/v1/tickets/{id}/replies` | `edit_posts` | `write` | 201 + reply payload / 400 / 404 |
+| GET | `/swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}` | `edit_posts` | `read` (internal note: `write`) | 200 + file bytes / 404 |
 
 Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical reply-insert helper (invariant #20, design-document.md). The controller never calls `wp_insert_comment` directly. Body is `wp_kses_post`-sanitised at the helper boundary; attachment media IDs are validated (must exist, must be `attachment` post type, must pass the MIME allowlist that mirrors `swh_handle_multiple_uploads()`). Internal notes (`is_internal_note=true`) store `_is_internal_note=1` on the comment (if that fails, the comment is deleted and the call fails; if the delete also fails, the unmarked comment stays, the portal can show it, and the logged error needs investigation) and are excluded from GET responses returned to `read`-scope callers.
 
@@ -243,7 +246,7 @@ Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical r
   "is_internal_note": false,
   "created_at": 1716800000,
   "attachments": [
-    { "id": null, "url": "https://example.com/wp-content/uploads/swh-helpdesk/file.pdf", "filename": "file.pdf", "mime": null, "size": null }
+    { "id": null, "url": "https://example.com/wp-json/swh/v1/tickets/42/replies/1001/attachments/0", "filename": "file.pdf", "mime": null, "size": null }
   ],
   "links": {
     "self":   "https://example.com/wp-json/swh/v1/tickets/42/replies/1001",
@@ -251,6 +254,8 @@ Every insertion routes through `swh_insert_helpdesk_reply()` — the canonical r
   }
 }
 ```
+
+**Attachment URLs (v4.2.1, #583).** `attachments[].url` of a file in the plugin's `swh-helpdesk/` folder is the address of the download route `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, not the stored upload address (which the protected uploads folder refuses). A file attached through the API is a Media Library item (`uploads/YYYY/MM/`) and has no route: its `url` stays the public Media Library address, as before 4.2.1. `Reply::from_comment()` decides with `swh_resolve_upload_url()`, the same test the route applies. `index` is the zero-based position in the reply's stored list. The route needs the same access as reading the reply: `read` scope, `swh_user_can_access_ticket()` for a restricted technician, `write` scope for an internal note; the reply must belong to the ticket and not be in the Trash or marked as spam. Every other case, including an index that does not exist and a file outside `swh-helpdesk/`, is a `404` (`swh_rest_not_found`) with no file name in it. The webhook `ticket.replied` body carries the same URLs, so a receiver needs an API key with `read` scope to download a route file.
 
 **POST `/swh/v1/tickets/{id}/replies` body:**
 
@@ -371,7 +376,7 @@ All `swh/v1` endpoints follow a uniform envelope shape. JS clients (admin-inbox,
 | `403` | `{ error: 'forbidden' }` | capability failures | Returned by `ViewsController` when a non-admin attempts a global-scope mutation. |
 | `404` | `{ error: 'not_found' }` | missing ticket / view | Same shape used by `TicketController` and `ViewsController` update paths. |
 | `409` | `{ error: 'version_conflict', current: <full ticket payload> }` | stale optimistic-lock | The `current` payload lets the React inbox reconcile without an extra round-trip. `current.version` reflects server state; client retries with that value. |
-| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `resolve_failed`, `save_failed`. The drawer reply adds a translated `message` the drawer displays. `resolve_failed` means the configured Resolved label is not a valid status; a reply sent with it is already saved. |
+| `500` | `{ error: <code> }` | internal failure | Codes in use: `comment_insert_failed`, `resolve_failed`, `save_failed`. The drawer reply adds a translated `message` the drawer displays. `comment_insert_failed` also deletes the files that request uploaded. `resolve_failed` means the configured Resolved label is not a valid status; a reply sent with it is already saved. A drawer reply that was saved but could not be resolved answers `200` (since 4.2.1) with the normal ticket body plus `resolve_error: { code: 'resolve_failed', message }`; the `500` is kept for a resolve with no reply. A reply that was not saved still deletes its uploads; a saved one keeps them. |
 
 Error envelopes have exactly the keys named above — no extras unless documented per-endpoint (`extras` column in the bulk row). The contract test base asserts both presence of required keys AND absence of undocumented ones.
 
@@ -411,6 +416,8 @@ Registered at `simple-wp-helpdesk/simple-wp-helpdesk.php:213`. Handler at `simpl
 | `wp_ajax_swh_send_test_email` | `manage_options` + nonce | Admin-only test email sender. **Internal.** |
 | `wp_ajax_swh_report_data` | `manage_options` + nonce | Reporting data fetch with transient caching. **Internal.** |
 | `wp_ajax_swh_webhook_save`, `_delete`, `_regenerate`, `_ping`, `_threshold`, `_log`, `_redeliver` | `manage_options` + nonce `swh_webhooks` (field `_nonce`) | Outbound webhook management (4.2.0). The signing secret is returned only by create and regenerate. `_log` returns the newest 100 deliveries of one webhook with a fixed list of fields and no body; `_redeliver` queues a copy of one finished delivery, 10 per minute per admin (429 beyond that), and refuses pings, queued or sending deliveries and paused webhooks. See `contract-settings.md` → Outbound webhooks section. **Internal.** |
+
+**Webhook AJAX codes and warnings (4.2.1, #586).** New error: `swh_webhook_log_failed` (500) from `_log` when the delivery log cannot be read: `{ code, message }` only, no rows and no file names, and the screen shows its error state, never the empty one. A success response may carry `warnings`, always the same shape: `data.warnings` is a list of `{ code, message[, field] }`, where `message` is translated plain text for the browser to show escaped (an empty list when there is nothing to say). `_save` already used it for `swh_webhook_url_dns_failure`. New codes: `log_not_cleared` (from `_delete`: the webhook is deleted, part of its delivery log could not be removed and stays until a factory reset) and `queue_cleanup_pending` (from `_save` when it pauses: the webhook is paused, a few queued deliveries are failed by the next cron run, within a minute). `_delete` now answers `{ id, warnings }`.
 
 > **Reports v2 (#359):** `swh_report_data` action accepts optional params:
 > - `range_start`, `range_end` (ISO `Y-m-d` dates) — constrain the reporting window.

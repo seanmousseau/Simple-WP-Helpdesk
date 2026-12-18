@@ -59,7 +59,7 @@ Same flow, scoped to the authenticated ticket. Reply attachment URLs are stored 
 
 `swh_handle_multiple_uploads()` counts refused files by reason (`size`, `count`, `other`) in its fourth parameter. `swh_upload_rejection_message()` turns the counts into the text shown to the client. A file above PHP's own upload limit counts as `size`.
 
-If the reply cannot be saved, the uploaded files are deleted. The classic form keeps them when the email to staff was sent, because that email links to them.
+If a reply cannot be saved, this request's uploaded files are deleted with `swh_discard_uploads()`. This holds for the classic portal, portal v2, the inbox drawer and the ticket editor. The email to staff carries the text and no file links. A reply whose `_attachments` link cannot be stored is deleted and counts as not saved.
 
 ### Admin ticket editor
 
@@ -79,8 +79,9 @@ Validation sequence:
 4. Confirm caller authority:
    - Logged-in staff with the `edit_posts` capability → allowed.
    - Anonymous → verify `token` against the ticket's `_ticket_token` meta with `hash_equals()`.
-5. `realpath()` the resolved file path; confirm it's under the protected upload directory. Anything outside → 403.
-6. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
+5. `realpath()` the resolved file path and the protected folder; `swh_file_is_inside()` confirms the file is below the folder (path plus directory separator, so a sibling such as `swh-helpdesk-old/` is outside) and is a file. Anything else, or a failed `realpath()` → 404.
+6. Send `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` before `Content-Type` (`swh_file_response_headers()`, 4.2.1).
+7. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
 
 Download URLs use plain query args, not a REST route:
 
@@ -105,13 +106,15 @@ Both run hourly in micro-batches to avoid timeouts, and include tickets in every
 
 Deletes physical files older than N days, but **keeps** the ticket and its replies, word for word. An internal note records the clean-up. It also finds tickets and replies that only have the older keys (`_ticket_attachment_url`, `_ticket_attachment_id`, `_attachment_url`) and clears each key that exists. It reads the meta from the database, after dropping the cached copy, so a stale cache cannot block the queue or add a second note.
 
+A row that retention parked (`_swh_retention_retry_after`, set after a file could not be deleted) keeps only the files that are still on disk in its list. If that list could not be rewritten, the client token path refuses every file of the parked ticket, or listed on the parked reply, because the old list may name a freed file name that another ticket has since taken. Staff access is unchanged.
+
 ### Ticket retention
 
 Deletes entire tickets (and their attachments, comments, and files) that have been inactive for N days. Inactive means that the ticket was not modified and got no reply or note. Notes from attachment retention do not count.
 
 ### Which files are deleted
 
-Retention, the per-email delete, the purge, factory reset and uninstall all use `swh_delete_ticket_file()`. The ticket or reply always loses its reference. The file itself:
+Retention, the per-email delete, the purge, factory reset and uninstall all decide with `swh_plan_ticket_file_deletion()` (and `swh_plan_legacy_attachment_deletion()` for pre-1.0 items). Both only read. `swh_delete_ticket_file()` plans, deletes, and returns false when the file is still there afterwards. The ticket or reply always loses its reference. The file itself:
 
 | File | Result |
 |---|---|
@@ -119,10 +122,10 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | Also listed by another ticket or reply, in any status | Kept until the last of them goes. Tickets merged before 4.2.0 share their files |
 | In the Media Library (a REST reply can attach an existing item) | Kept |
 | Outside `swh-helpdesk/`, and not in the Media Library (as an item, or as a size or original of an item in the same folder) | Deleted. Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding an item |
-| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file |
+| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
-If the check for other users fails with a database error, the tool stops. Files it deleted before the error stay deleted; the file being checked, and those after it, are kept.
+`swh_delete_ticket_and_files()` plans every file and pre-1.0 item of the ticket and its replies before it deletes any. If a check fails with a database error, the tool stops and nothing of that ticket has been deleted. When a file cannot be deleted, the ticket is still deleted, the ticket ID (never the file name) is written to the PHP error log, and the function returns false; the settings page shows "Some files may remain". If `wp_delete_post()` does not return the post, the function throws. If `wp_delete_post()` fails after the files were deleted, the ticket stays listed with references to files that are gone; a retry finishes it. The cron jobs that delete only files keep the reference of a file that stayed and park the row for a day (see `contract-cron.md`).
 
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 
@@ -155,6 +158,8 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 ## REST reply attachments (Phase 4, #363)
 
 `POST /swh/v1/tickets/{id}/replies` accepts `attachments` as an `int[]` of media IDs (NOT a multipart `$_FILES` upload — clients pre-upload through the media library or `/wp-json/wp/v2/media`, then reference the resulting IDs). The reply-insert helper (`swh_insert_helpdesk_reply()`, invariant #20) validates each ID against the same MIME allowlist as `swh_handle_multiple_uploads()` — image/jpeg, image/gif, image/png, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/plain. An ID that does not exist, is not an `attachment` post type, or whose MIME falls outside the allowlist rejects the whole POST with `swh_rest_validation_failed` and `data.errors.attachments` populated.
+
+**Downloading (v4.2.1, #583).** The `url` of each item in a reply's `attachments` (REST and the `ticket.replied` webhook body) is `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, which sends the file as an attachment after the same checks as reading the reply (see `security-model.md`). A webhook receiver needs an API key with `read` scope. Only files in `swh-helpdesk/` are served, and only they get the route URL. A Media Library item (the kind a REST reply attaches, stored under `uploads/YYYY/MM/`) keeps its own public address in `url`. The schema chooses by the stored relative path (`swh_upload_url_to_relative_path()` starts with `swh-helpdesk/`), not by the file on disk, so a protected file that is missing still gets the route URL, and the route answers `404` for it; the raw address of the protected folder is never given out.
 
 The admin save-post path still owns the `$_FILES` pipeline; the helper accepts `attachment_urls` (pre-uploaded URLs from `swh_handle_multiple_uploads()`) as an alternative input shape, so the two paths share the same comment-meta writer without duplicating the upload pipeline.
 

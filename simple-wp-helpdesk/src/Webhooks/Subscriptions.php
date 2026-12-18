@@ -334,11 +334,19 @@ final class Subscriptions {
 	 *
 	 * State options and slow marks are found by prefix, so ones left by an entry that no longer
 	 * parses go too. Each is removed with delete_option(), which also drops its cached copy.
+	 * Then a count straight from the database confirms that none is left, whatever delete_option()
+	 * reported.
+	 *
+	 * @return bool True only when the final count finds no webhook option. False when the names could
+	 *              not be read, an option is left, or the count itself failed.
 	 */
-	public static function purge_all(): void {
+	public static function purge_all(): bool {
 		global $wpdb;
 		foreach ( array( self::STATE_PREFIX, self::SLOW_PREFIX ) as $prefix ) {
 			$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( '' !== $wpdb->last_error ) {
+				return false;
+			}
 			foreach ( is_array( $names ) ? $names : array() as $name ) {
 				if ( is_string( $name ) ) {
 					delete_option( $name );
@@ -347,6 +355,9 @@ final class Subscriptions {
 		}
 		delete_option( self::OPTION );
 		delete_option( self::THRESHOLD_OPTION );
+
+		$left = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name IN (%s, %s)", $wpdb->esc_like( self::STATE_PREFIX ) . '%', $wpdb->esc_like( self::SLOW_PREFIX ) . '%', self::OPTION, self::THRESHOLD_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return ! self::read_failed() && is_numeric( $left ) && 0 === (int) $left;
 	}
 
 	/**

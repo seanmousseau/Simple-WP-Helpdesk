@@ -8,6 +8,8 @@ use WP_Comment;
 use function get_comment_meta;
 use function get_userdata;
 use function rest_url;
+use function swh_upload_url_to_relative_path;
+use function wp_get_upload_dir;
 use function wp_attachment_is;
 
 /**
@@ -168,13 +170,22 @@ final class Reply {
 		$names       = get_comment_meta( $id, '_swh_reply_orignames', true );
 		if ( is_array( $urls ) ) {
 			$name_map = is_array( $names ) ? $names : array();
-			foreach ( $urls as $url ) {
+			// The position in the stored list is the download route's index, so entries
+			// that are skipped here keep their number.
+			foreach ( array_values( $urls ) as $index => $url ) {
 				if ( ! is_string( $url ) || '' === $url ) {
 					continue;
 				}
+				// Decided by the stored path, not by the file on disk: anything in the plugin's own
+				// folder always gets the route (it answers 404 when the file cannot be found), so the
+				// raw address of the protected folder is never given out. Other files keep their address.
+				$relative      = swh_upload_url_to_relative_path( $url, (string) wp_get_upload_dir()['baseurl'] );
+				$link          = str_starts_with( $relative, 'swh-helpdesk/' )
+					? rest_url( self::REST_NAMESPACE . '/tickets/' . $ticket_id . '/replies/' . $id . '/attachments/' . $index )
+					: $url;
 				$attachments[] = array(
 					'id'       => null,
-					'url'      => $url,
+					'url'      => $link,
 					'filename' => isset( $name_map[ $url ] ) && is_string( $name_map[ $url ] ) ? $name_map[ $url ] : null,
 					'mime'     => null,
 					'size'     => null,

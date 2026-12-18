@@ -157,17 +157,26 @@ function swh_process_retention_attachments() {
 	$threshold_date = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
 	try {
 		// Every status: files of a trashed ticket are personal data too.
-		$ticket_ids = swh_find_ticket_ids_in_any_status(
-			array(
-				'modified_before' => $threshold_date,
-				'meta_keys'       => array( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-				'limit'           => 1,
-			)
+		$query = array(
+			'modified_before' => $threshold_date,
+			'meta_keys'       => array( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+			'not_parked'      => time(),
+			'limit'           => 1,
 		);
-		foreach ( $ticket_ids as $ticket_id ) {
-			swh_purge_ticket_attachments( $ticket_id, $days );
+		// A ticket or reply whose file cannot be deleted is parked for a day (see swh_park_retention_row()),
+		// so the job goes on to the next one in the same run instead of waiting behind it.
+		swh_clear_orphan_retention_markers();
+		for ( $attempt = 0; $attempt < 5; $attempt++ ) {
+			$ticket_ids = swh_find_ticket_ids_in_any_status( $query );
+			if ( array() === $ticket_ids || swh_purge_ticket_attachments( $ticket_ids[0], $days ) ) {
+				break;
+			}
 		}
-		swh_purge_next_reply_attachments( $threshold_date, $days );
+		for ( $attempt = 0; $attempt < 5; $attempt++ ) {
+			if ( swh_purge_next_reply_attachments( $threshold_date, $days ) ) {
+				break;
+			}
+		}
 	} catch ( RuntimeException $e ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job. The next run tries again.
 		error_log( 'Simple WP Helpdesk: attachment retention stopped. ' . $e->getMessage() );
@@ -182,22 +191,55 @@ function swh_process_retention_attachments() {
  * @since 4.2.0
  * @param int $ticket_id Ticket post ID.
  * @param int $days      Retention period, for the note.
- * @return void
+ * @return bool False when a file could not be deleted. The ticket then still lists it.
  * @throws RuntimeException When the database fails. The ticket then still lists its files.
  */
-function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
+function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 	global $wpdb;
 	$except  = array( 'ticket' => $ticket_id );
 	$damaged = false;
 	// A cached copy of the meta may hide a key that the database has. Decide from the database.
 	wp_cache_delete( $ticket_id, 'post_meta' );
-	$urls = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
-	foreach ( $urls as $url ) {
-		swh_delete_ticket_file( $url, $except );
-	}
+	$urls      = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
+	$deleted   = true;
+	$failed    = array();
 	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
+	// Mark the ticket before the first deletion. While the marker is there, the client token path
+	// opens none of its files, so a list that cannot be cut later cannot expose a freed name.
+	// A marker of 0 keeps the ticket selectable for this run (see swh_find_ticket_ids_in_any_status()).
+	if ( ! swh_mark_retention_row( 'post', $ticket_id, 0 ) ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: attachment retention skipped ticket %d because it could not be marked; no file was deleted.', $ticket_id ) );
+		return false;
+	}
+	foreach ( $urls as $i => $url ) {
+		try {
+			if ( ! swh_delete_ticket_file( $url, $except ) ) {
+				$deleted  = false;
+				$failed[] = $url;
+			}
+		} catch ( RuntimeException $e ) {
+			// Earlier files may be gone already. Only this one and the rest are still listed, and the marker stays.
+			swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged );
+			swh_mark_retention_row( 'post', $ticket_id, time() + DAY_IN_SECONDS );
+			throw $e;
+		}
+	}
 	if ( $legacy_id ) {
-		swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except );
+		try {
+			$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
+		} catch ( RuntimeException $e ) {
+			swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged );
+			swh_mark_retention_row( 'post', $ticket_id, time() + DAY_IN_SECONDS );
+			throw $e;
+		}
+	}
+	if ( ! $deleted ) {
+		// Only the files that are still there stay listed. A name that was deleted is free again,
+		// and another ticket's upload may take it; this ticket's token must not open that file.
+		swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged );
+		swh_park_retention_row( 'post', $ticket_id );
+		return false;
 	}
 	// Clear exactly the keys this run processed. A ticket that only has the oldest
 	// keys is cleaned up too, and none of them is selected again.
@@ -208,17 +250,45 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): void {
 		}
 		$had_keys = true;
 		if ( ! delete_post_meta( $ticket_id, $key ) ) {
-			return; // The reference stays, so the next run tries again.
+			return true; // The reference and the marker stay, so the next run tries again.
 		}
 	}
+	// The marker goes only after the lists are cleared. If it stays, swh_clear_orphan_retention_markers() removes it later.
+	if ( ! delete_post_meta( $ticket_id, '_swh_retention_retry_after' ) ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the retention marker of ticket %d could not be removed; a later run tries again.', $ticket_id ) );
+	}
 	if ( ! $had_keys ) {
-		return;
+		return true;
 	}
 	if ( $damaged ) {
 		swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 	} elseif ( $urls || $legacy_id ) {
 		/* translators: %d: number of days for retention */
 		swh_add_retention_note( $ticket_id, sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ) );
+	}
+	return true;
+}
+
+/**
+ * Removes retention markers from rows that have no attachment key left.
+ *
+ * A marker is deleted after the lists are cleared. If that delete failed, the row keeps a marker
+ * that the purge queries never select again (they need an attachment key), and the client path
+ * would hide the files of later replies. A marker that is due and has nothing left to protect goes.
+ *
+ * @since 4.2.1
+ * @return void
+ * @throws RuntimeException When a query fails.
+ */
+function swh_clear_orphan_retention_markers(): void {
+	global $wpdb;
+	$now = time();
+	foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT r.post_id FROM {$wpdb->postmeta} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} k WHERE k.post_id = r.post_id AND k.meta_key IN ( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ) ) LIMIT 10", $now ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		delete_post_meta( (int) $id, '_swh_retention_retry_after' );
+	}
+	foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT r.comment_id FROM {$wpdb->commentmeta} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} k WHERE k.comment_id = r.comment_id AND k.meta_key IN ( '_attachments', '_attachment_url' ) ) LIMIT 10", $now ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		delete_comment_meta( (int) $id, '_swh_retention_retry_after' );
 	}
 }
 
@@ -239,14 +309,14 @@ function swh_damaged_list_note(): string {
  * @since 4.2.0
  * @param string $threshold_date UTC time as `Y-m-d H:i:s`.
  * @param int    $days           Retention period, for the note.
- * @return void
+ * @return bool False when a file could not be deleted. The reply then still lists it.
  * @throws RuntimeException When the database fails. The reply then still lists its files.
  */
-function swh_purge_next_reply_attachments( string $threshold_date, int $days ): void {
+function swh_purge_next_reply_attachments( string $threshold_date, int $days ): bool {
 	global $wpdb;
 	// Direct SQL, like the ticket query: every status, and the date in UTC.
 	$comment_ids = swh_deletion_query(
-		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ( '_attachments', '_attachment_url' ) AND "
+		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ( '_attachments', '_attachment_url' ) AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} r WHERE r.comment_id = c.comment_ID AND r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 > " . time() . ' ) AND '
 		. swh_older_than_sql( 'c.comment_date', $threshold_date ) . ' ORDER BY c.comment_ID ASC LIMIT 1'
 	);
 	foreach ( $comment_ids as $id ) {
@@ -255,8 +325,33 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		$ticket_id  = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
 		$damaged    = false;
 		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
-		foreach ( $urls as $url ) {
-			swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) );
+		$deleted    = true;
+		$failed     = array();
+		// Mark the reply before the first deletion; see swh_purge_ticket_attachments().
+		if ( ! swh_mark_retention_row( 'comment', $comment_id, 0 ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+			error_log( sprintf( 'Simple WP Helpdesk: attachment retention skipped reply %d (ticket %d) because it could not be marked; no file was deleted.', $comment_id, $ticket_id ) );
+			return false;
+		}
+		foreach ( $urls as $i => $url ) {
+			try {
+				if ( ! swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) ) ) {
+					$deleted  = false;
+					$failed[] = $url;
+				}
+			} catch ( RuntimeException $e ) {
+				// Earlier files may be gone already. Only this one and the rest are still listed.
+				swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged );
+				swh_mark_retention_row( 'comment', $comment_id, time() + DAY_IN_SECONDS );
+				throw $e;
+			}
+		}
+		if ( ! $deleted ) {
+			// The reply keeps only the files that are still there, so a later run tries again
+			// and a freed name cannot be opened through this reply.
+			swh_keep_only_failed_files( 'comment', $comment_id, $failed, $damaged );
+			swh_park_retention_row( 'comment', $comment_id, $ticket_id );
+			return false;
 		}
 		// Clear exactly the keys that were read; a reply with only the oldest key is not picked again.
 		// A cached copy of the meta may hide a key that the database has, so drop it first.
@@ -267,7 +362,15 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 				$cleared = false;
 			}
 		}
-		if ( ! $cleared || ! $comment instanceof WP_Comment ) {
+		if ( ! $cleared ) {
+			continue; // The marker stays, so the next run tries again.
+		}
+		// The marker goes only after the lists are cleared. If it stays, swh_clear_orphan_retention_markers() removes it later.
+		if ( ! delete_comment_meta( $comment_id, '_swh_retention_retry_after' ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+			error_log( sprintf( 'Simple WP Helpdesk: the retention marker of reply %d (ticket %d) could not be removed; a later run tries again.', $comment_id, $ticket_id ) );
+		}
+		if ( ! $comment instanceof WP_Comment ) {
 			continue;
 		}
 		if ( $damaged ) {
@@ -277,6 +380,119 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 			swh_add_retention_note( $ticket_id, sprintf( __( 'Attachments of the reply from %1$s automatically purged (older than %2$d days).', 'simple-wp-helpdesk' ), swh_format_comment_date( $comment ), $days ) );
 		}
 	}
+	return true;
+}
+
+/**
+ * Cuts the stored file lists of a ticket or reply down to the files that could not be deleted.
+ *
+ * Each readable list keeps only those URLs, and so does the original-name map. A damaged
+ * value is never rewritten: it may still name files. When a write fails, the old list
+ * stays and the failure is logged by ID.
+ *
+ * @since 4.2.1
+ * @param string   $type    `post` (a ticket) or `comment` (a reply).
+ * @param int      $id      Ticket or reply ID.
+ * @param string[] $failed  URLs of the files that are still on disk.
+ * @param bool     $damaged True when a stored value could not be read; the name map is then left as it is.
+ * @return bool False when a list could not be written.
+ */
+function swh_keep_only_failed_files( string $type, int $id, array $failed, bool $damaged = false ): bool {
+	$post = 'post' === $type;
+	$keys = $post
+		? array(
+			'list'  => '_ticket_attachments',
+			'url'   => '_ticket_attachment_url',
+			'names' => '_swh_attachment_orignames',
+		)
+		: array(
+			'list'  => '_attachments',
+			'url'   => '_attachment_url',
+			'names' => '_swh_reply_orignames',
+		);
+	$ok   = true;
+	$get  = static fn( string $key ) => $post ? get_post_meta( $id, $key, true ) : get_comment_meta( $id, $key, true );
+	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
+	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
+
+	$failed = array_values( array_unique( $failed ) );
+	// A list: keep the failed URLs. A single-URL value: keep it only when it failed.
+	$current = $get( $keys['list'] );
+	if ( is_array( $current ) ) {
+		$kept = array_values( array_intersect( array_filter( $current, 'is_string' ), $failed ) );
+		if ( $kept !== $current ) {
+			$ok = ( array() === $kept ? $drop( $keys['list'] ) : $put( $keys['list'], $kept ) );
+		}
+	}
+	$single = $get( $keys['url'] );
+	if ( is_string( $single ) && '' !== $single ) {
+		$urls = swh_read_file_urls( $single );
+		if ( null !== $urls && array() !== $urls && array() === array_intersect( $urls, $failed ) ) {
+			$ok = $drop( $keys['url'] ) && $ok;
+		}
+	}
+	$names = $get( $keys['names'] );
+	if ( ! $damaged && is_array( $names ) ) {
+		$kept = array_intersect_key( $names, array_flip( $failed ) );
+		if ( $kept !== $names ) {
+			$ok = ( array() === $kept ? $drop( $keys['names'] ) : $put( $keys['names'], $kept ) ) && $ok;
+		}
+	}
+	if ( ! $ok ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the file list of %s %d could not be cut down to the files left; it stays as it was.', $post ? 'ticket' : 'reply', $id ) );
+	}
+	return $ok;
+}
+
+/**
+ * Parks a ticket or reply whose file could not be deleted, and logs its ID once.
+ *
+ * Attachment retention skips a parked row for a day, so one file that can never be
+ * deleted does not stop the job for everyone else. The row keeps its references.
+ *
+ * @since 4.2.1
+ * @param string $type      `post` (a ticket) or `comment` (a reply).
+ * @param int    $id        Ticket or reply ID.
+ * @param int    $ticket_id Ticket ID, for the log. Defaults to `$id`.
+ * @return void
+ */
+function swh_park_retention_row( string $type, int $id, int $ticket_id = 0 ): void {
+	$what = 'post' === $type ? 'ticket' : 'reply';
+	if ( ! swh_mark_retention_row( $type, $id, time() + DAY_IN_SECONDS ) ) {
+		// The marker written before the purge is still there, so the files stay hidden from clients.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %s %d could not be stored; it is tried again on the next run.', $what, $id ) );
+	}
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+	error_log( sprintf( 'Simple WP Helpdesk: a file of %s %d (ticket %d) could not be deleted; retention will try again in a day.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
+}
+
+/**
+ * Writes the retention marker of a ticket or reply and checks that it holds the value.
+ *
+ * The marker (`_swh_retention_retry_after`) means "purge in progress or parked". A value in
+ * the future keeps the row out of the selection queries until then; 0 keeps it selectable.
+ * While it exists, the client token path opens none of the row's files.
+ *
+ * @since 4.2.1
+ * @param string $type  `post` (a ticket) or `comment` (a reply).
+ * @param int    $id    Ticket or reply ID.
+ * @param int    $value Unix time, or 0.
+ * @return bool False when the marker could not be stored.
+ */
+function swh_mark_retention_row( string $type, int $id, int $value ): bool {
+	$written = 'post' === $type
+		? update_post_meta( $id, '_swh_retention_retry_after', $value )
+		: update_comment_meta( $id, '_swh_retention_retry_after', $value );
+	if ( false !== $written ) {
+		return true;
+	}
+	// WordPress also answers false when the value is already stored.
+	$stored = 'post' === $type
+		? get_post_meta( $id, '_swh_retention_retry_after', true )
+		: get_comment_meta( $id, '_swh_retention_retry_after', true );
+	return is_scalar( $stored ) && '' !== (string) $stored && (int) $stored === $value;
 }
 
 /**
@@ -306,7 +522,13 @@ function swh_add_retention_note( int $ticket_id, string $text ): void {
 	if ( ! swh_store_internal_note_flag( (int) $comment_id ) ) {
 		return;
 	}
-	update_comment_meta( $comment_id, '_swh_retention_note', '1' );
+	if ( false === update_comment_meta( $comment_id, '_swh_retention_note', '1' ) ) {
+		// Without its marker the note would count as activity and postpone deletion.
+		wp_delete_comment( (int) $comment_id, true );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the maintenance note %d on ticket %d could not be marked and was removed.', (int) $comment_id, $ticket_id ) );
+		return;
+	}
 	swh_fire_ticket_replied( $ticket_id, $comment_id, 0 );
 }
 
@@ -345,7 +567,22 @@ function swh_process_retention_tickets() {
 			)
 		);
 		foreach ( $ticket_ids as $ticket_id ) {
-			swh_delete_ticket_and_files( $ticket_id );
+			// A reply can arrive between the first query and the deletion. Ask again, with the same conditions.
+			$still_old = static fn(): bool => in_array(
+				$ticket_id,
+				swh_find_ticket_ids_in_any_status(
+					array(
+						'modified_before' => $threshold_date,
+						'no_reply_since'  => $threshold_date,
+						'id'              => $ticket_id,
+					)
+				),
+				true
+			);
+			if ( ! swh_delete_ticket_and_files( $ticket_id, $still_old ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+				error_log( sprintf( 'Simple WP Helpdesk: a file of deleted ticket %d could not be deleted or read. Check the uploads folder.', $ticket_id ) );
+			}
 		}
 	} catch ( RuntimeException $e ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job. The next run tries again.
@@ -362,17 +599,95 @@ function swh_process_retention_tickets() {
  */
 add_action( 'swh_sla_check_event', 'swh_process_sla_check' );
 /**
+ * Finds open tickets older than a UTC time, oldest first, for one SLA pass.
+ *
+ * With `$unlabelled_only` the tickets must have no SLA level yet (the warning pass).
+ * Without it, only tickets already at 'breach' are left out (the breach pass). Each pass
+ * has its own query, so tickets that are already warned never fill the warning batch and
+ * warned tickets stay reachable for the breach pass.
+ *
+ * @since 4.2.1
+ * @param int  $before_ts       Unix time; only tickets created before it are returned.
+ * @param bool $unlabelled_only True to return only tickets with no `_ticket_sla_status`.
+ * @param int  $limit           Maximum number of tickets.
+ * @return \WP_Post[]
+ */
+function swh_sla_find_tickets( int $before_ts, bool $unlabelled_only, int $limit = 20 ): array {
+	$open_statuses = array( 'Open', 'In Progress', 'Pending' );
+	/**
+	 * Filters the ticket statuses considered "open" for SLA purposes.
+	 *
+	 * @since 3.0.0
+	 * @param string[] $open_statuses Array of status strings.
+	 */
+	$open_statuses = apply_filters( 'swh_sla_open_statuses', $open_statuses );
+
+	if ( $unlabelled_only ) {
+		$level_clause = array(
+			'key'     => '_ticket_sla_status',
+			'compare' => 'NOT EXISTS',
+		);
+	} else {
+		$level_clause = array(
+			'relation' => 'OR',
+			array(
+				'key'     => '_ticket_sla_status',
+				'compare' => 'NOT EXISTS',
+			),
+			array(
+				'key'     => '_ticket_sla_status',
+				'value'   => array( 'breach' ),
+				'compare' => 'NOT IN',
+			),
+		);
+	}
+
+	// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+	$tickets = get_posts(
+		array(
+			'post_type'      => 'helpdesk_ticket',
+			'posts_per_page' => $limit,
+			// Oldest first: the tickets closest to (or past) the limit come first.
+			'orderby'        => 'date',
+			'order'          => 'ASC',
+			'meta_query'     => array(
+				'relation' => 'AND',
+				array(
+					'key'     => '_ticket_status',
+					'value'   => $open_statuses,
+					'compare' => 'IN',
+				),
+				$level_clause,
+			),
+			'date_query'     => array(
+				array(
+					// The limits are UTC times; `post_date` is site time and east of UTC
+					// it runs ahead, so a breach would be found hours late.
+					'column' => 'post_date_gmt',
+					'before' => gmdate( 'Y-m-d H:i:s', $before_ts ),
+				),
+			),
+		)
+	);
+	// get_posts() returns WP_Post[] here (no `fields` argument).
+	return $tickets;
+}
+
+/**
  * Checks open tickets against SLA warn and breach thresholds.
  *
  * Updates `_ticket_sla_status` to 'warn' or 'breach' on first detection.
  * Sends a digest email on first breach detection.
  * Uses a transient lock to prevent concurrent runs.
  *
- * Processes up to 20 tickets per run (micro-batched to avoid long-running cron jobs).
- * On sites with many open tickets, subsequent hourly runs will eventually process all.
- * The meta_query excludes tickets that cannot change any more (already 'breach'; also 'warn' when
- * breach is off), so each ticket is only alerted once and finished tickets do not fill the batch.
- * Oldest tickets come first, and dates are compared in UTC.
+ * Two passes, each with its own query (see swh_sla_find_tickets()), up to 20 tickets each:
+ * 1. Breach (when breach hours > 0): open tickets older than the breach time that are not
+ *    yet at 'breach', whatever their level. Warned tickets are included, so they reach breach.
+ * 2. Warning (when warn hours > 0 and earlier than breach, or breach is off): open tickets
+ *    older than the warn time with no level yet. Warned tickets cannot fill this batch.
+ * When warn hours are not earlier than breach hours the warning pass is skipped; the
+ * settings screen tells the admin. Oldest tickets come first, dates are compared in UTC,
+ * and busy sites catch up over the following hourly runs.
  *
  * @since 3.0.0
  * @return void
@@ -389,85 +704,46 @@ function swh_process_sla_check() {
 	}
 	set_transient( $lock_key, 1, 5 * MINUTE_IN_SECONDS );
 
-	$open_statuses = array( 'Open', 'In Progress', 'Pending' );
-	/**
-	 * Filters the ticket statuses considered "open" for SLA purposes.
-	 *
-	 * @since 3.0.0
-	 * @param string[] $open_statuses Array of status strings.
-	 */
-	$open_statuses  = apply_filters( 'swh_sla_open_statuses', $open_statuses );
 	$now            = time();
 	$breach_time    = $breach_hours > 0 ? $now - ( $breach_hours * HOUR_IN_SECONDS ) : 0;
 	$warn_time      = $warn_hours > 0 ? $now - ( $warn_hours * HOUR_IN_SECONDS ) : 0;
 	$breach_count   = 0;
 	$newly_breached = array();
-	// Levels a ticket cannot leave: breach always; warn too when breach is switched off.
-	// Such tickets are left out of the query so they never fill a batch.
-	$final_levels = $breach_time > 0 ? array( 'breach' ) : array( 'warn', 'breach' );
 
-	// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-	$tickets = get_posts(
-		array(
-			'post_type'      => 'helpdesk_ticket',
-			'posts_per_page' => 20,
-			// Oldest first: the tickets closest to (or past) breach come first, so a
-			// full batch of newer tickets cannot hold back an old one.
-			'orderby'        => 'date',
-			'order'          => 'ASC',
-			'meta_query'     => array(
-				'relation' => 'AND',
-				array(
-					'key'     => '_ticket_status',
-					'value'   => $open_statuses,
-					'compare' => 'IN',
-				),
-				array(
-					'relation' => 'OR',
-					array(
-						'key'     => '_ticket_sla_status',
-						'compare' => 'NOT EXISTS',
-					),
-					array(
-						'key'     => '_ticket_sla_status',
-						'value'   => $final_levels,
-						'compare' => 'NOT IN',
-					),
-				),
-			),
-			'date_query'     => array(
-				array(
-					// The limits are UTC times; `post_date` is site time and east of UTC
-					// it runs ahead, so a breach would be found hours late.
-					'column' => 'post_date_gmt',
-					'before' => gmdate( 'Y-m-d H:i:s', $warn_time > 0 ? $warn_time : $breach_time ),
-				),
-			),
-		)
-	);
-
-	if ( ! empty( $tickets ) ) {
-		update_meta_cache( 'post', wp_list_pluck( $tickets, 'ID' ) );
-	}
-	foreach ( $tickets as $ticket ) {
-		$post_date_ts  = strtotime( $ticket->post_date_gmt );
-		$current_level = swh_get_string_meta( $ticket->ID, '_ticket_sla_status' );
-		if ( $breach_time > 0 && $post_date_ts <= $breach_time ) {
-			if ( 'breach' !== $current_level ) {
-				update_post_meta( $ticket->ID, '_ticket_sla_status', 'breach' );
-				$newly_breached[] = $ticket;
-				++$breach_count;
-				$minutes_over = (int) floor( ( $breach_time - $post_date_ts ) / MINUTE_IN_SECONDS );
-				/**
-				 * Fires the first time a ticket transitions to SLA breach state.
-				 *
-				 * @since 3.7.0
-				 * @param int $ticket_id    Ticket post ID.
-				 * @param int $minutes_over How many minutes the ticket has been overdue.
-				 */
-				do_action( 'swh_sla_breached', (int) $ticket->ID, $minutes_over );
+	// Pass 1: breaches. Runs first, so a ticket that just breached is no longer unlabelled for pass 2.
+	if ( $breach_time > 0 ) {
+		$breach_tickets = swh_sla_find_tickets( $breach_time, false );
+		if ( ! empty( $breach_tickets ) ) {
+			update_meta_cache( 'post', wp_list_pluck( $breach_tickets, 'ID' ) );
+		}
+		foreach ( $breach_tickets as $ticket ) {
+			// Already announced: never again, even if the query returned it.
+			if ( 'breach' === swh_get_string_meta( $ticket->ID, '_ticket_sla_status' ) ) {
+				continue;
 			}
-		} elseif ( $warn_time > 0 && $post_date_ts <= $warn_time && 'warn' !== $current_level ) {
+			// A breach that cannot be stored is not announced; the next run tries again.
+			if ( false === update_post_meta( $ticket->ID, '_ticket_sla_status', 'breach' ) ) {
+				error_log( sprintf( 'Simple WP Helpdesk: SLA level of ticket %d could not be stored.', (int) $ticket->ID ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				continue;
+			}
+			$post_date_ts     = strtotime( $ticket->post_date_gmt );
+			$newly_breached[] = $ticket;
+			++$breach_count;
+			$minutes_over = (int) floor( ( $breach_time - $post_date_ts ) / MINUTE_IN_SECONDS );
+			/**
+			 * Fires the first time a ticket transitions to SLA breach state.
+			 *
+			 * @since 3.7.0
+			 * @param int $ticket_id    Ticket post ID.
+			 * @param int $minutes_over How many minutes the ticket has been overdue.
+			 */
+			do_action( 'swh_sla_breached', (int) $ticket->ID, $minutes_over );
+		}
+	}
+
+	// Pass 2: warnings, only when the warning time is earlier than the breach time.
+	if ( $warn_time > 0 && ( 0 === $breach_time || $warn_time > $breach_time ) ) {
+		foreach ( swh_sla_find_tickets( $warn_time, true ) as $ticket ) {
 			update_post_meta( $ticket->ID, '_ticket_sla_status', 'warn' );
 		}
 	}
