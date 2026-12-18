@@ -199,17 +199,34 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 	$damaged = false;
 	// A cached copy of the meta may hide a key that the database has. Decide from the database.
 	wp_cache_delete( $ticket_id, 'post_meta' );
-	$urls    = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
-	$deleted = true;
-	foreach ( $urls as $url ) {
-		$deleted = swh_delete_ticket_file( $url, $except ) && $deleted;
-	}
+	$urls      = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
+	$deleted   = true;
+	$failed    = array();
 	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
+	foreach ( $urls as $i => $url ) {
+		try {
+			if ( ! swh_delete_ticket_file( $url, $except ) ) {
+				$deleted  = false;
+				$failed[] = $url;
+			}
+		} catch ( RuntimeException $e ) {
+			// Earlier files may be gone already. Only this one and the rest are still listed.
+			$damaged || swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ) );
+			throw $e;
+		}
+	}
 	if ( $legacy_id ) {
-		$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
+		try {
+			$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
+		} catch ( RuntimeException $e ) {
+			$damaged || swh_keep_only_failed_files( 'post', $ticket_id, $failed );
+			throw $e;
+		}
 	}
 	if ( ! $deleted ) {
-		// Every reference stays, so a later run finds the same files and tries again.
+		// Only the files that are still there stay listed. A name that was deleted is free again,
+		// and another ticket's upload may take it; this ticket's token must not open that file.
+		$damaged || swh_keep_only_failed_files( 'post', $ticket_id, $failed );
 		swh_park_retention_row( 'post', $ticket_id );
 		return false;
 	}
@@ -272,11 +289,23 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		$damaged    = false;
 		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
 		$deleted    = true;
-		foreach ( $urls as $url ) {
-			$deleted = swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) ) && $deleted;
+		$failed     = array();
+		foreach ( $urls as $i => $url ) {
+			try {
+				if ( ! swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) ) ) {
+					$deleted  = false;
+					$failed[] = $url;
+				}
+			} catch ( RuntimeException $e ) {
+				// Earlier files may be gone already. Only this one and the rest are still listed.
+				$damaged || swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ) );
+				throw $e;
+			}
 		}
 		if ( ! $deleted ) {
-			// The reply keeps its list, so a later run tries again.
+			// The reply keeps only the files that are still there, so a later run tries again
+			// and a freed name cannot be opened through this reply.
+			$damaged || swh_keep_only_failed_files( 'comment', $comment_id, $failed );
 			swh_park_retention_row( 'comment', $comment_id, $ticket_id );
 			return false;
 		}
@@ -301,6 +330,59 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		}
 	}
 	return true;
+}
+
+/**
+ * Cuts the stored file list of a ticket or reply down to the files that could not be deleted.
+ *
+ * The list and the original-name map keep only those URLs. When the write fails, the old
+ * list stays and the failure is logged by ID.
+ *
+ * @since 4.2.1
+ * @param string   $type   `post` (a ticket) or `comment` (a reply).
+ * @param int      $id     Ticket or reply ID.
+ * @param string[] $failed URLs of the files that are still on disk.
+ * @return bool False when a list could not be written.
+ */
+function swh_keep_only_failed_files( string $type, int $id, array $failed ): bool {
+	$post = 'post' === $type;
+	$keys = $post
+		? array(
+			'list'  => '_ticket_attachments',
+			'url'   => '_ticket_attachment_url',
+			'names' => '_swh_attachment_orignames',
+		)
+		: array(
+			'list'  => '_attachments',
+			'url'   => '_attachment_url',
+			'names' => '_swh_reply_orignames',
+		);
+	$ok   = true;
+	$get  = static fn( string $key ) => $post ? get_post_meta( $id, $key, true ) : get_comment_meta( $id, $key, true );
+	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
+	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
+
+	$failed  = array_values( array_unique( $failed ) );
+	$current = $get( $keys['list'] );
+	if ( $current !== $failed && ! ( array() === $failed && '' === $current ) ) {
+		$ok = ( array() === $failed ? $drop( $keys['list'] ) : $put( $keys['list'], $failed ) );
+	}
+	// The single-URL format is folded into the list above, so it goes only after the list is written.
+	if ( $ok && '' !== $get( $keys['url'] ) ) {
+		$ok = $drop( $keys['url'] );
+	}
+	$names = $get( $keys['names'] );
+	if ( is_array( $names ) ) {
+		$kept = array_intersect_key( $names, array_flip( $failed ) );
+		if ( $kept !== $names ) {
+			$ok = ( array() === $kept ? $drop( $keys['names'] ) : $put( $keys['names'], $kept ) ) && $ok;
+		}
+	}
+	if ( ! $ok ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the file list of %s %d could not be cut down to the files left; it stays as it was.', $post ? 'ticket' : 'reply', $id ) );
+	}
+	return $ok;
 }
 
 /**

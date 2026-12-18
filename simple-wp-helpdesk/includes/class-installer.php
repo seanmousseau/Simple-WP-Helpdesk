@@ -380,8 +380,9 @@ function swh_delete_all_settings(): bool {
 	$sentinel = new stdClass();
 	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
-	// else is gone, so that a retry of the uninstall still knows it was asked to run.
-	$last = array( 'swh_settings_tools', 'swh_delete_on_uninstall' );
+	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
+	// copy goes before the group, and the group stays if the flat copy does.
+	$last = array( 'swh_delete_on_uninstall', 'swh_settings_tools' );
 	$left = false;
 	foreach ( array( array_diff( $all, $last ), $last ) as $batch ) {
 		if ( $left ) {
@@ -391,6 +392,9 @@ function swh_delete_all_settings(): bool {
 			if ( is_string( $opt ) ) {
 				delete_option( $opt );
 				$left = $left || get_option( $opt, $sentinel ) !== $sentinel;
+				if ( $left && $batch === $last ) {
+					break;
+				}
 			}
 		}
 	}
@@ -417,6 +421,21 @@ function swh_reset_settings(): bool {
 	( new \SWH\Settings\Migration() )->run();
 	swh_run_upgrade_routine();
 	return true;
+}
+
+/**
+ * Tells whether the uploads folder holds anything besides the two protection files.
+ *
+ * @since 4.2.1
+ * @param string $dir Real path of `uploads/swh-helpdesk`.
+ * @return bool True when a file or folder is left, or when the folder cannot be read.
+ */
+function swh_uploads_folder_has_files( string $dir ): bool {
+	$entries = scandir( $dir );
+	if ( false === $entries ) {
+		return true; // Unreadable: keep the guards.
+	}
+	return array() !== array_diff( $entries, array( '.', '..', '.htaccess', 'index.php' ) );
 }
 
 /**
@@ -457,6 +476,11 @@ function swh_uninstall() {
 	$upload_dir   = wp_get_upload_dir();
 	$swh_dir      = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk';
 	$real_swh_dir = realpath( $swh_dir );
+	// Decide from what is on disk, not from this call alone: a retry after a partial failure
+	// starts with $files_left false, but the file that could not be deleted is still there.
+	if ( $real_swh_dir && swh_uploads_folder_has_files( $real_swh_dir ) ) {
+		$files_left = true;
+	}
 	if ( $real_swh_dir && $files_left ) {
 		// A file could not be deleted. Without these two files the folder would be open to the web.
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.

@@ -55,6 +55,9 @@ final class DataDeletionTest extends TestCase {
 	/** @var callable|null Runs once, the first time the uploads folder is asked for. */
 	private $on_first_upload_dir = null;
 
+	/** When true, `update_post_meta()` fails. */
+	private bool $post_meta_write_fails = false;
+
 	/** @var string[] Options that `delete_option()` leaves in place. */
 	private array $stuck_options = array();
 
@@ -78,7 +81,7 @@ final class DataDeletionTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
-			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),
+			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->post_meta_write_fails && $this->set_meta( 'post', $id, $key, $value ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
 				unset( $this->stale_meta[ $group . ':' . $id ] );
@@ -514,6 +517,31 @@ final class DataDeletionTest extends TestCase {
 		$this->assertStringContainsString( 'folder protection kept', $log );
 		$line = array_values( array_filter( explode( "\n", $log ), fn( $l ) => str_contains( $l, 'folder protection kept' ) ) )[0];
 		$this->assertDoesNotMatchRegularExpression( '/\d|\.txt/', substr( $line, (int) strpos( $line, 'Simple WP Helpdesk' ) ), 'No ticket ID or file name.' );
+	}
+
+	public function test_an_uninstall_retry_keeps_the_folder_protection_while_a_file_is_still_there(): void {
+		// The first run deleted the tickets but left a file. The retry has no ticket to blame.
+		$this->seed_settings();
+		$paths = $this->protect_folder();
+		$this->file( 'swh-helpdesk/left.txt' );
+
+		swh_uninstall();
+
+		foreach ( $paths as $path ) {
+			$this->assertFileExists( $path, 'The guards stay while a private file is in the folder.' );
+		}
+		$this->assertFileExists( $this->uploads . '/swh-helpdesk/left.txt' );
+	}
+
+	public function test_an_uninstall_with_an_empty_folder_removes_the_guards(): void {
+		$this->seed_settings();
+		$paths = $this->protect_folder();
+
+		swh_uninstall();
+
+		foreach ( $paths as $path ) {
+			$this->assertFileDoesNotExist( $path );
+		}
 	}
 
 	public function test_uninstall_does_not_say_files_are_deleted_when_one_is_left(): void {
@@ -1167,6 +1195,92 @@ final class DataDeletionTest extends TestCase {
 		$this->assertSame( array(), $this->files_left() );
 	}
 
+	public function test_a_parked_ticket_keeps_only_the_files_that_are_still_there(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_attachments'       => array( $gone, $stuck ),
+				'_swh_attachment_orignames' => array(
+					$gone  => 'Gone.txt',
+					$stuck => 'Stuck.txt',
+				),
+			)
+		); // phpcs:ignore Universal.Arrays.MixedKeyedUnkeyedArray
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( $stuck ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The deleted file is no longer listed.' );
+		$this->assertSame( array( $stuck => 'Stuck.txt' ), $this->meta( 'post', 1, '_swh_attachment_orignames' ) );
+		$this->assertTrue( swh_ticket_has_file( 1, 'stuck.txt' ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ) );
+	}
+
+	public function test_a_token_cannot_open_a_file_that_took_the_name_of_a_deleted_one(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $gone, $stuck ) ) );
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$this->run_retention( 'attachments' );
+		// Another ticket uploads a file that gets the freed name.
+		$this->add_post( 2, gmdate( 'Y-m-d H:i:s' ), array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/gone.txt' ) ) ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ), 'The first ticket does not own the new file.' );
+		$this->assertTrue( swh_ticket_has_file( 2, 'gone.txt' ) );
+	}
+
+	public function test_a_database_error_after_one_file_is_gone_cuts_the_list_before_it_stops(): void {
+		$one = $this->file( 'swh-helpdesk/one.txt' );
+		$two = $this->file( 'swh-helpdesk/two.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $one, $two ) ) );
+		$this->db->fail_on = 'two.txt';
+		try {
+			swh_purge_ticket_attachments( 1, 30 );
+			$this->fail( 'The database error must stop the purge.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'Database error', $e->getMessage() );
+		}
+		$this->db->fail_on = '';
+		$this->assertSame( array( 'swh-helpdesk/two.txt' ), $this->files_left() );
+		$this->assertSame( array( $two ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The deleted file is no longer listed.' );
+	}
+
+	public function test_a_row_parked_only_for_its_legacy_item_cuts_its_list_without_an_error_log(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_id' => '910' ) );
+		$this->assertTrue( swh_keep_only_failed_files( 'post', 1, array() ) );
+		$this->assertStringNotContainsString( 'could not be cut down', is_file( $this->log ) ? (string) file_get_contents( $this->log ) : '' );
+	}
+
+	public function test_the_single_url_key_stays_when_the_list_cannot_be_written(): void {
+		$url = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $url ) );
+		$this->post_meta_write_fails = true;
+		$this->assertFalse( swh_keep_only_failed_files( 'post', 1, array( $url ) ) );
+		$this->assertSame( $url, $this->meta( 'post', 1, '_ticket_attachment_url' ), 'Retention can still find the file.' );
+		$this->assertStringContainsString( 'could not be cut down', (string) file_get_contents( $this->log ) );
+	}
+
+	public function test_a_parked_reply_keeps_only_the_files_that_are_still_there(): void {
+		$this->add_post( 1 );
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$reply = $this->add_reply( 1, self::OLD, array( $gone, $stuck ) );
+		$this->set_meta(
+			'comment',
+			$reply,
+			'_swh_reply_orignames',
+			array(
+				$gone  => 'Gone.txt',
+				$stuck => 'Stuck.txt',
+			)
+		);
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array( $stuck ), $this->meta( 'comment', $reply, '_attachments' ) );
+		$this->assertSame( array( $stuck => 'Stuck.txt' ), $this->meta( 'comment', $reply, '_swh_reply_orignames' ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt', true ) );
+	}
+
 	public function test_an_in_use_check_that_fails_on_the_second_file_deletes_nothing(): void {
 		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/one.txt' ), $this->file( 'swh-helpdesk/two.txt' ) ) ) );
 		// The check for the second file is the one that fails.
@@ -1235,6 +1349,14 @@ final class DataDeletionTest extends TestCase {
 		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ), 'The Tools group goes last, so a retry still uninstalls.' );
 		$this->stuck_options = array();
 		$this->assertTrue( swh_delete_all_settings() );
+	}
+
+	public function test_a_flat_uninstall_switch_that_stays_keeps_the_grouped_one(): void {
+		$this->seed_settings();
+		update_option( 'swh_delete_on_uninstall', 'yes' );
+		$this->stuck_options = array( 'swh_delete_on_uninstall' );
+		$this->assertFalse( swh_delete_all_settings() );
+		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ), 'The grouped switch stays until the flat one is gone, so a retry still uninstalls.' );
 	}
 
 	public function test_uninstall_stops_with_a_settings_message_when_an_option_stays(): void {

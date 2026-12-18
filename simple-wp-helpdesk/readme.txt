@@ -79,7 +79,7 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Fixed: Upgrades from old versions now run the skipped assignee step once, and the hourly events are retried if scheduling fails. (#580, #589)
 * Fixed: SLA breaches that cannot be stored are retried, not announced; busy sites no longer miss new warnings. (#581, #589)
 * Fixed: Webhook delivery store reports database errors, and the webhook screen handles failed loads, resends and edits. (#586, #599)
-* Changed: A reply's attachment `url` in REST and webhooks points at an access-checked download route; a receiver needs an API key with `read` scope. (#583)
+* Changed: A reply's attachment `url` in REST and webhooks points at an access-checked download route for files in `swh-helpdesk/`; a receiver needs an API key with `read` scope, and Media Library files keep their public address. A logged-in WordPress user with the right capability can also use the route without an API key. (#583)
 * Changed: A classic-portal reply to a resolved ticket sends `ticket.replied` with status Resolved, then `ticket.reopened`. (#599)
 * Security: Files are served with `Cache-Control: no-store, private` and the folder check uses a directory separator. (#599)
 
@@ -418,7 +418,7 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 == Upgrade Notice ==
 
 = 4.2.1 =
-Correctness patch. A reply's attachment link in REST and webhooks now needs an API key with read scope to download. REST clients that send `"expected_version": null` in a ticket PATCH now get a 400 and must leave the key out. No data-shape changes otherwise; safe drop-in upgrade.
+Correctness patch. A reply's attachment link in REST and webhooks now needs an API key with read scope to download (files in the helpdesk folder only; Media Library files stay public). REST clients that send `"expected_version": null` in a ticket PATCH now get a 400 and must leave the key out. No data-shape changes otherwise; safe drop-in upgrade.
 
 = 4.2.0 =
 Attachment Retention Days, if on, now deletes files of old replies. A ticket link opens only its own files; links of tickets merged earlier lose their files. Wrongly stored statuses are repaired once. Back up first.

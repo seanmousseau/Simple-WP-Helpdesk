@@ -331,12 +331,18 @@ function swh_handle_settings_save() {
 				$pair = swh_find_label_collision( $val );
 				if ( null !== $pair ) {
 					// Keep the stored list; tell the admin which two labels collide.
-					$collision = array(
-						'swh_notice'     => 'label_collision',
-						'swh_label_list' => 'swh_ticket_statuses' === $opt ? 'statuses' : 'priorities',
-						'swh_label_a'    => rawurlencode( $pair[0] ),
-						'swh_label_b'    => rawurlencode( $pair[1] ),
-					);
+					$collision = array() === $collision
+						? array(
+							'swh_notice'     => 'label_collision',
+							'swh_label_list' => 'swh_ticket_statuses' === $opt ? 'statuses' : 'priorities',
+							'swh_label_a'    => rawurlencode( $pair[0] ),
+							'swh_label_b'    => rawurlencode( $pair[1] ),
+						)
+						// Both lists were refused: the notice names the lists, not the pairs.
+						: array(
+							'swh_notice'     => 'label_collision',
+							'swh_label_list' => 'both',
+						);
 					continue;
 				}
 			}
@@ -493,7 +499,9 @@ function swh_render_settings_notices() {
 		$kind = isset( $_GET['swh_label_list'] ) && 'priorities' === $_GET['swh_label_list'] ? 'priorities' : 'statuses';
 		$a    = isset( $_GET['swh_label_a'] ) && is_string( $_GET['swh_label_a'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['swh_label_a'] ) ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$b    = isset( $_GET['swh_label_b'] ) && is_string( $_GET['swh_label_b'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['swh_label_b'] ) ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		if ( 'priorities' === $kind ) {
+		if ( isset( $_GET['swh_label_list'] ) && 'both' === $_GET['swh_label_list'] ) {
+			$text = __( 'The statuses and the priorities were not saved: each list has two labels that mean the same thing (case, spaces, hyphens and underscores do not count). The earlier lists were kept. Your other settings were saved.', 'simple-wp-helpdesk' );
+		} elseif ( 'priorities' === $kind ) {
 			/* translators: 1: first label, 2: second label */
 			$text = sprintf( __( 'The priorities were not saved: "%1$s" and "%2$s" mean the same priority (case, spaces, hyphens and underscores do not count). The earlier list was kept. Your other settings were saved.', 'simple-wp-helpdesk' ), $a, $b );
 		} else {
