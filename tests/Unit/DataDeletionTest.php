@@ -55,6 +55,9 @@ final class DataDeletionTest extends TestCase {
 	/** @var callable|null Runs once, the first time the uploads folder is asked for. */
 	private $on_first_upload_dir = null;
 
+	/** @var string[] Options that `delete_option()` leaves in place. */
+	private array $stuck_options = array();
+
 	/** When true, `wp_delete_post()` returns null, as when a hook cancels it. */
 	private bool $post_delete_returns_null = false;
 
@@ -154,6 +157,9 @@ final class DataDeletionTest extends TestCase {
 				return true;
 			},
 			'delete_option'           => function ( $key ) {
+				if ( in_array( $key, $this->stuck_options, true ) ) {
+					return false;
+				}
 				$this->db->run( 'DELETE FROM wp_options WHERE option_name = ?', array( $key ) );
 				return true;
 			},
@@ -881,13 +887,62 @@ final class DataDeletionTest extends TestCase {
 		$this->run_retention( 'attachments' );
 		$this->assertTrue( metadata_exists( 'post', 1, '_ticket_attachments' ), 'The reference stays, so that the file stays findable.' );
 		$this->assertSame( array(), $this->texts( 1 ), 'No note about a purge that did not happen.' );
-		$this->assertStringContainsString( 'a file could not be deleted; retention will try again', (string) file_get_contents( $this->log ) );
+		$this->assertStringContainsString( 'could not be deleted; retention will try again in a day', (string) file_get_contents( $this->log ) );
 
+		$this->assertStringContainsString( 'ticket 1', (string) file_get_contents( $this->log ), 'The ID is logged.' );
 		$this->stuck_files = array();
+		$this->run_retention( 'attachments' );
+		$this->assertTrue( metadata_exists( 'post', 1, '_ticket_attachments' ), 'Parked for a day.' );
+		$this->set_meta( 'post', 1, '_swh_retention_retry_after', time() - 1 );
 		$this->run_retention( 'attachments' );
 		$this->assertSame( array(), $this->files_left() );
 		$this->assertFalse( metadata_exists( 'post', 1, '_ticket_attachments' ) );
+		$this->assertFalse( metadata_exists( 'post', 1, '_swh_retention_retry_after' ), 'The marker goes with the references.' );
 		$this->assertCount( 1, $this->texts( 1 ), 'The note comes once, after the file is gone.' );
+	}
+
+	public function test_a_file_that_cannot_be_deleted_does_not_stop_retention_for_other_tickets(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/stuck.txt' ) ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/fine.txt' ) ) ) );
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		update_option( 'swh_retention_attachments_days', 30 );
+		swh_process_retention_attachments();
+		$this->assertFalse( metadata_exists( 'post', 2, '_ticket_attachments' ), 'The second ticket is done in the same run.' );
+		$this->assertTrue( metadata_exists( 'post', 1, '_ticket_attachments' ) );
+		$this->assertSame( array( 'swh-helpdesk/stuck.txt' ), $this->files_left() );
+
+		$this->stuck_files = array();
+		swh_process_retention_attachments();
+		$this->assertTrue( metadata_exists( 'post', 1, '_ticket_attachments' ), 'Not before the retry window is over.' );
+		$this->set_meta( 'post', 1, '_swh_retention_retry_after', time() - 1 );
+		swh_process_retention_attachments();
+		$this->assertSame( array(), $this->files_left() );
+		$this->assertFalse( metadata_exists( 'post', 1, '_ticket_attachments' ) );
+	}
+
+	public function test_a_reply_whose_file_cannot_be_deleted_does_not_stop_retention_for_other_replies(): void {
+		$this->add_post( 1 );
+		$first             = $this->add_reply( 1, self::OLD, array( $this->file( 'swh-helpdesk/stuck.txt' ) ) );
+		$second            = $this->add_reply( 1, self::OLD, array( $this->file( 'swh-helpdesk/fine.txt' ) ) );
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		update_option( 'swh_retention_attachments_days', 30 );
+		swh_process_retention_attachments();
+		$this->assertFalse( metadata_exists( 'comment', $second, '_attachments' ) );
+		$this->assertTrue( metadata_exists( 'comment', $first, '_attachments' ) );
+		$this->stuck_files = array();
+		$this->set_meta( 'comment', $first, '_swh_retention_retry_after', time() - 1 );
+		swh_process_retention_attachments();
+		$this->assertFalse( metadata_exists( 'comment', $first, '_attachments' ) );
+		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_a_file_left_behind_is_logged_with_the_ticket_id_only(): void {
+		$this->add( 7, 'publish' );
+		$this->stuck_files = array( 'swh-helpdesk/root7.txt' );
+		swh_delete_ticket_and_files( 7 );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'a file of ticket 7 could not be deleted', $log );
+		$this->assertStringNotContainsString( 'root7', $log );
 	}
 
 	public function test_cron_reply_retention_keeps_the_list_of_a_file_it_could_not_delete(): void {
@@ -897,6 +952,7 @@ final class DataDeletionTest extends TestCase {
 		$this->run_retention( 'attachments' );
 		$this->assertTrue( metadata_exists( 'comment', $reply, '_attachments' ) );
 		$this->stuck_files = array();
+		$this->set_meta( 'comment', $reply, '_swh_retention_retry_after', time() - 1 );
 		$this->run_retention( 'attachments' );
 		$this->assertFalse( metadata_exists( 'comment', $reply, '_attachments' ) );
 		$this->assertSame( array(), $this->files_left() );
@@ -960,6 +1016,31 @@ final class DataDeletionTest extends TestCase {
 		$this->assertFalse( swh_delete_all_settings() );
 		$this->db->fail_on = '';
 		$this->assertTrue( swh_delete_all_settings() );
+	}
+
+	public function test_an_option_that_stays_fails_the_delete_and_keeps_the_uninstall_switch(): void {
+		$this->seed_settings();
+		$this->stuck_options = array( 'swh_global_views' );
+		update_option( 'swh_global_views', array( 'x' ) );
+		$this->assertFalse( swh_delete_all_settings() );
+		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ), 'The Tools group goes last, so a retry still uninstalls.' );
+		$this->stuck_options = array();
+		$this->assertTrue( swh_delete_all_settings() );
+	}
+
+	public function test_uninstall_stops_with_a_settings_message_when_an_option_stays(): void {
+		$this->seed_settings();
+		$this->stuck_options = array( 'swh_global_views' );
+		update_option( 'swh_global_views', array( 'x' ) );
+		try {
+			swh_uninstall();
+			$this->fail( 'Uninstall must stop.' );
+		} catch ( RequestEnded $e ) {
+			$this->assertSame( 'die', $e->how );
+			$this->assertStringContainsString( 'helpdesk settings', (string) $e->payload );
+			$this->assertStringNotContainsString( 'tickets or files may be left', (string) $e->payload );
+		}
+		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ) );
 	}
 
 }

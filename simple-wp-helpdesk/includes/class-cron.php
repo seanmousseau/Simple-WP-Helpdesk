@@ -157,21 +157,24 @@ function swh_process_retention_attachments() {
 	$threshold_date = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
 	try {
 		// Every status: files of a trashed ticket are personal data too.
-		$ticket_ids  = swh_find_ticket_ids_in_any_status(
-			array(
-				'modified_before' => $threshold_date,
-				'meta_keys'       => array( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-				'limit'           => 1,
-			)
+		$query = array(
+			'modified_before' => $threshold_date,
+			'meta_keys'       => array( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+			'not_parked'      => time(),
+			'limit'           => 1,
 		);
-		$all_deleted = true;
-		foreach ( $ticket_ids as $ticket_id ) {
-			$all_deleted = swh_purge_ticket_attachments( $ticket_id, $days ) && $all_deleted;
+		// A ticket or reply whose file cannot be deleted is parked for a day (see swh_park_retention_row()),
+		// so the job goes on to the next one in the same run instead of waiting behind it.
+		for ( $attempt = 0; $attempt < 5; $attempt++ ) {
+			$ticket_ids = swh_find_ticket_ids_in_any_status( $query );
+			if ( array() === $ticket_ids || swh_purge_ticket_attachments( $ticket_ids[0], $days ) ) {
+				break;
+			}
 		}
-		$all_deleted = swh_purge_next_reply_attachments( $threshold_date, $days ) && $all_deleted;
-		if ( ! $all_deleted ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-			error_log( 'Simple WP Helpdesk: a file could not be deleted; retention will try again.' );
+		for ( $attempt = 0; $attempt < 5; $attempt++ ) {
+			if ( swh_purge_next_reply_attachments( $threshold_date, $days ) ) {
+				break;
+			}
 		}
 	} catch ( RuntimeException $e ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job. The next run tries again.
@@ -206,8 +209,11 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
 	}
 	if ( ! $deleted ) {
-		return false; // Every reference stays, so the next run finds the same files and tries again.
+		// Every reference stays, so a later run finds the same files and tries again.
+		swh_park_retention_row( 'post', $ticket_id );
+		return false;
 	}
+	delete_post_meta( $ticket_id, '_swh_retention_retry_after' );
 	// Clear exactly the keys this run processed. A ticket that only has the oldest
 	// keys is cleaned up too, and none of them is selected again.
 	$had_keys = false;
@@ -256,7 +262,7 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 	global $wpdb;
 	// Direct SQL, like the ticket query: every status, and the date in UTC.
 	$comment_ids = swh_deletion_query(
-		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ( '_attachments', '_attachment_url' ) AND "
+		"SELECT c.comment_ID FROM {$wpdb->comments} c INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID INNER JOIN {$wpdb->commentmeta} m ON m.comment_id = c.comment_ID WHERE p.post_type = 'helpdesk_ticket' AND c.comment_type = 'helpdesk_reply' AND m.meta_key IN ( '_attachments', '_attachment_url' ) AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} r WHERE r.comment_id = c.comment_ID AND r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 > " . time() . ' ) AND '
 		. swh_older_than_sql( 'c.comment_date', $threshold_date ) . ' ORDER BY c.comment_ID ASC LIMIT 1'
 	);
 	foreach ( $comment_ids as $id ) {
@@ -270,8 +276,11 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 			$deleted = swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) ) && $deleted;
 		}
 		if ( ! $deleted ) {
-			return false; // The reply keeps its list, so the next run tries again.
+			// The reply keeps its list, so a later run tries again.
+			swh_park_retention_row( 'comment', $comment_id, $ticket_id );
+			return false;
 		}
+		delete_comment_meta( $comment_id, '_swh_retention_retry_after' );
 		// Clear exactly the keys that were read; a reply with only the oldest key is not picked again.
 		// A cached copy of the meta may hide a key that the database has, so drop it first.
 		wp_cache_delete( $comment_id, 'comment_meta' );
@@ -292,6 +301,25 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		}
 	}
 	return true;
+}
+
+/**
+ * Parks a ticket or reply whose file could not be deleted, and logs its ID once.
+ *
+ * Attachment retention skips a parked row for a day, so one file that can never be
+ * deleted does not stop the job for everyone else. The row keeps its references.
+ *
+ * @since 4.2.1
+ * @param string $type      `post` (a ticket) or `comment` (a reply).
+ * @param int    $id        Ticket or reply ID.
+ * @param int    $ticket_id Ticket ID, for the log. Defaults to `$id`.
+ * @return void
+ */
+function swh_park_retention_row( string $type, int $id, int $ticket_id = 0 ): void {
+	$until = time() + DAY_IN_SECONDS;
+	'post' === $type ? update_post_meta( $id, '_swh_retention_retry_after', $until ) : update_comment_meta( $id, '_swh_retention_retry_after', $until );
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+	error_log( sprintf( 'Simple WP Helpdesk: a file of %s %d (ticket %d) could not be deleted; retention will try again in a day.', 'post' === $type ? 'ticket' : 'reply', $id, 0 === $ticket_id ? $id : $ticket_id ) );
 }
 
 /**
@@ -374,7 +402,7 @@ function swh_process_retention_tickets() {
 			);
 			if ( ! swh_delete_ticket_and_files( $ticket_id, $still_old ) ) {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-				error_log( 'Simple WP Helpdesk: a file of a deleted ticket could not be deleted or read. Check the uploads folder.' );
+				error_log( sprintf( 'Simple WP Helpdesk: a file of deleted ticket %d could not be deleted or read. Check the uploads folder.', $ticket_id ) );
 			}
 		}
 	} catch ( RuntimeException $e ) {

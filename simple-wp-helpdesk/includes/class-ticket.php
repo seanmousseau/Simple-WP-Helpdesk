@@ -1029,7 +1029,7 @@ function swh_older_than_sql( string $column, string $limit ): string {
  * plugins can narrow the query through `pre_get_posts`.
  *
  * @since 4.2.0
- * @param array{modified_before?: string, no_reply_since?: string, meta_key?: string, meta_keys?: string[], meta_value?: string, limit?: int, id?: int} $args {
+ * @param array{modified_before?: string, no_reply_since?: string, meta_key?: string, meta_keys?: string[], meta_value?: string, limit?: int, id?: int, not_parked?: int} $args {
  *     Optional conditions. All of them must match. Without any, every ticket is returned.
  *
  *     @type string $modified_before Only tickets last modified before this UTC time (`Y-m-d H:i:s`).
@@ -1040,6 +1040,7 @@ function swh_older_than_sql( string $column, string $limit ): string {
  *     @type string $meta_value      Only tickets whose `meta_key` has this value.
  *     @type int    $limit           Maximum number of tickets, lowest ID first.
  *     @type int    $id              Only this ticket.
+ *     @type int    $not_parked      Not tickets that attachment retention parked until after this Unix time (`_swh_retention_retry_after`).
  * }
  * @return int[] Ticket post IDs.
  * @throws RuntimeException When the query fails.
@@ -1050,6 +1051,9 @@ function swh_find_ticket_ids_in_any_status( array $args = array() ): array {
 	$where = "p.post_type = 'helpdesk_ticket'";
 	if ( isset( $args['id'] ) ) {
 		$where .= $wpdb->prepare( ' AND p.ID = %d', $args['id'] );
+	}
+	if ( isset( $args['not_parked'] ) ) {
+		$where .= $wpdb->prepare( " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} r WHERE r.post_id = p.ID AND r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 > %d )", $args['not_parked'] ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 	if ( isset( $args['modified_before'] ) ) {
 		$where .= ' AND ' . swh_older_than_sql( 'p.post_modified', $args['modified_before'] );
@@ -1159,11 +1163,15 @@ function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): b
 		clearstatcache( true, $path );
 		if ( file_exists( $path ) ) {
 			$left = true;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the settings notice points to this log. Ticket ID only.
+			error_log( sprintf( 'Simple WP Helpdesk: a file of ticket %d could not be deleted. Check the uploads folder.', (int) $ticket_id ) );
 		}
 	}
 	foreach ( $legacy as $item_id ) {
 		if ( ! wp_delete_attachment( $item_id, true ) ) {
 			$left = true;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the settings notice points to this log. IDs only.
+			error_log( sprintf( 'Simple WP Helpdesk: Media Library item %d of ticket %d could not be deleted.', $item_id, (int) $ticket_id ) );
 		}
 	}
 	if ( ! ( wp_delete_post( $ticket_id, true ) instanceof WP_Post ) ) {

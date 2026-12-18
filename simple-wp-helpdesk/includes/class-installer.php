@@ -377,12 +377,21 @@ function swh_delete_all_settings(): bool {
 	if ( '' !== $wpdb->last_error ) {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
-	$left     = false;
 	$sentinel = new stdClass();
-	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) ) as $opt ) {
-		if ( is_string( $opt ) ) {
-			delete_option( $opt );
-			$left = $left || get_option( $opt, $sentinel ) !== $sentinel;
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) );
+	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
+	// else is gone, so that a retry of the uninstall still knows it was asked to run.
+	$last = array( 'swh_settings_tools', 'swh_delete_on_uninstall' );
+	$left = false;
+	foreach ( array( array_diff( $all, $last ), $last ) as $batch ) {
+		if ( $left ) {
+			return false;
+		}
+		foreach ( array_unique( $batch ) as $opt ) {
+			if ( is_string( $opt ) ) {
+				delete_option( $opt );
+				$left = $left || get_option( $opt, $sentinel ) !== $sentinel;
+			}
 		}
 	}
 	return ! $left;
@@ -482,7 +491,7 @@ function swh_uninstall() {
 	if ( ! swh_delete_all_settings() ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
 		error_log( 'Simple WP Helpdesk: uninstall stopped. The settings could not be deleted.' );
-		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
+		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
 	}
 }
 
