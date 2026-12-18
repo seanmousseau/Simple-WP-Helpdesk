@@ -83,8 +83,8 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Delete / trash / restore | N/A | N/A (WP default REST) | R | R | N/A |
 | Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | P test_66 (drawer-resolved ticket closes) | N/A — cron |
 | SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds), ✓ `SlaCheckTest` (UTC column, oldest first, separate breach and warning queries, warn >= breach skips warnings, unstored breach is not announced and is retried, breached ticket is skipped), ✓ `SettingsNoticesTest` (SLA order notice) | R | N/A |
-| Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness), `DataDeletionTest` (every status, recent replies, UTC age, database errors) | R | N/A |
-| Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held), `DataDeletionTest` (every status, reply files and their age, shared and Media Library files, reply text unchanged) | R | N/A |
+| Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness), `DataDeletionTest` (every status, recent replies, UTC age, database errors, a reply that arrives during the delete) | R | N/A |
+| Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held), `DataDeletionTest` (every status, reply files and their age, shared and Media Library files, reply text unchanged, a file that cannot be deleted keeps its reference) | R | N/A |
 | Portal — token link entry (valid/expired/revoked/mismatched) | ✓ (via L1 token invariant) | N/A | P | P test_05, test_24 | R |
 | Portal — logged-in entry (`my-tickets`) | N/A | N/A | R | P test_34 | R |
 | Portal — close | ✓ `ReplyInsertInvariantTest` | N/A | ✓ `PortalReplyPathsTest` | P test_10 | R |
@@ -151,7 +151,7 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Outbound webhooks — receiver guide and signature examples | N/A | N/A | ✓ `ReceiverGuideTest` (guide embeds `tests/webhook-examples/*` word for word; every sample payload is what `Payload` builds; no sample holds an internal note) | N/A — runs outside a browser; CI runs `verify.php`, `verify.mjs` and `verify.py` against `tests/fixtures/webhook-signature.json` (valid, changed body, changed timestamp, old and future timestamp, wrong secret, missing and malformed signatures) | N/A |
 | Webhook secrets never in public settings | ✓ `PublicSettingsAllowlistTest::test_webhook_options_are_not_in_public_settings` | N/A | N/A | N/A | N/A |
 | Uninstall — option cleanup honors `swh_delete_on_uninstall` | N/A | N/A | ✓ `DataDeletionTest` | R | N/A |
-| Danger zone — client delete, purge, factory reset | N/A | N/A — no REST route | ✓ `DataDeletionTest` (every status, exact address, other post types kept, defaults restored, database errors) | P test_28 (client delete of a trashed ticket) | N/A — no visual change |
+| Danger zone — client delete, purge, factory reset | N/A | N/A — no REST route | ✓ `DataDeletionTest` (every status, exact address, other post types kept, defaults restored, database errors, files left, unreadable settings) | P test_28 (client delete of a trashed ticket) | N/A — no visual change |
 | Public hooks (`swh_ticket_*`, `swh_csat_submitted`, `swh_sla_breached`) fire with documented payloads | ✓ `PublicHookContractInvariantTest` (presence + typo guards) | N/A | P `LifecycleActionsTest` (lifecycle subset only) | R | N/A |
 | Public filters (`swh_ticket_priorities`, `swh_ticket_statuses`, `swh_sla_open_statuses`) honor return values | R (25) | N/A | R | R | N/A |
 | i18n — string extraction, RTL render | N/A | N/A | R | R | R (RTL snapshot of inbox + drawer + portal) |

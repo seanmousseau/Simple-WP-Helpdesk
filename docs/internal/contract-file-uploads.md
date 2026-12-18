@@ -112,7 +112,7 @@ Deletes entire tickets (and their attachments, comments, and files) that have be
 
 ### Which files are deleted
 
-Retention, the per-email delete, the purge, factory reset and uninstall all use `swh_delete_ticket_file()`. The ticket or reply always loses its reference. The file itself:
+Retention, the per-email delete, the purge, factory reset and uninstall all decide with `swh_plan_ticket_file_deletion()` (and `swh_plan_legacy_attachment_deletion()` for pre-1.0 items). Both only read. `swh_delete_ticket_file()` plans, deletes, and returns false when the file is still there afterwards. The ticket or reply always loses its reference. The file itself:
 
 | File | Result |
 |---|---|
@@ -123,7 +123,7 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
-If the check for other users fails with a database error, the tool stops. Files it deleted before the error stay deleted; the file being checked, and those after it, are kept.
+`swh_delete_ticket_and_files()` plans every file and pre-1.0 item of the ticket and its replies before it deletes any. If a check fails with a database error, the tool stops and nothing of that ticket has been deleted. When a file cannot be deleted, the ticket is still deleted and the function returns false; the settings page shows "Some files may remain". If `wp_delete_post()` does not return the post, the function throws. The cron jobs that delete only files keep the reference of a file that stayed, so the next run tries again.
 
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 

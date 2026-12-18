@@ -140,8 +140,8 @@ The installer's upgrade routine (`swh_upgrade`) reads `swh_get_defaults()` to re
 `swh_get_defaults()` returns the canonical list of every option the plugin owns. Used by:
 
 - The installer (registers options on activation + upgrade).
-- The factory reset action (`swh_reset_settings()`: deletes every setting, then writes the defaults to the flat options and the `swh_settings_*` groups).
-- The uninstall routine (`swh_delete_all_settings()`: deletes every option listed and every `swh_settings_*` group).
+- The factory reset action (`swh_reset_settings()`: deletes every setting, then writes the defaults to the flat options and the `swh_settings_*` groups). It returns false, and writes nothing, when the group names cannot be read or an option is still there after the delete; the handler then redirects with `swh_notice=delete_failed`.
+- The uninstall routine (`swh_delete_all_settings()`: deletes every option listed and every `swh_settings_*` group; returns false on a failed read or a leftover option, and uninstall then logs and stops with the "database error" message).
 - `swh_get_option( $group, $key, $fallback )` and `swh_get_string_option( $key, $fallback )` helpers.
 
 Not adding a new option here means the option will:

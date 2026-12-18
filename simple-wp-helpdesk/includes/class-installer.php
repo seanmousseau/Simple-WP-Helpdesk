@@ -367,18 +367,25 @@ function swh_ensure_technician_caps() {
  * views and the version marker.
  *
  * @since 4.2.0
- * @return void
+ * @return bool False when the group names could not be read, or an option is still there afterwards.
  */
-function swh_delete_all_settings(): void {
+function swh_delete_all_settings(): bool {
 	global $wpdb;
 	// Found by prefix, so a group added later is never left behind.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$grouped = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_settings_' ) . '%' ) );
+	if ( '' !== $wpdb->last_error ) {
+		return false; // An empty answer from a failed query would leave every group behind.
+	}
+	$left     = false;
+	$sentinel = new stdClass();
 	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) ) as $opt ) {
 		if ( is_string( $opt ) ) {
 			delete_option( $opt );
+			$left = $left || get_option( $opt, $sentinel ) !== $sentinel;
 		}
 	}
+	return ! $left;
 }
 
 /**
@@ -389,15 +396,18 @@ function swh_delete_all_settings(): void {
  * migration would find no flat options and leave most groups empty.
  *
  * @since 4.2.0
- * @return void
+ * @return bool False when the settings could not be deleted. The defaults are not written then.
  */
-function swh_reset_settings(): void {
-	swh_delete_all_settings();
+function swh_reset_settings(): bool {
+	if ( ! swh_delete_all_settings() ) {
+		return false;
+	}
 	foreach ( swh_get_defaults() as $key => $val ) {
 		add_option( $key, $val );
 	}
 	( new \SWH\Settings\Migration() )->run();
 	swh_run_upgrade_routine();
+	return true;
 }
 
 /**
@@ -469,7 +479,11 @@ function swh_uninstall() {
 		$tech->set_role( get_option( 'default_role', 'subscriber' ) );
 	}
 	remove_role( 'technician' );
-	swh_delete_all_settings();
+	if ( ! swh_delete_all_settings() ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the message below points to this log.
+		error_log( 'Simple WP Helpdesk: uninstall stopped. The settings could not be deleted.' );
+		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
+	}
 }
 
 /**

@@ -16,6 +16,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- Deletes: a ticket's files are all checked before any is deleted, so a database error leaves the ticket and its files as they were. A file that cannot be deleted is reported ("Some files may remain") and attachment retention keeps its reference and tries again. Ticket retention re-checks for a new reply just before it deletes. A `wp_delete_post()` that does not return the post, and a factory reset or uninstall that cannot read the setting names, stop and say so (#588).
 - Files: the attachment proxy checks the folder boundary with a directory separator (a sibling folder such as `swh-helpdesk-old/` is no longer inside `swh-helpdesk/`) and sends `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every file it serves (#599).
 - Upgrade: a site that updated straight from an old version now gets the skipped 4.0.2 assignee step once (tickets assigned in the inbox on 4.0.0 or 4.0.1 show their assignee again), without overwriting a later assignee. The settings migration keeps its own `swh_settings_version` instead of advancing `swh_db_version`. `swh_db_version` now advances only after the hourly events were scheduled, so a failure is retried on the next admin request, and a label repair that fails after a change still refreshes cached ticket queries (#580, #589).
 - SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).

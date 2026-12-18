@@ -38,7 +38,7 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 | `_ticket_url` | string | optional | Stored permalink of the submission page; fallback for `swh_get_secure_ticket_link()` when `swh_ticket_page_id` is unset. | 1.0 |
 | `_ticket_uid` | string | yes | Human-readable ticket UID (`TKT-XXXX`). Used in subjects, merge breadcrumbs, inbound webhook subject parsing. Written by `swh_bootstrap_ticket_identity()` for every source; tickets created through REST before 4.2.0 have none until their first admin save. | 1.0 |
 | `_ticket_assigned_to` | int (user id) | no | Assignee user ID. `0` = unassigned. Set by `swh_apply_assignment_rules()` or manual admin edit. | 1.0 |
-| `_ticket_attachments` | string[] (URLs) | no | URLs of root-level attachments (uploaded with the new ticket). | 1.0 |
+| `_ticket_attachments` | string[] (URLs) | no | URLs of root-level attachments (uploaded with the new ticket). Attachment retention clears it only after every file it names was deleted or kept for another user; a file that could not be deleted leaves it in place, so the next run finds it again. | 1.0 |
 | `_ticket_attachment_url` | string | legacy | Pre-v2 single-attachment field. Still referenced for migration. | 1.0 |
 | `_ticket_attachment_id` | int | legacy | Pre-v2 single-attachment field. | 1.0 |
 | `_swh_merged_into` | int[] | optional | On a merged source ticket: IDs of the tickets its content moved to (appended on each merge, so a chain A into B into C is walked from A). | 4.2.0 |

@@ -66,7 +66,9 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Safety:**
 - Files are deleted only through `swh_delete_ticket_file()`; see "Which files are deleted" in `contract-file-uploads.md`.
-- On a database error the job stops, logs it, and releases its lock. The ticket stays, and the next run tries again.
+- The files of the ticket are checked before any is deleted. A database error while checking stops the job, logs it, and releases its lock. The ticket and all its files stay, and the next run tries again.
+- Just before the deletion the job asks again whether the ticket is still old and without a reply (`swh_find_ticket_ids_in_any_status()` with the same two conditions and `id`). A ticket that got a reply in the meantime is kept.
+- If a file cannot be deleted, the ticket is deleted anyway and the job logs `a file of a deleted ticket could not be deleted or read`. The file stays in the uploads folder. If `wp_delete_post()` does not return the post, the job stops and logs it.
 
 ---
 
@@ -85,7 +87,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
 
-**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again. If `delete_post_meta()` fails for a key, the ticket's file step stops without a log and the job goes on to reply cleanup. Earlier keys of that ticket may already be cleared, and the files that were eligible may already be deleted, including a pre-1.0 `_ticket_attachment_id` Media Library item; other shared and Media Library files stay.
+**Safety:** same file rules as ticket retention. On a database error the job stops, logs it, and releases its lock. The ticket or reply still lists its files, so the next run tries again. If a file cannot be deleted (`swh_delete_ticket_file()` returns false, or the pre-1.0 item is not deleted), the job logs `a file could not be deleted; retention will try again` once per run. The ticket or reply keeps all its references and gets no note; the next run finds the same URLs and tries again. If `delete_post_meta()` fails for a key, the ticket's file step stops without a log and the job goes on to reply cleanup. Earlier keys of that ticket may already be cleared, and the files that were eligible may already be deleted, including a pre-1.0 `_ticket_attachment_id` Media Library item; other shared and Media Library files stay.
 
 **Difference from ticket retention:** this deletes binaries only; ticket retention deletes the whole ticket. Operators can run both with different thresholds (e.g. wipe binaries after 30 days, wipe tickets after 365).
 
@@ -210,8 +212,10 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | Last webhook disabled while a crashed delivery is still `swh_sending` | Nothing reclaims it until a webhook is enabled again. The log shows it as sending until then. If its own webhook is enabled, it then fails as `subscription_paused`, uncounted and without the hook. It is not sent. |
 | PHP dies between saving a pause and failing the queue | The queued deliveries fail as `subscription_paused` in the next run, or when the webhook is enabled again. |
 | Status label out of sync (operator renamed `Resolved` to `Done` but didn't update setting) | Auto-close finds no matches; user-visible regression. Document this in `config-reference.md`. |
-| Filesystem error during attachment delete | Logged; per-file failure does not block remaining files in the same batch. |
-| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. Files deleted before the error stay deleted. |
+| A file cannot be deleted during attachment retention | Logged once per run. The ticket or reply keeps its references and gets no note, so the file stays findable and the next run tries it again. Files that were deleted stay deleted. |
+| A file cannot be deleted during ticket retention, the per-email delete, the purge or factory reset | The ticket is deleted. The tool reports that some files could not be removed (the `swh_files_left` notice), or the job logs it. |
+| A reply arrives while ticket retention is deleting a ticket | The job asks again before the first deletion and keeps the ticket. |
+| Database error during retention | The job stops, deletes nothing more, and logs the error. The next run tries again. Ticket retention checks every file of a ticket before it deletes one, so an error there leaves the ticket and its files untouched. Attachment retention keeps the references of files it did not delete. |
 | `delete_post_meta()` fails while clearing a ticket's attachment keys | Nothing is logged. Keys cleared before the failure stay cleared, and the job continues with the reply cleanup. |
 | `wp_query` timeout on a huge site | Mitigated by batch caps. If reproducibly hit, lower the cap. |
 
