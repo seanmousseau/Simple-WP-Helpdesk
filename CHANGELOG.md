@@ -37,7 +37,7 @@ starting from the next release after 1.8.
 - Attachment retention: when a ticket or reply is parked because one file could not be deleted, its stored list now keeps only the files that are still on disk (and their original names). Before, it kept the names of files that were already deleted, so a later upload on another ticket with the same name could be opened with the first ticket's token (#613).
 - Uninstall: the decision to keep `swh-helpdesk/.htaccess` and `index.php` now follows what is left in the folder, so a retry after a partial failure no longer removes the guards while a private file remains. The flat "delete on uninstall" option is deleted before the grouped one, so a failed delete leaves the grouped switch for the retry (#613).
 - Settings: when both the statuses and the priorities lists are refused for a label collision, the notice names both lists; before it named one and said the other was saved (#613).
-- Ticket editor: a public reply that cannot be saved now shows "The reply was not saved, and nothing was sent to the client" after the save, as internal notes do (#613).
+- Ticket editor: a public reply that cannot be saved now shows "The reply was not saved or sent" after the save, as internal notes do (#613).
 - Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
 
 ### Security

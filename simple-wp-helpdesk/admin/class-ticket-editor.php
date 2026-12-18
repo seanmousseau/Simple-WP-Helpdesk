@@ -127,7 +127,7 @@ function swh_reply_not_saved_notice() {
 		return;
 	}
 	echo '<div class="notice notice-error is-dismissible"><p>';
-	echo esc_html__( 'The reply was not saved, and nothing was sent to the client. Please send it again.', 'simple-wp-helpdesk' );
+	echo esc_html__( 'The reply was not saved or sent. Please send it again.', 'simple-wp-helpdesk' );
 	echo '</p></div>';
 }
 

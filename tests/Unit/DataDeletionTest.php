@@ -55,6 +55,9 @@ final class DataDeletionTest extends TestCase {
 	/** @var callable|null Runs once, the first time the uploads folder is asked for. */
 	private $on_first_upload_dir = null;
 
+	/** When true, `update_post_meta()` fails. */
+	private bool $post_meta_write_fails = false;
+
 	/** @var string[] Options that `delete_option()` leaves in place. */
 	private array $stuck_options = array();
 
@@ -78,7 +81,7 @@ final class DataDeletionTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
-			'update_post_meta'        => fn( $id, $key, $value ) => $this->set_meta( 'post', $id, $key, $value ),
+			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->post_meta_write_fails && $this->set_meta( 'post', $id, $key, $value ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
 				unset( $this->stale_meta[ $group . ':' . $id ] );
@@ -1224,6 +1227,37 @@ final class DataDeletionTest extends TestCase {
 		$this->add_post( 2, gmdate( 'Y-m-d H:i:s' ), array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/gone.txt' ) ) ) );
 		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ), 'The first ticket does not own the new file.' );
 		$this->assertTrue( swh_ticket_has_file( 2, 'gone.txt' ) );
+	}
+
+	public function test_a_database_error_after_one_file_is_gone_cuts_the_list_before_it_stops(): void {
+		$one = $this->file( 'swh-helpdesk/one.txt' );
+		$two = $this->file( 'swh-helpdesk/two.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $one, $two ) ) );
+		$this->db->fail_on = 'two.txt';
+		try {
+			swh_purge_ticket_attachments( 1, 30 );
+			$this->fail( 'The database error must stop the purge.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'Database error', $e->getMessage() );
+		}
+		$this->db->fail_on = '';
+		$this->assertSame( array( 'swh-helpdesk/two.txt' ), $this->files_left() );
+		$this->assertSame( array( $two ), $this->meta( 'post', 1, '_ticket_attachments' ), 'The deleted file is no longer listed.' );
+	}
+
+	public function test_a_row_parked_only_for_its_legacy_item_cuts_its_list_without_an_error_log(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_id' => '910' ) );
+		$this->assertTrue( swh_keep_only_failed_files( 'post', 1, array() ) );
+		$this->assertStringNotContainsString( 'could not be cut down', is_file( $this->log ) ? (string) file_get_contents( $this->log ) : '' );
+	}
+
+	public function test_the_single_url_key_stays_when_the_list_cannot_be_written(): void {
+		$url = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $url ) );
+		$this->post_meta_write_fails = true;
+		$this->assertFalse( swh_keep_only_failed_files( 'post', 1, array( $url ) ) );
+		$this->assertSame( $url, $this->meta( 'post', 1, '_ticket_attachment_url' ), 'Retention can still find the file.' );
+		$this->assertStringContainsString( 'could not be cut down', (string) file_get_contents( $this->log ) );
 	}
 
 	public function test_a_parked_reply_keeps_only_the_files_that_are_still_there(): void {

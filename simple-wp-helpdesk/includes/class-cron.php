@@ -199,18 +199,29 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 	$damaged = false;
 	// A cached copy of the meta may hide a key that the database has. Decide from the database.
 	wp_cache_delete( $ticket_id, 'post_meta' );
-	$urls    = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
-	$deleted = true;
-	$failed  = array();
-	foreach ( $urls as $url ) {
-		if ( ! swh_delete_ticket_file( $url, $except ) ) {
-			$deleted  = false;
-			$failed[] = $url;
+	$urls      = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ('_ticket_attachments', '_ticket_attachment_url')", $ticket_id ), $ticket_id, $damaged );
+	$deleted   = true;
+	$failed    = array();
+	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
+	foreach ( $urls as $i => $url ) {
+		try {
+			if ( ! swh_delete_ticket_file( $url, $except ) ) {
+				$deleted  = false;
+				$failed[] = $url;
+			}
+		} catch ( RuntimeException $e ) {
+			// Earlier files may be gone already. Only this one and the rest are still listed.
+			$damaged || swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ) );
+			throw $e;
 		}
 	}
-	$legacy_id = swh_get_int_meta( $ticket_id, '_ticket_attachment_id' );
 	if ( $legacy_id ) {
-		$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
+		try {
+			$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
+		} catch ( RuntimeException $e ) {
+			$damaged || swh_keep_only_failed_files( 'post', $ticket_id, $failed );
+			throw $e;
+		}
 	}
 	if ( ! $deleted ) {
 		// Only the files that are still there stay listed. A name that was deleted is free again,
@@ -279,10 +290,16 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
 		$deleted    = true;
 		$failed     = array();
-		foreach ( $urls as $url ) {
-			if ( ! swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) ) ) {
-				$deleted  = false;
-				$failed[] = $url;
+		foreach ( $urls as $i => $url ) {
+			try {
+				if ( ! swh_delete_ticket_file( $url, array( 'reply' => $comment_id ) ) ) {
+					$deleted  = false;
+					$failed[] = $url;
+				}
+			} catch ( RuntimeException $e ) {
+				// Earlier files may be gone already. Only this one and the rest are still listed.
+				$damaged || swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ) );
+				throw $e;
 			}
 		}
 		if ( ! $deleted ) {
@@ -345,13 +362,14 @@ function swh_keep_only_failed_files( string $type, int $id, array $failed ): boo
 	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
 	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
 
-	$failed = array_values( array_unique( $failed ) );
-	if ( $get( $keys['list'] ) !== $failed ) {
+	$failed  = array_values( array_unique( $failed ) );
+	$current = $get( $keys['list'] );
+	if ( $current !== $failed && ! ( array() === $failed && '' === $current ) ) {
 		$ok = ( array() === $failed ? $drop( $keys['list'] ) : $put( $keys['list'], $failed ) );
 	}
-	// The single-URL format is folded into the list above.
-	if ( '' !== $get( $keys['url'] ) ) {
-		$ok = $drop( $keys['url'] ) && $ok;
+	// The single-URL format is folded into the list above, so it goes only after the list is written.
+	if ( $ok && '' !== $get( $keys['url'] ) ) {
+		$ok = $drop( $keys['url'] );
 	}
 	$names = $get( $keys['names'] );
 	if ( is_array( $names ) ) {

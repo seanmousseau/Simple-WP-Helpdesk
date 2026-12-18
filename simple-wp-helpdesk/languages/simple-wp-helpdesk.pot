@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-18T06:11:18+00:00\n"
+"POT-Creation-Date: 2026-12-18T06:15:42+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.1\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -1469,7 +1469,7 @@ msgid "The internal note was not saved. Please add it again."
 msgstr ""
 
 #: admin/class-ticket-editor.php:130
-msgid "The reply was not saved, and nothing was sent to the client. Please send it again."
+msgid "The reply was not saved or sent. Please send it again."
 msgstr ""
 
 #: admin/class-ticket-editor.php:149
@@ -2555,22 +2555,22 @@ msgid "Ticket automatically closed due to inactivity (%d days)."
 msgstr ""
 
 #. translators: %d: number of days for retention
-#: includes/class-cron.php:242
+#: includes/class-cron.php:253
 #, php-format
 msgid "Original ticket attachments automatically purged (older than %d days)."
 msgstr ""
 
-#: includes/class-cron.php:254
+#: includes/class-cron.php:265
 msgid "An attachment list of this ticket was damaged and has been removed. Its files may remain in the uploads folder. An administrator should check it."
 msgstr ""
 
 #. translators: 1: date and time of the reply, 2: number of days for retention
-#: includes/class-cron.php:312
+#: includes/class-cron.php:329
 #, php-format
 msgid "Attachments of the reply from %1$s automatically purged (older than %2$d days)."
 msgstr ""
 
-#: includes/class-cron.php:404
+#: includes/class-cron.php:422
 msgid "System Maintenance"
 msgstr ""
 
