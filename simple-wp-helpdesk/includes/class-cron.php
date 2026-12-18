@@ -220,8 +220,7 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 			}
 		} catch ( RuntimeException $e ) {
 			// Earlier files may be gone already. Only this one and the rest are still listed, and the marker stays.
-			swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged );
-			swh_mark_retention_row( 'post', $ticket_id, time() + DAY_IN_SECONDS );
+			swh_defer_retention_row( 'post', $ticket_id, swh_keep_only_failed_files( 'post', $ticket_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged ) );
 			throw $e;
 		}
 	}
@@ -229,16 +228,14 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		try {
 			$deleted = swh_delete_legacy_attachment( $legacy_id, $ticket_id, $except ) && $deleted;
 		} catch ( RuntimeException $e ) {
-			swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged );
-			swh_mark_retention_row( 'post', $ticket_id, time() + DAY_IN_SECONDS );
+			swh_defer_retention_row( 'post', $ticket_id, swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged ) );
 			throw $e;
 		}
 	}
 	if ( ! $deleted ) {
 		// Only the files that are still there stay listed. A name that was deleted is free again,
 		// and another ticket's upload may take it; this ticket's token must not open that file.
-		swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged );
-		swh_park_retention_row( 'post', $ticket_id );
+		swh_park_retention_row( 'post', $ticket_id, 0, swh_keep_only_failed_files( 'post', $ticket_id, $failed, $damaged ) );
 		return false;
 	}
 	// Clear exactly the keys this run processed. A ticket that only has the oldest
@@ -284,11 +281,45 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 function swh_clear_orphan_retention_markers(): void {
 	global $wpdb;
 	$now = time();
-	foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT r.post_id FROM {$wpdb->postmeta} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} k WHERE k.post_id = r.post_id AND k.meta_key IN ( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ) ) LIMIT 10", $now ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		delete_post_meta( (int) $id, '_swh_retention_retry_after' );
+	// The transient only gates work (where the last run stopped); it is not a lock. A row whose
+	// delete keeps failing is passed in the same run and the next run starts after it, so ten such
+	// rows cannot keep every later orphan from being cleared.
+	$cursor = get_transient( 'swh_orphan_marker_cursor' );
+	$cursor = is_array( $cursor ) ? $cursor : array();
+	$next   = array();
+	$tables = array(
+		'post'    => array(
+			'm'    => $wpdb->postmeta,
+			'id'   => 'post_id',
+			'keys' => "'_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id'",
+		),
+		'comment' => array(
+			'm'    => $wpdb->commentmeta,
+			'id'   => 'comment_id',
+			'keys' => "'_attachments', '_attachment_url'",
+		),
+	);
+	foreach ( $tables as $type => $t ) {
+		$after = isset( $cursor[ $type ] ) && is_numeric( $cursor[ $type ] ) ? (int) $cursor[ $type ] : 0;
+		$rows  = swh_deletion_query( (string) $wpdb->prepare( "SELECT r.meta_id FROM {$t['m']} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_id > %d AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$t['m']} k WHERE k.{$t['id']} = r.{$t['id']} AND k.meta_key IN ( {$t['keys']} ) ) ORDER BY r.meta_id ASC LIMIT 10", $after, $now ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( $rows as $meta_id ) {
+			foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT {$t['id']} FROM {$t['m']} WHERE meta_id = %d", (int) $meta_id ) ) as $owner ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$ok = 'post' === $type ? delete_post_meta( (int) $owner, '_swh_retention_retry_after' ) : delete_comment_meta( (int) $owner, '_swh_retention_retry_after' );
+				if ( ! $ok ) {
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+					error_log( sprintf( 'Simple WP Helpdesk: the retention marker of %s %d could not be removed; a later run tries again.', 'post' === $type ? 'ticket' : 'reply', (int) $owner ) );
+				}
+			}
+		}
+		// A full batch may have more behind it: the next run starts after the last row seen.
+		if ( 10 === count( $rows ) ) {
+			$next[ $type ] = (int) $rows[9];
+		}
 	}
-	foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT r.comment_id FROM {$wpdb->commentmeta} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} k WHERE k.comment_id = r.comment_id AND k.meta_key IN ( '_attachments', '_attachment_url' ) ) LIMIT 10", $now ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		delete_comment_meta( (int) $id, '_swh_retention_retry_after' );
+	if ( array() === $next ) {
+		delete_transient( 'swh_orphan_marker_cursor' );
+	} else {
+		set_transient( 'swh_orphan_marker_cursor', $next, DAY_IN_SECONDS );
 	}
 }
 
@@ -341,16 +372,14 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 				}
 			} catch ( RuntimeException $e ) {
 				// Earlier files may be gone already. Only this one and the rest are still listed.
-				swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged );
-				swh_mark_retention_row( 'comment', $comment_id, time() + DAY_IN_SECONDS );
+				swh_defer_retention_row( 'comment', $comment_id, swh_keep_only_failed_files( 'comment', $comment_id, array_merge( $failed, array_slice( $urls, $i ) ), $damaged ), $ticket_id );
 				throw $e;
 			}
 		}
 		if ( ! $deleted ) {
 			// The reply keeps only the files that are still there, so a later run tries again
 			// and a freed name cannot be opened through this reply.
-			swh_keep_only_failed_files( 'comment', $comment_id, $failed, $damaged );
-			swh_park_retention_row( 'comment', $comment_id, $ticket_id );
+			swh_park_retention_row( 'comment', $comment_id, $ticket_id, swh_keep_only_failed_files( 'comment', $comment_id, $failed, $damaged ) );
 			return false;
 		}
 		// Clear exactly the keys that were read; a reply with only the oldest key is not picked again.
@@ -449,23 +478,47 @@ function swh_keep_only_failed_files( string $type, int $id, array $failed, bool 
  * Parks a ticket or reply whose file could not be deleted, and logs its ID once.
  *
  * Attachment retention skips a parked row for a day, so one file that can never be
- * deleted does not stop the job for everyone else. The row keeps its references.
+ * deleted does not stop the job for everyone else. The row keeps its references. The
+ * marker is never removed here: when the list could not be cut or the day cannot be
+ * stored, the marker written before the purge stays and keeps the files from clients.
  *
  * @since 4.2.1
  * @param string $type      `post` (a ticket) or `comment` (a reply).
  * @param int    $id        Ticket or reply ID.
  * @param int    $ticket_id Ticket ID, for the log. Defaults to `$id`.
+ * @param bool   $trimmed   False when the file list could not be cut down to the files left (v4.2.2).
  * @return void
  */
-function swh_park_retention_row( string $type, int $id, int $ticket_id = 0 ): void {
+function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool $trimmed = true ): void {
 	$what = 'post' === $type ? 'ticket' : 'reply';
+	swh_defer_retention_row( $type, $id, $trimmed, $ticket_id );
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+	error_log( sprintf( 'Simple WP Helpdesk: a file of %s %d (ticket %d) could not be deleted; retention will try again in a day.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
+}
+
+/**
+ * Sets the retention marker of a row one day ahead and logs by ID when that fails.
+ *
+ * A failed trim or a failed write never removes the marker: the value written before the
+ * purge (0) stays, so the row stays selectable and its files stay hidden from clients.
+ *
+ * @since 4.2.2
+ * @param string $type      `post` (a ticket) or `comment` (a reply).
+ * @param int    $id        Ticket or reply ID.
+ * @param bool   $trimmed   False when the file list could not be cut down to the files left.
+ * @param int    $ticket_id Ticket ID, for the log. Defaults to `$id`.
+ * @return void
+ */
+function swh_defer_retention_row( string $type, int $id, bool $trimmed, int $ticket_id = 0 ): void {
+	$what = 'post' === $type ? 'ticket' : 'reply';
+	if ( ! $trimmed ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the file list of %s %d (ticket %d) was not cut down; its marker stays.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
+	}
 	if ( ! swh_mark_retention_row( $type, $id, time() + DAY_IN_SECONDS ) ) {
-		// The marker written before the purge is still there, so the files stay hidden from clients.
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
 		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %s %d could not be stored; it is tried again on the next run.', $what, $id ) );
 	}
-	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-	error_log( sprintf( 'Simple WP Helpdesk: a file of %s %d (ticket %d) could not be deleted; retention will try again in a day.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
 }
 
 /**

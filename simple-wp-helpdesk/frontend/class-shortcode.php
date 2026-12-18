@@ -258,14 +258,9 @@ function swh_render_submission_form( $atts = array() ) {
 				// Apply auto-assignment rules (falls back to swh_default_assignee).
 				swh_apply_assignment_rules( $ticket_id );
 				swh_send_email( $data['email'], 'swh_em_user_new_sub', 'swh_em_user_new_body', $data );
-				$admin_email = swh_get_admin_email( $ticket_id );
-				$proxy_urls  = array_map(
-					function ( $u ) use ( $ticket_id ) {
-						return swh_get_file_proxy_url( $u, $ticket_id );
-					},
-					$attach_urls
-				);
-				swh_send_email( $admin_email, 'swh_em_admin_new_sub', 'swh_em_admin_new_body', $data, $proxy_urls );
+				$admin_email                      = swh_get_admin_email( $ticket_id );
+				list( $proxy_urls, $proxy_names ) = swh_proxy_attachments( $attach_urls, $ticket_id, is_array( $attach_names ) ? $attach_names : array() );
+				swh_send_email( $admin_email, 'swh_em_admin_new_sub', 'swh_em_admin_new_body', $data, $proxy_urls, 0, $proxy_names );
 				// Fires swh_ticket_created with the submission data (documented on swh_fire_ticket_created()).
 				swh_fire_ticket_created( $ticket_id, $data );
 				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_new', is_string( $defs['swh_msg_success_new'] ) ? $defs['swh_msg_success_new'] : '' ) ) . '</div>';

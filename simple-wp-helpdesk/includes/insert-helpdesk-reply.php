@@ -350,7 +350,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		// --- email dispatch ----------------------------------------------------
 		$dispatch_email = ! array_key_exists( 'dispatch_email', $data ) || ! empty( $data['dispatch_email'] );
 		if ( $dispatch_email && ! $is_internal_note ) {
-			swh_insert_helpdesk_reply_dispatch_email( $ticket_id, $post, $body_raw, $attachment_urls, $author_user_id );
+			swh_insert_helpdesk_reply_dispatch_email( $ticket_id, $post, $body_raw, $attachment_urls, $author_user_id, $attachment_names );
 		}
 
 		return $comment_id;
@@ -385,15 +385,16 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply_dispatch_email' ) ) {
 	 *
 	 * @since 4.1.0
 	 *
-	 * @param int               $ticket_id      Ticket post ID.
-	 * @param WP_Post           $post           Ticket post.
-	 * @param string            $body_raw       Pre-sanitisation reply body (used as the
-	 *                                          template `{message}` token).
-	 * @param array<int,string> $attachment_urls Attachment URLs for the email.
-	 * @param int               $author_user_id Author user id (0 for client / portal).
+	 * @param int                  $ticket_id      Ticket post ID.
+	 * @param WP_Post              $post           Ticket post.
+	 * @param string               $body_raw       Pre-sanitisation reply body (used as the
+	 *                                             template `{message}` token).
+	 * @param array<int,string>    $attachment_urls Attachment URLs for the email.
+	 * @param int                  $author_user_id Author user id (0 for client / portal).
+	 * @param array<string,string> $attachment_names Optional. URL => original file name, used as the email label.
 	 * @return void
 	 */
-	function swh_insert_helpdesk_reply_dispatch_email( int $ticket_id, $post, string $body_raw, array $attachment_urls, int $author_user_id ): void {
+	function swh_insert_helpdesk_reply_dispatch_email( int $ticket_id, $post, string $body_raw, array $attachment_urls, int $author_user_id, array $attachment_names = array() ): void {
 		if ( 0 === $author_user_id ) {
 			return; // Client replies do not auto-email the client back.
 		}
@@ -407,7 +408,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply_dispatch_email' ) ) {
 		if ( $post instanceof \WP_Post ) {
 			$title = $post->post_title;
 		}
-		$data              = array(
+		$data = array(
 			'name'           => '' !== $name_meta ? $name_meta : __( 'Client', 'simple-wp-helpdesk' ),
 			'email'          => $client_email,
 			'ticket_id'      => '' !== $uid_meta ? $uid_meta : 'TKT-' . str_pad( (string) $ticket_id, 4, '0', STR_PAD_LEFT ),
@@ -419,12 +420,7 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply_dispatch_email' ) ) {
 			'admin_url'      => swh_admin_ticket_url( $ticket_id ),
 			'message'        => $body_raw,
 		);
-		$proxy_attach_urls = array_map(
-			static function ( $url ) use ( $ticket_id ) {
-				return swh_get_file_proxy_url( $url, $ticket_id );
-			},
-			$attachment_urls
-		);
-		swh_send_email( $client_email, 'swh_em_user_reply_sub', 'swh_em_user_reply_body', $data, $proxy_attach_urls, $ticket_id );
+		list( $proxy_attach_urls, $proxy_attach_names ) = swh_proxy_attachments( $attachment_urls, $ticket_id, $attachment_names );
+		swh_send_email( $client_email, 'swh_em_user_reply_sub', 'swh_em_user_reply_body', $data, $proxy_attach_urls, $ticket_id, $proxy_attach_names );
 	}
 }

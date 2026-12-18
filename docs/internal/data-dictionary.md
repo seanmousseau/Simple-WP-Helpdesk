@@ -44,7 +44,7 @@ Cited from `grep -rEon "(update|get|delete)_post_meta\(...\)"` on `simple-wp-hel
 | `_ticket_attachment_id` | int | legacy | Pre-v2 single-attachment field. | 1.0 |
 | `_swh_merged_into` | int[] | optional | On a merged source ticket: IDs of the tickets its content moved to (appended on each merge, so a chain A into B into C is walked from A). | 4.2.0 |
 | `_swh_merged_files` | array<{name:string, sha1:string, comment:int}> | optional | On a merged source ticket: one grant per moved file the source's own portal link may still open. `name` is the stored file name, `sha1` the file's SHA-1 when merged, `comment` the moved reply's comment ID (0 for a ticket-level file). A grant only counts while the file, the target chain and the reply it names still exist and still list the file. Public replies only; internal notes are never granted. | 4.2.0 |
-| `_swh_attachment_orignames` | array<string,string> | optional | Map of attachment URL → original filename for new-ticket uploads. Falls back to `basename($url)` if missing (pre-v2.3.0). | 2.3.0 |
+| `_swh_attachment_orignames` | array<string,string> | optional | Map of attachment URL → original filename for new-ticket uploads. Falls back to `basename($url)` if missing (pre-v2.3.0). Since 4.2.2 the stored file name is `<stem>-<16 hex><ext>`, so this map is the only place the original name lives. | 2.3.0 |
 | `_resolved_timestamp` | int (unix ts) | optional | Set when ticket transitions to the resolved status; used by the auto-close cron to detect tickets eligible for auto-close. | 1.0 |
 | `_ticket_first_response_at` | int (unix ts) | optional | Unix timestamp of the first staff reply. Used by first-response-time reporting. | 3.0.0 |
 | `_ticket_sla_status` | string (`warn`/`breach`) | optional | Latest SLA evaluation; set by `swh_sla_check_event`. | 3.0.0 |
@@ -97,7 +97,7 @@ Comments carry these meta when `comment_type='helpdesk_reply'`. **Canonical writ
 | `_swh_status_marker` | string (`'1'`) | optional | Marks a portal close or empty-reopen line, so webhook listeners can tell a status change from a real reply. | 4.2.0 |
 | `_swh_retention_retry_after` | int (Unix time) | optional | Set by attachment retention on a reply whose file could not be deleted (now + 1 day; the same key is set on a ticket in post meta). The job skips the reply until that time and tries up to 5 per run. Removed when the files are gone. | 4.2.1 |
 | `_swh_retention_note` | string (`'1'`) | optional | Marks the internal note that attachment retention adds. Ticket retention does not count it as activity. Written by `swh_add_retention_note()` in `includes/class-cron.php`. | 4.2.0 |
-| `_swh_reply_orignames` | array<string,string> | optional | Per-comment map of attachment URL → original filename for replies and reopens. Falls back to `basename($url)` if missing. | 2.3.0 |
+| `_swh_reply_orignames` | array<string,string> | optional | Per-comment map of attachment URL → original filename for replies and reopens. Falls back to `basename($url)` if missing. Since 4.2.2 the stored file name carries a random suffix, so this map holds the original name. | 2.3.0 |
 | `_attachments` | string[] (URLs) | optional | Attachment URLs on the reply comment. | 1.0 |
 
 ### Comment isolation — `--post_id` vs `--post__in` gotcha (#443)

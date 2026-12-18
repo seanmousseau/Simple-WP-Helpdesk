@@ -1469,6 +1469,15 @@ def test_23_file_attachments(page: Page):
                   readable_filename in orig_names,
                   f"orignames meta: {orig_names[:120]!r}")
 
+            # v4.2.2 (#619): the stored name carries a random suffix, so a deleted name is never issued again.
+            stored_url = wpcli(
+                f"eval '$a = get_post_meta({attach_id}, \"_ticket_attachments\", true); "
+                f"echo is_array($a) && !empty($a) ? basename($a[0]) : \"\";'"
+            )
+            check("attachment: stored file name has a 16-hex random suffix (#619)",
+                  bool(re.fullmatch(r"[A-Za-z0-9._-]+-[0-9a-f]{16}\.txt", stored_url or "")),
+                  f"stored name: {stored_url!r}")
+
             wp_login(page, ADMIN_USER, ADMIN_PASS)
 
             # Verify admin ticket editor shows original filename in attachment link
