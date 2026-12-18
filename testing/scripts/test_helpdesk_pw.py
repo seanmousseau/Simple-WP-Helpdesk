@@ -1488,6 +1488,10 @@ def test_23_file_attachments(page: Page):
                 resp = page.request.get(proxy_url)
                 check("attachment: proxy serves file with HTTP 200",
                       resp.status == 200, f"got HTTP {resp.status}")
+                # #599: an attachment response must not be kept by a browser or a shared cache.
+                check("attachment: proxy response sends Cache-Control no-store",
+                      "no-store" in resp.headers.get("cache-control", ""),
+                      f"got {resp.headers.get('cache-control')!r}")
                 screenshot(page, "31_attachment_proxy")
                 wp_logout(page)
 

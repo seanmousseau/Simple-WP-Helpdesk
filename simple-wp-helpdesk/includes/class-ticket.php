@@ -31,6 +31,47 @@ function swh_plugin_file_name( string $url ): string {
 }
 
 /**
+ * Tells whether a real path is a file inside a real folder.
+ *
+ * Both paths come from realpath(). The check adds the directory separator to the folder, so a
+ * sibling such as `swh-helpdesk-old/` is outside `swh-helpdesk/`. A path that failed realpath()
+ * is passed as '' and is refused.
+ *
+ * @since 4.2.1
+ * @param string $real_path Resolved path of the file.
+ * @param string $real_dir  Resolved path of the folder.
+ * @return bool True only for an existing file below the folder.
+ */
+function swh_file_is_inside( string $real_path, string $real_dir ): bool {
+	if ( '' === $real_path || '' === $real_dir ) {
+		return false;
+	}
+	return str_starts_with( $real_path, rtrim( $real_dir, '/\\' ) . DIRECTORY_SEPARATOR ) && is_file( $real_path );
+}
+
+/**
+ * Lists the response headers for a served attachment, in the order they are sent.
+ *
+ * Cache-Control and nosniff come first. The file is private: a shared cache or the browser
+ * must not keep it after the ticket access ends.
+ *
+ * @since 4.2.1
+ * @param string $filename Clean file name for Content-Disposition.
+ * @param string $mimetype Content type.
+ * @param int    $size     File size in bytes.
+ * @return array<int, string> Header lines.
+ */
+function swh_file_response_headers( string $filename, string $mimetype, int $size ): array {
+	return array(
+		'Cache-Control: no-store, private',
+		'X-Content-Type-Options: nosniff',
+		'Content-Type: ' . $mimetype,
+		'Content-Disposition: inline; filename="' . $filename . '"',
+		'Content-Length: ' . $size,
+	);
+}
+
+/**
  * Fingerprint of a file in the plugin's folder: SHA-1 of its content.
  *
  * @since 4.2.0
@@ -41,9 +82,9 @@ function swh_file_fingerprint( string $name ): string {
 	if ( '' === $name || basename( $name ) !== $name || str_contains( $name, '\\' ) || '..' === $name ) {
 		return '';
 	}
-	$path = realpath( trailingslashit( wp_get_upload_dir()['basedir'] ) . 'swh-helpdesk/' . $name );
-	$dir  = realpath( wp_get_upload_dir()['basedir'] . '/swh-helpdesk' );
-	if ( ! $path || ! $dir || ! str_starts_with( $path, $dir . DIRECTORY_SEPARATOR ) || ! is_file( $path ) ) {
+	$path = (string) realpath( trailingslashit( wp_get_upload_dir()['basedir'] ) . 'swh-helpdesk/' . $name );
+	$dir  = (string) realpath( wp_get_upload_dir()['basedir'] . '/swh-helpdesk' );
+	if ( ! swh_file_is_inside( $path, $dir ) ) {
 		return '';
 	}
 	$hash = sha1_file( $path );
@@ -296,9 +337,9 @@ function swh_resolve_file_request( int $ticket_id, string $filename, string $tok
 	$file_path  = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk/' . $filename;
 
 	// Path traversal prevention.
-	$real_path    = realpath( $file_path );
-	$expected_dir = realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! $real_path || ! $expected_dir || strpos( $real_path, $expected_dir ) !== 0 ) {
+	$real_path    = (string) realpath( $file_path );
+	$expected_dir = (string) realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
+	if ( ! swh_file_is_inside( $real_path, $expected_dir ) ) {
 		return $deny( 404, __( 'File not found.', 'simple-wp-helpdesk' ) );
 	}
 	return array(
@@ -344,9 +385,9 @@ function swh_serve_file() {
 	// The decision already checked the path. Checked again here, next to the read,
 	// so that a change in the decision code can never serve a file from outside the folder.
 	$upload_dir   = wp_get_upload_dir();
-	$real_path    = realpath( $decision['path'] );
-	$expected_dir = realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! $real_path || ! $expected_dir || strpos( $real_path, $expected_dir ) !== 0 ) {
+	$real_path    = (string) realpath( $decision['path'] );
+	$expected_dir = (string) realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
+	if ( ! swh_file_is_inside( $real_path, $expected_dir ) ) {
 		wp_die( esc_html__( 'File not found.', 'simple-wp-helpdesk' ), 404 );
 	}
 
@@ -354,9 +395,9 @@ function swh_serve_file() {
 	$mimetype = $filetype['type'] ? $filetype['type'] : 'application/octet-stream';
 
 	$filename = str_replace( array( "\r", "\n", '"', ';' ), '', $filename );
-	header( 'Content-Type: ' . $mimetype );
-	header( 'Content-Disposition: inline; filename="' . $filename . '"' );
-	header( 'Content-Length: ' . filesize( $real_path ) );
+	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ) ) as $line ) {
+		header( $line );
+	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
 	readfile( $real_path );
 	// phpcs:enable WordPress.Security.NonceVerification.Recommended
@@ -670,7 +711,7 @@ function swh_resolve_upload_url( string $url ): ?array {
 	// The plugin's folder first: it may be a link to a place outside the uploads folder.
 	foreach ( array( 'swh-helpdesk/', '' ) as $folder ) {
 		$real = realpath( $upload_dir['basedir'] . '/' . $folder );
-		if ( false !== $real && str_starts_with( $path, $real . DIRECTORY_SEPARATOR ) ) {
+		if ( false !== $real && swh_file_is_inside( $path, $real ) ) {
 			return array(
 				'path'   => $path,
 				'name'   => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),

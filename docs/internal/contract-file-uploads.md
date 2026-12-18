@@ -79,8 +79,9 @@ Validation sequence:
 4. Confirm caller authority:
    - Logged-in staff with the `edit_posts` capability → allowed.
    - Anonymous → verify `token` against the ticket's `_ticket_token` meta with `hash_equals()`.
-5. `realpath()` the resolved file path; confirm it's under the protected upload directory. Anything outside → 403.
-6. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
+5. `realpath()` the resolved file path and the protected folder; `swh_file_is_inside()` confirms the file is below the folder (path plus directory separator, so a sibling such as `swh-helpdesk-old/` is outside) and is a file. Anything else, or a failed `realpath()` → 404.
+6. Send `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` before `Content-Type` (`swh_file_response_headers()`, 4.2.1).
+7. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
 
 Download URLs use plain query args, not a REST route:
 

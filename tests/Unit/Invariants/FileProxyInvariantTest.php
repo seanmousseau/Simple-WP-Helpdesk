@@ -98,10 +98,10 @@ class FileProxyInvariantTest extends SourceScanTestCase {
 			'swh_serve_file() must resolve the expected upload subdirectory with realpath().'
 		);
 		$this->assertMatchesRegularExpression(
-			'/strpos\s*\(\s*\$real_path\s*,\s*\$expected_dir\s*\)\s*!==?\s*0/',
+			'/swh_file_is_inside\s*\(\s*\$real_path\s*,\s*\$expected_dir\s*\)/',
 			$this->function_body,
-			'swh_serve_file() must reject paths that do not start with the expected upload subdirectory '
-				. '(strpos( $real_path, $expected_dir ) !== 0).'
+			'swh_serve_file() must reject paths outside the expected upload subdirectory '
+				. '(swh_file_is_inside( $real_path, $expected_dir ), which compares with a trailing separator).'
 		);
 	}
 
