@@ -5741,6 +5741,10 @@ def test_77_rest_tickets_crud(page: Page):
 
         r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
         v_race = (r.json() if r.status == 200 else {}).get("version")
+        check("77 rest crud: race setup read a version", isinstance(v_race, int), f"got {v_race!r}")
+        if not isinstance(v_race, int):
+            screenshot(page, "77_rest_tickets_crud")
+            return
         url = _rest_url(page, f"/tickets/{tid}")
         ctx = ssl.create_default_context()
         ctx.check_hostname = False

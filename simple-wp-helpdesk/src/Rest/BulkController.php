@@ -156,7 +156,12 @@ class BulkController extends WP_REST_Controller {
 				);
 				continue;
 			}
-			$failure = $this->apply( $action, $id, $params );
+			try {
+				$failure = $this->apply( $action, $id, $params );
+			} finally {
+				// The claim covers this ticket's write only; a later write in this process bumps again.
+				TicketVersion::release( $id );
+			}
 			if ( null !== $failure ) {
 				// Refused for this ticket (unknown status/priority/assignee):
 				// nothing was stored. Reported like not_found/forbidden.

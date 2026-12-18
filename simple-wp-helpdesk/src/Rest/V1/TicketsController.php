@@ -424,6 +424,22 @@ final class TicketsController extends WP_REST_Controller {
 	 * @param WP_REST_Request $request Request object.
 	 */
 	public function update_item( $request ) {
+		$raw_id = $request->get_param( 'id' );
+		try {
+			return $this->patch_ticket( $request );
+		} finally {
+			// The claim covers this PATCH only; a later write in this process bumps again.
+			TicketVersion::release( is_numeric( $raw_id ) ? (int) $raw_id : 0 );
+		}
+	}
+
+	/**
+	 * The body of update_item(), run between the claim and its release.
+	 *
+	 * @param WP_REST_Request $request Request object.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	private function patch_ticket( $request ) {
 		$id_raw = $request->get_param( 'id' );
 		$id     = is_numeric( $id_raw ) ? (int) $id_raw : 0;
 		$post   = $this->resolve_ticket( $id );

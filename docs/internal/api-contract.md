@@ -219,7 +219,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 | 400 | `swh_rest_validation_failed` | Required field missing / unknown enum value / role check fails. Field keys are in `data.errors`. |
 | 404 | `swh_rest_not_found` | Ticket ID unknown or post type mismatch. |
 | 409 | `swh_rest_version_conflict` | PATCH `expected_version` is stale. `data.current_version` is the live version. |
-| 500 | `swh_rest_server_error` | PATCH with `expected_version`: the version could not be claimed (database error). Nothing was written. |
+| 500 | `swh_rest_server_error` | PATCH with `expected_version`: the version could not be claimed (database error). Nothing was written. The inbox drawer answers `version_unavailable` instead. |
 
 #### `swh/v1/tickets/{id}/replies` — Replies subcollection (Phase 4, #363)
 

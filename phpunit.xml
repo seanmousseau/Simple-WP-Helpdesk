@@ -4,6 +4,10 @@
     colors="true"
     verbose="false"
 >
+    <extensions>
+        <extension class="SWH\Tests\Support\ResetTicketClaims"/>
+    </extensions>
+
     <testsuites>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>

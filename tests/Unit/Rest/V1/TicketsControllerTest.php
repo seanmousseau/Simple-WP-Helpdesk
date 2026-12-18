@@ -750,6 +750,19 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ) );
 	}
 
+	/** A claim ends with its operation: a later unversioned write to the same ticket in this process still bumps. */
+	public function test_a_claim_does_not_outlive_its_patch(): void {
+		$this->boot_rest_update();
+		$controller = new TicketsController();
+
+		$controller->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'High' ) ) );
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ) );
+		$controller->update_item( $this->patch_request( array( 'priority' => 'Low' ) ) );
+
+		$this->assertSame( 2, $this->version_bumps( 42 ), 'The second, unversioned change bumped too.' );
+		$this->assertSame( 7, $this->post_meta[42]['_swh_version'] );
+	}
+
 	/** A database error while claiming is a 500, never a 409, and nothing is written. */
 	public function test_a_database_error_while_claiming_is_a_500_not_a_conflict(): void {
 		$this->boot_rest_update();

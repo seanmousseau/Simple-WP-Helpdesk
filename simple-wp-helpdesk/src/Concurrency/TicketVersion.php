@@ -42,6 +42,11 @@ final class TicketVersion {
 		return isset( self::$claimed[ $ticket_id ] );
 	}
 
+	/** Ends this operation's claim on one ticket, so a later unrelated write to it bumps again. */
+	public static function release( int $ticket_id ): void {
+		unset( self::$claimed[ $ticket_id ] );
+	}
+
 	/** Forgets this request's claims. A real request ends instead; tests and long-running workers call it. */
 	public static function forget_claims(): void {
 		self::$claimed = array();
