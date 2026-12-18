@@ -424,7 +424,7 @@ Each 4.2.1 fix has a PHPUnit test next to its code, and the browser-visible ones
 | Surface | L1 | L2 | L3 | L4 | L5 |
 |---|---|---|---|---|---|
 | Upgrade from an old version (skipped steps, `swh_settings_version`, cron retry) | N/A | N/A | ✓ `InstallerUpgradeTest` | P extended runbook 8.7 | N/A |
-| Attachment retention parks a file it cannot delete (`_swh_retention_retry_after`) | N/A | N/A | ✓ retention tests under `tests/Unit` | P extended runbook 8.6 | N/A |
+| Attachment retention parks a file it cannot delete (`_swh_retention_retry_after`) | N/A | N/A | ✓ `DataDeletionTest::test_a_file_that_cannot_be_deleted_does_not_stop_retention_for_other_tickets`, `test_a_reply_whose_file_cannot_be_deleted_does_not_stop_retention_for_other_replies` | N/A | N/A |
 | Webhook delivery store reports database errors | N/A | N/A | ✓ `Deliveries` tests | P test_83 to test_86 | P `07-webhooks-warning` |
-| Portal v2 send timeout and Remove while sending | N/A | N/A | N/A | ✓ test_77 | P `portal-send-timeout` |
+| Portal v2 send timeout and Remove while sending | N/A | N/A | N/A | ✓ test_72 | P `portal-send-timeout` |
 | Test bootstrap version equals the plugin version | N/A | N/A | ✓ `VersionConstantsTest` | N/A | N/A |

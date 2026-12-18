@@ -12,6 +12,11 @@ starting from the next release after 1.8.
 
 ## [4.2.1] — 2026-12-18 — Correctness patch
 
+### Changed
+
+- REST and webhook: a reply's `attachments[].url` now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. A webhook receiver that downloads a reply file needs an API key with `read` scope (#583).
+- Webhooks: a reply to a resolved ticket from the classic portal now sends `ticket.replied` with status "Resolved", the status it had when the reply was saved; before, it carried the re-opened status. The re-open follows as its own `ticket.reopened` event, as with portal v2 (#599).
+
 ### Fixed
 
 - Portal v2 composer: the Remove buttons of the chosen files are disabled while a reply is sending, and a reply that gets no answer in 120 seconds ends with a message that it may already be sent, keeping the text and files, so the composer is not stuck (#599).
@@ -20,14 +25,8 @@ starting from the next release after 1.8.
 - Webhook screen: a failed log reload moves focus to Try again; a resend with no answer says the copy may be queued, reloads the log and never resends by itself; an edit sends only the fields you changed, so a URL changed elsewhere is not overwritten; a failed clipboard copy is announced to screen readers; delete and pause warnings are shown (#599).
 - Webhooks: a database error no longer looks like a deleted webhook, so a queue is never thrown away on a failed read. A test ping is not sent when the cron event cannot be scheduled. Deleting a webhook whose delivery log cannot be cleared still succeeds and says so; pausing one whose queue cannot be failed at once stays paused and says the next run finishes the job. The delivery log shows an error, not an empty list, when it cannot be read. A factory reset or uninstall now checks that every webhook option and delivery is gone, and reports the failure (#586, #599).
 
-### Changed
-
-- REST and webhook: a reply's `attachments[].url` now points at a download route, `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, that checks the API key; it was the stored upload address, which the protected uploads folder refuses. A webhook receiver that downloads a reply file needs an API key with `read` scope (#583).
-- Webhooks: a reply to a resolved ticket from the classic portal now sends `ticket.replied` with status "Resolved", the status it had when the reply was saved; before, it carried the re-opened status. The re-open follows as its own `ticket.reopened` event, as with portal v2 (#599).
-
 - Saves that fail leave nothing behind: a reply whose file links cannot be stored is deleted, and the uploaded files of a failed classic portal reply, drawer reply or ticket-editor reply are removed (the classic portal emails staff the text without file links). A merge that cannot save its file grants or link moves nothing, and a retention note without its marker is deleted instead of announced (#588, #599).
 - Deletes: a ticket's files are all checked before any is deleted, so a database error leaves the ticket and its files as they were. A file that cannot be deleted is reported ("Some files may remain") and attachment retention keeps its reference and tries again. Ticket retention re-checks for a new reply just before it deletes. A `wp_delete_post()` that does not return the post, and a factory reset or uninstall that cannot read the setting names, stop and say so (#588).
-- Files: the attachment proxy checks the folder boundary with a directory separator (a sibling folder such as `swh-helpdesk-old/` is no longer inside `swh-helpdesk/`) and sends `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every file it serves (#599).
 - Upgrade: a site that updated straight from an old version now gets the skipped 4.0.2 assignee step once (tickets assigned in the inbox on 4.0.0 or 4.0.1 show their assignee again), without overwriting a later assignee. The settings migration keeps its own `swh_settings_version` instead of advancing `swh_db_version`. `swh_db_version` now advances only after the hourly events were scheduled, so a failure is retried on the next admin request, and a label repair that fails after a change still refreshes cached ticket queries (#580, #589).
 - SLA: a breach that cannot be stored is no longer announced (no `swh_sla_breached` event, no digest line); it is logged and retried on the next run, and a ticket already at `breach` is never announced again (#589).
 - REST: `PATCH /swh/v1/tickets/{id}` with `"expected_version": null` is now a `400` (`swh_rest_validation_failed`) and writes nothing; before, it was read as "no check" and the update was applied. Clients that send `null` to mean "skip the check" must leave the key out instead (#599).
@@ -36,6 +35,10 @@ starting from the next release after 1.8.
 - SLA: on busy sites, tickets that already carry a warning no longer fill the 20-ticket batch, so new warnings and breaches are found on time (#581).
 - SLA: a breach is no longer held back until the warning time when the warning hours are greater than the breach hours. In that case warnings are skipped and the General settings tab shows a notice (#582).
 - Docs: the shared-file wording now states the exception for a pre-1.0 ticket's Media Library item. Tests: the seven security sections the testing guide lists now carry the `security` mark (#599).
+
+### Security
+
+- Files: the attachment proxy checks the folder boundary with a directory separator (a sibling folder such as `swh-helpdesk-old/` is no longer inside `swh-helpdesk/`) and sends `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every file it serves (#599).
 
 ## [4.2.0] — 2026-12-17 — Outbound Webhooks & Signing
 
