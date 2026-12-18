@@ -5611,6 +5611,49 @@ def test_78_rest_replies(page: Page):
         r = api_request(page, "GET", att_path)
         check("78 rest replies: attachment route without a key → 401", r.status == 401, f"got {r.status}")
 
+    # ── Real download (#583): a reply with a stored file, over the API ───
+    # Needs to write into the uploads folder, which only the Docker mode can do.
+    if WP_MODE == "docker":
+        att_name = f"rest78-{_ts}.txt"
+        att_body = f"rest78-bytes-{_ts}"
+        wrote = _write_upload_file(att_name, att_body)
+        check("78 rest replies: test file written to the uploads folder", wrote)
+        code = (
+            '$u = wp_get_upload_dir();'
+            f' $c = wp_insert_comment( array( "comment_post_ID" => {ticket_id}, "comment_type" => "helpdesk_reply", "comment_content" => "ATT_78_{_ts}", "comment_approved" => 1 ) );'
+            f' update_comment_meta( $c, "_attachments", array( $u["baseurl"] . "/swh-helpdesk/{att_name}" ) );'
+            ' echo $c;'
+        )
+        att_reply = wpcli(f"eval '{code}'").strip()
+        other_ticket = wpcli(
+            'eval \'echo wp_insert_post( array( "post_type" => "helpdesk_ticket", "post_status" => "publish", "post_title" => "rest78 other" ) );\''
+        ).strip()
+        r = api_request(page, "GET", f"/tickets/{ticket_id}/replies", key=read_key["plaintext"])
+        items = r.json() if r.status == 200 else []
+        mine = next((it for it in items if isinstance(it, dict) and str(it.get("id")) == att_reply), {})
+        atts = mine.get("attachments") or []
+        check("78 rest replies: the reply lists one attachment", len(atts) == 1, f"reply={att_reply}, attachments={atts}")
+        if atts:
+            url = atts[0]["url"]
+            check("78 rest replies: attachment url is the REST route",
+                  "/replies/" + att_reply + "/attachments/0" in url and "swh-helpdesk" not in url, url)
+            dl = page.context.request.get(url, headers={"Authorization": f"Bearer {read_key['plaintext']}"})
+            hdrs = {k.lower(): v for k, v in dl.headers.items()}
+            check("78 rest replies: download with a read key → 200", dl.status == 200, f"got {dl.status}")
+            check("78 rest replies: downloaded bytes equal the stored file", dl.body().decode("utf-8", "replace") == att_body)
+            check("78 rest replies: download is an attachment",
+                  hdrs.get("content-disposition", "").startswith("attachment"), hdrs.get("content-disposition", ""))
+            check("78 rest replies: download sends nosniff", hdrs.get("x-content-type-options") == "nosniff")
+            check("78 rest replies: download is not cached", "no-store" in hdrs.get("cache-control", ""), hdrs.get("cache-control", ""))
+            nokey = page.context.request.get(url)
+            check("78 rest replies: download without a key → 401", nokey.status == 401, f"got {nokey.status}")
+            if other_ticket.isdigit():
+                r = api_request(page, "GET", f"/tickets/{other_ticket}/replies/{att_reply}/attachments/0", key=read_key["plaintext"])
+                check("78 rest replies: another ticket's id cannot reach the file → 404", r.status == 404, f"got {r.status}")
+        wpcli(f"comment delete {att_reply} --force")
+        if other_ticket.isdigit():
+            wpcli(f"post delete {other_ticket} --force")
+
     screenshot(page, "78_rest_replies")
 
 
