@@ -6140,6 +6140,18 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: secret is shown once in the dialog", len(secret) >= 24, f"length {len(secret)}")
         check("83 crud: focus moves into the dialog (Copy button)",
               page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-copy")
+        # #599: when both clipboard routes fail, the live region says what to do. The secret stays put.
+        page.evaluate("""() => {
+            Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });
+            document.execCommand = () => false;
+        }""")
+        page.click("#swh-webhook-secret-copy")
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function("document.getElementById('swh-webhook-secret-live').textContent.trim() !== ''", timeout=5000)
+        check("83 crud: a failed copy is announced in the secret dialog's live region",
+              "copy it by hand" in page.locator("#swh-webhook-secret-live").inner_text().lower())
+        check("83 crud: after a failed copy the secret is still in the field", page.input_value("#swh-webhook-secret-input") == secret)
+        page.locator("#swh-webhook-secret-copy").focus()
         page.keyboard.press("Shift+Tab")
         check("83 crud: Shift+Tab from Copy reaches the secret field (DOM order)",
               page.evaluate("document.activeElement && document.activeElement.id") == "swh-webhook-secret-input")
@@ -6204,6 +6216,25 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: the log row says Test event and delivered",
               log_rows.count() == 1 and "test" in log_rows.first.inner_text().lower()
               and "delivered" in log_rows.first.inner_text().lower(), log_rows.first.inner_text() if log_rows.count() else "")
+        # #599: a reload that gets no usable answer (HTTP 200, not JSON) leaves focus on Try again, not <body>.
+        def _bad_log(route):
+            if "swh_webhook_log" in (route.request.post_data or ""):
+                route.fulfill(status=200, content_type="text/html", body="not json")
+            else:
+                route.continue_()
+        page.route("**/admin-ajax.php", _bad_log)
+        try:
+            page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-refresh").click()
+            page.wait_for_selector(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-retry", timeout=10000)
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_function(
+                    "() => document.activeElement && document.activeElement.classList.contains('swh-webhook-log-retry')",
+                    timeout=5000,
+                )
+        finally:
+            page.unroute("**/admin-ajax.php", _bad_log)
+        check("83 crud: a log reload with no usable answer puts focus on Try again",
+              page.evaluate("!!document.activeElement && document.activeElement.classList.contains('swh-webhook-log-retry')"))
         item.locator(".swh-webhook-deliveries").click()
 
         # ── Edit ────────────────────────────────────────────────────────
@@ -6214,6 +6245,11 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: edit form never holds the secret field",
               page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
         page.fill("#swh-webhook-label", label2)
+        # #599: the URL is changed elsewhere while the form is open. Only the label was edited here, so
+        # the save must not write the old URL back. (A query string keeps the receiver path the same.)
+        new_url = wh.RECEIVER_TARGET + "?v=2"
+        wpcli("eval " + shlex.quote(
+            '\\SWH\\Webhooks\\Subscriptions::update("%s", array("target_url" => "%s"));' % (sub_id, new_url)))
         page.click("#swh-webhook-save")
         page.wait_for_function("(l) => document.querySelector('.swh-webhooks-table') && "
                                "Array.from(document.querySelectorAll('tbody.swh-webhook-item')).some(t => t.textContent.includes(l))",
@@ -6223,6 +6259,10 @@ def test_83_webhooks_crud(page: Page):
               page.locator("#swh-webhook-secret-modal:not([hidden])").count() == 0)
         state = wh.subscription_state(wpcli, sub_id)
         check("83 crud: edit is stored", bool(state) and state.get("label") == label2, str(state))
+        stored_url = wpcli("eval " + shlex.quote(
+            '$s = \\SWH\\Webhooks\\Subscriptions::find("%s", true); echo $s ? $s["target_url"] : "";' % sub_id)).strip().splitlines()
+        check("83 crud: an edit of the label alone keeps a URL changed meanwhile",
+              bool(stored_url) and stored_url[-1] == new_url, str(stored_url[-1:]))
         check("83 crud: saving again sent a second ping",
               wh.wait_until(lambda: len(wh.received("/hook")) == 2, 10), f"{len(wh.received('/hook'))} request(s)")
 
@@ -6574,6 +6614,30 @@ def test_85_webhooks_retry(page: Page):
         wh.make_due(wpcli)
         wh.run_dispatch(wpcli)
         check("85 retry: the receiver got exactly one copy, not two", ok and len(hooks()) == 1, f"{len(hooks())} request(s)")
+        # ── #599: the resend request is sent, but its answer is lost ───
+        # The outcome is unknown: the copy may be queued. The screen must say so, reload the log, and not resend.
+        sent = {"n": 0}
+
+        def _lose_answer(route):
+            if "swh_webhook_redeliver" in (route.request.post_data or ""):
+                sent["n"] += 1
+                route.fetch()
+                route.abort("failed")
+                return
+            route.continue_()
+
+        page.evaluate("document.getElementById('swh-webhooks-live').textContent = ''")
+        page.route("**/admin-ajax.php", _lose_answer)
+        try:
+            page.locator(f".swh-webhook-resend[data-swh-delivery='{failed_post}']").first.click()
+            page.wait_for_function("document.getElementById('swh-webhooks-live').textContent.trim() !== ''", timeout=15000)
+        finally:
+            page.unroute("**/admin-ajax.php", _lose_answer)
+        live = page.locator("#swh-webhooks-live").inner_text().lower()
+        check("85 retry: a lost resend answer tells the admin to check the log", "check the delivery log" in live, live[:120])
+        check("85 retry: a lost resend answer sent one request, not an automatic second one", sent["n"] == 1, str(sent["n"]))
+        check("85 retry: the log was reloaded after the lost answer",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row").count() >= 1)
         screenshot(page, "85_webhooks_retry")
     finally:
         try:
