@@ -2826,6 +2826,21 @@ def test_44_sla_breach_detection(page: Page):
               f"row classes: {row_classes!r}")
         screenshot(page, "54_sla_breach_row")
 
+        # Q10: warning time not earlier than breach time -> notice on the settings screen.
+        settings_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-settings"
+        wpcli("option update swh_sla_warn_hours 8")
+        wpcli("option update swh_sla_breach_hours 4")
+        page.goto(settings_url)
+        page.wait_for_load_state("load")
+        check("sla order: notice shown when warn (8) is not earlier than breach (4)",
+              page.locator(".swh-sla-order-notice").count() > 0)
+        wpcli("option update swh_sla_warn_hours 4")
+        wpcli("option update swh_sla_breach_hours 8")
+        page.goto(settings_url)
+        page.wait_for_load_state("load")
+        check("sla order: notice gone when warn (4) is earlier than breach (8)",
+              page.locator(".swh-sla-order-notice").count() == 0)
+
     finally:
         wpcli(f"option update swh_sla_breach_hours {original_breach}")
         wpcli("option update swh_sla_warn_hours 4")

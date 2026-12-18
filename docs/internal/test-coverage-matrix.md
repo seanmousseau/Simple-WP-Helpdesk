@@ -82,7 +82,7 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Bulk actions — assign, delete | N/A | P `BulkControllerTest`, ✓ `BulkControllerStateTest` (assign, priority) | P | R | R |
 | Delete / trash / restore | N/A | N/A (WP default REST) | R | R | N/A |
 | Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | P test_66 (drawer-resolved ticket closes) | N/A — cron |
-| SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds), ✓ `SlaCheckTest` (UTC column, oldest first, already-breached tickets skipped) | R | N/A |
+| SLA tracking + breach digest (cron `swh_sla_check_event`, `swh_sla_breached` hook) | R | N/A | ✓ `CronTest` (3 cases: both-thresholds-disabled kill, lock-held, warn-only proceeds), ✓ `SlaCheckTest` (UTC column, oldest first, separate breach and warning queries, warn >= breach skips warnings), ✓ `SettingsNoticesTest` (SLA order notice) | R | N/A |
 | Retention — tickets (cron) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill, lock-held, lock-key distinctness), `DataDeletionTest` (every status, recent replies, UTC age, database errors) | R | N/A |
 | Retention — attachments (cron) | R | N/A | ✓ `CronTest` (2 cases: days=0 kill, lock-held), `DataDeletionTest` (every status, reply files and their age, shared and Media Library files, reply text unchanged) | R | N/A |
 | Portal — token link entry (valid/expired/revoked/mismatched) | ✓ (via L1 token invariant) | N/A | P | P test_05, test_24 | R |

@@ -35,6 +35,8 @@ The page lives under **Tickets → Settings** (capability: `manage_options`).
 | Templates | `tab-templates` | `tools` |
 | Tools | `tab-tools` | `tools` |
 
+**SLA order notice (4.2.1).** On the General tab, `swh_render_sla_order_notice()` prints `<p class="description swh-sla-order-notice" role="status">` under the SLA fields when both thresholds are above 0 and the warning hours are not less than the breach hours. The hourly check skips warnings in that case. Nothing blocks the save.
+
 10 tabs total. Tabs render as semantic `role="tab"` buttons in a `role="tablist"`; panels are `role="tabpanel"`. Keyboard arrow-key navigation is supported.
 
 The Canned/Templates/Tools group key collision is historical and documented in `config-reference.md`.

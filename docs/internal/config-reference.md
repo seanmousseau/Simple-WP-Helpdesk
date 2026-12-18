@@ -145,7 +145,7 @@ These belong to the **Tools** form (separate nonce — see `design-document.md` 
 
 | Option key | Default | Type | Purpose |
 |---|---|---|---|
-| `swh_sla_warn_hours` | `4` | string (numeric) | Warn threshold in hours. |
+| `swh_sla_warn_hours` | `4` | string (numeric) | Warn threshold in hours. Ignored while it is not less than the breach threshold (the settings screen shows a notice). |
 | `swh_sla_breach_hours` | `8` | string (numeric) | Breach threshold in hours. |
 | `swh_sla_notify_email` | `''` | string (email) | Recipient of the SLA breach digest. |
 

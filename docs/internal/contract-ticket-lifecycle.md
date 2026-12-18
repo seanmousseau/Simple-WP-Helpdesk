@@ -117,7 +117,7 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | Transitioned to closed | `swh_ticket_closed( $ticket_id, $previous_status )` |
 | Transitioned from closed | `swh_ticket_reopened( $ticket_id, $previous_status )` |
 | Assignee changed | `swh_ticket_assigned( $ticket_id, $old_user_id, $new_user_id )` |
-| SLA breach (first time) | `swh_sla_breached( $ticket_id, $minutes_over )` |
+| SLA breach (first time; found at the breach time even when the warn hours are larger) | `swh_sla_breached( $ticket_id, $minutes_over )` |
 | CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )` |
 
 Signatures are public API; see `api-contract.md`.

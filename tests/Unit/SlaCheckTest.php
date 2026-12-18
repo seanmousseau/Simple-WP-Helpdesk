@@ -242,4 +242,77 @@ final class SlaCheckTest extends TestCase {
 		swh_process_sla_check();
 		$this->assertNull( $this->level( 1 ) );
 	}
+
+	public function test_breach_is_found_at_the_breach_time_when_warn_hours_exceed_breach_hours(): void {
+		$this->options->seed( 'swh_sla_warn_hours', 8 );
+		$this->options->seed( 'swh_sla_breach_hours', 4 );
+		$this->ticket( 1, 5 );
+		swh_process_sla_check();
+		$this->assertSame( 'breach', $this->level( 1 ), 'The breach must not wait for the later warning time.' );
+		$this->assertSame( array( 1 ), $this->breached() );
+		$this->assertNotContains( 'warn', array_column( $this->meta, '_ticket_sla_status' ) );
+	}
+
+	public function test_warned_tickets_do_not_hold_back_new_warnings(): void {
+		$this->options->seed( 'swh_sla_warn_hours', 4 );
+		$this->options->seed( 'swh_sla_breach_hours', 8 );
+		for ( $i = 1; $i <= 25; $i++ ) {
+			$this->ticket( $i, 5 + $i / 100, 'warn' );
+		}
+		$this->ticket( 100, 4.5 );
+		swh_process_sla_check();
+		$this->assertSame( 'warn', $this->level( 100 ), 'Already warned tickets must not fill the warning batch.' );
+	}
+
+	public function test_breach_pass_is_not_filled_by_warned_tickets(): void {
+		for ( $i = 1; $i <= 25; $i++ ) {
+			$this->ticket( $i, 5, 'warn' );
+		}
+		foreach ( array( 101, 102, 103 ) as $id ) {
+			$this->ticket( $id, 9 );
+		}
+		swh_process_sla_check();
+		foreach ( array( 101, 102, 103 ) as $id ) {
+			$this->assertSame( 'breach', $this->level( $id ) );
+		}
+	}
+
+	/** @return array<string, array{0: int, 1: int}> */
+	public function warn_not_earlier_than_breach(): array {
+		return array(
+			'equal'   => array( 4, 4 ),
+			'greater' => array( 6, 4 ),
+		);
+	}
+
+	/** @dataProvider warn_not_earlier_than_breach */
+	public function test_warning_is_skipped_when_warn_is_not_earlier_than_breach( int $warn, int $breach ): void {
+		$this->options->seed( 'swh_sla_warn_hours', $warn );
+		$this->options->seed( 'swh_sla_breach_hours', $breach );
+		$this->ticket( 1, 3 );
+		$this->ticket( 2, 4.5 );
+		$this->ticket( 3, 7 );
+		swh_process_sla_check();
+		$this->assertNull( $this->level( 1 ) );
+		$this->assertSame( 'breach', $this->level( 2 ) );
+		$this->assertSame( 'breach', $this->level( 3 ) );
+		$this->assertNotContains( 'warn', array_column( $this->meta, '_ticket_sla_status' ) );
+	}
+
+	public function test_warn_only_configuration_still_warns(): void {
+		$this->options->seed( 'swh_sla_breach_hours', 0 );
+		$this->ticket( 1, 5 );
+		swh_process_sla_check();
+		$this->assertSame( 'warn', $this->level( 1 ) );
+		$this->assertSame( array(), $this->breached() );
+	}
+
+	public function test_breach_only_configuration_still_breaches(): void {
+		$this->options->seed( 'swh_sla_warn_hours', 0 );
+		$this->ticket( 1, 5 );
+		$this->ticket( 2, 9 );
+		swh_process_sla_check();
+		$this->assertNull( $this->level( 1 ) );
+		$this->assertSame( 'breach', $this->level( 2 ) );
+	}
 }

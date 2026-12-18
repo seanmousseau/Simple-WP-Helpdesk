@@ -362,17 +362,95 @@ function swh_process_retention_tickets() {
  */
 add_action( 'swh_sla_check_event', 'swh_process_sla_check' );
 /**
+ * Finds open tickets older than a UTC time, oldest first, for one SLA pass.
+ *
+ * With `$unlabelled_only` the tickets must have no SLA level yet (the warning pass).
+ * Without it, only tickets already at 'breach' are left out (the breach pass). Each pass
+ * has its own query, so tickets that are already warned never fill the warning batch and
+ * warned tickets stay reachable for the breach pass.
+ *
+ * @since 4.2.1
+ * @param int  $before_ts       Unix time; only tickets created before it are returned.
+ * @param bool $unlabelled_only True to return only tickets with no `_ticket_sla_status`.
+ * @param int  $limit           Maximum number of tickets.
+ * @return \WP_Post[]
+ */
+function swh_sla_find_tickets( int $before_ts, bool $unlabelled_only, int $limit = 20 ): array {
+	$open_statuses = array( 'Open', 'In Progress', 'Pending' );
+	/**
+	 * Filters the ticket statuses considered "open" for SLA purposes.
+	 *
+	 * @since 3.0.0
+	 * @param string[] $open_statuses Array of status strings.
+	 */
+	$open_statuses = apply_filters( 'swh_sla_open_statuses', $open_statuses );
+
+	if ( $unlabelled_only ) {
+		$level_clause = array(
+			'key'     => '_ticket_sla_status',
+			'compare' => 'NOT EXISTS',
+		);
+	} else {
+		$level_clause = array(
+			'relation' => 'OR',
+			array(
+				'key'     => '_ticket_sla_status',
+				'compare' => 'NOT EXISTS',
+			),
+			array(
+				'key'     => '_ticket_sla_status',
+				'value'   => array( 'breach' ),
+				'compare' => 'NOT IN',
+			),
+		);
+	}
+
+	// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+	$tickets = get_posts(
+		array(
+			'post_type'      => 'helpdesk_ticket',
+			'posts_per_page' => $limit,
+			// Oldest first: the tickets closest to (or past) the limit come first.
+			'orderby'        => 'date',
+			'order'          => 'ASC',
+			'meta_query'     => array(
+				'relation' => 'AND',
+				array(
+					'key'     => '_ticket_status',
+					'value'   => $open_statuses,
+					'compare' => 'IN',
+				),
+				$level_clause,
+			),
+			'date_query'     => array(
+				array(
+					// The limits are UTC times; `post_date` is site time and east of UTC
+					// it runs ahead, so a breach would be found hours late.
+					'column' => 'post_date_gmt',
+					'before' => gmdate( 'Y-m-d H:i:s', $before_ts ),
+				),
+			),
+		)
+	);
+	// get_posts() returns WP_Post[] here (no `fields` argument).
+	return $tickets;
+}
+
+/**
  * Checks open tickets against SLA warn and breach thresholds.
  *
  * Updates `_ticket_sla_status` to 'warn' or 'breach' on first detection.
  * Sends a digest email on first breach detection.
  * Uses a transient lock to prevent concurrent runs.
  *
- * Processes up to 20 tickets per run (micro-batched to avoid long-running cron jobs).
- * On sites with many open tickets, subsequent hourly runs will eventually process all.
- * The meta_query excludes tickets that cannot change any more (already 'breach'; also 'warn' when
- * breach is off), so each ticket is only alerted once and finished tickets do not fill the batch.
- * Oldest tickets come first, and dates are compared in UTC.
+ * Two passes, each with its own query (see swh_sla_find_tickets()), up to 20 tickets each:
+ * 1. Breach (when breach hours > 0): open tickets older than the breach time that are not
+ *    yet at 'breach', whatever their level. Warned tickets are included, so they reach breach.
+ * 2. Warning (when warn hours > 0 and earlier than breach, or breach is off): open tickets
+ *    older than the warn time with no level yet. Warned tickets cannot fill this batch.
+ * When warn hours are not earlier than breach hours the warning pass is skipped; the
+ * settings screen tells the admin. Oldest tickets come first, dates are compared in UTC,
+ * and busy sites catch up over the following hourly runs.
  *
  * @since 3.0.0
  * @return void
@@ -389,85 +467,38 @@ function swh_process_sla_check() {
 	}
 	set_transient( $lock_key, 1, 5 * MINUTE_IN_SECONDS );
 
-	$open_statuses = array( 'Open', 'In Progress', 'Pending' );
-	/**
-	 * Filters the ticket statuses considered "open" for SLA purposes.
-	 *
-	 * @since 3.0.0
-	 * @param string[] $open_statuses Array of status strings.
-	 */
-	$open_statuses  = apply_filters( 'swh_sla_open_statuses', $open_statuses );
 	$now            = time();
 	$breach_time    = $breach_hours > 0 ? $now - ( $breach_hours * HOUR_IN_SECONDS ) : 0;
 	$warn_time      = $warn_hours > 0 ? $now - ( $warn_hours * HOUR_IN_SECONDS ) : 0;
 	$breach_count   = 0;
 	$newly_breached = array();
-	// Levels a ticket cannot leave: breach always; warn too when breach is switched off.
-	// Such tickets are left out of the query so they never fill a batch.
-	$final_levels = $breach_time > 0 ? array( 'breach' ) : array( 'warn', 'breach' );
 
-	// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-	$tickets = get_posts(
-		array(
-			'post_type'      => 'helpdesk_ticket',
-			'posts_per_page' => 20,
-			// Oldest first: the tickets closest to (or past) breach come first, so a
-			// full batch of newer tickets cannot hold back an old one.
-			'orderby'        => 'date',
-			'order'          => 'ASC',
-			'meta_query'     => array(
-				'relation' => 'AND',
-				array(
-					'key'     => '_ticket_status',
-					'value'   => $open_statuses,
-					'compare' => 'IN',
-				),
-				array(
-					'relation' => 'OR',
-					array(
-						'key'     => '_ticket_sla_status',
-						'compare' => 'NOT EXISTS',
-					),
-					array(
-						'key'     => '_ticket_sla_status',
-						'value'   => $final_levels,
-						'compare' => 'NOT IN',
-					),
-				),
-			),
-			'date_query'     => array(
-				array(
-					// The limits are UTC times; `post_date` is site time and east of UTC
-					// it runs ahead, so a breach would be found hours late.
-					'column' => 'post_date_gmt',
-					'before' => gmdate( 'Y-m-d H:i:s', $warn_time > 0 ? $warn_time : $breach_time ),
-				),
-			),
-		)
-	);
-
-	if ( ! empty( $tickets ) ) {
-		update_meta_cache( 'post', wp_list_pluck( $tickets, 'ID' ) );
+	// Pass 1: breaches. Runs first, so a ticket that just breached is no longer unlabelled for pass 2.
+	if ( $breach_time > 0 ) {
+		$breach_tickets = swh_sla_find_tickets( $breach_time, false );
+		if ( ! empty( $breach_tickets ) ) {
+			update_meta_cache( 'post', wp_list_pluck( $breach_tickets, 'ID' ) );
+		}
+		foreach ( $breach_tickets as $ticket ) {
+			$post_date_ts = strtotime( $ticket->post_date_gmt );
+			update_post_meta( $ticket->ID, '_ticket_sla_status', 'breach' );
+			$newly_breached[] = $ticket;
+			++$breach_count;
+			$minutes_over = (int) floor( ( $breach_time - $post_date_ts ) / MINUTE_IN_SECONDS );
+			/**
+			 * Fires the first time a ticket transitions to SLA breach state.
+			 *
+			 * @since 3.7.0
+			 * @param int $ticket_id    Ticket post ID.
+			 * @param int $minutes_over How many minutes the ticket has been overdue.
+			 */
+			do_action( 'swh_sla_breached', (int) $ticket->ID, $minutes_over );
+		}
 	}
-	foreach ( $tickets as $ticket ) {
-		$post_date_ts  = strtotime( $ticket->post_date_gmt );
-		$current_level = swh_get_string_meta( $ticket->ID, '_ticket_sla_status' );
-		if ( $breach_time > 0 && $post_date_ts <= $breach_time ) {
-			if ( 'breach' !== $current_level ) {
-				update_post_meta( $ticket->ID, '_ticket_sla_status', 'breach' );
-				$newly_breached[] = $ticket;
-				++$breach_count;
-				$minutes_over = (int) floor( ( $breach_time - $post_date_ts ) / MINUTE_IN_SECONDS );
-				/**
-				 * Fires the first time a ticket transitions to SLA breach state.
-				 *
-				 * @since 3.7.0
-				 * @param int $ticket_id    Ticket post ID.
-				 * @param int $minutes_over How many minutes the ticket has been overdue.
-				 */
-				do_action( 'swh_sla_breached', (int) $ticket->ID, $minutes_over );
-			}
-		} elseif ( $warn_time > 0 && $post_date_ts <= $warn_time && 'warn' !== $current_level ) {
+
+	// Pass 2: warnings, only when the warning time is earlier than the breach time.
+	if ( $warn_time > 0 && ( 0 === $breach_time || $warn_time > $breach_time ) ) {
+		foreach ( swh_sla_find_tickets( $warn_time, true ) as $ticket ) {
 			update_post_meta( $ticket->ID, '_ticket_sla_status', 'warn' );
 		}
 	}
