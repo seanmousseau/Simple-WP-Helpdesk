@@ -172,9 +172,10 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | The `queue_full` failure cannot be stored | The new row is deleted and `save_failed` is thrown; no `swh_webhook_failed` fires. | Nothing is kept; `Events` logs it. |
 | The ticket lookup fails while storing | The row is deleted and `ticket_unreadable` is thrown. | Nothing is kept; `Events` logs it. |
 | The log query fails | `for_subscription()` throws `log_unreadable`. | The caller shows an error, not an empty log. |
+| The receiver answered 2xx but the result cannot be stored | `finish()` returns false. The delivery stays `swh_sending`. | Re-sent after the 5-minute stale window with the same delivery ID, so receivers drop it as a repeat. After the attempt limit or 3 days it fails as `interrupted` and counts toward auto-pause. |
 | A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
 
- `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
+**Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
 
 ---
 
