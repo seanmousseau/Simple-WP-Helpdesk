@@ -45,6 +45,7 @@ starting from the next release after 1.8.
 ### Security
 
 - Attachment retention: a ticket or reply is marked before retention deletes its first file (nothing is deleted when the mark cannot be written), and a marked row is not trusted on the client token path or the REST attachment route. If cutting its stored list also failed, the list may still name a deleted file whose name another ticket's upload has taken; the old token can no longer fetch it. Staff access is unchanged (#613).
+- Attachment retention: a technician can still open a merged file whose target ticket or reply is marked (the marker filters apply to the client path only), and a marker that could not be removed after the lists were cleared is removed by a later run, so new replies' files are not hidden for good (#613).
 - Files: the attachment proxy checks the folder boundary with a directory separator (a sibling folder such as `swh-helpdesk-old/` is no longer inside `swh-helpdesk/`) and sends `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every file it serves (#599).
 
 ## [4.2.0] — 2026-12-17 — Outbound Webhooks & Signing

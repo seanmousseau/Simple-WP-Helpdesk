@@ -542,6 +542,19 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 403, $this->request( 2, 'secret-b.pdf', 'x' )['status'], 'Ticket B in the link: not theirs.' );
 	}
 
+	public function test_a_restricted_technician_still_gets_a_merged_file_whose_target_is_marked_by_retention_but_a_token_does_not(): void {
+		$this->merged_pair();
+		$this->db->run( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (22, '_swh_retention_retry_after', '0')" );
+		$this->db->run( "INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (30, '_swh_retention_retry_after', '0')" );
+		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'src' )['status'], 'A token is refused.' );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'], 'A token is refused.' );
+		$this->staff      = true;
+		$this->restricted = true;
+		$this->assignees  = array( 1 => '7' );
+		$this->assertSame( 200, $this->request( 1, 'a.pdf', '' )['status'] );
+		$this->assertSame( 200, $this->request( 1, 'r.pdf', '' )['status'] );
+	}
+
 	public function test_unrestricted_staff_still_open_any_file(): void {
 		$this->file( 'any.pdf' );
 		$this->ticket( 1, 'tok' );

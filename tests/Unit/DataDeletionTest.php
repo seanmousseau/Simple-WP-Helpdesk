@@ -1374,6 +1374,31 @@ final class DataDeletionTest extends TestCase {
 		$this->assertFalse( swh_ticket_has_file( 1, 'one.txt' ), 'The old token cannot fetch the new file.' );
 	}
 
+	public function test_a_marker_that_stays_after_the_keys_are_gone_is_removed_by_a_later_run(): void {
+		$this->add_post( 1, self::OLD, array( '_swh_retention_retry_after' => 0 ) );
+		$this->add_post(
+			2,
+			self::OLD,
+			array(
+				'_swh_retention_retry_after' => time() + 3600,
+				'_ticket_attachments'        => array( $this->file( 'swh-helpdesk/keep.txt' ) ),
+			)
+		);
+		$this->add_post( 3, self::OLD );
+		$reply = $this->add_reply( 3 );
+		$this->set_meta( 'comment', $reply, '_swh_retention_retry_after', time() - 5 );
+		$this->run_retention( 'attachments' );
+		$this->assertFalse( metadata_exists( 'post', 1, '_swh_retention_retry_after' ), 'A marker with nothing left to protect goes.' );
+		$this->assertFalse( metadata_exists( 'comment', $reply, '_swh_retention_retry_after' ) );
+		$this->assertTrue( metadata_exists( 'post', 2, '_swh_retention_retry_after' ), 'A parked row that still has keys is left to the purge.' );
+	}
+
+	public function test_a_future_marker_without_keys_waits_until_it_is_due(): void {
+		$this->add_post( 1, self::OLD, array( '_swh_retention_retry_after' => time() + 3600 ) );
+		$this->run_retention( 'attachments' );
+		$this->assertTrue( metadata_exists( 'post', 1, '_swh_retention_retry_after' ) );
+	}
+
 	public function test_a_parked_reply_keeps_only_the_files_that_are_still_there(): void {
 		$this->add_post( 1 );
 		$gone  = $this->file( 'swh-helpdesk/gone.txt' );

@@ -165,6 +165,7 @@ function swh_process_retention_attachments() {
 		);
 		// A ticket or reply whose file cannot be deleted is parked for a day (see swh_park_retention_row()),
 		// so the job goes on to the next one in the same run instead of waiting behind it.
+		swh_clear_orphan_retention_markers();
 		for ( $attempt = 0; $attempt < 5; $attempt++ ) {
 			$ticket_ids = swh_find_ticket_ids_in_any_status( $query );
 			if ( array() === $ticket_ids || swh_purge_ticket_attachments( $ticket_ids[0], $days ) ) {
@@ -252,8 +253,11 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 			return true; // The reference and the marker stay, so the next run tries again.
 		}
 	}
-	// The marker goes only after the lists are cleared.
-	delete_post_meta( $ticket_id, '_swh_retention_retry_after' );
+	// The marker goes only after the lists are cleared. If it stays, swh_clear_orphan_retention_markers() removes it later.
+	if ( ! delete_post_meta( $ticket_id, '_swh_retention_retry_after' ) ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+		error_log( sprintf( 'Simple WP Helpdesk: the retention marker of ticket %d could not be removed; a later run tries again.', $ticket_id ) );
+	}
 	if ( ! $had_keys ) {
 		return true;
 	}
@@ -264,6 +268,28 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		swh_add_retention_note( $ticket_id, sprintf( __( 'Original ticket attachments automatically purged (older than %d days).', 'simple-wp-helpdesk' ), $days ) );
 	}
 	return true;
+}
+
+/**
+ * Removes retention markers from rows that have no attachment key left.
+ *
+ * A marker is deleted after the lists are cleared. If that delete failed, the row keeps a marker
+ * that the purge queries never select again (they need an attachment key), and the client path
+ * would hide the files of later replies. A marker that is due and has nothing left to protect goes.
+ *
+ * @since 4.2.1
+ * @return void
+ * @throws RuntimeException When a query fails.
+ */
+function swh_clear_orphan_retention_markers(): void {
+	global $wpdb;
+	$now = time();
+	foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT r.post_id FROM {$wpdb->postmeta} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} k WHERE k.post_id = r.post_id AND k.meta_key IN ( '_ticket_attachments', '_ticket_attachment_url', '_ticket_attachment_id' ) ) LIMIT 10", $now ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		delete_post_meta( (int) $id, '_swh_retention_retry_after' );
+	}
+	foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT r.comment_id FROM {$wpdb->commentmeta} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} k WHERE k.comment_id = r.comment_id AND k.meta_key IN ( '_attachments', '_attachment_url' ) ) LIMIT 10", $now ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		delete_comment_meta( (int) $id, '_swh_retention_retry_after' );
+	}
 }
 
 /**
@@ -339,8 +365,11 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 		if ( ! $cleared ) {
 			continue; // The marker stays, so the next run tries again.
 		}
-		// The marker goes only after the lists are cleared.
-		delete_comment_meta( $comment_id, '_swh_retention_retry_after' );
+		// The marker goes only after the lists are cleared. If it stays, swh_clear_orphan_retention_markers() removes it later.
+		if ( ! delete_comment_meta( $comment_id, '_swh_retention_retry_after' ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
+			error_log( sprintf( 'Simple WP Helpdesk: the retention marker of reply %d (ticket %d) could not be removed; a later run tries again.', $comment_id, $ticket_id ) );
+		}
 		if ( ! $comment instanceof WP_Comment ) {
 			continue;
 		}
