@@ -62,6 +62,11 @@ final class MergeTicketsTest extends TestCase {
 			require_once __DIR__ . '/_csat_absint_stub.php';
 		}
 		$this->load_reply_path_files();
+		require_once dirname( __DIR__ ) . '/Support/VersionWpdb.php';
+		// TicketVersion changes the version in one SQL statement; nothing here needs its result.
+		$GLOBALS['wpdb'] = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return_arg' => 1 ) );
 
 		WP_Mock::userFunction(

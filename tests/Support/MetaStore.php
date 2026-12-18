@@ -13,6 +13,8 @@ namespace SWH\Tests\Support;
 
 use WP_Mock;
 
+require_once __DIR__ . '/VersionWpdb.php';
+
 final class MetaStore {
 
 	/** @var array<int, array<string, mixed>> post id => key => value */
@@ -57,6 +59,32 @@ final class MetaStore {
 					return true;
 				},
 			)
+		);
+		// Seeding the version row is not a write the tests count.
+		WP_Mock::userFunction(
+			'add_post_meta',
+			array(
+				'return' => function ( $id, $key, $value, $unique = false ) {
+					if ( $unique && isset( $this->meta[ (int) $id ][ $key ] ) ) {
+						return false;
+					}
+					$this->meta[ (int) $id ][ $key ] = $value;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
+		// TicketVersion changes the version in one SQL statement; apply it here and record it as a write.
+		$GLOBALS['wpdb'] = new VersionWpdb(
+			function ( int $id, ?string $expected ): int {
+				if ( ! isset( $this->meta[ $id ]['_swh_version'] ) || ( null !== $expected && (string) $this->meta[ $id ]['_swh_version'] !== $expected ) ) {
+					return 0;
+				}
+				$next                                = (int) $this->meta[ $id ]['_swh_version'] + 1;
+				$this->meta[ $id ]['_swh_version']   = $next;
+				$this->writes[]                      = array( $id, '_swh_version', $next );
+				return 1;
+			}
 		);
 		WP_Mock::userFunction(
 			'delete_post_meta',

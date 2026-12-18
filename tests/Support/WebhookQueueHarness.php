@@ -104,6 +104,14 @@ trait WebhookQueueHarness {
 				$this->meta_cache = array();
 				return $changed;
 			},
+			'add_post_meta'      => function ( $id, $key, $value, $unique = false ) {
+				if ( $unique && isset( $this->read_meta( (int) $id )[ $key ] ) ) {
+					return false;
+				}
+				$this->db->seed( 'wp_postmeta', array( 'post_id' => (int) $id, 'meta_key' => $key, 'meta_value' => (string) $value ) );
+				$this->meta_cache = array();
+				return true;
+			},
 			'update_meta_cache'  => fn() => true,
 			'get_comment'        => fn( $id = 0 ) => isset( $this->comments[ $id ] ) ? new \WP_Comment( $this->comments[ $id ] ) : null,
 			'get_comment_meta'   => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',

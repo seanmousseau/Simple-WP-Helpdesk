@@ -3,33 +3,158 @@ declare(strict_types=1);
 
 namespace SWH\Tests\Unit\Concurrency;
 
-use SWH\Concurrency\TicketVersion;
-use WP_Mock;
 use PHPUnit\Framework\TestCase;
+use SWH\Concurrency\TicketVersion;
+use SWH\Tests\Support\WebhookQueueHarness;
 
+require_once dirname( __DIR__, 2 ) . '/Support/WebhookQueueHarness.php';
+
+/**
+ * The ticket version is claimed and bumped in single SQL statements (#590).
+ */
 final class TicketVersionTest extends TestCase {
-	protected function setUp(): void { WP_Mock::setUp(); }
-	protected function tearDown(): void { WP_Mock::tearDown(); }
+
+	use WebhookQueueHarness;
+
+	protected function setUp(): void {
+		$this->boot_queue();
+	}
+
+	protected function tearDown(): void {
+		$this->shut_down_queue();
+	}
+
+	private function stored( int $id = 42 ): ?string {
+		$value = $this->db->pdo->query( "SELECT meta_value FROM wp_postmeta WHERE post_id = $id AND meta_key = '_swh_version'" )->fetchColumn();
+		return false === $value ? null : (string) $value;
+	}
 
 	public function test_current_returns_1_when_meta_missing(): void {
-		WP_Mock::userFunction( 'get_post_meta', [ 'args' => [ 42, '_swh_version', true ], 'return' => '' ] );
+		$this->add_ticket( 42, array( '_swh_version' => '' ) );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
 		$this->assertSame( 1, TicketVersion::current( 42 ) );
 	}
+
 	public function test_current_returns_stored_integer(): void {
-		WP_Mock::userFunction( 'get_post_meta', [ 'args' => [ 42, '_swh_version', true ], 'return' => '7' ] );
+		$this->add_ticket( 42, array( '_swh_version' => '7' ) );
 		$this->assertSame( 7, TicketVersion::current( 42 ) );
 	}
-	public function test_bump_increments_and_persists(): void {
-		WP_Mock::userFunction( 'get_post_meta', [ 'args' => [ 42, '_swh_version', true ], 'return' => '3' ] );
-		WP_Mock::userFunction( 'update_post_meta', [ 'args' => [ 42, '_swh_version', 4 ], 'return' => true, 'times' => 1 ] );
-		$this->assertSame( 4, TicketVersion::bump( 42 ) );
-	}
+
 	public function test_check_passes_when_versions_match(): void {
-		WP_Mock::userFunction( 'get_post_meta', [ 'args' => [ 42, '_swh_version', true ], 'return' => '5' ] );
+		$this->add_ticket( 42, array( '_swh_version' => '5' ) );
 		$this->assertTrue( TicketVersion::check( 42, 5 ) );
 	}
+
 	public function test_check_fails_on_version_mismatch(): void {
-		WP_Mock::userFunction( 'get_post_meta', [ 'args' => [ 42, '_swh_version', true ], 'return' => '5' ] );
+		$this->add_ticket( 42, array( '_swh_version' => '5' ) );
 		$this->assertFalse( TicketVersion::check( 42, 4 ) );
+	}
+
+	public function test_bump_increments_and_persists(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->assertSame( 4, TicketVersion::bump( 42 ) );
+		$this->assertSame( '4', $this->stored() );
+	}
+
+	public function test_two_claims_with_the_same_expected_version_have_exactly_one_winner(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$first  = TicketVersion::claim( 42, 3 );
+		$second = TicketVersion::claim( 42, 3 );
+		$this->assertTrue( $first );
+		$this->assertFalse( $second );
+		$this->assertSame( '4', $this->stored() );
+	}
+
+	public function test_a_claim_racing_another_process_loses_without_a_write(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, 'UPDATE wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = '4' WHERE post_id = 42 AND meta_key = '_swh_version'" );
+			}
+		};
+		$this->assertFalse( TicketVersion::claim( 42, 3 ) );
+		$this->assertSame( '4', $this->stored() );
+	}
+
+	public function test_a_claim_with_a_stale_version_fails_and_changes_nothing(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '5' ) );
+		$this->assertFalse( TicketVersion::claim( 42, 4 ) );
+		$this->assertSame( '5', $this->stored() );
+	}
+
+	public function test_two_bumps_add_two(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$fired                  = false;
+		$this->db->before_query = function ( string $sql ) use ( &$fired ): void {
+			if ( ! $fired && str_starts_with( $sql, 'UPDATE wp_postmeta' ) ) {
+				$fired                  = true;
+				$this->db->before_query = null;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = meta_value + 1 WHERE post_id = 42 AND meta_key = '_swh_version'" );
+			}
+		};
+		$bumped = TicketVersion::bump( 42 );
+		$this->assertTrue( $fired, 'bump() must change the version in one SQL statement' );
+		$this->assertSame( '5', $this->stored() );
+		$this->assertSame( 5, $bumped );
+	}
+
+	public function test_a_ticket_without_a_version_row_starts_at_1_and_can_be_claimed(): void {
+		$this->add_ticket( 42 );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
+		$this->assertTrue( TicketVersion::claim( 42, 1 ) );
+		$this->assertSame( '2', $this->stored() );
+		$this->assertSame( 2, TicketVersion::current( 42 ) );
+	}
+
+	public function test_a_ticket_without_a_version_row_is_seeded_by_current(): void {
+		$this->add_ticket( 42 );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
+		$this->assertSame( 1, TicketVersion::current( 42 ) );
+		$this->assertSame( '1', $this->stored() );
+	}
+
+	public function test_bump_on_a_ticket_without_a_version_row_gives_2(): void {
+		$this->add_ticket( 42 );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
+		$this->assertSame( 2, TicketVersion::bump( 42 ) );
+	}
+
+	public function test_claim_ignores_a_cached_version(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->assertSame( 3, TicketVersion::current( 42 ) ); // Primes the cache with 3.
+		$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = '4' WHERE post_id = 42 AND meta_key = '_swh_version'" );
+		$this->assertFalse( TicketVersion::claim( 42, 3 ), 'the cached 3 must not decide' );
+		$this->assertTrue( TicketVersion::claim( 42, 4 ) );
+		$this->assertSame( '5', $this->stored() );
+	}
+
+	public function test_a_successful_claim_drops_the_post_meta_cache(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->assertSame( 3, TicketVersion::current( 42 ) );
+		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
+		$this->assertSame( 4, TicketVersion::current( 42 ) );
+		$this->assertContains( array( 'wp_cache_delete', 42, 'post_meta' ), $this->store->calls_to( 'wp_cache_delete' ) );
+	}
+
+	public function test_a_database_error_on_a_claim_is_not_a_conflict(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_postmeta' );
+		$this->expectException( \RuntimeException::class );
+		try {
+			TicketVersion::claim( 42, 3 );
+		} finally {
+			$this->db->fails = null;
+			$this->assertSame( '3', $this->stored() );
+		}
+	}
+
+	public function test_a_database_error_on_a_bump_is_logged_by_id_and_changes_nothing(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_postmeta' );
+		$this->assertSame( 3, TicketVersion::bump( 42 ) );
+		$this->db->fails = null;
+		$this->assertSame( '3', $this->stored() );
+		$this->assertStringContainsString( '42', $this->log() );
 	}
 }

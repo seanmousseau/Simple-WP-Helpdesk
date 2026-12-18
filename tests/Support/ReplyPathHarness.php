@@ -17,6 +17,8 @@ namespace SWH\Tests\Support;
 
 use WP_Mock;
 
+require_once __DIR__ . '/VersionWpdb.php';
+
 /**
  * Thrown where WordPress would end the request (redirect, wp_die, JSON response).
  */
@@ -152,6 +154,14 @@ trait ReplyPathHarness {
 				if ( 'post_meta' === $group && is_callable( $this->on_meta_cache_clear ) ) {
 					( $this->on_meta_cache_clear )( $id );
 				}
+				return true;
+			},
+			// Seeding the version row is not a bump, so it leaves no 'post_meta' event.
+			'add_post_meta'         => function ( $id, $key, $value, $unique = false ) {
+				if ( $unique && isset( $this->post_meta[ $id ][ $key ] ) ) {
+					return false;
+				}
+				$this->post_meta[ $id ][ $key ] = $value;
 				return true;
 			},
 			'update_post_meta'      => function ( $id, $key, $value ) {
@@ -313,6 +323,18 @@ trait ReplyPathHarness {
 		foreach ( $stubs as $name => $callback ) {
 			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
 		}
+		// TicketVersion changes the version in one SQL statement; apply it to this store, as a bump event.
+		$GLOBALS['wpdb'] = new VersionWpdb(
+			function ( int $id, ?string $expected ): int {
+				if ( ! isset( $this->post_meta[ $id ]['_swh_version'] ) || ( null !== $expected && (string) $this->post_meta[ $id ]['_swh_version'] !== $expected ) ) {
+					return 0;
+				}
+				$next                                  = (int) $this->post_meta[ $id ]['_swh_version'] + 1;
+				$this->post_meta[ $id ]['_swh_version'] = $next;
+				$this->events[]                        = array( 'post_meta', $id, '_swh_version', $next );
+				return 1;
+			}
+		);
 		$this->record_actions();
 		if ( ! is_dir( sys_get_temp_dir() . '/swh-helpdesk' ) ) {
 			mkdir( sys_get_temp_dir() . '/swh-helpdesk', 0755, true );

@@ -348,6 +348,8 @@ final class TicketsController extends WP_REST_Controller {
 				'post_status'  => 'publish',
 				'post_title'   => sanitize_text_field( is_string( $subject ) ? $subject : '' ),
 				'post_content' => wp_kses_post( is_string( $body ) ? $body : '' ),
+				// Seed the version row, so the first compare-and-set has a row to match.
+				'meta_input'   => array( TicketVersion::META_KEY => 1 ),
 			),
 			true
 		);

@@ -121,6 +121,10 @@ final class InternalNoteFlagTest extends TestCase {
 		$GLOBALS['wpdb']          = new class() {
 			public string $options = 'wp_options';
 
+			public string $postmeta = 'wp_postmeta';
+
+			public string $last_error = '';
+
 			public function prepare( string $sql, ...$args ): string {
 				return $sql;
 			}

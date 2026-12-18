@@ -16,6 +16,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- Ticket version: `TicketVersion::bump()` is one `meta_value = meta_value + 1` statement, so two simultaneous bumps add two. New `TicketVersion::claim( $id, $expected )` is a compare-and-set in one statement (true only when exactly one row changed) and ignores the object cache, and a missing version row is seeded with `1` (new tickets get it at creation). A database error is logged by ticket ID and never read as a version conflict (#590).
 - Retention: when a file list cannot be cut down to the files left, or the day-ahead marker cannot be written, the row keeps its marker (so its files stay hidden from clients) and the ticket or reply ID is logged. The sweep that removes leftover markers works in order of `meta_id` and starts after the last row it saw, so ten markers that cannot be deleted no longer keep every later one from being cleared (#619).
 - File names: a new upload is stored as `<name>-<16 random hex characters>.<ext>`, so a name that retention deleted is never issued again and an old link can never open another ticket's file with the same name. The original name is still shown in the portal, the admin and in emails; files uploaded before this version keep their names (#619).
 

@@ -37,6 +37,7 @@ class LifecycleActionsTest extends TestCase {
 	public function setUp(): void {
 		parent::setUp();
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/VersionWpdb.php';
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		// v4.0.B: swh_set_ticket_status() now calls TicketVersion::bump() which
 		// reads and writes _swh_version. Register permissive catch-all mocks so
@@ -45,9 +46,10 @@ class LifecycleActionsTest extends TestCase {
 			'args'   => [ WP_Mock\Functions::type( 'int' ), '_swh_version', true ],
 			'return' => '1',
 		] );
-		WP_Mock::userFunction( 'update_post_meta', [
-			'args' => [ WP_Mock\Functions::type( 'int' ), '_swh_version', WP_Mock\Functions::type( 'int' ) ],
-		] );
+		// TicketVersion changes the version in one SQL statement; nothing here needs its result.
+		$GLOBALS['wpdb'] = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 	}
 
 	// -------------------------------------------------------------------------

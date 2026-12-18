@@ -4,7 +4,10 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use SWH\Tests\Support\VersionWpdb;
 use WP_Mock;
+
+require_once dirname( __DIR__ ) . '/Support/VersionWpdb.php';
 
 /**
  * Baseline regression coverage for {@see swh_update_ticket_fields()} — the
@@ -30,6 +33,9 @@ use WP_Mock;
  * via `WP_Mock`.
  */
 final class UpdateTicketFieldsTest extends TestCase {
+
+	/** @var mixed */
+	private $previous_wpdb;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -65,8 +71,12 @@ final class UpdateTicketFieldsTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => function ( $tag, $args ) { return $args[0]; } ) );
 		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
 		WP_Mock::userFunction( '_deprecated_hook', array( 'return' => null ) );
-		// TicketVersion::bump() calls get_post_meta(_swh_version) then update_post_meta.
+		// TicketVersion::bump() changes the version in one SQL statement and reads it back.
 		// Allow the version-read fallback to succeed in every test.
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']     = new VersionWpdb( fn(): int => 1 );
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'get_post_meta', array(
 			'args'   => array( \WP_Mock\Functions::type( 'int' ), '_swh_version', true ),
 			'return' => '0',
@@ -74,6 +84,7 @@ final class UpdateTicketFieldsTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->previous_wpdb;
 		WP_Mock::tearDown();
 	}
 
@@ -103,9 +114,6 @@ final class UpdateTicketFieldsTest extends TestCase {
 		// `_swh_last_activity_at` write happens unconditionally on status change.
 		WP_Mock::userFunction( 'update_post_meta', array(
 			'args' => array( $id, '_swh_last_activity_at', \WP_Mock\Functions::type( 'int' ) ),
-		) );
-		WP_Mock::userFunction( 'update_post_meta', array(
-			'args' => array( $id, '_swh_version', \WP_Mock\Functions::type( 'int' ) ),
 		) );
 		return $post;
 	}

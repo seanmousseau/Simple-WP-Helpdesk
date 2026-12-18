@@ -211,6 +211,8 @@ function swh_render_submission_form( $atts = array() ) {
 					'post_content' => $data['message'],
 					'post_type'    => 'helpdesk_ticket',
 					'post_status'  => 'publish',
+					// Seed the version row, so the first compare-and-set has a row to match.
+					'meta_input'   => array( '_swh_version' => 1 ),
 				)
 			);
 			if ( $ticket_id > 0 ) {
