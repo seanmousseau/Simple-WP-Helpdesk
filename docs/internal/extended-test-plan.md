@@ -466,6 +466,23 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 
 - [ ] Section 8.6 complete.
 
+## Section 8.7 — Upgrade from an old version (v4.2.1+) (≈10 min)
+
+Unit tests fake the database. This step checks a real update from an old release.
+
+### 8.7.1 — Update a 4.0.1 site
+
+- **Do:** On a disposable site, restore a database snapshot taken on 4.0.1 that has a ticket assigned through the inbox. Install 4.2.1 over it and open any admin page.
+- **Expect:** The ticket shows its assignee in the inbox and in the ticket editor.
+- **Verify:** `wp option get swh_db_version` prints the new version, `wp option get swh_settings_version` prints `4.1.0`, and `wp option get swh_assignee_merge_v1` prints `1`.
+
+### 8.7.2 — Events and screens
+
+- **Do:** Run `wp cron event list`. Open Reports and Settings.
+- **Expect:** The four hourly events `swh_autoclose_event`, `swh_retention_tickets_event`, `swh_retention_attachments_event` and `swh_sla_check_event` are listed. Both screens load without a notice.
+
+- [ ] Section 8.7 complete.
+
 ## Section 9 — Post-run cleanup (≈2 min)
 
 - **Do:** Run `python3 testing/extended/cleanup.py --confirm`.

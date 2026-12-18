@@ -4,7 +4,7 @@
 
 > Operators: see `docs/configuration.md` and the rest of `docs/*.md` for end-user / site-admin guidance. This page is the developer-facing reference that mirrors `swh_get_defaults()` in code.
 
-> **Storage change in 4.0.0 (#356):** Settings now live in 7 grouped options (`swh_settings_general`, `swh_settings_email`, `swh_settings_portal`, `swh_settings_notifications`, `swh_settings_tools`, `swh_settings_routing`, `swh_settings_integrations`) — each is an array of setting key → value. Operators querying the database directly should read `swh_settings_<group>`; legacy flat `swh_<key>` options remain in storage after upgrade but are no longer written to. The one-shot migration runs on `plugins_loaded` priority 5 and is idempotent via `swh_db_version`. See `data-dictionary.md` for the canonical storage map.
+> **Storage change in 4.0.0 (#356):** Settings now live in 7 grouped options (`swh_settings_general`, `swh_settings_email`, `swh_settings_portal`, `swh_settings_notifications`, `swh_settings_tools`, `swh_settings_routing`, `swh_settings_integrations`) — each is an array of setting key → value. Operators querying the database directly should read `swh_settings_<group>`; legacy flat `swh_<key>` options remain in storage after upgrade but are no longer written to. The one-shot migration runs on `plugins_loaded` priority 5 and is idempotent via `swh_settings_version`. See `data-dictionary.md` for the canonical storage map.
 
 ## Source of truth
 
@@ -145,7 +145,7 @@ These belong to the **Tools** form (separate nonce — see `design-document.md` 
 
 | Option key | Default | Type | Purpose |
 |---|---|---|---|
-| `swh_sla_warn_hours` | `4` | string (numeric) | Warn threshold in hours. |
+| `swh_sla_warn_hours` | `4` | string (numeric) | Warn threshold in hours. Ignored while it is not less than the breach threshold (the settings screen shows a notice). |
 | `swh_sla_breach_hours` | `8` | string (numeric) | Breach threshold in hours. |
 | `swh_sla_notify_email` | `''` | string (email) | Recipient of the SLA breach digest. |
 
@@ -177,7 +177,9 @@ UI: Settings → Portal tab. Groups frontend portal appearance and CSAT widget c
 
 | Option | Source of truth |
 |---|---|
-| `swh_db_version` | `class-installer.php:147`. Used by `swh_run_upgrade_routine()` to gate upgrade work. Not in `swh_get_all_option_keys()`. |
+| `swh_db_version` | `swh_run_upgrade_routine()` in `class-installer.php`. Gates the version-based upgrade work; advances only after the work and the cron scheduling succeeded, so a failure is retried on the next admin request. Not in `swh_get_all_option_keys()`. |
+| `swh_settings_version` | `\SWH\Settings\Migration::run()`. Marks the grouped-settings migration (`4.1.0`). Seeded from `swh_db_version` when that is already `4.1.0` or later (4.2.1). Deleted at uninstall and factory reset. |
+| `swh_assignee_merge_v1` | One-time flag for the 4.0.2 assignee-key step (set by `swh_run_upgrade_routine()` after a run without errors; deleted at uninstall and factory reset). |
 | `swh_comment_type_v2` | One-time migration flag (set at `class-installer.php:104`; deleted at uninstall). |
 | `swh_tech_caps_v2` | One-time migration flag (set at `class-installer.php:176`; deleted at uninstall). |
 | `swh_labels_repaired_v1` | One-time flag for the 4.2.0 repair of wrongly stored status and priority labels (set by `swh_run_upgrade_routine()` after an error-free run; deleted at uninstall and factory reset). |

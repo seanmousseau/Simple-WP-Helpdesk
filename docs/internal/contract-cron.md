@@ -8,7 +8,7 @@ Every recurring job the plugin runs, what it does, what it touches, and how it's
 
 ## Job inventory
 
-Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
+Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/includes/class-installer.php`), which `swh_activate()` calls and which the version-gated part of `swh_run_upgrade_routine()` calls too, so a site that was never reactivated still gets them. It returns true only when every event is scheduled afterwards; if one cannot be scheduled, the upgrade routine leaves `swh_db_version` unchanged and the next admin request tries again (4.2.1). They are cleared in `swh_deactivate()`. They run **hourly**, offset by 30 minutes from each other so they don't all fire in the same tick. The fifth, the webhook sender, runs **every minute** and is scheduled on demand.
 
 | Hook | First-fire offset | Handler | Purpose |
 |---|---|---|---|
@@ -102,16 +102,17 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 **Behavior:**
 1. If both warn and breach are 0, exit.
-2. Query open tickets (status in `swh_sla_open_statuses`).
-3. For each ticket, compute age = now − `post_date_gmt` (UTC, so a site east of UTC is not late). Tickets are taken oldest first, and tickets already at the final level (`breach`, or `warn` and `breach` when no breach threshold is set) are left out of the query so they do not fill the batch.
-4. Compare age against thresholds; update `_ticket_sla_status` meta:
-   - **absent** (under warn threshold — no meta is written)
+2. Take the lock, then run two passes. Each has its own query, `swh_sla_find_tickets()`: open tickets (status in `swh_sla_open_statuses`) created before a UTC time (`post_date_gmt`, so a site east of UTC is not late), oldest first.
+3. **Breach pass** (only when breach hours > 0): tickets older than the breach time that are not yet `breach`, whatever their level. Warned tickets are included. Each one gets `_ticket_sla_status = breach`.
+4. **Warning pass** (only when warn hours > 0 and either breach is off or warn hours < breach hours): tickets older than the warn time with no `_ticket_sla_status` yet. Each one gets `warn`. Warned tickets cannot fill this batch. The breach pass runs first, so a ticket that just breached is not warned. When warn hours are not less than breach hours the warning pass is skipped, no `warn` level is stored, and the settings screen shows a notice (`.swh-sla-order-notice`). The breach still arrives at the breach time.
+   - **absent** (under both limits — no meta is written)
    - `warn` (between warn and breach)
    - `breach` (above breach threshold)
-5. On first transition into `breach`, fire `swh_sla_breached( $ticket_id, $minutes_over )`. Subsequent ticks for the same ticket do not re-fire.
-6. Aggregate a digest of breached tickets and send to the fallback alert address.
+5. A breach counts only after the `breach` level is stored: if `update_post_meta()` returns `false`, the job logs `SLA level of ticket N could not be stored.` and moves on, with no event, no digest line and no count. The next run tries again. A ticket already at `breach` is skipped even if the query returns it.
+6. On first transition into `breach`, fire `swh_sla_breached( $ticket_id, $minutes_over )`. Subsequent ticks for the same ticket do not re-fire.
+7. Aggregate a digest of breached tickets and send to the fallback alert address.
 
-**Batching:** capped at **20 tickets per tick**.
+**Batching:** each pass is capped at **20 tickets per tick**. A ticket already at the pass's final level is left out of its query, so finished tickets never fill a batch. Busy sites catch up over the following hourly runs.
 
 **Hooks fired:** `swh_sla_breached` (first transition only).
 

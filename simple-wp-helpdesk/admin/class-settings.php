@@ -442,6 +442,26 @@ function swh_render_settings_notices() {
 }
 
 /**
+ * Prints the notice shown when the SLA warning time is not earlier than the breach time.
+ *
+ * In that case the hourly check skips the warning level (see swh_process_sla_check()),
+ * so the admin is told. Nothing is printed when either threshold is off.
+ *
+ * @since 4.2.1
+ * @param int $warn_hours   Warning threshold in hours (0 = off).
+ * @param int $breach_hours Breach threshold in hours (0 = off).
+ * @return void
+ */
+function swh_render_sla_order_notice( int $warn_hours, int $breach_hours ): void {
+	if ( $warn_hours <= 0 || $breach_hours <= 0 || $warn_hours < $breach_hours ) {
+		return;
+	}
+	echo '<p class="description swh-sla-order-notice" role="status">'
+		. esc_html__( 'The warning time is not earlier than the breach time, so tickets get no SLA warning. Use fewer hours for the warning than for the breach.', 'simple-wp-helpdesk' )
+		. '</p>';
+}
+
+/**
  * Renders the full Helpdesk Settings admin page HTML.
  *
  * Output only — do not place any redirect logic here. Use swh_handle_settings_save() instead.
@@ -599,6 +619,7 @@ function swh_render_settings_page() {
 							<input type="number" name="swh_sla_breach_hours" value="<?php echo esc_attr( swh_get_string_option( 'swh_sla_breach_hours', '8' ) ); ?>" style="width:80px;" min="0">
 							<?php esc_html_e( 'hours (0 = disabled)', 'simple-wp-helpdesk' ); ?>
 							<p class="description"><?php esc_html_e( 'Mark open tickets as "breach" and send alert when older than this many hours.', 'simple-wp-helpdesk' ); ?></p>
+							<?php swh_render_sla_order_notice( swh_get_int_option( 'swh_sla_warn_hours', 4 ), swh_get_int_option( 'swh_sla_breach_hours', 8 ) ); ?>
 						</td>
 					</tr>
 					<tr>

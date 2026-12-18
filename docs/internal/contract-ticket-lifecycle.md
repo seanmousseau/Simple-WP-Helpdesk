@@ -82,6 +82,8 @@ The version rises once for an admin edit (editor save, Quick Edit or Bulk Edit),
 
 **One-time repair of stored labels (4.2.0).** Before 4.2.0 the inbox bulk actions stored values such as `closed` or `in_progress` instead of the configured label. `swh_repair_stored_ticket_labels()`, called once from `swh_run_upgrade_routine()` (flag `swh_labels_repaired_v1`), rewrites a stored `_ticket_status` / `_ticket_priority` only when it is not a configured label and exactly one configured label equals it after lower-casing and treating space, hyphen and underscore alike. No match, or more than one, leaves it unchanged; `closed` is not mapped onto a renamed closed status. It compares case-sensitively, covers `helpdesk_ticket` posts in every post status including Trash, and runs one UPDATE per wrong value. It is a deliberate exception to invariants #1 and #19: it writes `_ticket_status` / `_ticket_priority` in SQL, fires no hooks, writes no `_resolved_timestamp` and changes no other field. Effects: a repaired In Progress ticket rejoins the SLA check and staff may get a breach email; a repaired Closed ticket can be rated and reopened by its client again (also by email); a repaired Resolved ticket gets no resolved time, so auto-close skips it unless it still carries an old one from an earlier proper resolve. Matching uses `swh_normalize_label()` (multibyte lower case, runs of space, hyphen and underscore as one) and `swh_resolve_label()` (an exact label wins; otherwise exactly one label may match). Values stored through `sanitize_key()` that lost non-ASCII letters cannot be matched and are left alone.
 
+**Assignee key repair (4.0.2 step, run once more in 4.2.1).** Versions 4.0.0 and 4.0.1 stored the assignee under `_ticket_assigned`; everything else reads `_ticket_assigned_to`. `swh_merge_orphan_assignees()` (called from `swh_run_upgrade_routine()`) copies each old value to `_ticket_assigned_to` only when that key is empty, then deletes the old rows. Because `swh_db_version` used to be advanced early by the settings migration, sites that updated straight from an old version skipped it (#580). The flag `swh_assignee_merge_v1` makes it run once for them. An assignee set later is never overwritten.
+
 **Drawer "Mark resolved on send":** the reply is inserted first, then `swh_update_ticket_fields()` applies the configured `swh_resolved_status` label and stores `_resolved_timestamp`, which auto-close needs. With no text or file, the ticket is resolved without adding a reply. If the configured label is not a valid status, the request fails with `resolve_failed` and the client never gets the "resolved" email.
 
 ---
@@ -117,7 +119,7 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | Transitioned to closed | `swh_ticket_closed( $ticket_id, $previous_status )` |
 | Transitioned from closed | `swh_ticket_reopened( $ticket_id, $previous_status )` |
 | Assignee changed | `swh_ticket_assigned( $ticket_id, $old_user_id, $new_user_id )` |
-| SLA breach (first time) | `swh_sla_breached( $ticket_id, $minutes_over )` |
+| SLA breach (first time; found at the breach time even when the warn hours are larger) | `swh_sla_breached( $ticket_id, $minutes_over )` |
 | CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )` |
 
 Signatures are public API; see `api-contract.md`.

@@ -122,10 +122,12 @@ function swh_repair_stored_ticket_labels(): bool {
 	} catch ( RuntimeException $e ) {
 		swh_log_label_repair_failure();
 		return false;
-	}
-	if ( $changed && function_exists( 'wp_cache_set_posts_last_changed' ) ) {
-		// Cached ticket queries must not keep the old values.
-		wp_cache_set_posts_last_changed();
+	} finally {
+		// On every exit, including a failure after the first change: cached ticket
+		// queries must not keep the old values.
+		if ( $changed && function_exists( 'wp_cache_set_posts_last_changed' ) ) {
+			wp_cache_set_posts_last_changed();
+		}
 	}
 	return true;
 }
@@ -155,20 +157,22 @@ function swh_log_label_repair_failure(): void {
  * gets them. An event that is already scheduled is left as it is.
  *
  * @since 4.2.0
- * @return void
+ * @return bool True when every event is scheduled afterwards; false when one could not be scheduled (try again later).
  */
-function swh_ensure_cron_events(): void {
+function swh_ensure_cron_events(): bool {
 	$events = array(
 		'swh_autoclose_event'             => 0,
 		'swh_retention_tickets_event'     => 1800,
 		'swh_retention_attachments_event' => 3600,
 		'swh_sla_check_event'             => 5400,
 	);
+	$ok     = true;
 	foreach ( $events as $hook => $delay ) {
-		if ( ! wp_next_scheduled( $hook ) ) {
-			wp_schedule_event( time() + $delay, 'hourly', $hook );
+		if ( ! wp_next_scheduled( $hook ) && true !== wp_schedule_event( time() + $delay, 'hourly', $hook ) ) {
+			$ok = false;
 		}
 	}
+	return $ok;
 }
 
 /**
@@ -276,38 +280,57 @@ function swh_run_upgrade_routine() {
 	// v4.0.0 REST controllers wrote `_ticket_assigned`, but the rest of the
 	// plugin (email triggers, lifecycle hook, legacy editor, admin list) reads
 	// `_ticket_assigned_to`. Copy any orphaned values to the canonical key,
-	// then delete the orphan rows. Idempotent — guarded by the version compare
-	// above and the empty-target check inside the loop.
-	if ( version_compare( $db_version, '4.0.2', '<' ) ) {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$orphan_rows = $wpdb->get_results(
-			"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned' AND meta_value <> ''"
-		);
-		if ( is_array( $orphan_rows ) ) {
-			foreach ( $orphan_rows as $row ) {
-				if ( ! is_object( $row ) || ! isset( $row->post_id, $row->meta_value ) ) {
-					continue;
-				}
-				$pid = is_scalar( $row->post_id ) ? (int) $row->post_id : 0;
-				$val = is_scalar( $row->meta_value ) ? (int) $row->meta_value : 0;
-				if ( $pid <= 0 || $val <= 0 ) {
-					continue;
-				}
-				$existing = swh_get_int_meta( $pid, '_ticket_assigned_to' );
-				if ( 0 === $existing ) {
-					update_post_meta( $pid, '_ticket_assigned_to', $val );
-				}
-			}
+	// then delete the orphan rows. Runs for a site older than 4.0.2, and once for
+	// a site that updated past it without this step (#580); the flag records that.
+	// It never overwrites an assignee that is already set, so it is safe to repeat.
+	if ( ! get_option( 'swh_assignee_merge_v1' ) || version_compare( $db_version, '4.0.2', '<' ) ) {
+		if ( ! swh_merge_orphan_assignees() ) {
+			return; // Keep swh_db_version where it is: the next admin request retries.
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned'" );
+		update_option( 'swh_assignee_merge_v1', '1' );
 	}
 
 	// 4.2.0: sites that were never reactivated since before 3.0 have none of these events.
-	swh_ensure_cron_events();
+	// The version advances only when they are all scheduled; otherwise the next admin request retries (#589).
+	if ( ! swh_ensure_cron_events() ) {
+		return;
+	}
 
 	update_option( 'swh_db_version', SWH_VERSION );
+}
+
+/**
+ * Moves the old `_ticket_assigned` meta key to `_ticket_assigned_to` (4.0.2 step).
+ *
+ * An assignee already stored under the current key is never replaced.
+ *
+ * @since 4.2.1
+ * @return bool True when the step finished; false after a database error (try again later).
+ */
+function swh_merge_orphan_assignees(): bool {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$orphan_rows = $wpdb->get_results(
+		"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned' AND meta_value <> ''"
+	);
+	if ( ! is_array( $orphan_rows ) ) {
+		return false;
+	}
+	foreach ( $orphan_rows as $row ) {
+		if ( ! is_object( $row ) || ! isset( $row->post_id, $row->meta_value ) ) {
+			continue;
+		}
+		$pid = is_scalar( $row->post_id ) ? (int) $row->post_id : 0;
+		$val = is_scalar( $row->meta_value ) ? (int) $row->meta_value : 0;
+		if ( $pid <= 0 || $val <= 0 ) {
+			continue;
+		}
+		if ( 0 === swh_get_int_meta( $pid, '_ticket_assigned_to' ) && false === update_post_meta( $pid, '_ticket_assigned_to', $val ) ) {
+			return false; // The target was empty, so false is an error. Keep the old rows: they are the only copy.
+		}
+	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	return false !== $wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ticket_assigned'" );
 }
 
 /**
@@ -351,7 +374,7 @@ function swh_delete_all_settings(): void {
 	// Found by prefix, so a group added later is never left behind.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$grouped = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_settings_' ) . '%' ) );
-	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_labels_repaired_v1' ) ) as $opt ) {
+	foreach ( array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) ) as $opt ) {
 		if ( is_string( $opt ) ) {
 			delete_option( $opt );
 		}

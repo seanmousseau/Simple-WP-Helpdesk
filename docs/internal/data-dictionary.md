@@ -162,9 +162,11 @@ Every other option in `swh_get_defaults()` is private to authenticated callers. 
 
 Additionally:
 
-- `swh_db_version` — installed plugin version; updated by `swh_run_upgrade_routine()` at `class-installer.php:147` AND by `\SWH\Settings\Migration::run()` (v4.0.0+, sets to `'4.0.0'` after grouped-options migration). **Not** in `swh_get_defaults()` and **excluded** from bulk operations (`swh_get_all_option_keys()` filters it out).
+- `swh_db_version` — installed plugin version; written only by `swh_run_upgrade_routine()`, and only after its steps and the cron scheduling succeeded (4.2.1; before, `\SWH\Settings\Migration::run()` also wrote it, which hid the version-gated upgrade steps from sites that updated straight from an old version). **Not** in `swh_get_defaults()` and **excluded** from bulk operations (`swh_get_all_option_keys()` filters it out).
 - `swh_global_views` — array of admin-managed global saved views (`{ id, name, filters, sort, columns }`). Managed via `ViewsRepository::save_global()` / `update_global()` / `delete_global()`. Requires `manage_options`. Introduced 4.0.0 (#352).
 - `swh_comment_type_v2`, `swh_tech_caps_v2` — one-time migration flags. Plain (flat) options read with `get_option()`; the installer sets each only after its migration ran. `swh_comment_type_v2` is set only when the comment `UPDATE` did not fail, so a failed run is tried again on the next admin request. Cleaned on uninstall and on factory reset.
+- `swh_settings_version` — version of the grouped-settings migration (`'4.1.0'`), written only by `\SWH\Settings\Migration::run()` (4.2.1, #580). When it is missing and `swh_db_version` is already `4.1.0` or later, the migration is taken as done and is not run again. Cleaned on uninstall and on factory reset.
+- `swh_assignee_merge_v1` — one-time flag for the 4.0.2 move of `_ticket_assigned` to `_ticket_assigned_to` (4.2.1, #580). The step runs when the flag is unset or `swh_db_version` is below `4.0.2`, and sets the flag only when it finished. It never replaces an assignee that is already set. Cleaned on uninstall and on factory reset.
 - `swh_labels_repaired_v1` — one-time flag for the repair of wrongly stored `_ticket_status` / `_ticket_priority` values (4.2.0). Flat option, set only after a run without errors. Cleaned on uninstall and on factory reset (so the repair can run once more on the reset data).
 
 Factory reset and uninstall delete all of these, plus every `swh_settings_*` group (`swh_delete_all_settings()`). A factory reset then writes the defaults again.

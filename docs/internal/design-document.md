@@ -77,7 +77,7 @@ Plugin-internal constants (defined in `simple-wp-helpdesk/simple-wp-helpdesk.php
 |---|---|
 | `simple-wp-helpdesk.php` | Bootstrap only. Defines constants, requires modules, registers lifecycle hooks (`register_activation_hook` etc.), configures plugin-update-checker, hosts the ticket-merge AJAX and REST inbound-email registration. |
 | `includes/helpers.php` | All `swh_*` global functions: defaults, options getters, status transitions, anti-spam, rate limiting, IP detection, portal link builder, merge, CC parsing, assignment rules, format helpers. |
-| `includes/class-installer.php` | Activation (Technician role + cron events), deactivation (cron cleanup), uninstall (full purge gated by `swh_delete_on_uninstall`), upgrade routine, CPT + taxonomy registration. |
+| `includes/class-installer.php` | Activation (Technician role + cron events), deactivation (cron cleanup), uninstall (full purge gated by `swh_delete_on_uninstall`), upgrade routine (`swh_db_version` advances only after all steps and cron scheduling succeeded; the settings migration has its own `swh_settings_version`), CPT + taxonomy registration. |
 | `includes/class-email.php` | `swh_send_email()` template-driven mailer, `swh_wrap_html_email()` HTML wrapper with inlined CSS, inbound email REST callback. |
 | `includes/class-ticket.php` | File proxy `swh_serve_file()`, upload handling, ticket deletion (post + files), CSAT AJAX, comment list-table filters. |
 | `includes/class-cron.php` | Cron callbacks: auto-close, ticket retention, attachment retention, SLA check. Each guarded by a `swh_lock_*` transient. |

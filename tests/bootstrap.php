@@ -24,7 +24,7 @@ define( 'MINUTE_IN_SECONDS', 60 );
 define( 'SWH_PLUGIN_DIR', dirname( __DIR__ ) . '/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_URL', 'https://example.com/wp-content/plugins/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_FILE', SWH_PLUGIN_DIR . 'simple-wp-helpdesk.php' );
-define( 'SWH_VERSION', '3.1.0' );
+define( 'SWH_VERSION', '4.2.1' );
 
 WP_Mock::setUsePatchwork( false );
 WP_Mock::bootstrap();

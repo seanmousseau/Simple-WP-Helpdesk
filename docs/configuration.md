@@ -34,7 +34,7 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 | **Auto-Close Days** | Days after "Resolved" before automatic closure (0 = disabled) | `3` |
 | **Max Upload Size** | Maximum file size per upload in MB | `5` |
 | **Max Files Per Upload** | Maximum number of files per submission (0 = unlimited) | `5` |
-| **SLA Warn Hours** | Hours before a ticket is flagged as an SLA warning | `0` (disabled) |
+| **SLA Warn Hours** | Hours before a ticket is flagged as an SLA warning. Use fewer hours than the breach setting; otherwise no warning is given and a notice appears on the settings screen | `0` (disabled) |
 | **SLA Breach Hours** | Hours before a ticket is flagged as an SLA breach | `0` (disabled) |
 | **Restrict Technicians** | When enabled, technicians only see and open tickets assigned to them: in the inbox, search, ticket screens, bulk actions and the REST API. Administrators always see every ticket | Off |
 
@@ -65,6 +65,7 @@ Route tickets to specific technicians based on category. Add one or more rules m
 
 When `SLA Warn Hours` or `SLA Breach Hours` is non-zero, an hourly cron job scans open tickets and:
 
+- Marks a ticket as a warning or a breach at the matching time. If the warning hours are not fewer than the breach hours, only the breach is marked.
 - Adds a row-level highlight on the admin ticket list.
 - Emits a polite ARIA-live announcement on the badge.
 - Sends a daily digest email to the fallback alert address listing breached tickets.

@@ -73,4 +73,29 @@ final class SettingsNoticesTest extends TestCase {
 	public function test_no_notice_without_a_redirect_parameter(): void {
 		$this->assertSame( '', $this->notices( array() ) );
 	}
+
+	/** @return array<string, array{0: int, 1: int, 2: bool}> */
+	public function sla_orders(): array {
+		return array(
+			'warn earlier'  => array( 4, 8, false ),
+			'warn later'    => array( 8, 4, true ),
+			'equal'         => array( 4, 4, true ),
+			'warn off'      => array( 0, 4, false ),
+			'breach off'    => array( 4, 0, false ),
+		);
+	}
+
+	/** @dataProvider sla_orders */
+	public function test_sla_order_notice_shows_only_when_warn_is_not_earlier_than_breach( int $warn, int $breach, bool $shown ): void {
+		ob_start();
+		swh_render_sla_order_notice( $warn, $breach );
+		$html = (string) ob_get_clean();
+
+		if ( $shown ) {
+			$this->assertStringContainsString( 'swh-sla-order-notice', $html );
+			$this->assertStringContainsString( 'role="status"', $html );
+		} else {
+			$this->assertSame( '', $html );
+		}
+	}
 }
