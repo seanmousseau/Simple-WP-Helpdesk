@@ -5191,8 +5191,20 @@ def _portal_v2_unsaved_reply_is_an_error(page: Page, pid: str):
     check("portal v2 file only: both files stored with their replies", files == "2", f"got {files!r}")
 
 
-def _portal_v2_stalled_reply_gives_a_way_out(page: Page):
+def _portal_v2_stalled_reply_gives_a_way_out(session_page: Page):
     """v4.2.1 #599 — Remove is disabled while sending; a reply with no answer for 120 s ends with a message."""
+    # Own context: the fake clock must not leak into the session-scoped page.
+    ctx = session_page.context.browser.new_context()
+    page = ctx.new_page()
+    try:
+        page.goto(session_page.url)
+        portal_root(page).wait_for(timeout=10000)
+        _portal_v2_stalled_checks(page)
+    finally:
+        ctx.close()
+
+
+def _portal_v2_stalled_checks(page: Page):
     error = portal_root(page).get_by_role("alert")
     remove = portal_root(page).locator(".swh-portal-v2-attachment-remove")
     note = {"name": "stall.txt", "mimeType": "text/plain", "buffer": b"A stalled note.\n"}
