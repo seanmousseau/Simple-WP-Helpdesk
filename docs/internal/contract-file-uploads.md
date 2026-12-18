@@ -119,7 +119,7 @@ Retention, the per-email delete, the purge, factory reset and uninstall all use 
 | Also listed by another ticket or reply, in any status | Kept until the last of them goes. Tickets merged before 4.2.0 share their files |
 | In the Media Library (a REST reply can attach an existing item) | Kept |
 | Outside `swh-helpdesk/`, and not in the Media Library (as an item, or as a size or original of an item in the same folder) | Deleted. Versions before 1.8 uploaded to the normal `YYYY/MM/` folders without adding an item |
-| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file |
+| Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
 If the check for other users fails with a database error, the tool stops. Files it deleted before the error stay deleted; the file being checked, and those after it, are kept.

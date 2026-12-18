@@ -80,7 +80,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 **Behavior:**
 1. If `days <= 0`, exit.
 2. Find **one ticket** with root-level attachments (`_ticket_attachments` meta) last modified more than N days ago, and **one reply** with attachments (`_attachments` comment meta) older than N days. Tickets in every post status count, Trash and auto-drafts included.
-3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes. Exception: a pre-1.0 ticket's `_ticket_attachment_id` item is deleted from the Media Library when no other post or ticket uses it.
+3. Delete each file with `swh_delete_ticket_file()`, then clear the matching meta keys. A file that a newer ticket or reply also uses, or that belongs to the Media Library, stays on disk; only the reference goes. Exception: a pre-1.0 ticket's `_ticket_attachment_id` item is deleted from the Media Library unless it is attached to another post or another ticket or reply links to its file. The check does not see another pre-1.0 ticket that points at the same item.
 4. Add a "System Maintenance" internal note for the ticket or the reply (`swh_add_retention_note()`). **The text of a reply is never changed:** under cron, `wp_update_comment()` strips HTML and backslashes from it.
 
 **Batching:** **1 ticket and 1 comment per tick.** The job walks the dataset slowly to avoid timeouts; a backlog catches up over many ticks.
