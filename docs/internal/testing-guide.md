@@ -12,7 +12,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | PHPCS (WPCS) | `make phpcs` | WordPress Coding Standards. Zero errors and zero warnings required. | seconds |
 | PHPStan | `make phpstan` | Level 9 static analysis. WP stubs via `szepeviktor/phpstan-wordpress`. | tens of seconds |
 | PHPUnit | `make phpunit` (`tests/Unit/`) | Pure-PHP logic in isolation. WordPress functions stubbed via `10up/wp_mock`. | seconds |
-| Semgrep | `make semgrep` | SAST rules from `--config=auto` and the bundled MCP server. | tens of seconds |
+| Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
 | Playwright E2E | `make e2e` / `make e2e-docker` | 87 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 

@@ -62,7 +62,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install PyYAML (for sync script)
-        run: pip install --quiet pyyaml
+        run: pip install --quiet --require-hashes -r bin/requirements-openapi.txt
 
       - name: Regenerate docs/openapi.json from YAML
         run: bash bin/openapi-sync.sh
@@ -89,7 +89,7 @@ jobs:
           node-version: '24'
 
       - name: Lint OpenAPI spec (Redocly)
-        run: npx --yes @redocly/cli@latest lint docs/openapi.yaml --format=stylish
+        run: npx --yes @redocly/cli@2.97.0 lint docs/openapi.yaml --format=stylish
 
   webhook-examples:
     # The receiver guide's verify examples (docs/developer/webhooks.md) against one

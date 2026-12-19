@@ -90,11 +90,13 @@ visual-update: ## Regenerate visual-regression baselines (run after intentional 
 # Semgrep's default ignores still skip vendor/ and built assets. Output is captured
 # in a variable so Semgrep's own exit code is kept (no pipe) and the full output is
 # shown only on failure. Plain POSIX sh: no pipefail. A scan of 0 files is a failure.
-SEMGREP_CONFIG ?= auto
-SEMGREP_TARGET ?= simple-wp-helpdesk/
+# override: neither the environment nor `make SEMGREP_CONFIG=...` can change the rule set.
+# Same packs as .github/workflows/semgrep.yml, so local and CI agree.
+override SEMGREP_CONFIG := p/php p/owasp-top-ten p/security-audit
+override SEMGREP_TARGET := simple-wp-helpdesk/
 semgrep: ## SAST security scan
 	@echo "→ Semgrep..."
-	@out=$$(semgrep scan --config=$(SEMGREP_CONFIG) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
+	@out=$$(semgrep scan $(addprefix --config=,$(SEMGREP_CONFIG)) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ]; then echo "$$out"; echo "✗ Semgrep failed (exit $$rc)"; exit $$rc; fi; \
 	summary=$$(echo "$$out" | grep 'Ran [0-9][0-9]* rules\{0,1\} on [0-9][0-9]* files\{0,1\}' | tail -1); \
 	n=$$(echo "$$summary" | sed -n 's/.*rules\{0,1\} on \([0-9][0-9]*\) files\{0,1\}.*/\1/p'); \
