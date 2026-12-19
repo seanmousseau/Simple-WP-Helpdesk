@@ -43,7 +43,7 @@ final class FakeWpdb {
 
 	/**
 	 * @param string|null $query Null reads the result of the last query(), which finds no tickets.
-	 * @return array<int, string>
+	 * @return array<int, string|null>
 	 */
 	public function get_col( ?string $query = null ): array {
 		if ( null === $query ) {
@@ -51,7 +51,8 @@ final class FakeWpdb {
 		}
 		if ( 1 === preg_match( "/^SELECT option_value FROM {$this->options} WHERE option_name = '([^']*)'\$/", $query, $m ) ) {
 			$value = $this->read_option( $query, $m[1] );
-			return null === $value ? array() : array( $value );
+			// As core's wpdb::get_col(): each element comes from get_var(), so a stored '' is null.
+			return null === $value ? array() : array( '' === $value ? null : $value );
 		}
 		$this->queries[] = $query;
 		if ( $this->failed( $query ) ) {
