@@ -40,7 +40,7 @@ These are binding and override the findings:
    - redeliver "Try again" (bdc16b4);
    - internal-note names on the client path (`$include_internal`, FileAccessTest);
    - v2 link-expiry checks.
-9. **Inbound email over 64 KB keeps a shortened message** with a note and a staff notice (Task 6.3). This is the default; the maintainer confirms it at plan approval.
+9. **Inbound email over 64 KB keeps a shortened message** with a note and a staff notice (Task 6.3). Confirmed by Sean at plan approval (2026-12-19).
 
 ## Review focus
 
@@ -723,7 +723,7 @@ Already done: link expiry on portal v2 close and reopen — `swh_is_token_expire
 - [ ] **Step 2: Fix** with `wp_slash()` on the args array only. Re-check Task 6.1's byte check still measures the unslashed `$comment_content`.
 - [ ] **Step 3: Run** `vendor/bin/phpunit --filter InsertHelpdeskReplyTest`; passes. Commit.
 
-### Task 6.3: Inbound email over 64 KB keeps the message (pending maintainer answer)
+### Task 6.3: Inbound email over 64 KB keeps the message (confirmed by Sean 2026-12-19)
 
 Default (ruling P7): the message is kept. Change this task if the maintainer answers differently.
 
@@ -985,7 +985,7 @@ CHANGELOG `[Unreleased]` lines, verbatim:
 ```
 
 #### Resolved questions (controller)
-- Task 6.3 uses the "keep, shortened" default; the controller confirms it with the maintainer at plan approval.
+- Task 6.3: "keep, shortened" confirmed by Sean (2026-12-19).
 - Task 6.7: reopening clears `_ticket_csat` (the tests above), so a reopened ticket counts as unrated in the CSAT tile until it is closed and rated again. Say so in `contract-reporting.md` in this task. This supersedes ruling P3's "lock released, overwrite later" wording.
 
 ---
@@ -1325,7 +1325,7 @@ Copy for `hooks.md`, the docblock and `contract-cron.md` (exact): "It reports on
 
 **Files:** Modify `src/Webhooks/Subscriptions.php` (`normalise_state` keeps `url_epoch`, int ≥ 0, absent = 0; `State` PHPStan type; `update()` :248). Test: `SubscriptionsTest.php` (update default-state assertions near :362, :633, :724), `DispatcherTest.php`. Docs: `data-dictionary.md:193` (state shape; `url_epoch` absent = 0 is the migration), `Subscriptions` docblock (drop "can still let one old result count"), `contract-cron.md`, `contract-settings.md` + `docs/configuration.md` ("Saving a new URL resets the failure count. An auto-pause stays until you resume."), `docs/developer/webhooks.md`.
 
-**Rule:** when `apply()` stored a `target_url` different from the old one, `update()` then calls `write_state()` with `failures = 0`, `++url_epoch`. List first, state second. Because `compare_and_set()` compares the whole stored state, an in-flight `record_success/failure` whose raw read predates the bump fails its UPDATE, retries, and `still_sent_to()` then refuses it. A result landing between the two writes is counted and then zeroed by the bump. `auto_paused` is not touched.
+**Rule (failure-count reset approved by Sean 2026-12-19):** when `apply()` stored a `target_url` different from the old one, `update()` then calls `write_state()` with `failures = 0`, `++url_epoch`. List first, state second. Because `compare_and_set()` compares the whole stored state, an in-flight `record_success/failure` whose raw read predates the bump fails its UPDATE, retries, and `still_sent_to()` then refuses it. A result landing between the two writes is counted and then zeroed by the bump. `auto_paused` is not touched.
 
 - [ ] Failing: `test_a_url_edit_between_the_url_check_and_the_state_write_does_not_let_the_old_result_count` (`OptionStore::before_get` on the state read inside `record_failure` runs `update( …, array( 'target_url' => $new ) )`: `failures` 0); `test_a_url_edit_resets_the_failure_count_but_not_auto_pause`; `test_a_save_without_a_url_change_keeps_the_failure_count`; `test_url_epoch_survives_a_state_write`; `DispatcherTest::test_a_failure_from_the_old_url_after_an_edit_is_not_counted`.
 - [ ] Implement; filtered runs pass. Commit.
