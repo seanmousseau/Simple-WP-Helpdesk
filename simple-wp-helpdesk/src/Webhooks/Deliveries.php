@@ -715,6 +715,9 @@ final class Deliveries {
 				$have = self::ids( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id IN ( $in )", self::META_ERROR, ...$chunk ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
 				if ( null === $have ) {
 					$ok = false;
+					foreach ( $chunk as $id ) {
+						self::forget( $id );
+					}
 					continue;
 				}
 				$repaired = true;
@@ -725,6 +728,9 @@ final class Deliveries {
 				}
 				if ( ! $repaired ) {
 					$ok = false;
+					foreach ( $chunk as $id ) {
+						self::forget( $id );
+					}
 					continue; // A row without its reason must not become failed: the status is left alone.
 				}
 			}

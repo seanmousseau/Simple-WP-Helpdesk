@@ -36,13 +36,19 @@ final class FileAccessTest extends TestCase {
 	/** @var array<int, array<string, mixed>> Comment ID => comment meta, for the original-name lookup. */
 	private array $comment_meta = array();
 
+	/** @var mixed The $wpdb global before the test; null when there was none. */
+	private $saved_wpdb;
+
+	private string $saved_error_log = '';
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}
 		$this->db        = new TicketTablesWpdb();
-		$GLOBALS['wpdb'] = $this->db;
+		$this->saved_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']  = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-fileaccess-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
 		$this->staff      = false;
@@ -89,12 +95,17 @@ final class FileAccessTest extends TestCase {
 		foreach ( $stubs as $name => $fn ) {
 			WP_Mock::userFunction( $name, array( 'return' => $fn ) );
 		}
-		$ignore = ini_get( 'error_log' );
+		$this->saved_error_log = (string) ini_get( 'error_log' );
 		ini_set( 'error_log', $this->uploads . '.log' );
-		unset( $ignore );
 	}
 
 	protected function tearDown(): void {
+		ini_set( 'error_log', $this->saved_error_log );
+		if ( null === $this->saved_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->saved_wpdb;
+		}
 		WP_Mock::tearDown();
 		foreach ( glob( $this->uploads . '/swh-helpdesk/*' ) ?: array() as $f ) {
 			unlink( $f );
@@ -322,13 +333,17 @@ final class FileAccessTest extends TestCase {
 	}
 
 	public function test_a_label_belongs_to_the_file_in_the_plugin_folder_not_to_the_same_base_name_elsewhere(): void {
-		$this->meta[1]['_swh_attachment_orignames'] = array(
-			'https://example.com/up/2026/12/report.pdf'  => 'Media library copy.pdf',
-			'https://example.com/up/swh-helpdesk/report.pdf' => 'Helpdesk copy.pdf',
-		);
+		// The ticket map holds the helpdesk file; a reply map holds the colliding media-library path.
+		$this->meta[1]['_swh_attachment_orignames'] = array( 'https://example.com/up/swh-helpdesk/report.pdf' => 'Helpdesk copy.pdf' );
+		$this->comment_meta[7]                      = array( '_swh_reply_orignames' => array( 'https://example.com/up/2026/12/report.pdf' => 'Media library copy.pdf' ) );
 		$this->assertSame( 'Helpdesk copy.pdf', swh_original_file_name( 1, 'report.pdf' ) );
 
+		// The other way round: the helpdesk file is in the reply map and the colliding path in the ticket map.
 		$this->meta[1]['_swh_attachment_orignames'] = array( 'https://example.com/up/2026/12/report.pdf' => 'Media library copy.pdf' );
+		$this->comment_meta[7]                      = array( '_swh_reply_orignames' => array( 'https://example.com/up/swh-helpdesk/report.pdf' => 'Reply helpdesk copy.pdf' ) );
+		$this->assertSame( 'Reply helpdesk copy.pdf', swh_original_file_name( 1, 'report.pdf' ), 'Found across maps.' );
+
+		$this->comment_meta = array();
 		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf', true ), 'A file outside swh-helpdesk/ is never the served file.' );
 	}
 

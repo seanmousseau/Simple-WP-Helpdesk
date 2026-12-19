@@ -5770,6 +5770,8 @@ def test_77_rest_tickets_crud(page: Page):
                     outcome[label] = (resp.status, json.loads(resp.read() or b"{}"))
             except urllib.error.HTTPError as exc:
                 outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))
+            except urllib.error.URLError as exc:
+                outcome[label] = (0, {"error": str(exc.reason)})
 
         threads = [threading.Thread(target=_patch, args=("a", "Low")),
                    threading.Thread(target=_patch, args=("b", "High"))]
