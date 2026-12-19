@@ -10,7 +10,7 @@ use SWH\Tests\Support\WebhookQueueHarness;
 require_once dirname( __DIR__, 2 ) . '/Support/WebhookQueueHarness.php';
 
 /**
- * The ticket version is claimed and bumped in single SQL statements (#590).
+ * The ticket version is claimed and bumped in one UPDATE each, after a plain read of the row id (#590).
  */
 final class TicketVersionTest extends TestCase {
 

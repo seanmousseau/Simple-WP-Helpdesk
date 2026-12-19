@@ -1,7 +1,7 @@
 <?php
 /**
- * A $wpdb for tests that keep post meta in an array: it understands the one
- * statement TicketVersion issues and hands it to a callback.
+ * A $wpdb for tests that keep post meta in an array: it understands the row-id read
+ * and the one UPDATE (after a plain read of the row id) TicketVersion issues and hands it to a callback.
  *
  * @package Simple_WP_Helpdesk
  */
@@ -25,7 +25,7 @@ final class VersionWpdb {
 	/** When true every statement fails with a database error. */
 	public bool $fails = false;
 
-	/** @var callable(int, ?string): int Receives the post ID and the expected version (null for an unconditional bump); returns the rows it changed. */
+	/** @var callable(int, ?string): int Receives the post ID (get_var()'s stand-in: the post id is used as meta_id) and the expected version (null for an unconditional bump); returns the rows it changed. */
 	private $apply;
 
 	/** @param callable(int, ?string): int $apply Applies the version change to the test's store. */

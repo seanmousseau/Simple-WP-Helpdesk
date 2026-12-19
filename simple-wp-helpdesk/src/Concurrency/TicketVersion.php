@@ -10,7 +10,7 @@ use function wp_cache_delete;
 /**
  * Optimistic-concurrency version counter for helpdesk tickets.
  *
- * Wraps _swh_version post meta. Every change is ONE SQL statement, so two
+ * Wraps _swh_version post meta. Every change is ONE UPDATE (after a plain read of the row id), so two
  * requests cannot both pass a check and then both write (#590):
  *
  * - claim() is the compare-and-set: the version moves from the one the caller
@@ -91,7 +91,7 @@ final class TicketVersion {
 	}
 
 	/**
-	 * Moves the version from $expected to $expected + 1 in one statement.
+	 * Moves the version from $expected to $expected + 1 in one UPDATE (after a plain read of the row id).
 	 *
 	 * The WHERE clause holds the expected value, so the decision is the
 	 * database's, never a cached read. True when at least one row changed.
