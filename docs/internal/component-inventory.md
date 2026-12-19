@@ -386,6 +386,8 @@ relying on colour alone.
 `--swh-color-text`, `--swh-color-text-secondary`, `--swh-color-muted`,
 `--swh-color-primary`, `--swh-color-track`.
 
+**Settings form controls and buttons in admin dark (v4.2.3):** inside `.wrap`, `input`/`select`/`textarea` in `.swh-settings-group` and `.form-table` get `color-scheme: dark`, `--swh-color-bg-subtle` background, `--swh-color-text` text and a `--swh-color-text-secondary` border (the `border-input` token is only 2.4:1 on the canvas, so it cannot meet the 3:1 UI-border rule). Secondary `.button`s take `--swh-color-primary` for text and border; `.widefat`/`.striped` tables take the page tokens. No new colours. Verified by `test_93` per tab.
+
 **A11y notes:**
 - All dark-mode mappings target WCAG-AA contrast or better against the
   paired `--swh-color-text` value. Don't introduce a new dark variant

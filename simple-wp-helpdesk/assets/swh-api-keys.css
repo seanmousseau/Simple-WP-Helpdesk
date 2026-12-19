@@ -288,6 +288,23 @@ body.swh-admin-theme-dark .swh-apikey-modal-footer {
 	border-top-color: #45454a;
 }
 
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-keys-subheading,
+body.swh-admin-theme-dark .swh-api-keys-subheading,
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-keys-section legend,
+body.swh-admin-theme-dark .swh-api-keys-section legend {
+	color: inherit;
+}
+
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-apikey-modal-dialog :is(h1, h2, h3, h4, label, strong, p),
+body.swh-admin-theme-dark .swh-apikey-modal-dialog :is(h1, h2, h3, h4, label, strong, p) {
+	color: inherit;
+}
+
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-apikey-modal-warning,
+body.swh-admin-theme-dark .swh-apikey-modal-warning {
+	color: var( --swh-color-warning-text, #856404 );
+}
+
 /* Body scroll lock while a modal is open (best-effort). */
 body.swh-apikey-modal-open {
 	overflow: hidden;

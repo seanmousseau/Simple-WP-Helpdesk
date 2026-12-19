@@ -650,6 +650,50 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--info {
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-danger-zone {
 	background: var( --swh-color-bg-subtle );
 }
+/*
+ * Settings leftovers (v4.2.3, #596 / #593). WordPress buttons keep the admin
+ * colour scheme's blue/red text, which fails on the dark canvas; secondary
+ * buttons take the dark primary token. Form controls and list tables take the
+ * dark tokens; control borders use the secondary text token for >= 3:1.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button:not(.button-primary):not(.button-link-delete) {
+	background: transparent;
+	color: var( --swh-color-primary );
+	border-color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button:not(.button-primary):not(.button-link-delete):hover,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button:not(.button-primary):not(.button-link-delete):focus {
+	background: var( --swh-color-bg-highlight );
+	color: var( --swh-color-text );
+	border-color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete {
+	background: transparent;
+	color: #fca5a5;
+	border-color: #fca5a5;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-settings-group :is(input, select, textarea),
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table :is(input, select, textarea) {
+	color-scheme: dark;
+	background-color: var( --swh-color-bg-subtle );
+	color: var( --swh-color-text );
+	border-color: var( --swh-color-text-secondary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.widefat, .striped) {
+	color: var( --swh-color-text );
+	background-color: var( --swh-color-bg );
+	border-color: var( --swh-color-border );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.widefat, .striped) :is(th, td) {
+	color: inherit;
+}
+/* The factory-reset button carries an inline red background; keep its label white. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-danger-zone .button-primary {
+	color: #fff;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .striped > tbody > :nth-child( odd ) {
+	background-color: var( --swh-color-bg-subtle );
+}
 /* WordPress core's default notice text colour; notices keep their white background. */
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .notice {
 	color: #3c434a;

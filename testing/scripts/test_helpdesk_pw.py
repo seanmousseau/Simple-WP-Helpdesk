@@ -7476,7 +7476,9 @@ ch.configure(check, skip)
 _DARK_CANVAS = "#wpcontent"
 _SETTINGS_TABS = ("general", "routing", "portal", "emails", "messages",
                   "spam", "integrations", "canned", "templates", "tools")
-_TEXT_SELECTORS = "label, legend, h2, h3, h4, th, td, .description, button, p"
+_TEXT_SELECTORS = "label, legend, h2, h3, h4, th, td, .description, button, p, input, select, textarea, a.button, .swh-apikey-modal-warning"
+_CONTROL_SELECTORS = ("input[type=text], input[type=email], input[type=number], input[type=url], "
+                      "input[type=password], select, textarea")
 
 
 def _set_swh_option(group: str, key: str, value: str) -> None:
@@ -7503,6 +7505,13 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
             page.locator(f"#swh-tab-{tab}").click(force=True)
             page.wait_for_timeout(150)
             ch.sweep_contrast(page, f"93 {tag}: {tab} tab text", f"#tab-{tab}", _TEXT_SELECTORS)
+            # Form-control borders on every tab are UI components: 3:1.
+            _visible = [i for i, v in enumerate(page.locator(f"#tab-{tab} {_CONTROL_SELECTORS.replace(', ', f', #tab-{tab} ')}")
+                                                .evaluate_all("els => els.map(e => !!(e.offsetWidth || e.offsetHeight))")) if v]
+            for i in _visible[:4]:
+                ch.assert_contrast(page, f"93 {tag}: {tab} form-control border #{i}",
+                                   f"#tab-{tab} {_CONTROL_SELECTORS.replace(', ', f', #tab-{tab} ')}",
+                                   min_ratio=3.0, nth=i, prop="borderTopColor")
             if tab == "emails":
                 # Hard checks: row headers inside the tinted rows keep readable text.
                 for kind in ("muted", "info", "warning"):
