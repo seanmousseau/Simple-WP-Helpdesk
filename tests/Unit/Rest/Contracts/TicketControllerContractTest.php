@@ -30,8 +30,13 @@ final class TicketControllerContractTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		if ( null !== $this->previous_wpdb ) {
-			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( $this->wpdb_swapped ) {
+			if ( null === $this->previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				$GLOBALS['wpdb'] = $this->previous_wpdb;
+			}
+			$this->wpdb_swapped = false;
 		}
 		WP_Mock::tearDown();
 	}
@@ -39,12 +44,16 @@ final class TicketControllerContractTest extends TestCase {
 	/** @var mixed */
 	private $previous_wpdb;
 
+	/** Whether this test replaced the global, so tearDown() restores it even when it was unset before. */
+	private bool $wpdb_swapped = false;
+
 	/**
 	 * The ticket version is claimed in one SQL statement; this database changes $rows rows
 	 * (0 = the version moved on, 1 = the claim is won) and the version row already exists.
 	 */
 	private function claim_db( int $rows ): void {
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$this->wpdb_swapped  = true;
 		$GLOBALS['wpdb']     = new VersionWpdb( fn(): int => $rows );
 		\SWH\Concurrency\TicketVersion::forget_claims();
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );

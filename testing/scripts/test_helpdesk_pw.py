@@ -5737,6 +5737,7 @@ def test_77_rest_tickets_crud(page: Page):
         import ssl
         import threading
         import urllib.error
+        import urllib.parse
         import urllib.request
         from rest_helpers import _rest_url
 
@@ -5747,9 +5748,12 @@ def test_77_rest_tickets_crud(page: Page):
             screenshot(page, "77_rest_tickets_crud")
             return
         url = _rest_url(page, f"/tickets/{tid}")
+        # Certificates are verified (the default context); urlopen would also open file: and ftp: URLs.
         ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            check("77 rest crud: race test URL is http or https", False, f"got {url!r}")
+            screenshot(page, "77_rest_tickets_crud")
+            return
         outcome: dict = {}
         gate = threading.Barrier(2)
 
@@ -5766,6 +5770,8 @@ def test_77_rest_tickets_crud(page: Page):
                     outcome[label] = (resp.status, json.loads(resp.read() or b"{}"))
             except urllib.error.HTTPError as exc:
                 outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))
+            except urllib.error.URLError as exc:
+                outcome[label] = (0, {"error": str(exc.reason)})
 
         threads = [threading.Thread(target=_patch, args=("a", "Low")),
                    threading.Thread(target=_patch, args=("b", "High"))]

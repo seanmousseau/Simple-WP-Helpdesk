@@ -154,7 +154,11 @@ trait WebhookQueueHarness {
 	}
 
 	private function shut_down_queue(): void {
-		$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		ini_set( 'error_log', $this->previous_log );
 		unlink( $this->log_file );
 		WP_Mock::tearDown();

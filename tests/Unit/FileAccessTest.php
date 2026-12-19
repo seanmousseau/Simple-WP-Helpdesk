@@ -33,20 +33,30 @@ final class FileAccessTest extends TestCase {
 	/** @var array<int, array<string, mixed>> */
 	private array $meta = array();
 
+	/** @var array<int, array<string, mixed>> Comment ID => comment meta, for the original-name lookup. */
+	private array $comment_meta = array();
+
+	/** @var mixed The $wpdb global before the test; null when there was none. */
+	private $saved_wpdb;
+
+	private string $saved_error_log = '';
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}
 		$this->db        = new TicketTablesWpdb();
-		$GLOBALS['wpdb'] = $this->db;
+		$this->saved_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']  = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-fileaccess-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
 		$this->staff      = false;
 		$this->token_days = 90;
 		$this->restricted = false;
 		$this->assignees  = array();
-		$this->meta       = array();
+		$this->meta         = array();
+		$this->comment_meta = array();
 
 		$stubs = array(
 			'get_post'            => function ( $id ) {
@@ -79,17 +89,23 @@ final class FileAccessTest extends TestCase {
 			),
 			'trailingslashit'     => fn( $s ) => rtrim( $s, '/' ) . '/',
 			'__'                  => fn( $s ) => $s,
-			'get_comments'        => fn( $args = array() ) => array(),
+			'get_comments'        => fn( $args = array() ) => array_keys( array_filter( $this->comment_meta, fn( $m ) => isset( $m['_swh_reply_orignames'] ) ) ),
+			'get_comment_meta'    => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 		);
 		foreach ( $stubs as $name => $fn ) {
 			WP_Mock::userFunction( $name, array( 'return' => $fn ) );
 		}
-		$ignore = ini_get( 'error_log' );
+		$this->saved_error_log = (string) ini_get( 'error_log' );
 		ini_set( 'error_log', $this->uploads . '.log' );
-		unset( $ignore );
 	}
 
 	protected function tearDown(): void {
+		ini_set( 'error_log', $this->saved_error_log );
+		if ( null === $this->saved_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->saved_wpdb;
+		}
 		WP_Mock::tearDown();
 		foreach ( glob( $this->uploads . '/swh-helpdesk/*' ) ?: array() as $f ) {
 			unlink( $f );
@@ -301,6 +317,34 @@ final class FileAccessTest extends TestCase {
 		$headers = swh_file_response_headers( $stored, 'application/pdf', 3, $name );
 		$this->assertContains( 'Content-Disposition: inline; filename="My Invoice _.pdf"; filename*=UTF-8\'\'My%20Invoice%20%C3%A9.pdf', $headers );
 		$this->assertContains( 'Content-Disposition: inline; filename="' . $stored . '"', swh_file_response_headers( $stored, 'application/pdf', 3, swh_original_file_name( 1, 'other.pdf' ) ) );
+	}
+
+	public function test_a_client_never_gets_the_label_of_an_internal_note_with_the_same_base_name(): void {
+		$this->comment_meta[5] = array(
+			'_swh_reply_orignames' => array( $this->url( 'report.pdf' ) => 'Secret internal name.pdf' ),
+			'_is_internal_note'    => '1',
+		);
+		$this->comment_meta[6] = array( '_swh_reply_orignames' => array( $this->url( 'other.pdf' ) => 'Public other.pdf' ) );
+
+		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf' ), 'A client gets no label from an internal note.' );
+		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf', false ) );
+		$this->assertSame( 'Secret internal name.pdf', swh_original_file_name( 1, 'report.pdf', true ), 'Staff keep the label.' );
+		$this->assertSame( 'Public other.pdf', swh_original_file_name( 1, 'other.pdf' ), 'A public reply still labels its file.' );
+	}
+
+	public function test_a_label_belongs_to_the_file_in_the_plugin_folder_not_to_the_same_base_name_elsewhere(): void {
+		// The ticket map holds the helpdesk file; a reply map holds the colliding media-library path.
+		$this->meta[1]['_swh_attachment_orignames'] = array( 'https://example.com/up/swh-helpdesk/report.pdf' => 'Helpdesk copy.pdf' );
+		$this->comment_meta[7]                      = array( '_swh_reply_orignames' => array( 'https://example.com/up/2026/12/report.pdf' => 'Media library copy.pdf' ) );
+		$this->assertSame( 'Helpdesk copy.pdf', swh_original_file_name( 1, 'report.pdf' ) );
+
+		// The other way round: the helpdesk file is in the reply map and the colliding path in the ticket map.
+		$this->meta[1]['_swh_attachment_orignames'] = array( 'https://example.com/up/2026/12/report.pdf' => 'Media library copy.pdf' );
+		$this->comment_meta[7]                      = array( '_swh_reply_orignames' => array( 'https://example.com/up/swh-helpdesk/report.pdf' => 'Reply helpdesk copy.pdf' ) );
+		$this->assertSame( 'Reply helpdesk copy.pdf', swh_original_file_name( 1, 'report.pdf' ), 'Found across maps.' );
+
+		$this->comment_meta = array();
+		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf', true ), 'A file outside swh-helpdesk/ is never the served file.' );
 	}
 
 	public function test_expired_token_is_refused_with_403(): void {

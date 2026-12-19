@@ -27,6 +27,9 @@ require_once dirname( __DIR__ ) . '/Support/ReplyPathHarness.php';
 final class MergeTicketsTest extends TestCase {
 	use ReplyPathHarness;
 
+	/** @var int[] Meta ID (the post ID here) of every successful version UPDATE. */
+	private array $version_updates = array();
+
 	/** @var array<string, mixed> Captured update_post_meta calls keyed "post_id:meta_key". */
 	private array $meta_writes = array();
 
@@ -65,7 +68,13 @@ final class MergeTicketsTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/VersionWpdb.php';
 		// TicketVersion changes the version in one SQL statement; nothing here needs its result.
 		$this->saved_wpdb = array( $GLOBALS['wpdb'] ?? null );
-		$GLOBALS['wpdb']  = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		$GLOBALS['wpdb']  = new \SWH\Tests\Support\VersionWpdb(
+			function ( int $meta_id ): int {
+				$this->version_updates[] = $meta_id; // The post ID stands in for the meta ID.
+				return 1;
+			}
+		);
+		$this->version_updates = array();
 		\SWH\Concurrency\TicketVersion::forget_claims();
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
@@ -365,8 +374,7 @@ final class MergeTicketsTest extends TestCase {
 
 		$this->assertTrue( swh_merge_tickets( 1, 22 ) );
 
-		$target_bumps = array_filter( $GLOBALS['wpdb']->queries, static fn( string $q ): bool => str_contains( $q, 'post_id = 22 ' ) );
-		$this->assertCount( 1, $target_bumps, 'One version change for the target.' );
+		$this->assertCount( 1, array_keys( $this->version_updates, 22, true ), 'Exactly one successful version UPDATE on the target.' );
 	}
 
 	public function test_a_ticket_cannot_be_merged_into_itself(): void {

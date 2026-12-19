@@ -30,11 +30,14 @@ starting from the next release after 1.8.
 - Webhook deliveries: a pause written while a result is being stored is no longer undone. The error of a delivery that returns to the queue is written only where it is not `subscription_paused`, and the status changes back to queued only while no such mark exists (#587, #623).
 - Webhook deliveries: pausing a webhook with a full queue changes 200 deliveries per statement instead of two statements per delivery. A daily sweep (`Deliveries::sweep_orphans()`, run from `reclaim_stale()`) deletes delivery meta whose post is gone, up to 1,000 rows a run. A resend whose copy already failed with an ordinary error (an HTTP 400, say) is reported as queued; only `subscription_paused` says the webhook is paused. A `referer` header in any letter case from a filter is removed before the blank `Referer` is added (#587, #623).
 - Retention: a day-ahead marker that cannot be written is now logged by ticket or reply ID. The sweep that removes leftover markers works in order of `meta_id`, skips and logs a row whose delete keeps failing, and keeps a one-day cursor, so rows that cannot be deleted no longer keep every later one from being cleared (#619).
+- Webhook subscriptions: a subscription or state option row that holds an empty string no longer makes every save fail. The compare-and-set now tells an existing empty row from a missing one, and replaces the empty row instead of trying to insert it again.
+- Webhook deliveries: when the missing reason of a queued delivery cannot be written while a webhook is paused, the delivery keeps its status, so it never becomes failed without a reason. A failed orphan sweep is logged by code (`orphan_sweep_failed`).
 
 ### Security
 
 - Uploads: because a stored name is never issued twice, an old link to a file that retention deleted can no longer open another ticket's file that later took the same name (#619).
 - Uploads: a client link to a file on a merged reply is refused when the ticket the reply now belongs to is marked by retention, so a freed file name cannot open another ticket's file through the old link (#619).
+- Downloads: a client no longer receives the original file name of an internal note's attachment in the download header. The label lookup skips internal notes for clients and matches the file in the plugin's folder, not any file with the same base name.
 - Build tooling: the open code-scanning alerts are cleared with CodeQL fixes and GitHub Action bumps, and the Dependabot alerts with the `overrides` above. None of it ships in the plugin (#622, #614).
 
 ## [4.2.1] — 2026-12-18 — Correctness patch
