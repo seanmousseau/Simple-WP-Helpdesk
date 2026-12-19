@@ -12,7 +12,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | PHPCS (WPCS) | `make phpcs` | WordPress Coding Standards. Zero errors and zero warnings required. | seconds |
 | PHPStan | `make phpstan` | Level 9 static analysis. WP stubs via `szepeviktor/phpstan-wordpress`. | tens of seconds |
 | PHPUnit | `make phpunit` (`tests/Unit/`) | Pure-PHP logic in isolation. WordPress functions stubbed via `10up/wp_mock`. | seconds |
-| Semgrep | `make semgrep` | SAST rules from `--config=auto` and the bundled MCP server. | tens of seconds |
+| Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
 | Playwright E2E | `make e2e` / `make e2e-docker` | 87 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
@@ -126,6 +126,7 @@ make phpcs               # WordPress Coding Standards
 vendor/bin/phpcbf && make phpcs   # auto-fix then re-check
 make phpstan             # Level 9
 make phpunit             # Unit tests
+make phpunit-isolated    # Each unit test file in its own process (slow; CI runs it on the PHP 8.2 leg only)
 make semgrep             # SAST
 make coverage            # → coverage.xml
 make bench               # Performance baseline against Docker stack (COUNT=N to override)
@@ -307,7 +308,7 @@ Rules for these sections:
 
 ## Environment variables
 
-`testing/.env` is gitignored. Copy `testing/.env.example` and fill values. Required keys:
+Every Python test script loads its environment through `testing/scripts/env_loader.py`. Precedence, highest first (a name already set is never overwritten): the real environment (including what `bao-env` injects) > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`. `testing/.env` is gitignored: copy `testing/.env.example` and fill values, or run under `~/bin/bao-env secret/dev/wordpress-testing -- ...`. OpenBao field names (`USER`, `PASS`, `TECH1_USER`, ...) are aliased onto the `WP_TESTING_*` names (the `ALIASES` table in the loader), and an unset `WP_TESTING_<X>` is filled from `WPT_<X>`. Values are never printed. Run the loader's own tests with `testing/.venv/bin/python -m pytest testing/scripts/test_env_loader.py` (no browser or WordPress target needed). Required keys:
 
 | Variable | Purpose |
 |---|---|
@@ -328,6 +329,9 @@ Rules for these sections:
 - Adding network-dependent tests without a fallback path.
 - Hardcoding ticket IDs across sections — use the shared `state` dict.
 - Raising on non-zero `wpcli()` return — it is a normal result for absent meta.
+- A unit test that uses a plugin function without loading its file. A test file must load every function it uses (`require_once` in `setUp()`, or stub it with `WP_Mock::userFunction()`); it must not depend on another file having run first. `make phpunit-isolated` runs each file alone to catch this.
+- WP_Mock `times` expectations are not assertions; end such a test with a real assertion or `addToAssertionCount()`. `phpunit.xml` sets `failOnRisky`, so a test with no assertion fails.
+- Restoring global state inline at the end of a test. Harness state (`$GLOBALS['wpdb']`, `error_log`, static caches such as `Events::$records`) is restored in `tearDown()`, not inline, so a failing assertion cannot leak it into the next test. `WebhookQueueHarness::reset_webhook_statics()` clears the webhook statics.
 
 ## CI configuration
 
@@ -335,7 +339,7 @@ Rules for these sections:
 
 | File | Purpose |
 |---|---|
-| `php-tests.yml` | Lint, PHPCS, PHPStan, PHPUnit, Semgrep gate on push and PR. |
+| `php-tests.yml` | Lint, PHPCS, PHPStan, PHPUnit (plus `make phpunit-isolated` on the PHP 8.2 leg), Semgrep gate on push and PR. |
 | `e2e.yml` | Playwright E2E against the Docker stack on PR. |
 | `semgrep.yml` | Standalone Semgrep scan. |
 | `coverage.yml` | PHPUnit coverage report. |

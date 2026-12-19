@@ -526,7 +526,8 @@ function swh_uninstall() {
 	// Reassign technician users to default role before removing role.
 	$techs = get_users( array( 'role' => 'technician' ) );
 	foreach ( $techs as $tech ) {
-		$tech->set_role( get_option( 'default_role', 'subscriber' ) );
+		$default_role = get_option( 'default_role', 'subscriber' );
+		$tech->set_role( is_string( $default_role ) && '' !== $default_role ? $default_role : 'subscriber' );
 	}
 	remove_role( 'technician' );
 	if ( ! swh_delete_all_settings() ) {

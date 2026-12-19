@@ -54,6 +54,9 @@ from email.header import decode_header, make_header
 from email.message import Message
 from typing import Optional
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from env_loader import env  # noqa: E402
+
 
 def _decoded_subject(msg: Message) -> str:
     """Subject header with MIME encoded-word segments decoded.
@@ -69,15 +72,6 @@ def _decoded_subject(msg: Message) -> str:
         return str(make_header(decode_header(raw)))
     except Exception:  # pragma: no cover — defensive
         return raw
-
-
-def env(name: str, default: Optional[str] = None) -> str:
-    val = os.environ.get(name, default)
-    if val is None or val == "":
-        print(f"ERROR: env var {name} is not set. Source ~/.claude/dev-secrets.env first.",
-              file=sys.stderr)
-        sys.exit(2)
-    return val
 
 
 def connect_imap(host: str, port: int, user: str, password: str) -> imaplib.IMAP4_SSL:

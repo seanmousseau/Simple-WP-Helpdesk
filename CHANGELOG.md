@@ -10,6 +10,11 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Internal
+
+- Developer tooling: PHPStan now runs against `php-stubs/wordpress-stubs` 7.2, with the type errors fixed in code (#632). The gate's Semgrep Python dependencies are hash-pinned and `SEMGREP_CONFIG` / `SEMGREP_TARGET` cannot be overridden from the environment. `@redocly/cli` is pinned and `bin/openapi-sync.sh` no longer expands paths into Python source (#593).
+- Tests: tests that only passed in a full run now pass alone, harnesses restore global state after a failure, risky tests were given assertions and `failOnRisky` is on. Section 86 checks the real `https://` message, the Python sample receiver is threaded with a 10-second read timeout, `capture_screenshots.py` signs in on one host and switches the real theme settings, each npm override names its advisory and parent, and one OpenBao-aware loader reads the test secrets (#593, #630, #544). The test scripts share one env loader that reads OpenBao field names through `bao-env`.
+
 ### Removed
 
 - **"Coming soon: Native integrations" placeholder:** the Integrations tab no longer lists Slack, Microsoft Teams, Discord and Zapier as coming in v4.3. They are no longer planned. Outbound webhooks, the REST API and the action hooks connect the helpdesk to those services instead; the FAQ explains how.

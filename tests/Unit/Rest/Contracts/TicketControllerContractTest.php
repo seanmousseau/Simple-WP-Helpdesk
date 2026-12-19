@@ -25,6 +25,9 @@ final class TicketControllerContractTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
 	}
@@ -328,11 +331,14 @@ final class TicketControllerContractTest extends TestCase {
 
 		// The load-bearing assertion: delete_post_meta MUST be called with the
 		// _swh_unread key when mark_read is in the patch.
+		$deleted = array();
 		WP_Mock::userFunction(
 			'delete_post_meta',
 			array(
-				'args'  => array( 42, '_swh_unread' ),
-				'times' => 1,
+				'return' => function ( ...$args ) use ( &$deleted ) {
+					$deleted[] = $args;
+					return true;
+				},
 			)
 		);
 
@@ -342,6 +348,8 @@ final class TicketControllerContractTest extends TestCase {
 		$req->set_param( 'patch', array( 'mark_read' => true ) );
 
 		( new TicketController() )->update_item( $req );
+
+		$this->assertSame( array( array( 42, '_swh_unread' ) ), $deleted );
 	}
 
 	public function test_create_reply_404_envelope(): void {

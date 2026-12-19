@@ -103,7 +103,7 @@ The full API contract is published in three places:
 - `docs/openapi.json` — consumed by the GitHub Pages docs site (Redoc viewer embed).
 - `simple-wp-helpdesk/openapi.json` — bundled inside the plugin directory; what `GET /swh/v1/openapi.json` actually serves at runtime. Living inside the plugin is what makes single-plugin installs (release zip, `wp plugin install`, the Docker test stack that only mounts `simple-wp-helpdesk/`) serve the real spec instead of the controller's minimal stub fallback.
 
-CI (`.github/workflows/php-tests.yml` → `openapi` job) regenerates both artifacts from the YAML and fails on any drift, plus runs `npx @redocly/cli lint` against the YAML.
+CI (`.github/workflows/php-tests.yml` → `openapi` job) regenerates both artifacts from the YAML and fails on any drift, plus runs `npx @redocly/cli@2.97.0 lint` against the YAML.
 
 **Controller path resolution** (`SWH\Rest\V1\OpenApiController::SPEC_PATHS`): tries `SWH_PLUGIN_DIR/openapi.json` first (production), falls back to `SWH_PLUGIN_DIR/../docs/openapi.json` (monorepo dev convenience), then to a hard-coded minimal stub (last-resort safety net — logs to `error_log` when `WP_DEBUG` is on so we notice the regression).
 

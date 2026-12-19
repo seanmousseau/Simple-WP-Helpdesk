@@ -68,35 +68,10 @@ from _selectors import (
 
 # ── Load .env file ────────────────────────────────────────────────────────────
 
-def _load_dotenv():
-    candidates = [
-        os.path.join(os.path.dirname(__file__), "..", ".env"),
-        "testing/.env",
-        ".env",
-    ]
-    for path in candidates:
-        path = os.path.normpath(path)
-        if not os.path.isfile(path):
-            continue
-        with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key = key.strip()
-                val = val.strip()
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-                    val = val[1:-1]
-                if key and key not in os.environ:
-                    os.environ[key] = val
-        print(f"Loaded env from: {path}")
-        return
-    print("WARNING: testing/.env not found — using existing environment variables.")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from env_loader import load_env  # noqa: E402
 
-_load_dotenv()
+load_env()
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -6879,9 +6854,9 @@ def test_86_webhooks_ssrf(page: Page):
         posts_before = wh.count_delivery_posts(wpcli)
 
         cases = [
-            ("http://127.0.0.1/", "https://"), ("https://127.0.0.1/", "not allowed"),
-            ("http://169.254.169.254/", "https://"), ("https://169.254.169.254/", "not allowed"),
-            ("http://10.0.0.1/", "https://"), ("https://10.0.0.1/", "not allowed"),
+            ("http://127.0.0.1/", "The URL must start with https://"), ("https://127.0.0.1/", "not allowed"),
+            ("http://169.254.169.254/", "The URL must start with https://"), ("https://169.254.169.254/", "not allowed"),
+            ("http://10.0.0.1/", "The URL must start with https://"), ("https://10.0.0.1/", "not allowed"),
         ]
         for i, (url, needle) in enumerate(cases):
             page.locator("#swh-webhooks-add").click()

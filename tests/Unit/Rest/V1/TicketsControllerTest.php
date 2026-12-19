@@ -214,6 +214,8 @@ final class TicketsControllerTest extends TestCase {
 
 	public function test_create_item_201_on_success(): void {
 		$insert_args = null;
+		WP_Mock::userFunction( 'wp_generate_password', array( 'return' => 'tok-test' ) );
+		WP_Mock::userFunction( 'admin_url', array( 'return' => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path ) );
 		WP_Mock::userFunction( 'wp_insert_post', array( 'return' => function ( $args ) use ( &$insert_args ) {
 			$insert_args = $args;
 			return 77;
@@ -246,6 +248,8 @@ final class TicketsControllerTest extends TestCase {
 	 * `_ticket_priority='Medium'` (the values from `swh_get_defaults()`).
 	 */
 	public function test_create_item_seeds_defaults_when_status_and_priority_omitted(): void {
+		WP_Mock::userFunction( 'wp_generate_password', array( 'return' => 'tok-test' ) );
+		WP_Mock::userFunction( 'admin_url', array( 'return' => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path ) );
 		WP_Mock::userFunction( 'wp_insert_post', array( 'return' => 77 ) );
 		WP_Mock::userFunction( 'get_post_meta', array(
 			'return' => function ( int $post_id, string $key, bool $single = false ) {

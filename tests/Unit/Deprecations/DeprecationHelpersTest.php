@@ -109,4 +109,15 @@ class DeprecationHelpersTest extends TestCase {
 
 		$this->assertConditionsMet();
 	}
+
+	/** An associative args array reaches the hook as a list. */
+	public function test_an_associative_args_array_reaches_the_hook_as_a_list(): void {
+		WP_Mock::userFunction( 'do_action_deprecated' )
+			->once()
+			->with( 'x', array( 1 ), 'SWH 4.2.3', 'y', 'Use y instead.' );
+
+		swh_do_deprecated_action( 'x', array( 'k' => 1 ), '4.2.3', 'y' );
+
+		$this->assertConditionsMet();
+	}
 }

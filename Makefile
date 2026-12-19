@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help lint phpcs phpstan phpunit test-invariants test-integration matrix-lint visual visual-update semgrep test test-docker e2e e2e-docker coverage test-all js-build bench test-extended test-extended-cleanup test-extended-verify
+.PHONY: help lint phpcs phpstan phpunit phpunit-isolated test-invariants test-integration matrix-lint visual visual-update semgrep test test-docker e2e e2e-docker coverage test-all js-build bench test-extended test-extended-cleanup test-extended-verify
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*##"}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -34,6 +34,13 @@ phpunit: ## Unit tests
 	@echo "→ PHPUnit..."
 	@vendor/bin/phpunit
 	@echo "✓ PHPUnit passed"
+
+phpunit-isolated: ## Run every unit test file on its own (catches tests that rely on another file having loaded their functions)
+	@echo "→ PHPUnit, one file per process..."
+	@find tests/Unit -name '*Test.php' | sort | while read -r f; do \
+	  vendor/bin/phpunit "$$f" >/dev/null 2>&1 || { echo "  ✗ $$f fails when run alone:"; vendor/bin/phpunit "$$f" | tail -30; exit 1; }; \
+	done
+	@echo "✓ Every unit test file passes alone"
 
 test-invariants: ## L1 invariant tests (source-pattern checks; see docs/internal/test-coverage-matrix.md)
 	@echo "→ Invariants..."
@@ -70,17 +77,11 @@ matrix-lint-diff: ## Compare matrix vs base ref (default origin/main); fail if a
 	 php bin/matrix-lint.php --diff
 
 visual: ## Visual regression — diff admin surfaces against committed baselines
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first: set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  exit 2; \
-	fi
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/visual/visual_regression.py
 
 visual-update: ## Regenerate visual-regression baselines (run after intentional UI changes)
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first."; \
-	  exit 2; \
-	fi
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/visual/visual_regression.py --mode update
 	@echo ""
 	@echo "Review testing/visual/baselines/, then: git add testing/visual/baselines/ && git commit"
@@ -90,11 +91,13 @@ visual-update: ## Regenerate visual-regression baselines (run after intentional 
 # Semgrep's default ignores still skip vendor/ and built assets. Output is captured
 # in a variable so Semgrep's own exit code is kept (no pipe) and the full output is
 # shown only on failure. Plain POSIX sh: no pipefail. A scan of 0 files is a failure.
-SEMGREP_CONFIG ?= auto
-SEMGREP_TARGET ?= simple-wp-helpdesk/
+# override: neither the environment nor `make SEMGREP_CONFIG=...` can change the rule set.
+# Same packs as .github/workflows/semgrep.yml, so local and CI agree.
+override SEMGREP_CONFIG := p/php p/owasp-top-ten p/security-audit
+override SEMGREP_TARGET := simple-wp-helpdesk/
 semgrep: ## SAST security scan
 	@echo "→ Semgrep..."
-	@out=$$(semgrep scan --config=$(SEMGREP_CONFIG) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
+	@out=$$(semgrep scan $(addprefix --config=,$(SEMGREP_CONFIG)) --error --no-git-ignore $(SEMGREP_TARGET) 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ]; then echo "$$out"; echo "✗ Semgrep failed (exit $$rc)"; exit $$rc; fi; \
 	summary=$$(echo "$$out" | grep 'Ran [0-9][0-9]* rules\{0,1\} on [0-9][0-9]* files\{0,1\}' | tail -1); \
 	n=$$(echo "$$summary" | sed -n 's/.*rules\{0,1\} on \([0-9][0-9]*\) files\{0,1\}.*/\1/p'); \
@@ -111,7 +114,7 @@ test-docker: ## Full gate inside phptest container (no host PHP/semgrep needed)
 	@docker compose -f docker-compose.test.yml run --rm phptest
 	@echo "✅ Docker gate passed."
 
-e2e: ## Playwright E2E tests (requires WP environment — set WP_MODE=docker or configure SSH vars)
+e2e: ## Playwright E2E tests (needs a WP target: WP_MODE=docker, or testing/.env, or run under ~/bin/bao-env secret/dev/wordpress-testing --)
 	@echo "→ Playwright E2E..."
 	@cd testing && source .venv/bin/activate && pytest scripts/test_helpdesk_pw.py -v
 
@@ -127,6 +130,7 @@ e2e-docker: js-build ## Full E2E in Docker — spin up stack, run suite, tear do
 	 bash docker/setup-test-wp.sh; \
 	 echo "→ Running Playwright E2E..."; \
 	 cd testing && source .venv/bin/activate && \
+	 export SWH_NO_HOME_ENV=1 && \
 	 set -a && source /tmp/swh-docker-test.env && set +a && \
 	 pytest scripts/test_helpdesk_pw.py -v
 
@@ -141,18 +145,12 @@ bench: ## Run perf baseline against the Docker stack (override count with COUNT=
 	@bash testing/scripts/bench.sh $${COUNT:-100}
 
 test-extended-verify: ## Verify RC env (vars present, IMAP/SMTP login, SSH+wp-cli) — always run first
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first: set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  exit 2; \
-	fi
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/extended/verify_env.py
 
 test-extended-cleanup: ## Pre/post-RC cleanup — delete CLAUDE-TEST-* tickets + test mailbox messages
 	@echo "→ Extended-test cleanup (dev WP + test mailbox)..."
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first: set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  exit 2; \
-	fi
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/extended/cleanup.py $(if $(CONFIRM),--confirm,) $(if $(DRYRUN),--dry-run,)
 
 test-extended: ## RC sign-off runbook (manual, ~60-90 min) — see docs/internal/extended-test-plan.md
@@ -167,18 +165,11 @@ test-extended: ## RC sign-off runbook (manual, ~60-90 min) — see docs/internal
 	@echo "  Runbook:  docs/internal/extended-test-plan.md"
 	@echo "  Scripts:  testing/extended/   (README in same directory)"
 	@echo ""
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  Step 1 — source the secrets file:"; \
-	  echo "    set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  echo ""; \
-	  echo "  Step 2 — re-run this command: make test-extended"; \
-	  echo ""; \
-	  exit 2; \
-	fi
-	@echo "  Environment loaded ✓"
-	@echo "    WP target : $${WP_TESTING_URL}"
-	@echo "    Mail user : $${MAIL_USERNAME:-NOT SET}"
-	@echo "    Webhook to: $${WP_WEBHOOK_TIED_TO:-NOT SET}"
+	@python3 testing/scripts/env_loader.py
+	@echo "  Environment: the scripts load it themselves (testing/scripts/env_loader.py)."
+	@echo "  Real environment > testing/.env > .env > ~/.claude/dev-secrets.env; OpenBao"
+	@echo "  fields are aliased. Run them under the wrapper, for example:"
+	@echo "    ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- <command>"
 	@echo ""
 	@echo "  Step 1 — verify environment (always do this first):"
 	@echo "    make test-extended-verify"

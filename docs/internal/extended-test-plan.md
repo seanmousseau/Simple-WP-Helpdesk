@@ -22,10 +22,10 @@ This is the **slow, human-paced sanity check** that runs once before promoting a
 ## How to use this document
 
 1. Open a real RC PR titled `release/vX.Y.Z` (target branch `main`).
-2. Source the secrets file and set the wp-cli bridge env vars:
+2. Set the wp-cli bridge env vars. The scripts load the rest themselves through `testing/scripts/env_loader.py` (real environment > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`, with OpenBao field names aliased); run them under the wrapper:
    ```bash
-   set -a; source ~/.claude/dev-secrets.env; set +a
    export SSH_TARGET=<user@host> WP_CONTAINER=<container> WP_PATH=<path>
+   ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- <command>
    ```
 3. **Run Section 0 first — `python3 testing/extended/verify_env.py`**. This catches dev-secrets.env issues (missing vars, password mangling, IMAP/SMTP login failures) before they derail later sections. Don't proceed until this is green.
 4. Run pre-flight cleanup: `make test-extended-cleanup CONFIRM=1` (deletes any leftover `CLAUDE-TEST-*` tickets and stale test-mailbox messages).
@@ -66,9 +66,9 @@ mangled by shell expansion, IMAP/SMTP not reachable).
 
 - **Do:**
   ```bash
-  set -a; source ~/.claude/dev-secrets.env; set +a
   export SSH_TARGET=root@... WP_CONTAINER=... WP_PATH=...
-  python3 testing/extended/verify_env.py
+  ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- \
+    python3 testing/extended/verify_env.py
   ```
 - **Expect:** `PASS — environment is ready for the runbook.` and a list of
   green ticks for each required check.
@@ -367,10 +367,10 @@ Tick each tab below:
 
 ### 7.4 — Dark mode visual sanity (**partly scripted**)
 
-- **Do:** Run `python3 testing/extended/capture_screenshots.py`. The script logs in as admin, toggles `Settings → General → Admin theme` through each of `light` / `dark` / `auto`, and captures the inbox, settings, and reports pages at each setting. PNGs land in `testing/extended/screenshots/<timestamp>/`.
-- **Expect:** Three screenshots per page × three themes = 9 files, no failures reported.
-- **Verify:** Open the 9 PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
-- **Manual supplement:** Also open the portal in a private (non-admin) window. Confirm `Portal → Theme = Auto` respects your OS-level preference. (The capture script is admin-only.)
+- **Do:** Run `python3 testing/extended/capture_screenshots.py` (add `--self-check` to also assert the DOM hooks). The script signs in once, uses the host the login lands on for every request, and switches themes through the real controls on **Settings → Portal → Theme** (`swh_admin_theme` and `swh_portal_theme`, saved and reloaded to confirm). It captures the inbox, settings and reports pages and the portal lookup page (`WP_PORTAL_PAGE`) at `light`, `dark` and `auto`. `auto` is driven two ways: the admin pages run with the user's admin colour set to `midnight` (Profile → Admin Color Scheme), and the portal is captured with `prefers-color-scheme` emulated as `dark` and again as `light`. When it finishes it restores the original theme settings and admin colour. PNGs land in `testing/extended/screenshots/<timestamp>/`.
+- **Expect:** 13 files and no failures: 3 admin pages × 3 themes = 9, plus portal `light`, `dark`, `auto-dark` and `auto-light` = 4. Exit 1 means a capture, a DOM check or the restore failed; without `WP_PORTAL_PAGE` the 4 portal files are skipped.
+- **Verify:** Open the PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
+- **Manual supplement:** Also open the portal in a private (non-admin) window on a device set to a dark OS preference. Confirm `Portal → Theme = Auto` follows it.
 
 - [ ] Section 7 complete.
 

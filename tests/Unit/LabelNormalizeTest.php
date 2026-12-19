@@ -49,13 +49,11 @@ final class LabelNormalizeTest extends TestCase {
 	/** @dataProvider cases */
 	public function test_the_api_key_is_the_normalised_label( string $label, string $expected ): void {
 		$m = new ReflectionMethod( TicketController::class, 'label_to_key' );
-		$m->setAccessible( true );
 		$this->assertSame( $expected, $m->invoke( null, $label ) );
 	}
 
 	public function test_keys_for_the_default_english_labels_are_unchanged(): void {
 		$m = new ReflectionMethod( TicketController::class, 'label_to_key' );
-		$m->setAccessible( true );
 		$keys = array();
 		foreach ( array( 'Open', 'In Progress', 'Resolved', 'Closed', 'Low', 'Medium', 'High' ) as $label ) {
 			$keys[] = $m->invoke( null, $label );

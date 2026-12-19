@@ -198,7 +198,7 @@ function swh_set_option( string $group, string $key, $value ): bool {
  *
  * @since 4.0.0
  * @param array<mixed> $deps Raw dependency list from the asset manifest.
- * @return array<int, string> Filtered to only registered handles.
+ * @return list<non-empty-string> Filtered to only registered handles.
  */
 function swh_filter_known_script_deps( array $deps ): array {
 	$out = array();
@@ -234,9 +234,9 @@ function swh_jsx_runtime_polyfill_register(): void {
 	if ( wp_script_is( 'react-jsx-runtime', 'registered' ) ) {
 		return; // WP 6.6+ — native runtime present.
 	}
-	// Empty src — WP treats this as a virtual handle that just holds inline
-	// scripts and propagates the wp-element dep.
-	wp_register_script( 'react-jsx-runtime', '', array( 'wp-element' ), SWH_VERSION, true );
+	// `false` src — WP's documented virtual handle: it holds inline scripts and
+	// propagates the wp-element dep without loading a file.
+	wp_register_script( 'react-jsx-runtime', false, array( 'wp-element' ), SWH_VERSION, true );
 	$polyfill = <<<'JS'
 ( function () {
     if ( window.ReactJSXRuntime || ! ( window.wp && window.wp.element ) ) return;
@@ -955,7 +955,7 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
  * @return bool True on success, false if either post is invalid or both are the same.
  */
 function swh_merge_tickets( int $source_id, int $target_id ): bool {
-	if ( $source_id === $target_id ) {
+	if ( $source_id < 1 || $target_id < 1 || $source_id === $target_id ) {
 		return false;
 	}
 	$source = get_post( $source_id );
@@ -1164,7 +1164,7 @@ function swh_get_unread_reply_count(): int {
 			'no_found_rows'  => true,
 		)
 	);
-	$count = count( $query->posts );
+	$count = is_array( $query->posts ) ? count( $query->posts ) : 0;
 	if ( ! $restricted ) {
 		set_transient( 'swh_unread_count', $count, 5 * MINUTE_IN_SECONDS );
 	}
@@ -1346,8 +1346,7 @@ if ( ! function_exists( 'swh_enqueue_toast_script' ) ) {
 			$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 			if ( is_array( $asset ) ) {
 				if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
-					// Keep only string dependency handles to satisfy wp_enqueue_script's signature.
-					$deps = array_values( array_filter( $asset['dependencies'], 'is_string' ) );
+					$deps = swh_filter_known_script_deps( $asset['dependencies'] );
 				}
 				if ( isset( $asset['version'] ) && is_string( $asset['version'] ) ) {
 					$version = $asset['version'];

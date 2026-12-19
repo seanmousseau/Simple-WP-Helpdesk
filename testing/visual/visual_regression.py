@@ -63,13 +63,8 @@ except ImportError:
     sys.exit(2)
 
 
-def env(name: str) -> str:
-    v = os.environ.get(name, "")
-    if not v:
-        print(f"ERROR: env var {name} is not set. Source ~/.claude/dev-secrets.env first.",
-              file=sys.stderr)
-        sys.exit(2)
-    return v
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from env_loader import env  # noqa: E402
 
 
 THEMES = ["light", "dark", "auto"]

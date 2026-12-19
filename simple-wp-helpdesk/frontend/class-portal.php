@@ -23,7 +23,7 @@ function swh_portal_v2_enqueue_assets(): void {
 		$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 		if ( is_array( $asset ) ) {
 			if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
-				$deps = array_values( array_filter( $asset['dependencies'], 'is_string' ) );
+				$deps = swh_filter_known_script_deps( $asset['dependencies'] );
 			}
 			if ( isset( $asset['version'] ) && is_string( $asset['version'] ) ) {
 				$version = $asset['version'];
@@ -140,7 +140,7 @@ function swh_render_client_portal() {
 	$post     = get_post( $ticket_id );
 	$db_token = swh_get_string_meta( $ticket_id, '_ticket_token' );
 
-	if ( ! $post || 'helpdesk_ticket' !== $post->post_type || '' === $db_token || '' === $token || ! hash_equals( $db_token, $token ) ) {
+	if ( $ticket_id < 1 || ! $post || 'helpdesk_ticket' !== $post->post_type || '' === $db_token || '' === $token || ! hash_equals( $db_token, $token ) ) {
 		echo '<div class="swh-helpdesk-wrapper"' . $theme_attr . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- hardcoded attribute string
 		echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_invalid', is_string( $defs['swh_msg_err_invalid'] ) ? $defs['swh_msg_err_invalid'] : '' ) ) . '</div>';
 		echo '</div>';

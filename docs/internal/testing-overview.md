@@ -56,7 +56,12 @@ make coverage
 
 # Performance baseline (COUNT=N optional, defaults to 100)
 make bench
+
+# Env loader unit tests (precedence, OpenBao aliases; no browser needed)
+testing/.venv/bin/python -m pytest testing/scripts/test_env_loader.py
 ```
+
+The Python test scripts read their environment through `testing/scripts/env_loader.py`: real environment (including `bao-env`) > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`. See `testing-guide.md` (Environment variables).
 
 Per-suite execution detail lives in the suite-specific docs above.
 

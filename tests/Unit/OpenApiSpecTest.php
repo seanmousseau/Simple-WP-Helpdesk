@@ -123,6 +123,18 @@ final class OpenApiSpecTest extends TestCase {
 		}
 	}
 
+	public function test_the_sync_script_quotes_its_heredoc(): void {
+		// An unquoted heredoc lets the shell expand $VARS inside the Python
+		// source, so paths with quotes or `$` would break the script. The
+		// script must pass paths as argv and use a quoted delimiter.
+		$script = dirname( __DIR__, 2 ) . '/bin/openapi-sync.sh';
+		$this->assertFileExists( $script );
+		$raw = (string) file_get_contents( $script );
+
+		$this->assertStringContainsString( "<<'PY'", $raw );
+		$this->assertDoesNotMatchRegularExpression( '/<<PY\b/', $raw );
+	}
+
 	public function test_json_matches_yaml_source(): void {
 		// CI also runs `bin/openapi-sync.sh && git diff --exit-code` to catch
 		// drift between the human-edited YAML and the committed JSON. This

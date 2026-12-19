@@ -43,6 +43,7 @@ final class FileAccessTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once __DIR__ . '/_csat_absint_stub.php';
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}
@@ -599,7 +600,11 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 404, $this->request( 4, 'a.pdf', 'td' )['status'] );
 	}
 
-	public function test_a_deleted_name_is_not_issued_again(): void {
+	/**
+	 * A deleted name is not reserved: the random suffix makes a repeat of it improbable (2^-64),
+	 * not impossible. The guard is probabilistic, not absolute.
+	 */
+	public function test_a_random_suffix_keeps_an_old_link_from_opening_a_newer_file(): void {
 		$dir   = $this->uploads . '/swh-helpdesk';
 		$first = swh_unique_upload_name( $dir, 'a.pdf', '.pdf' );
 		$this->file( $first );

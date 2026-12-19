@@ -27,9 +27,16 @@ final class VioletThemeTest extends TestCase {
 			'args'   => [ 'swh_settings_general', [] ],
 			'return' => array( 'use_violet_theme' => false ),
 		] );
-		WP_Mock::userFunction( 'wp_enqueue_style' )->never();
+		$enqueued = array();
+		WP_Mock::userFunction( 'wp_enqueue_style', [
+			'return' => function ( ...$args ) use ( &$enqueued ) {
+				$enqueued[] = $args;
+			},
+		] );
 
 		swh_violet_enqueue();
+
+		$this->assertSame( array(), $enqueued, 'No stylesheet is enqueued when the setting is off.' );
 	}
 
 	public function test_enqueue_loads_stylesheet_when_setting_on(): void {
@@ -43,17 +50,20 @@ final class VioletThemeTest extends TestCase {
 		$mock_screen            = new \stdClass();
 		$mock_screen->post_type = 'helpdesk_ticket';
 		WP_Mock::userFunction( 'get_current_screen', [ 'return' => $mock_screen ] );
+		$enqueued = array();
 		WP_Mock::userFunction( 'wp_enqueue_style', [
-			'args'   => array(
-				'swh-theme-violet',
-				WP_Mock\Functions::type( 'string' ),
-				WP_Mock\Functions::type( 'array' ),
-				WP_Mock\Functions::type( 'string' ),
-			),
-			'times'  => 1,
+			'return' => function ( ...$args ) use ( &$enqueued ) {
+				$enqueued[] = $args;
+			},
 		] );
 
 		swh_violet_enqueue();
+
+		$this->assertCount( 1, $enqueued );
+		$this->assertSame( 'swh-theme-violet', $enqueued[0][0] );
+		$this->assertIsString( $enqueued[0][1] );
+		$this->assertIsArray( $enqueued[0][2] );
+		$this->assertIsString( $enqueued[0][3] );
 	}
 
 	public function test_body_class_filter_appends_when_setting_on(): void {

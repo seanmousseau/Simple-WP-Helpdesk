@@ -30,6 +30,7 @@ final class FactoryResetTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-installer.php';
@@ -41,6 +42,10 @@ final class FactoryResetTest extends TestCase {
 		$GLOBALS['wpdb']     = new SqliteWpdb( $this->store );
 		$this->previous_post = $_POST;
 
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $hook, $args ) => $args[0] ) );
+		WP_Mock::userFunction( 'get_transient', array( 'return' => false ) );
+		WP_Mock::userFunction( 'set_transient', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => 1 ) );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $v ) => trim( strip_tags( (string) $v ) ) ) );
 		WP_Mock::userFunction( 'wp_unslash', array( 'return' => fn( $v ) => $v ) );
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );

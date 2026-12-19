@@ -195,6 +195,9 @@ function swh_process_retention_attachments() {
  * @throws RuntimeException When the database fails. The ticket then still lists its files.
  */
 function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
+	if ( $ticket_id < 1 ) {
+		return false;
+	}
 	global $wpdb;
 	$except  = array( 'ticket' => $ticket_id );
 	$damaged = false;
@@ -304,6 +307,9 @@ function swh_clear_orphan_retention_markers(): void {
 		$rows  = swh_deletion_query( (string) $wpdb->prepare( "SELECT r.meta_id FROM {$t['m']} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_id > %d AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$t['m']} k WHERE k.{$t['id']} = r.{$t['id']} AND k.meta_key IN ( {$t['keys']} ) ) ORDER BY r.meta_id ASC LIMIT 10", $after, $now ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		foreach ( $rows as $meta_id ) {
 			foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT {$t['id']} FROM {$t['m']} WHERE meta_id = %d", (int) $meta_id ) ) as $owner ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				if ( (int) $owner < 1 ) {
+					continue;
+				}
 				$ok = 'post' === $type ? delete_post_meta( (int) $owner, '_swh_retention_retry_after' ) : delete_comment_meta( (int) $owner, '_swh_retention_retry_after' );
 				if ( ! $ok ) {
 					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
@@ -352,12 +358,15 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 	);
 	foreach ( $comment_ids as $id ) {
 		$comment_id = (int) $id;
-		$comment    = get_comment( $comment_id );
-		$ticket_id  = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
-		$damaged    = false;
-		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
-		$deleted    = true;
-		$failed     = array();
+		if ( $comment_id < 1 ) {
+			continue;
+		}
+		$comment   = get_comment( $comment_id );
+		$ticket_id = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
+		$damaged   = false;
+		$urls      = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
+		$deleted   = true;
+		$failed    = array();
 		// Mark the reply before the first deletion; see swh_purge_ticket_attachments().
 		if ( ! swh_mark_retention_row( 'comment', $comment_id, 0 ) ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
@@ -427,6 +436,9 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
  * @return bool False when a list could not be written.
  */
 function swh_keep_only_failed_files( string $type, int $id, array $failed, bool $damaged = false ): bool {
+	if ( $id < 1 ) {
+		return false;
+	}
 	$post = 'post' === $type;
 	$keys = $post
 		? array(
