@@ -160,6 +160,9 @@
     --swh-text-muted: #a1a1aa;
     --swh-border: #27272a;
     --swh-link: #c4b5fd;
+    --swh-primary: #a78bfa;
+    --swh-primary-fg: #1e1b4b;
+    --swh-focus-ring: 0 0 0 2px #a78bfa;
     background: var(--swh-surface-page);
 }
 .swh-theme-violet .swh-helpdesk-wrapper[data-swh-theme="dark"] { @include swh-violet-portal-dark; }

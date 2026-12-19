@@ -7823,6 +7823,8 @@ def test_94_portal_dark_contrast(page: Page):
                 except Exception:
                     check(f"94 {v} ticket view: portal v2 wrapper renders", False, "portal v2 wrapper not rendered")
                     continue
+                bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                ch.report(f"94 {v} ticket: dark wrapper background", bg == ("rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"), f"got {bg}")
                 ch.assert_contrast(page, f"94 {v} ticket: title", ".swh-portal-v2 h1, .swh-portal-v2 h2")
                 for author in ("customer", "staff"):
                     sel = f'[data-message-author="{author}"] .swh-msg-bubble'
@@ -7834,6 +7836,18 @@ def test_94_portal_dark_contrast(page: Page):
                                   ".swh-portal-v2",
                                   "h1, h2, h3, label, textarea, .swh-pill, .swh-pill-status, .swh-pill-priority, "
                                   "[class*=banner], [class*=csat] button, [class*=csat] p")
+            # Pinned theme vs device scheme on the ticket view: wrapper surface only.
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                for theme, device, dark in (("light", "dark", False), ("dark", "light", True)):
+                    wpcli(f"option update swh_portal_theme {theme}")
+                    page.emulate_media(color_scheme=device)
+                    page.goto(link)
+                    portal_root(page).wait_for(timeout=10000)
+                    bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                    dark_bg = bg in ("rgb(15, 23, 42)", "rgb(10, 10, 10)")
+                    ch.report(f"94 {v} ticket {theme} on {device} device: wrapper {'dark' if dark else 'light'}", dark_bg == dark, f"got {bg}")
         else:
             check("94 ticket view: fixture ticket created", False, f"ticket create returned {raw!r}")
 

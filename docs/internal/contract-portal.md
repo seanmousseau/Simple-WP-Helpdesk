@@ -141,7 +141,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 
 ## Theme behaviour
 
-`swh_portal_theme` is `auto`, `light` or `dark`. `.swh-helpdesk-wrapper` carries `data-swh-theme`.
+`swh_portal_theme` is `auto`, `light` or `dark`. Every `.swh-helpdesk-wrapper` (submit form, lookup, My tickets, error notices and the v2 ticket view) carries `data-swh-theme="light"` or `"dark"` when pinned; `auto` writes no attribute.
 
 - `auto` follows `prefers-color-scheme`; on a dark device the wrapper takes the dark tokens and a dark surface (`background: var(--swh-color-bg)`, padding, radius).
 - `dark` gives the same dark surface on any device.
