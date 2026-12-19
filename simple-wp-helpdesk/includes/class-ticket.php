@@ -59,16 +59,117 @@ function swh_file_is_inside( string $real_path, string $real_dir ): bool {
  * @param string $filename Clean file name for Content-Disposition.
  * @param string $mimetype Content type.
  * @param int    $size     File size in bytes.
+ * @param string $original Optional. Original file name to offer to the browser instead of the stored one.
  * @return array<int, string> Header lines.
  */
-function swh_file_response_headers( string $filename, string $mimetype, int $size ): array {
+function swh_file_response_headers( string $filename, string $mimetype, int $size, string $original = '' ): array {
 	return array(
 		'Cache-Control: no-store, private',
 		'X-Content-Type-Options: nosniff',
 		'Content-Type: ' . $mimetype,
-		'Content-Disposition: inline; filename="' . $filename . '"',
+		'Content-Disposition: ' . swh_content_disposition( 'inline', $filename, $original ),
 		'Content-Length: ' . $size,
 	);
+}
+
+/**
+ * Builds a Content-Disposition value that offers the original file name.
+ *
+ * Control characters (CR, LF), quotes and semicolons are removed by the regex; slashes and
+ * backslashes by str_replace(). A name with
+ * non-ASCII characters gets an ASCII `filename` plus an RFC 5987 `filename*`. Falls back to the
+ * stored name when there is no original name.
+ *
+ * @since 4.2.2
+ * @param string $disposition `inline` or `attachment`.
+ * @param string $stored      Stored file name.
+ * @param string $original    Original file name, or an empty string.
+ * @return string Header value, without the header name.
+ */
+function swh_content_disposition( string $disposition, string $stored, string $original = '' ): string {
+	$clean = static function ( string $name ): string {
+		return trim( (string) preg_replace( '/[\x00-\x1F\x7F"\\;]/', '', $name ) );
+	};
+	$name  = $clean( $original );
+	if ( '' === $name ) {
+		$name = $clean( $stored );
+	}
+	$name  = str_replace( array( '/', '\\' ), '', $name );
+	$ascii = (string) preg_replace( '/[^\x20-\x7E]/u', '_', $name );
+	$value = $disposition . '; filename="' . $ascii . '"';
+	if ( $ascii !== $name ) {
+		$value .= "; filename*=UTF-8''" . rawurlencode( $name );
+	}
+	return $value;
+}
+
+/**
+ * Finds the original name of a stored file from the ticket's and its replies' name maps.
+ *
+ * A key matches only when it is the same file in the plugin's folder (swh_plugin_file_name()),
+ * not just a file with the same last part: the served file always lives in `swh-helpdesk/`, so a
+ * media-library file of an internal note with the same base name never matches. For a client the
+ * replies marked as internal notes are skipped as well, so their labels are never offered.
+ *
+ * @since 4.2.2
+ * @param int    $ticket_id        Ticket post ID.
+ * @param string $stored           Stored file name (the file in `swh-helpdesk/`).
+ * @param bool   $include_internal True for staff; false skips internal notes.
+ * @return string The original name, or an empty string when none is recorded.
+ */
+function swh_original_file_name( int $ticket_id, string $stored, bool $include_internal = false ): string {
+	$maps     = array( get_post_meta( $ticket_id, '_swh_attachment_orignames', true ) );
+	$comments = get_comments(
+		array(
+			'post_id'  => $ticket_id,
+			'type'     => 'helpdesk_reply',
+			'status'   => 'all',
+			'fields'   => 'ids',
+			'meta_key' => '_swh_reply_orignames', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Narrow lookup of one ticket's replies.
+		)
+	);
+	foreach ( is_array( $comments ) ? $comments : array() as $comment_id ) {
+		$comment_id = $comment_id instanceof WP_Comment ? (int) $comment_id->comment_ID : absint( $comment_id );
+		// Same rule as swh_client_visible_reply_sql(): any value except '' and '0' is internal.
+		$internal = get_comment_meta( $comment_id, '_is_internal_note', true );
+		if ( ! $include_internal && ! in_array( is_scalar( $internal ) ? (string) $internal : '', array( '', '0' ), true ) ) {
+			continue;
+		}
+		$maps[] = get_comment_meta( $comment_id, '_swh_reply_orignames', true );
+	}
+	foreach ( $maps as $map ) {
+		if ( ! is_array( $map ) ) {
+			continue;
+		}
+		foreach ( $map as $url => $name ) {
+			if ( is_string( $url ) && is_string( $name ) && '' !== $name && swh_plugin_file_name( $url ) === $stored ) {
+				return $name;
+			}
+		}
+	}
+	return '';
+}
+
+/**
+ * Turns stored upload URLs into proxy URLs and a proxy URL => original name map for emails.
+ *
+ * @since 4.2.2
+ * @param string[]             $urls      Stored file URLs.
+ * @param int                  $ticket_id Ticket post ID.
+ * @param array<string,string> $names     Stored URL => original name map.
+ * @return array{0: string[], 1: array<string,string>} Proxy URLs, and the label map for swh_send_email().
+ */
+function swh_proxy_attachments( array $urls, int $ticket_id, array $names ): array {
+	$proxy_urls  = array();
+	$proxy_names = array();
+	foreach ( $urls as $url ) {
+		$proxy        = swh_get_file_proxy_url( $url, $ticket_id );
+		$proxy_urls[] = $proxy;
+		if ( ! empty( $names[ $url ] ) && is_string( $names[ $url ] ) ) {
+			$proxy_names[ $proxy ] = $names[ $url ];
+		}
+	}
+	return array( $proxy_urls, $proxy_names );
 }
 
 /**
@@ -223,7 +324,7 @@ function swh_merged_grant_holds( int $ticket_id, string $name, bool $staff = fal
 			$urls = swh_query_file_urls(
 				(string) $wpdb->prepare(
 					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $ids is a list of integers; the visibility condition is built from literals.
-					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ( $staff ? '' : ' AND ' . swh_not_parked_reply_sql( 'c' ) ),
+					"SELECT m.meta_value FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE c.comment_ID = %d AND c.comment_post_ID IN ($ids) AND m.meta_key IN ('_attachments', '_attachment_url') AND " . swh_client_visible_reply_sql( 'c' ) . ( $staff ? '' : ' AND ' . swh_not_parked_reply_sql( 'c' ) . " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pt WHERE pt.post_id = c.comment_post_ID AND pt.meta_key = '_swh_retention_retry_after' )" ),
 					$comment
 				),
 				$ticket_id,
@@ -419,7 +520,7 @@ function swh_serve_file() {
 	$mimetype = $filetype['type'] ? $filetype['type'] : 'application/octet-stream';
 
 	$filename = str_replace( array( "\r", "\n", '"', ';' ), '', $filename );
-	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ) ) as $line ) {
+	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ), swh_original_file_name( $ticket_id, $filename, current_user_can( 'edit_posts' ) && swh_user_can_access_ticket( $ticket_id ) ) ) as $line ) {
 		header( $line );
 	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
@@ -541,6 +642,94 @@ function swh_get_file_proxy_url( $url, $ticket_id ) {
 }
 
 /**
+ * Cuts a string to at most $bytes bytes without splitting a UTF-8 character.
+ *
+ * Uses mb_strcut() when the mbstring extension is loaded (WordPress has no polyfill for it),
+ * otherwise swh_utf8_cut_bytes().
+ *
+ * @since 4.2.2
+ * @param string $text  Text to cut.
+ * @param int    $bytes Maximum length in bytes.
+ * @return string The longest valid prefix that fits.
+ */
+function swh_utf8_cut( string $text, int $bytes ): string {
+	if ( function_exists( 'mb_strcut' ) ) {
+		return mb_strcut( $text, 0, $bytes, 'UTF-8' );
+	}
+	return swh_utf8_cut_bytes( $text, $bytes );
+}
+
+/**
+ * Byte cut that drops a trailing incomplete UTF-8 sequence (fallback of swh_utf8_cut()).
+ *
+ * @since 4.2.2
+ * @param string $text  Text to cut.
+ * @param int    $bytes Maximum length in bytes.
+ * @return string Prefix of at most $bytes bytes that does not end inside a character.
+ */
+function swh_utf8_cut_bytes( string $text, int $bytes ): string {
+	$cut = substr( $text, 0, max( 0, $bytes ) );
+	if ( strlen( $cut ) === strlen( $text ) ) {
+		return $cut;
+	}
+	// Walk back over continuation bytes to the lead byte of the last character.
+	$len = strlen( $cut );
+	$i   = $len - 1;
+	while ( $i >= 0 && ( ord( $cut[ $i ] ) & 0xC0 ) === 0x80 && $len - $i < 4 ) {
+		--$i;
+	}
+	if ( $i < 0 ) {
+		return '';
+	}
+	$lead = ord( $cut[ $i ] );
+	if ( $lead < 0x80 ) {
+		return $cut;
+	}
+	$need = $lead >= 0xF0 ? 4 : ( $lead >= 0xE0 ? 3 : ( $lead >= 0xC0 ? 2 : 1 ) );
+	return ( $len - $i ) >= $need ? $cut : substr( $cut, 0, $i );
+}
+
+/**
+ * Picks the stored name of a new upload: `<sanitized stem>-<16 hex><ext>`.
+ *
+ * Used as the `unique_filename_callback` of wp_handle_upload(). The random suffix means a name
+ * that was issued once (and whose file retention later deleted) is never issued again, so an old
+ * link can never open a different ticket's file that happens to carry the same name (#619).
+ * Draws again up to 5 times if the name already exists in $dir, then falls back to
+ * wp_unique_filename(). Files stored before 4.2.2 keep their names.
+ *
+ * @since 4.2.2
+ * @param string $dir  Destination directory.
+ * @param string $name Original file name, without a directory.
+ * @param string $ext  Extension including the leading dot, or an empty string.
+ * @return string The file name to store.
+ */
+function swh_unique_upload_name( $dir, $name, $ext ) {
+	$ext  = (string) $ext;
+	$stem = sanitize_file_name( pathinfo( (string) $name, PATHINFO_FILENAME ) );
+	$stem = pathinfo( $stem, PATHINFO_FILENAME );
+	if ( '' === $stem ) {
+		$stem = 'file';
+	}
+	// 255-byte file name limit: keep room for "-", 16 hex characters and the extension.
+	$room = 255 - 17 - strlen( $ext );
+	if ( strlen( $stem ) > $room ) {
+		$stem = rtrim( swh_utf8_cut( $stem, max( 1, $room ) ), '-._ ' );
+		if ( '' === $stem ) {
+			$stem = 'file';
+		}
+	}
+	$dir = trailingslashit( (string) $dir );
+	for ( $i = 0; $i < 5; $i++ ) {
+		$candidate = $stem . '-' . bin2hex( random_bytes( 8 ) ) . $ext;
+		if ( ! file_exists( $dir . $candidate ) ) {
+			return $candidate;
+		}
+	}
+	return wp_unique_filename( $dir, $stem . $ext );
+}
+
+/**
  * Handles uploading one or more files from a $_FILES sub-array to the protected directory.
  *
  * Validates file count, size, and MIME type. Uses wp_handle_upload() with a temporary
@@ -589,8 +778,9 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 		'txt'          => 'text/plain',
 	);
 	$overrides     = array(
-		'test_form' => false,
-		'mimes'     => $allowed_mimes,
+		'test_form'                => false,
+		'mimes'                    => $allowed_mimes,
+		'unique_filename_callback' => 'swh_unique_upload_name',
 	);
 	/* @var string[] $uploaded_urls */ // phpcs:ignore Squiz.PHP.CommentedOutCode.Found -- PHPStan type annotation
 	$uploaded_urls = array();

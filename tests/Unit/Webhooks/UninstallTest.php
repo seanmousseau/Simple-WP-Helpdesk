@@ -56,7 +56,11 @@ final class UninstallTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		WP_Mock::tearDown();
 	}
 
@@ -66,6 +70,7 @@ final class UninstallTest extends TestCase {
 		Subscriptions::record_failure( $id );
 		$this->store->seed( 'swh_webhook_pause_threshold', 5 );
 		$this->assertArrayHasKey( 'swh_webhook_state_' . $id, $this->store->options );
+		$this->wpdb->queries = array(); // Setup is not what uninstall ran.
 		return $id;
 	}
 

@@ -141,7 +141,7 @@ Theme: HMAC-SHA256 signed outbound webhooks consuming the v3.7 lifecycle action 
 
 ## v4.2.1 — Correctness Patch
 
-Shipped 2026-12-18. Fixes only; no new features and no data-shape changes beyond the `_swh_retention_retry_after` and `swh_settings_version` keys. Plan: `plan_v4.2.1.md`. Issues: #580, #581, #582, #583, #586, #588, #589, #599. Issues for 4.2.2 are unchanged.
+Shipped 2026-12-18. Fixes only; no new features and no data-shape changes beyond the `_swh_retention_retry_after` and `swh_settings_version` keys. Plan: `archive/plan_v4.2.1.md`. Issues: #580, #581, #582, #583, #586, #588, #589, #599. Issues for 4.2.2 are unchanged.
 
 ---
 

@@ -54,13 +54,13 @@ final class OptionStore {
 	/** @var array<int, array<int, mixed>> Every call: [ function, option, ...arguments ]. */
 	public array $calls = array();
 
-	/** @var (callable(string): void)|null Runs after every update_option(), to simulate a concurrent request. */
+	/** @var (callable(string): void)|null Runs after every update_option(), add_option() and conditional UPDATE sent through the fake $wpdb, to simulate a concurrent request. */
 	public $after_update = null;
 
-	/** @var (callable(string): void)|null Runs at the start of every update_option() and delete_option(), to simulate a concurrent request. */
+	/** @var (callable(string): void)|null Runs at the start of every update_option(), add_option(), delete_option() and conditional UPDATE sent through the fake $wpdb, to simulate a concurrent request. */
 	public $before_write = null;
 
-	/** @var (callable(string): void)|null Runs at the start of every get_option(), to simulate a concurrent request. */
+	/** @var (callable(string): void)|null Runs at the start of every get_option() and every option SELECT sent through the fake $wpdb, to simulate a concurrent request. */
 	public $before_get = null;
 
 	/** Register the fake as get_option, update_option, add_option and delete_option. */
@@ -79,11 +79,7 @@ final class OptionStore {
 					if ( isset( $this->missing[ $key ] ) ) {
 						return $fallback;
 					}
-					$fails = null !== $this->read_fails_prefix && 0 === strpos( (string) $key, $this->read_fails_prefix );
-					if ( $fails && $this->read_fails_once ) {
-						$this->read_fails_prefix = null;
-						$this->read_fails_once   = false;
-					}
+					$fails = $this->read_fails( (string) $key );
 					if ( isset( $GLOBALS['wpdb']->last_error ) ) {
 						$GLOBALS['wpdb']->last_error = $fails ? 'simulated database error' : '';
 					}
@@ -168,13 +164,20 @@ final class OptionStore {
 			array(
 				'return' => function ( $key, $value = '', $deprecated = '', $autoload = 'yes' ) {
 					$this->calls[] = array( 'add_option', $key, $value, $autoload );
+					if ( null !== $this->before_write ) {
+						( $this->before_write )( (string) $key );
+					}
 					if ( $this->fails( (string) $key ) ) {
 						return false;
 					}
 					if ( array_key_exists( $key, $this->options ) ) {
 						return false;
 					}
-					return $this->create( $key, $value, $autoload );
+					$created = $this->create( $key, $value, $autoload );
+					if ( null !== $this->after_update ) {
+						( $this->after_update )( $key );
+					}
+					return $created;
 				},
 			)
 		);
@@ -211,6 +214,21 @@ final class OptionStore {
 	/** @return array<int, array<int, mixed>> Calls to one function, in order. */
 	public function calls_to( string $function ): array {
 		return array_values( array_filter( $this->calls, fn( $c ) => $function === $c[0] ) );
+	}
+
+	/** Whether a database read of this option fails now. With `$read_fails_once`, only the first one does. */
+	public function read_fails( string $key ): bool {
+		$fails = null !== $this->read_fails_prefix && 0 === strpos( $key, $this->read_fails_prefix );
+		if ( $fails && $this->read_fails_once ) {
+			$this->read_fails_prefix = null;
+			$this->read_fails_once   = false;
+		}
+		return $fails;
+	}
+
+	/** Whether a write to this option is rejected now (`$writes_fail`, narrowed by `$fail_prefix`). */
+	public function write_fails( string $key ): bool {
+		return $this->fails( $key );
 	}
 
 	private function fails( string $key ): bool {

@@ -479,7 +479,7 @@ Unit tests fake the database. This step checks a real update from an old release
 
 ### 8.7.1 — Update a 4.0.1 site
 
-- **Do:** On a disposable site, restore a database snapshot taken on 4.0.1 that has a ticket assigned through the inbox. Install 4.2.1 over it and open any admin page.
+- **Do:** On a disposable site, restore a database snapshot taken on 4.0.1 that has a ticket assigned through the inbox. Install 4.2.2 over it and open any admin page.
 - **Expect:** The ticket shows its assignee in the inbox and in the ticket editor.
 - **Verify:** `wp option get swh_db_version` prints the new version, `wp option get swh_settings_version` prints `4.1.0`, and `wp option get swh_assignee_merge_v1` prints `1`.
 

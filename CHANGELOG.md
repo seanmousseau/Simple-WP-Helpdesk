@@ -8,7 +8,37 @@ starting from the next release after 1.8.
 
 ---
 
-## [Unreleased]
+## [4.2.2] — 2026-12-18 — Concurrency & security
+
+### Changed
+
+- Uploads: a new upload is stored as `<name>-<16 random hex characters>.<ext>`. Downloads and emails still show the original name, and files uploaded before this version keep their names (#619).
+- REST: `PATCH /swh/v1/tickets/{id}` with `expected_version` validates every field before it claims the version, so a patch that mixes valid and invalid fields is refused whole (`400`, nothing stored, version unchanged). Without `expected_version`, the valid fields are still stored (and raise the version) before the `400`, as before (#590).
+- REST: a database error while a ticket version is claimed returns `500` with the new error code `swh_rest_server_error` (never a `409` conflict). On the read-only paths (empty patch, mark-read) a database error while reading the version can still answer `409`; write paths answer `500`. The inbox drawer reports it as `version_unavailable`, and a bulk ticket as `server_error` (#590).
+- Inbox drawer: a value it cannot accept (a bad status, priority or assignee, say) now answers `400` with a message, and nothing is stored (#590).
+- A valid request with `expected_version` that stores values the ticket already holds still raises the ticket version once. A merge raises the target ticket's version once (#590).
+- Webhooks: an event that was stored before a webhook was paused and enabled again is no longer sent after the resume. The delivery fails as `subscription_paused`. The state of a webhook gains `resumed_at` (#587, #623).
+- Dependabot now opens its pull requests against `dev`. Dev dependencies carry `overrides` for four patched transitives (`markdownlint-cli`, `katex`, `css-what`, `glob`) (#622).
+
+### Fixed
+
+- Ticket version: every write that carries an expected version takes it with `TicketVersion::claim()` before anything is stored, instead of a read-then-write check. This covers `PATCH /swh/v1/tickets/{id}`, the inbox drawer PATCH and reply, and the bulk action. Of two requests holding the same version, exactly one is applied and the other gets `409` (a bulk ticket is reported as a conflict), and the loser writes nothing. `TicketVersion::claimed()` makes the status, reply and field helpers skip their own bump, so a claimed request raises the version once. A patch with nothing to change only compares the version (#590).
+- Ticket version: `TicketVersion::bump()` is one `meta_value = meta_value + 1` UPDATE by primary key, so two simultaneous bumps add two. `TicketVersion::claim()` is a compare-and-set in one such UPDATE that ignores the object cache (the row id is read first, with no subquery, which deadlocked on MySQL 8.0), and a missing version row is seeded with `1`. A database error is logged by ticket ID and never read as a conflict (#590).
+- Webhook subscriptions: every write to the subscription list and to a webhook's running state is now a compare-and-set (`Subscriptions::mutate()` and `mutate_state()`). A save that loses the race is redone on the fresh value (at most 5 tries) instead of overwriting it, so a secret regenerated during a label save survives, two creates at once keep both, two failures at once count two, a ping success cannot clear an auto-pause stored meanwhile, and a failure's count and its auto-pause are one write. A database error or 5 lost tries is reported as a failed save, never as success (#587, #623).
+- Webhook subscriptions: a delivery result counts only for the URL it was sent to, so a late failure from the old URL no longer counts against an edited one. An entry whose `enabled` is `1`/`0`/`'1'`/`'0'`, whose `created_at` is a numeric string, or whose ID is upper case is now listed and rewritten in the right types when saved instead of being dropped; an entry that cannot be coerced is kept untouched (#587, #623).
+- Webhook deliveries: `settle()` takes its claim again with one conditional `UPDATE` before it writes a result, so a sweep that reclaimed the delivery before settle began cannot have its result written over. `attempt()` reads the pause mark once more right before the request, so a webhook that is paused and resumed after the claim is not sent (#587, #623).
+- Webhook deliveries: a pause written while a result is being stored is no longer undone. The error of a delivery that returns to the queue is written only where it is not `subscription_paused`, and the status changes back to queued only while no such mark exists (#587, #623).
+- Webhook deliveries: pausing a webhook with a full queue changes 200 deliveries per statement instead of two statements per delivery. A daily sweep (`Deliveries::sweep_orphans()`, run from `reclaim_stale()`) deletes delivery meta whose post is gone, up to 1,000 rows a run. A resend whose copy already failed with an ordinary error (an HTTP 400, say) is reported as queued; only `subscription_paused` says the webhook is paused. A `referer` header in any letter case from a filter is removed before the blank `Referer` is added (#587, #623).
+- Retention: a day-ahead marker that cannot be written is now logged by ticket or reply ID. The sweep that removes leftover markers works in order of `meta_id`, skips and logs a row whose delete keeps failing, and keeps a one-day cursor, so rows that cannot be deleted no longer keep every later one from being cleared (#619).
+- Webhook subscriptions: a subscription or state option row that holds an empty string no longer makes every save fail. The compare-and-set now tells an existing empty row from a missing one, and replaces the empty row instead of trying to insert it again (#634, #635).
+- Webhook deliveries: when the missing reason of a queued delivery cannot be written while a webhook is paused, the delivery keeps its status, so it never becomes failed without a reason. A failed orphan sweep is logged by code (`orphan_sweep_failed`).
+
+### Security
+
+- Uploads: because a stored name is never issued twice, an old link to a file that retention deleted can no longer open another ticket's file that later took the same name (#619).
+- Uploads: a client link to a file on a merged reply is refused when the ticket the reply now belongs to is marked by retention, so a freed file name cannot open another ticket's file through the old link (#619).
+- Downloads: a client no longer receives the original file name of an internal note's attachment in the download header. The label lookup skips internal notes for clients and matches the file in the plugin's folder, not any file with the same base name.
+- Build tooling: the open code-scanning alerts are cleared with CodeQL fixes and GitHub Action bumps, and the Dependabot alerts with the `overrides` above. None of it ships in the plugin (#622, #614).
 
 ## [4.2.1] — 2026-12-18 — Correctness patch
 

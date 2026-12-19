@@ -269,6 +269,19 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$this->assertSame( 'FILE-B', $this->stream( $response, $req ) );
 	}
 
+	public function test_attachment_route_offers_the_original_name_for_download(): void {
+		$this->add_reply( 7, array( $this->url( 'a.txt' ) ) );
+		$this->meta[7]['_swh_reply_orignames'] = array( $this->url( 'a.txt' ) => "Rapport \"Q1\"\r\né.txt" );
+		$response = ( new RepliesController() )->get_attachment( $this->request( 7, 0 ) );
+		$this->assertSame( 'attachment; filename="Rapport Q1_.txt"; filename*=UTF-8\'\'Rapport%20Q1%C3%A9.txt', $response->get_headers()['content-disposition'] );
+	}
+
+	public function test_attachment_route_falls_back_to_the_stored_name_without_a_map_entry(): void {
+		$this->add_reply( 7, array( $this->url( 'a.txt' ) ) );
+		$response = ( new RepliesController() )->get_attachment( $this->request( 7, 0 ) );
+		$this->assertSame( 'attachment; filename="a.txt"', $response->get_headers()['content-disposition'] );
+	}
+
 	public function test_the_stream_filter_ignores_other_requests(): void {
 		$this->add_reply( 7, array( $this->url( 'a.txt' ) ) );
 		$response = ( new RepliesController() )->get_attachment( $this->request() );

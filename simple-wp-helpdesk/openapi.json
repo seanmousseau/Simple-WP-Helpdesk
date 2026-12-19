@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Simple WP Helpdesk REST API",
-    "version": "4.2.1",
+    "version": "4.2.2",
     "description": "Public REST API for the [Simple WP Helpdesk](https://github.com/seanmousseau/Simple-WP-Helpdesk)\nWordPress plugin (`swh/v1` namespace).\n\nAll authenticated endpoints accept a custom bearer API key (Settings \u2192\nIntegrations \u2192 API Keys, format `swhk_<32 chars>`). Logged-in WordPress\nusers with `edit_posts` are also accepted transparently \u2014 including\nsessions established by WordPress core's Application Passwords feature.\nA single public endpoint (`/settings/public`) requires no auth.\n\nEvery successful response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`,\nand `X-RateLimit-Reset` headers. Over-limit responses also include\n`Retry-After`. List endpoints add `X-WP-Total` + `X-WP-TotalPages`.\n\nError envelope is uniform across the namespace: `{ code, message, data }`\nwhere `data.status` mirrors the HTTP status code.\n",
     "license": {
       "name": "GPL-2.0-or-later",
@@ -341,7 +341,7 @@
           "Tickets"
         ],
         "summary": "Update a ticket",
-        "description": "Partial update. Only keys recognised by `swh_update_ticket_fields()` are\nforwarded; unknown keys are ignored. Requires `write` scope.\n\nSend `expected_version` (the `version` from your last read) to refuse the\nupdate when someone else changed the ticket meanwhile. The check runs\nbefore anything is written, also for an empty patch. Omit it to skip the\ncheck. Every applied change raises `version` by one, including the valid\nfields of a patch that is then rejected with `400`.\n",
+        "description": "Partial update. Only keys recognised by `swh_update_ticket_fields()` are\nforwarded; unknown keys are ignored. Requires `write` scope.\n\nSend `expected_version` (the `version` from your last read) to refuse the\nupdate when someone else changed the ticket meanwhile. The version is\ntaken in one atomic step before anything is written, so of several\nrequests holding the same version exactly one is applied and the rest get\n`409`. A patch with nothing to change only compares the version. Omit\n`expected_version` to skip the check. Every applied change raises\n`version` by one. Without `expected_version`, the valid fields of a patch that\nis then rejected with `400` are still stored and raise `version`; with it,\na patch holding an invalid value is refused whole before anything is\nwritten and the version is untouched. A database failure while taking the version is a\n`500`, never a `409`; retry it.\n",
         "operationId": "updateTicket",
         "requestBody": {
           "required": true,
@@ -390,6 +390,16 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "description": "The ticket version could not be taken because of a database error. Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -998,7 +1008,8 @@
               "swh_rest_rate_limited",
               "swh_rest_not_found",
               "swh_rest_validation_failed",
-              "swh_rest_version_conflict"
+              "swh_rest_version_conflict",
+              "swh_rest_server_error"
             ]
           },
           "message": {
@@ -1270,7 +1281,7 @@
           "expected_version": {
             "type": "integer",
             "minimum": 1,
-            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. A value that is\nnot a whole number of 1 or more is a `400`. Leave the key out to skip\nthe check. `null` is a `400`.\n"
+            "description": "Optional. The ticket `version` the client last read. When it no longer\nmatches, nothing is changed and the response is `409`. The match and the\nversion change are one atomic step: of two requests holding the same\nversion exactly one wins. A value that is\nnot a whole number of 1 or more is a `400`. Leave the key out to skip\nthe check. `null` is a `400`.\n"
           }
         }
       },

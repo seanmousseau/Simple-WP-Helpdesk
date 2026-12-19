@@ -227,10 +227,11 @@ final class RepliesController extends WP_REST_Controller {
 		}
 
 		$type     = \wp_check_filetype( $file['path'] );
-		$filename = str_replace( array( "\r", "\n", '"', ';', '\\' ), '', basename( $file['path'] ) );
+		$names    = \get_comment_meta( $reply_id, '_swh_reply_orignames', true );
+		$original = is_array( $names ) && isset( $names[ $url ] ) && is_string( $names[ $url ] ) ? $names[ $url ] : '';
 		$response = new WP_REST_Response( null, 200 );
 		$response->header( 'Content-Type', '' !== (string) $type['type'] ? (string) $type['type'] : 'application/octet-stream' );
-		$response->header( 'Content-Disposition', 'attachment; filename="' . $filename . '"' );
+		$response->header( 'Content-Disposition', \swh_content_disposition( 'attachment', basename( $file['path'] ), $original ) );
 		$response->header( 'Content-Length', (string) $size );
 		$response->header( 'Cache-Control', 'no-store, private' );
 		$response->header( 'X-Content-Type-Options', 'nosniff' );

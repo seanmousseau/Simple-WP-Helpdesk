@@ -52,6 +52,9 @@ trait WebhookQueueHarness {
 	/** Seconds by which core gets post_date_gmt wrong when it has to derive it from the local time, as in the repeated hour in autumn. */
 	private int $gmt_drift = 0;
 
+	/** When true, add_post_meta() fails with a database error (it returns false and leaves the error on $wpdb). */
+	private bool $add_meta_fails = false;
+
 	/** When true, post meta cannot be read: core then returns '' and leaves an error on $wpdb. */
 	private bool $meta_reads_fail = false;
 
@@ -62,6 +65,9 @@ trait WebhookQueueHarness {
 	private $previous_wpdb;
 
 	private string $previous_log = '';
+
+	/** @var array<string, mixed> Transients set during the test. */
+	private array $transients = array();
 
 	private function boot_queue(): void {
 		WP_Mock::setUp();
@@ -104,6 +110,18 @@ trait WebhookQueueHarness {
 				$this->meta_cache = array();
 				return $changed;
 			},
+			'add_post_meta'      => function ( $id, $key, $value, $unique = false ) {
+				if ( $this->add_meta_fails ) {
+					$this->db->last_error = 'simulated database error';
+					return false;
+				}
+				if ( $unique && isset( $this->read_meta( (int) $id )[ $key ] ) ) {
+					return false;
+				}
+				$this->db->seed( 'wp_postmeta', array( 'post_id' => (int) $id, 'meta_key' => $key, 'meta_value' => (string) $value ) );
+				$this->meta_cache = array();
+				return true;
+			},
 			'update_meta_cache'  => fn() => true,
 			'get_comment'        => fn( $id = 0 ) => isset( $this->comments[ $id ] ) ? new \WP_Comment( $this->comments[ $id ] ) : null,
 			'get_comment_meta'   => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
@@ -122,6 +140,11 @@ trait WebhookQueueHarness {
 				return false;
 			},
 			'rest_url'           => fn( $path = '' ) => 'https://example.com/wp-json/' . ltrim( $path, '/' ),
+			'get_transient'      => fn( $key ) => $this->transients[ $key ] ?? false,
+			'set_transient'      => function ( $key, $value ) {
+				$this->transients[ $key ] = $value;
+				return true;
+			},
 			'register_post_type' => fn() => true,
 			'register_post_status' => fn() => true,
 		);
@@ -131,7 +154,11 @@ trait WebhookQueueHarness {
 	}
 
 	private function shut_down_queue(): void {
-		$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		ini_set( 'error_log', $this->previous_log );
 		unlink( $this->log_file );
 		WP_Mock::tearDown();

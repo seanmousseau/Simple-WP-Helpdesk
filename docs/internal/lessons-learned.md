@@ -288,6 +288,14 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 
 ---
 
+### A derived-table self-read inside an UPDATE deadlocked the version claim on MySQL 8.0 (4.2.2)
+
+**What bit us:** `TicketVersion::update()` picked the canonical row with `WHERE meta_id = ( SELECT m FROM ( SELECT MIN( meta_id ) ... ) AS t )` inside the UPDATE. On MySQL 8.0 two concurrent claims on one ticket deadlocked (ERROR 1213) in about 29% of pairs, so the loser got a 500 instead of the promised 409. MariaDB 10.6 and 11.4 did not. E2E section 77 caught it.
+
+**Lesson:** never read the table you update from inside the UPDATE. Read the row id first with a plain SELECT (no locks), then update by primary key; the compare-and-set stays in that one UPDATE. A real-database race run is the only test that shows this: the SQLite unit fakes cannot.
+
+---
+
 ## How this doc stays current
 
 - After any "we wasted N hours on X" moment, drop an entry here.

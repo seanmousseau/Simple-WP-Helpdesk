@@ -24,6 +24,7 @@ use function sanitize_email;
 use function sanitize_text_field;
 use function swh_bootstrap_ticket_identity;
 use function swh_bump_version_if_fields_changed;
+use function swh_validate_ticket_fields;
 use function swh_fire_ticket_created;
 use function swh_get_defaults;
 use function swh_get_string_meta;
@@ -348,6 +349,8 @@ final class TicketsController extends WP_REST_Controller {
 				'post_status'  => 'publish',
 				'post_title'   => sanitize_text_field( is_string( $subject ) ? $subject : '' ),
 				'post_content' => wp_kses_post( is_string( $body ) ? $body : '' ),
+				// Seed the version row, so the first compare-and-set has a row to match.
+				'meta_input'   => array( TicketVersion::META_KEY => 1 ),
 			),
 			true
 		);
@@ -422,6 +425,22 @@ final class TicketsController extends WP_REST_Controller {
 	 * @param WP_REST_Request $request Request object.
 	 */
 	public function update_item( $request ) {
+		$raw_id = $request->get_param( 'id' );
+		try {
+			return $this->patch_ticket( $request );
+		} finally {
+			// The claim covers this PATCH only; a later write in this process bumps again.
+			TicketVersion::release( is_numeric( $raw_id ) ? (int) $raw_id : 0 );
+		}
+	}
+
+	/**
+	 * The body of update_item(), run between the claim and its release.
+	 *
+	 * @param WP_REST_Request $request Request object.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	private function patch_ticket( $request ) {
 		$id_raw = $request->get_param( 'id' );
 		$id     = is_numeric( $id_raw ) ? (int) $id_raw : 0;
 		$post   = $this->resolve_ticket( $id );
@@ -429,17 +448,41 @@ final class TicketsController extends WP_REST_Controller {
 			return Errors::respond( Errors::NOT_FOUND, 404, __( 'Ticket not found.', 'simple-wp-helpdesk' ) );
 		}
 
-		// Optional optimistic-lock check. It runs before anything is written, and before
-		// the empty-patch shortcut so a stale client always learns it is stale.
+		// Optional optimistic lock. It runs before anything is written, and before the
+		// empty-patch shortcut, so a stale client learns it is stale even when it sent no
+		// fields. A patch with an invalid value is refused (400) before the version is taken.
 		$expected = $this->parse_expected_version( $request );
 		if ( $expected instanceof \WP_Error ) {
 			return $expected;
 		}
-		if ( null !== $expected && ! TicketVersion::check( $id, $expected ) ) {
-			return $this->version_conflict( $id );
-		}
 
 		$fields = $this->build_field_patch( $request );
+		if ( null !== $expected ) {
+			if ( empty( $fields ) ) {
+				// Q4: a patch with nothing to change only reads the version; it does not claim it.
+				if ( ! TicketVersion::check( $id, $expected ) ) {
+					return $this->version_conflict( $id );
+				}
+			} else {
+				// A request refused for bad input never moves the version: validate before claiming.
+				$invalid = swh_validate_ticket_fields( $fields );
+				if ( ! empty( $invalid ) ) {
+					return $this->validation_error( $invalid );
+				}
+				// One compare-and-set before any field is written: of two requests holding the
+				// same version exactly one wins, the other gets the 409 and writes nothing (#590).
+				try {
+					$won = TicketVersion::claim( $id, $expected );
+				} catch ( \RuntimeException $e ) {
+					// A database failure is not a conflict: the client must not retry as if it lost a race.
+					return Errors::respond( Errors::SERVER_ERROR, 500, __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ) );
+				}
+				if ( ! $won ) {
+					return $this->version_conflict( $id );
+				}
+			}
+		}
+
 		if ( empty( $fields ) ) {
 			// Nothing to do — return the current ticket. Audit-log this as a
 			// `write` attempt: the caller used a write-scope route, even if
@@ -458,7 +501,8 @@ final class TicketsController extends WP_REST_Controller {
 
 		// A stored change must move the version, or a client holding the old one would
 		// pass the next check; a request that stored the same values must not. A status
-		// change has already bumped inside swh_set_ticket_status(). This also covers a
+		// change has already bumped inside swh_set_ticket_status(), and a claimed request
+		// raised it when it won the claim (the helper then adds nothing). This also covers a
 		// partial patch: the helper writes the valid fields before it reports the invalid
 		// ones, and an unannounced write would defeat the check.
 		swh_bump_version_if_fields_changed( $id, $before, $version_before );

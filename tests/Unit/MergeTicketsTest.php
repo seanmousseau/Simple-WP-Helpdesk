@@ -27,6 +27,9 @@ require_once dirname( __DIR__ ) . '/Support/ReplyPathHarness.php';
 final class MergeTicketsTest extends TestCase {
 	use ReplyPathHarness;
 
+	/** @var int[] Meta ID (the post ID here) of every successful version UPDATE. */
+	private array $version_updates = array();
+
 	/** @var array<string, mixed> Captured update_post_meta calls keyed "post_id:meta_key". */
 	private array $meta_writes = array();
 
@@ -62,6 +65,19 @@ final class MergeTicketsTest extends TestCase {
 			require_once __DIR__ . '/_csat_absint_stub.php';
 		}
 		$this->load_reply_path_files();
+		require_once dirname( __DIR__ ) . '/Support/VersionWpdb.php';
+		// TicketVersion changes the version in one SQL statement; nothing here needs its result.
+		$this->saved_wpdb = array( $GLOBALS['wpdb'] ?? null );
+		$GLOBALS['wpdb']  = new \SWH\Tests\Support\VersionWpdb(
+			function ( int $meta_id ): int {
+				$this->version_updates[] = $meta_id; // The post ID stands in for the meta ID.
+				return 1;
+			}
+		);
+		$this->version_updates = array();
+		\SWH\Concurrency\TicketVersion::forget_claims();
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return_arg' => 1 ) );
 
 		WP_Mock::userFunction(
@@ -350,6 +366,17 @@ final class MergeTicketsTest extends TestCase {
 		// — implicit in the absence of exceptions thrown by the email primitives.
 	}
 
+	/** The target gains the source's replies and files, so its version moves exactly once (invariant #18). */
+	public function test_merging_raises_the_target_version(): void {
+		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta( 1, 22, array(), array() );
+
+		$this->assertTrue( swh_merge_tickets( 1, 22 ) );
+
+		$this->assertCount( 1, array_keys( $this->version_updates, 22, true ), 'Exactly one successful version UPDATE on the target.' );
+	}
+
 	public function test_a_ticket_cannot_be_merged_into_itself(): void {
 		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) ) );
 		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
@@ -440,7 +467,7 @@ final class MergeTicketsTest extends TestCase {
 			$this->assertFalse( $event[2], 'System notes are not staff replies.' );
 			$this->assertSame( array( '_is_internal_note' => '1' ), $event[3], 'Marked internal before the event fires.' );
 		}
-		$this->assertSame( 0, $this->version_bumps( 22 ), 'System notes never bump (invariant #18).' );
+		$this->assertSame( 1, $this->version_bumps( 22 ), 'The merge raises the target once; the system notes add nothing (invariant #18).' );
 		$this->assertSame( 1, $this->version_bumps( 1 ), 'Closing the source bumps it once.' );
 		$this->assertArrayNotHasKey( '_swh_last_activity_at', $this->post_meta[22] );
 		$this->assertArrayNotHasKey( '_swh_unread', $this->post_meta[22] );

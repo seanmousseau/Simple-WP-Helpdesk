@@ -71,6 +71,8 @@ final class PayloadTest extends TestCase {
 		WP_Mock::userFunction( 'get_post', array( 'return' => fn( $id = 0 ) => $id > 0 ? ( $this->posts[ $id ] ?? null ) : $this->posts[42] ) );
 		WP_Mock::userFunction( 'get_comment', array( 'return' => fn( $id = 0 ) => $this->comments[ $id ] ?? null ) );
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->post_meta[ $id ][ $key ] ?? '' ) );
+		// A ticket with no version row is seeded on first read.
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );
 		WP_Mock::userFunction( 'get_comment_meta', array( 'return' => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '' ) );
 		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $fallback = false ) => $fallback ) );
 		WP_Mock::userFunction( 'get_userdata', array( 'return' => fn( $id ) => false ) );
@@ -79,7 +81,11 @@ final class PayloadTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		WP_Mock::tearDown();
 	}
 

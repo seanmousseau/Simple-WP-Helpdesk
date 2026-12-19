@@ -686,7 +686,8 @@ def test_07_technician_workflow(page: Page):
     wp_logout(page)
     href = wp_login(page, TECH1_USER, TECH1_PASS)
     check("tech1 login: success",
-          "wp-admin" in href or "wp-login" not in href, f"href={href[:60]}")
+          "wp-admin" in href or "wp-login" not in href,
+          "tech1 login did not reach wp-admin")
 
     _navigate_admin_list(page)
     check("tech1: assigned ticket visible in list",
@@ -1468,6 +1469,15 @@ def test_23_file_attachments(page: Page):
             check("attachment: _swh_attachment_orignames meta populated with original filename",
                   readable_filename in orig_names,
                   f"orignames meta: {orig_names[:120]!r}")
+
+            # v4.2.2 (#619): the stored name carries a random suffix, so a deleted name is never issued again.
+            stored_url = wpcli(
+                f"eval '$a = get_post_meta({attach_id}, \"_ticket_attachments\", true); "
+                f"echo is_array($a) && !empty($a) ? basename($a[0]) : \"\";'"
+            )
+            check("attachment: stored file name has a 16-hex random suffix (#619)",
+                  bool(re.fullmatch(r"[A-Za-z0-9._-]+-[0-9a-f]{16}\.txt", stored_url or "")),
+                  f"stored name: {stored_url!r}")
 
             wp_login(page, ADMIN_USER, ADMIN_PASS)
 
@@ -5721,6 +5731,65 @@ def test_77_rest_tickets_crud(page: Page):
                         body={"priority": "Medium"})
         check("77 rest crud: PATCH without expected_version → 200",
               r.status == 200, f"got {r.status}: {r.text()[:200]}")
+
+        # ── One winner (#590): two PATCHes holding the same version, sent at once ──
+        # Plain HTTP in two threads (the Playwright page is not thread-safe).
+        import ssl
+        import threading
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        from rest_helpers import _rest_url
+
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        v_race = (r.json() if r.status == 200 else {}).get("version")
+        check("77 rest crud: race setup read a version", isinstance(v_race, int), f"got {v_race!r}")
+        if not isinstance(v_race, int):
+            screenshot(page, "77_rest_tickets_crud")
+            return
+        url = _rest_url(page, f"/tickets/{tid}")
+        # Certificates are verified (the default context); urlopen would also open file: and ftp: URLs.
+        ctx = ssl.create_default_context()
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            check("77 rest crud: race test URL is http or https", False, f"got {url!r}")
+            screenshot(page, "77_rest_tickets_crud")
+            return
+        outcome: dict = {}
+        gate = threading.Barrier(2)
+
+        def _patch(label: str, priority: str) -> None:
+            req = urllib.request.Request(
+                url, method="PATCH",
+                data=json.dumps({"priority": priority, "expected_version": v_race}).encode(),
+                headers={"Authorization": f"Bearer {write_key['plaintext']}",
+                         "Content-Type": "application/json"},
+            )
+            gate.wait()
+            try:
+                with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
+                    outcome[label] = (resp.status, json.loads(resp.read() or b"{}"))
+            except urllib.error.HTTPError as exc:
+                outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))
+            except urllib.error.URLError as exc:
+                outcome[label] = (0, {"error": str(exc.reason)})
+
+        threads = [threading.Thread(target=_patch, args=("a", "Low")),
+                   threading.Thread(target=_patch, args=("b", "High"))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        statuses = sorted(code for code, _ in outcome.values())
+        check("77 rest crud: two parallel PATCHes with one expected_version → one 200, one 409",
+              statuses == [200, 409], f"got {statuses!r}: {outcome!r}")
+        winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
+        won_priority = {"a": "Low", "b": "High"}.get(winner or "")
+        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+        final = r.json() if r.status == 200 else {}
+        check("77 rest crud: the final ticket is the 200 request's, and the version rose once",
+              final.get("priority") == won_priority and final.get("version") == v_race + 1,
+              f"got priority={final.get('priority')!r} version={final.get('version')!r}; "
+              f"winner priority={won_priority!r}, version was {v_race!r}")
 
     screenshot(page, "77_rest_tickets_crud")
 

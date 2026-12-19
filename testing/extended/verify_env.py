@@ -136,19 +136,14 @@ def check_password_lengths() -> list[str]:
     file-contents length. A mismatch usually means shell variable expansion
     inside double quotes ate part of the value (e.g. `pa$sword` → `pa`).
 
-    Returns a list of human-readable problem descriptions.
+    Returns the names of the variables that mismatch (never their values or
+    lengths).
     """
     expected = parse_secrets_file_lengths()
-    problems = []
-    for name, exp_len in expected.items():
-        runtime = os.environ.get(name, "")
-        if len(runtime) != exp_len:
-            problems.append(
-                f"{name}: runtime length is {len(runtime)} but the file has "
-                f"{exp_len} chars — shell expansion likely consumed part of "
-                f"the value. Fix: switch to single quotes in the env file."
-            )
-    return problems
+    return [
+        name for name, exp_len in expected.items()
+        if len(os.environ.get(name, "")) != exp_len
+    ]
 
 
 def check_ssh_wpcli() -> Optional[str]:
@@ -259,8 +254,10 @@ def main() -> int:
     if pw_problems:
         failed = True
         report(False, "password length mismatch detected")
-        for p in pw_problems:
-            print(f"      • {p}")
+        print("      Mismatched variables (shell expansion likely consumed part of")
+        print("      the value; switch to single quotes in the env file):")
+        for var_name in pw_problems:
+            print(f"      • {var_name}")
     else:
         report(True, "password lengths match the secrets-file values",
                f"checked {len(LENGTH_CHECK_VARS)} keys")

@@ -23,12 +23,9 @@ use function __;
 use function current_user_can;
 use function get_current_user_id;
 use function swh_get_defaults;
-use function swh_get_int_meta;
 use function swh_get_option;
-use function swh_get_string_meta;
-use function swh_bump_version_if_fields_changed;
-use function swh_ticket_fields_snapshot;
 use function swh_update_ticket_fields;
+use function swh_validate_ticket_fields;
 use function register_rest_route;
 use function wp_set_post_terms;
 
@@ -36,7 +33,7 @@ use function wp_set_post_terms;
  * REST controller: POST /swh/v1/bulk-action
  *
  * Applies status/assign/priority/tag/close across selected tickets.
- * Per-ticket optimistic concurrency via TicketVersion::check().
+ * Per-ticket optimistic concurrency: TicketVersion::claim() takes each ticket's version before it is written.
  * Returns { succeeded[], conflicts: [{id, version_now}] }.
  * Cap: 200 tickets per request.
  */
@@ -139,17 +136,47 @@ class BulkController extends WP_REST_Controller {
 				);
 				continue;
 			}
+			// A refused value never moves the version: validate before claiming (like the single-ticket paths).
+			$fields = $this->fields_for( $action, $params );
+			if ( null !== $fields ) {
+				$invalid = swh_validate_ticket_fields( $fields );
+				if ( ! empty( $invalid ) ) {
+					$conflicts[] = array(
+						'id'          => $id,
+						'version_now' => TicketVersion::current( $id ),
+						'error'       => 'invalid_value',
+						'message'     => $this->first_message( $invalid ),
+					);
+					continue;
+				}
+			}
 			$raw_expected = isset( $version_map[ $id ] ) ? $version_map[ $id ] : 0;
 			$expected     = is_scalar( $raw_expected ) ? (int) $raw_expected : 0;
-			$current      = TicketVersion::current( $id );
-			if ( $current !== $expected ) {
+			// One compare-and-set per ticket, before anything is written (#590).
+			try {
+				$won = TicketVersion::claim( $id, $expected );
+			} catch ( \RuntimeException $e ) {
+				// Not a stale version: the caller must not retry it as one.
 				$conflicts[] = array(
 					'id'          => $id,
-					'version_now' => $current,
+					'version_now' => TicketVersion::current( $id ),
+					'error'       => 'server_error',
 				);
 				continue;
 			}
-			$failure = $this->apply( $action, $id, $params );
+			if ( ! $won ) {
+				$conflicts[] = array(
+					'id'          => $id,
+					'version_now' => TicketVersion::current( $id ),
+				);
+				continue;
+			}
+			try {
+				$failure = $this->apply( $action, $id, $params );
+			} finally {
+				// The claim covers this ticket's write only; a later write in this process bumps again.
+				TicketVersion::release( $id );
+			}
 			if ( null !== $failure ) {
 				// Refused for this ticket (unknown status/priority/assignee):
 				// nothing was stored. Reported like not_found/forbidden.
@@ -186,46 +213,63 @@ class BulkController extends WP_REST_Controller {
 	 * @return string|null Reason the ticket was refused (nothing stored), or null.
 	 */
 	protected function apply( string $action, int $id, array $params ): ?string {
-		switch ( $action ) {
-			case 'status':
-				$status = isset( $params['status'] ) && is_string( $params['status'] ) ? $params['status'] : '';
-				return $this->update_fields( $id, array( 'status' => $status ) );
-			case 'close':
-				return $this->update_fields( $id, array( 'status' => $this->closed_status_label() ) );
-			case 'assign':
-				$raw_assignee = isset( $params['assignee'] ) ? $params['assignee'] : 0;
-				return $this->update_fields( $id, array( 'assignee' => is_scalar( $raw_assignee ) ? $raw_assignee : 0 ) );
-			case 'priority':
-				$priority = isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '';
-				return $this->update_fields( $id, array( 'priority' => $priority ) );
-			case 'tag':
-				$raw_tags       = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
-				$tags           = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
-				$append         = ! empty( $params['append'] );
-				$before         = swh_ticket_fields_snapshot( $id );
-				$version_before = TicketVersion::current( $id );
-				wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );
-				swh_bump_version_if_fields_changed( $id, $before, $version_before );
-				return null;
+		$fields = $this->fields_for( $action, $params );
+		if ( null !== $fields ) {
+			return $this->update_fields( $id, $fields );
+		}
+		if ( 'tag' === $action ) {
+			$raw_tags = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
+			$tags     = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
+			$append   = ! empty( $params['append'] );
+			// bulk_action() claimed the version before this runs, so the change is already counted.
+			wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );
 		}
 		return null;
 	}
 
 	/**
+	 * The helper fields an action writes, or null when it writes none (tag, unknown action).
+	 *
+	 * @param string  $action Action key.
+	 * @param mixed[] $params Action parameters.
+	 * @return array<string,mixed>|null
+	 */
+	private function fields_for( string $action, array $params ): ?array {
+		switch ( $action ) {
+			case 'status':
+				return array( 'status' => isset( $params['status'] ) && is_string( $params['status'] ) ? $params['status'] : '' );
+			case 'close':
+				return array( 'status' => $this->closed_status_label() );
+			case 'assign':
+				$raw_assignee = isset( $params['assignee'] ) ? $params['assignee'] : 0;
+				return array( 'assignee' => is_scalar( $raw_assignee ) ? $raw_assignee : 0 );
+			case 'priority':
+				return array( 'priority' => isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '' );
+		}
+		return null;
+	}
+
+	/**
+	 * First non-empty message of a field-error map.
+	 *
+	 * @param array<string,string> $errors Field key => reason.
+	 */
+	private function first_message( array $errors ): string {
+		$message = reset( $errors );
+		return is_string( $message ) && '' !== $message ? $message : __( 'The ticket could not be updated.', 'simple-wp-helpdesk' );
+	}
+
+	/**
 	 * Run one field change through swh_update_ticket_fields().
 	 *
-	 * A status change bumps the version inside swh_set_ticket_status(); for the
-	 * other fields exactly one bump is added here, and only when the stored
-	 * value really changed.
+	 * The version was claimed by bulk_action() before this runs, so nothing
+	 * here bumps it (swh_set_ticket_status() skips its bump for a claimed ticket).
 	 *
 	 * @param int                 $id     Ticket post ID.
 	 * @param array<string,mixed> $fields Fields for the helper.
 	 * @return string|null First error message, or null on success.
 	 */
 	private function update_fields( int $id, array $fields ): ?string {
-		$old_priority = swh_get_string_meta( $id, '_ticket_priority' );
-		$old_assignee = swh_get_int_meta( $id, '_ticket_assigned_to' );
-
 		$result = swh_update_ticket_fields(
 			$id,
 			$fields,
@@ -235,13 +279,7 @@ class BulkController extends WP_REST_Controller {
 			)
 		);
 		if ( ! $result['ok'] ) {
-			$message = reset( $result['errors'] );
-			return is_string( $message ) && '' !== $message ? $message : __( 'The ticket could not be updated.', 'simple-wp-helpdesk' );
-		}
-		if ( ! isset( $fields['status'] )
-			&& ( swh_get_string_meta( $id, '_ticket_priority' ) !== $old_priority
-				|| swh_get_int_meta( $id, '_ticket_assigned_to' ) !== $old_assignee ) ) {
-			TicketVersion::bump( $id );
+			return $this->first_message( $result['errors'] );
 		}
 		return null;
 	}

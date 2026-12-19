@@ -3,7 +3,7 @@ Contributors: seanmousseau
 Tags: helpdesk, tickets, support, customer service, ticketing
 Requires at least: 6.0
 Tested up to: 6.7
-Stable tag: 4.2.1
+Stable tag: 4.2.2
 Requires PHP: 8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -73,6 +73,13 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 5. Settings page — Email Templates tab
 
 == Changelog ==
+
+= 4.2.2 =
+* Security: New uploads get a random suffix in their stored name, so a deleted file's name is never reused and an old link cannot open another ticket's file. Downloads and emails still show the original name. (#619)
+* Fixed: Two requests that hold the same ticket version can no longer both succeed; one gets 409 and writes nothing. A database error while claiming the version on a write now returns 500 (`swh_rest_server_error`); on the read-only paths (empty patch, mark-read) a database error while reading the version can still answer 409. (#590)
+* Fixed: Simultaneous webhook changes (saves, failures, pauses, results) no longer overwrite each other. (#587, #623)
+* Changed: A PATCH with `expected_version` that mixes valid and invalid fields is refused whole. The inbox drawer answers 400 with a message for a value it cannot accept.
+* Changed: Webhook events stored before a webhook was paused and enabled again are not sent after the resume.
 
 = 4.2.1 =
 * Fixed: Correctness patch. Saves that fail now leave nothing behind (uploaded files, half-saved replies); deletes check every file first; attachment retention parks a file it cannot delete for a day instead of blocking. (#588, #599)
@@ -416,6 +423,9 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: Internationalization (i18n) support
 
 == Upgrade Notice ==
+
+= 4.2.2 =
+New uploads get a random suffix in their stored name; files uploaded earlier keep theirs. A ticket PATCH with expected_version that mixes valid and invalid fields is now refused whole. Safe drop-in upgrade.
 
 = 4.2.1 =
 Correctness patch. A reply's attachment link in REST and webhooks now needs an API key with read scope to download, or a logged-in WordPress user with the right capability (files in the helpdesk folder only; Media Library files stay public). REST clients that send `"expected_version": null` in a ticket PATCH now get a 400 and must leave the key out. No data-shape changes otherwise; safe drop-in upgrade.

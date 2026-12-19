@@ -10,9 +10,12 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\BulkController;
+use SWH\Tests\Support\VersionWpdb;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
+
+require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class BulkControllerContractTest extends TestCase {
 
@@ -22,7 +25,34 @@ final class BulkControllerContractTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		if ( $this->wpdb_swapped ) {
+			if ( null === $this->previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				$GLOBALS['wpdb'] = $this->previous_wpdb;
+			}
+			$this->wpdb_swapped = false;
+		}
 		WP_Mock::tearDown();
+	}
+
+	/** @var mixed */
+	private $previous_wpdb;
+
+	/** Whether this test replaced the global, so tearDown() restores it even when it was unset before. */
+	private bool $wpdb_swapped = false;
+
+	/**
+	 * The ticket version is claimed in one SQL statement; this database changes $rows rows
+	 * (0 = the version moved on, 1 = the claim is won) and the version row already exists.
+	 */
+	private function claim_db( int $rows ): void {
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$this->wpdb_swapped  = true;
+		$GLOBALS['wpdb']     = new VersionWpdb( fn(): int => $rows );
+		\SWH\Concurrency\TicketVersion::forget_claims();
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 	}
 
 	public function test_400_envelope_when_too_many_tickets(): void {
@@ -89,6 +119,7 @@ final class BulkControllerContractTest extends TestCase {
 	}
 
 	public function test_conflict_entry_for_stale_version_omits_error_field(): void {
+		$this->claim_db( 0 );
 		// When the conflict is purely a version mismatch (post exists, user has cap,
 		// just stale), the conflict entry has { id, version_now } — no `error` key.
 		// This contract matters because the React inbox uses absence-of-error to

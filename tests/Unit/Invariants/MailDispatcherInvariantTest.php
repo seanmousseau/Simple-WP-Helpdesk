@@ -27,11 +27,11 @@ class MailDispatcherInvariantTest extends SourceScanTestCase {
 		$pattern = '/(?<![A-Za-z0-9_])\\\\?wp_mail\s*\(/';
 
 		// Allow-list:
-		//   includes/class-email.php:142 — the swh_send_email() dispatcher itself (real call).
-		//   includes/class-email.php:145 — diagnostic string `'wp_mail() failed'` inside error_log() (text, not a call).
+		//   includes/class-email.php:143 — the swh_send_email() dispatcher itself (real call).
+		//   includes/class-email.php:146 — diagnostic string `'wp_mail() failed'` inside error_log() (text, not a call).
 		$allow = array(
-			'includes/class-email.php:142',
-			'includes/class-email.php:145',
+			'includes/class-email.php:143',
+			'includes/class-email.php:146',
 		);
 
 		$this->assertSourceMatchesAllowList(

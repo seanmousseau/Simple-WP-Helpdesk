@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "composer"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     cooldown:
@@ -18,6 +19,7 @@ updates:
 
   - package-ecosystem: "pip"
     directory: "/testing"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     cooldown:
@@ -26,6 +28,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     cooldown:
@@ -35,6 +38,7 @@ updates:
   # npm: only the @wordpress/scripts toolchain (build-only, not shipped to users).
   - package-ecosystem: "npm"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     cooldown:

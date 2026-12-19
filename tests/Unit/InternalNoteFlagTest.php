@@ -121,12 +121,20 @@ final class InternalNoteFlagTest extends TestCase {
 		$GLOBALS['wpdb']          = new class() {
 			public string $options = 'wp_options';
 
+			public string $postmeta = 'wp_postmeta';
+
+			public string $last_error = '';
+
 			public function prepare( string $sql, ...$args ): string {
 				return $sql;
 			}
 
 			public function query( string $sql ): int {
 				return 0;
+			}
+
+			public function get_var( string $sql ): ?string {
+				return '1';
 			}
 		};
 		$this->options['swh_autoclose_days']  = 3;
