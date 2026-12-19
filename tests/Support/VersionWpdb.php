@@ -45,6 +45,25 @@ final class VersionWpdb {
 		);
 	}
 
+	/**
+	 * The canonical-row read. The fake keeps no meta_id, so the post ID stands in for it.
+	 *
+	 * @return string|null
+	 */
+	public function get_var( string $sql ) {
+		$this->queries[]  = $sql;
+		$this->last_error = '';
+		if ( $this->fails ) {
+			$this->last_error = 'forced failure';
+			return null;
+		}
+		if ( 1 !== preg_match( "/^SELECT MIN\( meta_id \) FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version'\$/", $sql, $m ) ) {
+			$this->last_error = 'unexpected statement';
+			return null;
+		}
+		return $m[1];
+	}
+
 	/** @return int|false Rows changed. */
 	public function query( string $sql ) {
 		if ( is_callable( $this->before_query ) ) {
@@ -58,7 +77,7 @@ final class VersionWpdb {
 			$this->last_error = 'forced failure';
 			return false;
 		}
-		if ( 1 !== preg_match( "/^UPDATE \S+ SET meta_value = meta_value \+ 1 WHERE meta_id = \( SELECT m FROM \( SELECT MIN\( meta_id \) AS m FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version' \) AS t \)(?: AND meta_value = '(.*)')?\$/", $sql, $m ) ) {
+		if ( 1 !== preg_match( "/^UPDATE \S+ SET meta_value = meta_value \+ 1 WHERE meta_id = (\d+)(?: AND meta_value = '(.*)')?\$/", $sql, $m ) ) {
 			$this->last_error = 'unexpected statement';
 			return false;
 		}
