@@ -110,9 +110,14 @@ What changes compared with `WP_UnitTestCase`:
 - **Writes commit for real.** The stock test case wraps each test in a
   transaction and rolls it back, and a second connection cannot see
   uncommitted rows. `DbTestCase` turns that off. In exchange, register every
-  post you create with `track_post()`. `tear_down()` deletes those posts and
-  every `swh_%` option, restores table engines and closes the extra
-  connections.
+  post you create with `track_post()`. `set_up()` snapshots every `swh_%`
+  row of the options table (name, value, autoload). `tear_down()` deletes the
+  tracked posts, puts the `swh_%` options back to that snapshot (it deletes
+  the ones the test added and writes back the ones it changed or deleted, so
+  the options `swh_activate()` created in the bootstrap survive), clears the
+  option caches, restores table engines and closes the extra connections.
+  Other committed rows (users, terms, untracked posts) are not cleaned up
+  until the class ends.
 - **Groups:** the base class carries `@group integration` and `@group db`,
   and PHPUnit 9 passes them on to subclasses. Repeat them on your class
   anyway so a reader can see them. The integration config runs only the
@@ -194,15 +199,26 @@ sides are plugin code, for example the same `claim()` call on A and B.
 
 ## CI integration
 
-Not yet. The current `Test Integration` workflow plan (PR 7.1+) needs:
+The `integration` job in `.github/workflows/php-tests.yml` runs on every push and
+pull request, once per database: `mysql:8.0.46`, `mariadb:10.6.28` and
+`mariadb:11.4.14` (service images pinned by exact tag). Each leg sets
+`DB_MATRIX_VENDOR` (`mysql` or `mariadb`), runs `bin/install-wp-tests.sh
+swh_phpunit_test root root 127.0.0.1:3306` and then `make test-integration`.
+The verified WordPress core is cached under `.cache/wp-core`, keyed on the pinned
+version and SHA-256. The three `integration (...)` checks are required checks
+in branch protection. The test config blocks outbound HTTP, so a leg makes no
+request except the core download on a cache miss.
 
-- A MySQL service container in the workflow YAML
-- `bin/install-wp-tests.sh` invocation as a CI step
-- Cache management for `vendor/wp-phpunit` between runs
+To run the same suite locally without installing a database:
 
-Until that PR lands, integration tests run locally (and as part of the RC
-extended-test runbook). They are **NOT** in the per-push gate; the per-push
-gate stays Unit + Invariants (fast).
+```bash
+make test-integration-docker
+```
+
+It starts the compose `db` service (MySQL 8.0), runs the installer and the suite
+inside `phptest`, and stops `db` afterwards only if it started it. Set
+`WP_TESTS_SKIP_INSTALL=1` to make `make test-integration` skip its check for
+`wp-tests-config.php` (for a config supplied some other way).
 
 ## Why not move ALL REST tests here?
 

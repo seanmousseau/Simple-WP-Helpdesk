@@ -322,7 +322,7 @@ Six PRs, each independently mergeable. Each PR turns red cells into green for on
 - `tests/Integration/bootstrap.php` — wp-phpunit framework loader; activates the plugin via `tests_add_filter('muplugins_loaded', ...)`.
 - `phpunit-integration.xml` — config; only runs files under `tests/Integration/` and the `integration` group.
 - `tests/Integration/Rest/PermissionCallbackTest.php` — proof-of-pattern: 4 tests exercising the real WP REST server + real auth state. Covers anonymous-rejection, admin-pass, subscriber-rejection, and the load-bearing restricted-to-assigned per-ticket gate that the mocked Contract tests structurally can't reach.
-- `make test-integration` target with clear pre-flight diagnostics when DB or config missing.
+- `make test-integration` target with clear pre-flight diagnostics when DB or config missing, and `make test-integration-docker` to run it against the compose `db` service.
 - `tests/Integration/README.md` — full operator setup + writing-tests guide.
 
 **Sweeps queued (PR 7.1+):**
@@ -333,7 +333,7 @@ Six PRs, each independently mergeable. Each PR turns red cells into green for on
     - `rest_*` filters wrapping responses
     - Concurrent writes against `TicketVersion::claim` (real 409 race against MySQL)
     - Meta_query joins for the inbox filter (v4.0.0 default-view regression class)
-- 7.3 — Wire `make test-integration` into a new CI job with a MySQL service container.
+- 7.3 — Wire `make test-integration` into a new CI job with a MySQL service container. **Done (v4.2.3):** job `integration` in `.github/workflows/php-tests.yml` runs on MySQL 8.0, MariaDB 10.6 and MariaDB 11.4 (exact-tag service images); `make test-integration-docker` runs it locally.
 
 **What the mocked layer cannot test (the trigger for this PR):**
 

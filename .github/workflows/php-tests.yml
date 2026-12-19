@@ -54,6 +54,74 @@ jobs:
         if: matrix.php == '8.2'
         run: make phpunit-isolated
 
+  integration:
+    # wp-phpunit suite against a real database, on each supported server. The
+    # three "integration (...)" check names are required checks (branch protection).
+    name: integration (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: mysql:8.0.46
+            vendor: mysql
+            health: mysqladmin ping -h 127.0.0.1 -proot
+          - service: mariadb:10.6.28
+            vendor: mariadb
+            health: healthcheck.sh --connect --innodb_initialized
+          - service: mariadb:11.4.14
+            vendor: mariadb
+            health: healthcheck.sh --connect --innodb_initialized
+    services:
+      db:
+        image: ${{ matrix.service }}
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DB_MATRIX_VENDOR: ${{ matrix.vendor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        with:
+          php-version: '8.2'
+          extensions: mysqli
+          tools: composer:v2
+          coverage: none
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: vendor
+          key: composer-8.2-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-8.2-
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-scripts
+
+      - name: Cache WordPress core
+        # Key = pinned version + pinned SHA-256 from bin/install-wp-tests.sh; the
+        # installer verifies the archive again whenever it downloads.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/wp-core
+          key: wp-core-6.9.12-9a3c0b04cb05186f6b2cad955bd6b0d709ea21985476c8ace425ffd336fcb513
+
+      - name: Install the WordPress test environment
+        run: bash bin/install-wp-tests.sh swh_phpunit_test root root 127.0.0.1:3306
+
+      - name: Integration tests
+        run: make test-integration
+
   openapi:
     name: OpenAPI — lint + YAML/JSON sync
     runs-on: ubuntu-latest

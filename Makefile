@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help lint phpcs phpstan phpunit phpunit-isolated test-invariants test-integration matrix-lint visual visual-update semgrep test test-docker e2e e2e-docker coverage test-all js-build bench test-extended test-extended-cleanup test-extended-verify
+.PHONY: help lint phpcs phpstan phpunit phpunit-isolated test-invariants test-integration test-integration-docker matrix-lint visual visual-update semgrep test test-docker e2e e2e-docker coverage test-all js-build bench test-extended test-extended-cleanup test-extended-verify
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*##"}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -48,7 +48,7 @@ test-invariants: ## L1 invariant tests (source-pattern checks; see docs/internal
 	@echo "✓ Invariants passed"
 
 test-integration: ## wp-phpunit integration tests (requires MySQL test DB; see tests/Integration/README.md)
-	@if [ ! -f tests/Integration/wp-tests-config.php ]; then \
+	@if [ -z "$$WP_TESTS_SKIP_INSTALL" ] && [ ! -f tests/Integration/wp-tests-config.php ]; then \
 	  echo "  ✗ tests/Integration/wp-tests-config.php missing — run bin/install-wp-tests.sh first."; \
 	  echo "    Example: bin/install-wp-tests.sh swh_phpunit_test root '' 127.0.0.1:3306"; \
 	  exit 2; \
@@ -59,6 +59,18 @@ test-integration: ## wp-phpunit integration tests (requires MySQL test DB; see t
 	fi
 	@echo "→ Integration tests (real WP REST server, real DB)..."
 	@vendor/bin/phpunit --configuration phpunit-integration.xml
+
+test-integration-docker: ## Integration suite in phptest against the compose db service (stops db afterwards only if it started it)
+	@set -e; \
+	 f="$(CURDIR)/docker-compose.test.yml"; \
+	 started=""; \
+	 if [ -z "$$(docker compose -f $$f ps --status running -q db)" ]; then started=1; fi; \
+	 trap 'if [ -n "$$started" ]; then docker compose -f $$f stop db >/dev/null; fi' EXIT; \
+	 echo "→ Starting db (waits until healthy)..."; \
+	 docker compose -f $$f up -d --wait db; \
+	 echo "→ Installing the test environment and running the integration suite..."; \
+	 docker compose -f $$f run --rm --no-deps phptest \
+	   "composer install --no-interaction --prefer-dist --no-scripts && bash bin/install-wp-tests.sh swh_phpunit_test root root db:3306 && DB_MATRIX_VENDOR=mysql make test-integration"
 
 matrix-lint: ## Summarise test coverage matrix (docs/internal/test-coverage-matrix.md)
 	@php bin/matrix-lint.php
@@ -111,7 +123,7 @@ test: lint phpcs phpstan phpunit test-invariants matrix-lint semgrep ## Full loc
 
 test-docker: ## Full gate inside phptest container (no host PHP/semgrep needed)
 	@echo "→ Running full gate inside phptest container..."
-	@docker compose -f docker-compose.test.yml run --rm phptest
+	@docker compose -f docker-compose.test.yml run --rm --no-deps phptest
 	@echo "✅ Docker gate passed."
 
 e2e: ## Playwright E2E tests (needs a WP target: WP_MODE=docker, or testing/.env, or run under ~/bin/bao-env secret/dev/wordpress-testing --)
