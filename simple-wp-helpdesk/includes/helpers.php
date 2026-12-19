@@ -234,9 +234,9 @@ function swh_jsx_runtime_polyfill_register(): void {
 	if ( wp_script_is( 'react-jsx-runtime', 'registered' ) ) {
 		return; // WP 6.6+ — native runtime present.
 	}
-	// Empty src — WP treats this as a virtual handle that just holds inline
-	// scripts and propagates the wp-element dep.
-	wp_register_script( 'react-jsx-runtime', '', array( 'wp-element' ), SWH_VERSION, true );
+	// `false` src — WP's documented virtual handle: it holds inline scripts and
+	// propagates the wp-element dep without loading a file.
+	wp_register_script( 'react-jsx-runtime', false, array( 'wp-element' ), SWH_VERSION, true );
 	$polyfill = <<<'JS'
 ( function () {
     if ( window.ReactJSXRuntime || ! ( window.wp && window.wp.element ) ) return;
