@@ -1,8 +1,11 @@
 /**
  * Simple WP Helpdesk — reporting dashboard charts.
  *
- * Fetches metrics from the swh_report_data AJAX endpoint and renders
- * Chart.js charts on the Reports admin page.
+ * Renders report payloads onto the Reports admin page. This file never
+ * fetches: the reports-v2 bundle owns the range bar and the swh_report_data
+ * requests, then dispatches `swh:report-refresh` on `document` with
+ * detail = { type, payload }, where payload is { data, range, prior,
+ * prior_range } or { __error: string }.
  *
  * @since 3.0.0
  * @package Simple_WP_Helpdesk
@@ -30,42 +33,17 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		return ( h > 0 ? h + 'h ' : '' ) + m + 'm';
 	}
 
-	/**
-	 * Posts to the AJAX endpoint and returns a Promise resolving to the response data.
-	 *
-	 * @param {string} type - The report type key.
-	 * @returns {Promise<*>} Resolves with the data payload on success.
-	 */
+	var kpiIds = [ 'total', 'open', 'resolution', 'first-response' ];
+
 	/**
 	 * Shows the empty-state placeholder and hides the canvas for a chart.
 	 *
-	 * @param {HTMLElement} canvas   - The chart canvas element.
-	 * @param {HTMLElement} emptyEl  - The empty-state paragraph element.
+	 * @param {HTMLElement} canvas  - The chart canvas element.
+	 * @param {HTMLElement} emptyEl - The empty-state paragraph element.
 	 */
 	function showEmpty( canvas, emptyEl ) {
 		if ( canvas ) { canvas.hidden = true; }
 		if ( emptyEl ) { emptyEl.hidden = false; }
-	}
-
-	function fetchReport( type ) {
-		var body = new URLSearchParams();
-		body.append( 'action', 'swh_report_data' );
-		body.append( 'nonce', swhReports.nonce );
-		body.append( 'type', type );
-		return fetch( swhReports.ajaxurl, { method: 'POST', body: body } )
-			.then( function ( r ) {
-				if ( ! r.ok ) {
-					throw new Error( 'HTTP ' + r.status );
-				}
-				return r.json();
-			} )
-			.then( function ( json ) {
-				if ( json.success ) { return json.data; }
-				return { __error: true, message: ( json.data && json.data.message ) ? json.data.message : 'Report unavailable.' };
-			} )
-			.catch( function ( e ) {
-				return { __error: true, message: ( e && e.message ) ? e.message : 'Request failed.' };
-			} );
 	}
 
 	function showError( canvas, emptyEl, message ) {
@@ -74,20 +52,6 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			emptyEl.hidden = false;
 			emptyEl.textContent = message || 'Could not load report data.';
 		}
-	}
-
-	// KPI summary cards — show skeletons while loading (#332, #335).
-	var kpiIds = [ 'total', 'open', 'resolution', 'first-response' ];
-
-	function showKpiSkeleton() {
-		var grid = document.getElementById( 'swh-kpi-grid' );
-		if ( grid ) { grid.setAttribute( 'aria-busy', 'true' ); }
-		kpiIds.forEach( function ( id ) {
-			var skel = document.getElementById( 'swh-kpi-' + id + '-skeleton' );
-			var val  = document.getElementById( 'swh-kpi-' + id );
-			if ( skel ) { skel.removeAttribute( 'hidden' ); }
-			if ( val )  { val.setAttribute( 'hidden', '' ); }
-		} );
 	}
 
 	function hideKpiSkeleton() {
@@ -101,24 +65,47 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		} );
 	}
 
-	showKpiSkeleton();
-	fetchReport( 'kpi' ).then( function ( payload ) {
+	function announce( metricKey, displayValue ) {
+		if ( ! window.swhAnnounce ) { return; }
+		var liveWrap = document.querySelector( '[data-metric="' + metricKey + '"]' );
+		if ( liveWrap ) {
+			window.swhAnnounce( liveWrap, String( displayValue ) );
+		}
+	}
+
+	function setBusy( type, busy ) {
+		var card = document.querySelector( '.swh-report-card[data-report-type="' + type + '"]' );
+		if ( card ) { card.setAttribute( 'aria-busy', busy ? 'true' : 'false' ); }
+	}
+
+	// Chart instances are kept so a range change updates in place instead of
+	// stacking a second chart on the canvas.
+	var charts = {};
+
+	/**
+	 * Creates the chart on first use, then updates its data in place.
+	 *
+	 * @param {string}      key    - Chart registry key.
+	 * @param {HTMLElement} ctx    - Canvas element.
+	 * @param {Object}      config - Chart.js configuration.
+	 */
+	function paintChart( key, ctx, config ) {
+		ctx.hidden = false;
+		var chart = charts[ key ];
+		if ( chart ) {
+			chart.data = config.data;
+			chart.update();
+			return;
+		}
+		charts[ key ] = new Chart( ctx, config );
+	}
+
+	function renderKpi( data ) {
 		hideKpiSkeleton();
-		if ( ! payload || payload.__error ) { return; }
-		// v4.0.0+: response is wrapped as {data:{…}, prior:…, range:…, prior_range:…}.
-		// Fall back to the raw payload for backwards compatibility with v3.x caches.
-		var data = ( payload && payload.data && typeof payload.data === 'object' ) ? payload.data : payload;
 		var total = document.getElementById( 'swh-kpi-total' );
 		var open  = document.getElementById( 'swh-kpi-open' );
 		var res   = document.getElementById( 'swh-kpi-resolution' );
 		var frt   = document.getElementById( 'swh-kpi-first-response' );
-		var announce = function ( metricKey, displayValue ) {
-			if ( ! window.swhAnnounce ) { return; }
-			var liveWrap = document.querySelector( '[data-metric="' + metricKey + '"]' );
-			if ( liveWrap ) {
-				window.swhAnnounce( liveWrap, String( displayValue ) );
-			}
-		};
 		if ( total ) { total.textContent = data.total; announce( 'total', data.total ); }
 		if ( open )  { open.textContent  = data.open; announce( 'open', data.open ); }
 		if ( res )   {
@@ -131,90 +118,96 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			frt.textContent = frtVal;
 			announce( 'first-response', frtVal );
 		}
-	} ).catch( function () {
-		hideKpiSkeleton();
-	} );
+	}
 
-	// Status breakdown — doughnut chart.
-	var statusCard = document.getElementById( 'swh-report-card-status' );
-	var statusSkel = document.getElementById( 'swh-chart-status-skeleton' );
-	if ( statusCard ) { statusCard.setAttribute( 'aria-busy', 'true' ); }
-
-	fetchReport( 'status_breakdown' ).then( function ( data ) {
-		if ( statusCard ) { statusCard.setAttribute( 'aria-busy', 'false' ); }
-		if ( statusSkel ) { statusSkel.setAttribute( 'hidden', '' ); }
-		var ctx      = document.getElementById( 'swh-chart-status' );
-		var emptyEl  = document.getElementById( 'swh-chart-status-empty' );
-		if ( ctx ) { ctx.removeAttribute( 'hidden' ); }
-		if ( data && data.__error ) { showError( ctx, emptyEl, data.message ); return; }
-		var isEmpty  = ! data || ! Object.keys( data ).length || Object.values( data ).every( function ( v ) { return v === 0; } );
+	function renderStatus( data ) {
+		var ctx     = document.getElementById( 'swh-chart-status' );
+		var emptyEl = document.getElementById( 'swh-chart-status-empty' );
+		var skel    = document.getElementById( 'swh-chart-status-skeleton' );
+		if ( skel ) { skel.setAttribute( 'hidden', '' ); }
+		var isEmpty = ! data || ! Object.keys( data ).length || Object.values( data ).every( function ( v ) { return v === 0; } );
 		if ( ! ctx || isEmpty ) { showEmpty( ctx, emptyEl ); return; }
+		if ( emptyEl ) { emptyEl.hidden = true; }
 		var labels = Object.keys( data );
-		var counts = labels.map( function ( k ) { return data[ k ]; } );
-		new Chart( ctx, {
+		paintChart( 'status', ctx, {
 			type: 'doughnut',
 			data: {
 				labels: labels,
-				datasets: [ { data: counts } ],
+				datasets: [ { data: labels.map( function ( k ) { return data[ k ]; } ) } ],
 			},
 			options: { plugins: { legend: { position: 'bottom' } } },
 		} );
-	} ).catch( function () {
-		if ( statusCard ) { statusCard.setAttribute( 'aria-busy', 'false' ); }
-		if ( statusSkel ) { statusSkel.setAttribute( 'hidden', '' ); }
-		var ctx     = document.getElementById( 'swh-chart-status' );
-		var emptyEl = document.getElementById( 'swh-chart-status-empty' );
-		if ( ctx ) { ctx.removeAttribute( 'hidden' ); }
-		showEmpty( ctx, emptyEl );
-	} );
+	}
 
-	// Weekly trend — bar chart.
-	var trendCard = document.getElementById( 'swh-report-card-trend' );
-	var trendSkel = document.getElementById( 'swh-chart-trend-skeleton' );
-	if ( trendCard ) { trendCard.setAttribute( 'aria-busy', 'true' ); }
-
-	fetchReport( 'weekly_trend' ).then( function ( data ) {
-		if ( trendCard ) { trendCard.setAttribute( 'aria-busy', 'false' ); }
-		if ( trendSkel ) { trendSkel.setAttribute( 'hidden', '' ); }
+	function renderTrend( data ) {
 		var ctx     = document.getElementById( 'swh-chart-trend' );
 		var emptyEl = document.getElementById( 'swh-chart-trend-empty' );
-		if ( ctx ) { ctx.removeAttribute( 'hidden' ); }
-		if ( data && data.__error ) { showError( ctx, emptyEl, data.message ); return; }
-		if ( ! ctx || ! data || ! data.length ) { showEmpty( ctx, emptyEl ); return; }
-		var labels  = data.map( function ( d ) { return d.week; } );
-		var opened  = data.map( function ( d ) { return d.opened; } );
-		var closed  = data.map( function ( d ) { return d.closed; } );
-		new Chart( ctx, {
+		var skel    = document.getElementById( 'swh-chart-trend-skeleton' );
+		if ( skel ) { skel.setAttribute( 'hidden', '' ); }
+		if ( ! ctx || ! Array.isArray( data ) || ! data.length ) { showEmpty( ctx, emptyEl ); return; }
+		if ( emptyEl ) { emptyEl.hidden = true; }
+		paintChart( 'trend', ctx, {
 			type: 'bar',
 			data: {
-				labels: labels,
+				labels: data.map( function ( d ) { return d.week; } ),
 				datasets: [
-					{ label: 'Opened', data: opened, backgroundColor: '#0073aa' },
-					{ label: 'Closed', data: closed, backgroundColor: '#00a32a' },
+					{ label: 'Opened', data: data.map( function ( d ) { return d.opened; } ), backgroundColor: '#0073aa' },
+					{ label: 'Closed', data: data.map( function ( d ) { return d.closed; } ), backgroundColor: '#00a32a' },
 				],
 			},
 			options: { plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: false } } },
 		} );
-	} ).catch( function () {
-		if ( trendCard ) { trendCard.setAttribute( 'aria-busy', 'false' ); }
-		if ( trendSkel ) { trendSkel.setAttribute( 'hidden', '' ); }
-		var ctx     = document.getElementById( 'swh-chart-trend' );
-		var emptyEl = document.getElementById( 'swh-chart-trend-empty' );
-		if ( ctx ) { ctx.removeAttribute( 'hidden' ); }
-		showEmpty( ctx, emptyEl );
-	} );
+	}
 
-	// Average resolution time.
-	fetchReport( 'avg_resolution_time' ).then( function ( data ) {
-		var el = document.getElementById( 'swh-avg-resolution' );
+	function renderAverage( elId, data ) {
+		var el = document.getElementById( elId );
 		if ( ! el ) { return; }
-		el.textContent = ( data && ! data.__error ) ? formatDuration( data.avg_seconds ) + ( data.count ? ' (' + data.count + ' tickets)' : '' ) : 'N/A';
-	} );
+		el.textContent = data ? formatDuration( data.avg_seconds ) + ( data.count ? ' (' + data.count + ' tickets)' : '' ) : 'N/A';
+	}
 
-	// Average first response time.
-	fetchReport( 'first_response_time' ).then( function ( data ) {
-		var el = document.getElementById( 'swh-avg-first-response' );
-		if ( ! el ) { return; }
-		el.textContent = ( data && ! data.__error ) ? formatDuration( data.avg_seconds ) + ( data.count ? ' (' + data.count + ' tickets)' : '' ) : 'N/A';
+	/**
+	 * Renders one report payload. Reads payload.data only.
+	 *
+	 * @param {string} type    - Report type key.
+	 * @param {Object} payload - { data, range, prior, prior_range } or { __error }.
+	 */
+	function render( type, payload ) {
+		var failed = ! payload || payload.__error;
+		var message = ( payload && typeof payload.__error === 'string' ) ? payload.__error : null;
+		var data = failed ? null : payload.data;
+		switch ( type ) {
+			case 'kpi':
+				if ( failed ) { hideKpiSkeleton(); } else { renderKpi( data ); }
+				break;
+			case 'status_breakdown':
+				if ( failed ) {
+					showError( document.getElementById( 'swh-chart-status' ), document.getElementById( 'swh-chart-status-empty' ), message );
+				} else {
+					renderStatus( data );
+				}
+				break;
+			case 'weekly_trend':
+				if ( failed ) {
+					showError( document.getElementById( 'swh-chart-trend' ), document.getElementById( 'swh-chart-trend-empty' ), message );
+				} else {
+					renderTrend( data );
+				}
+				break;
+			case 'avg_resolution_time':
+				renderAverage( 'swh-avg-resolution', failed ? null : data );
+				break;
+			case 'first_response_time':
+				renderAverage( 'swh-avg-first-response', failed ? null : data );
+				break;
+			default:
+				return;
+		}
+		setBusy( type, false );
+	}
+
+	document.addEventListener( 'swh:report-refresh', function ( e ) {
+		if ( e.detail && e.detail.type ) {
+			render( e.detail.type, e.detail.payload );
+		}
 	} );
 } );

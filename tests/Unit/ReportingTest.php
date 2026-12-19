@@ -75,6 +75,52 @@ class ReportingTest extends TestCase {
 	}
 
 	// -------------------------------------------------------------------------
+	// Envelope contract — every report type (#596)
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Every report callback returns exactly {data, range, prior, prior_range}.
+	 *
+	 * The Reports page JS reads `payload.data` for every type and no longer
+	 * falls back to a bare payload, so this pins the shape it relies on.
+	 *
+	 * @dataProvider report_envelope_callbacks
+	 *
+	 * @param string $callback Report callback function name.
+	 */
+	public function test_report_envelope_has_data_range_prior_prior_range_keys( string $callback ): void {
+		global $wpdb;
+		$wpdb = $this->build_wpdb_mock( array() );
+
+		WP_Mock::userFunction( 'get_option' )
+			->zeroOrMoreTimes()
+			->andReturnUsing( fn( $key, $default = false ) => $default );
+
+		WP_Mock::userFunction( 'apply_filters' )
+			->andReturnArg( 1 );
+
+		$keys = array_keys( $callback( '2026-01-01', '2026-01-31' ) );
+		sort( $keys );
+
+		$this->assertSame( array( 'data', 'prior', 'prior_range', 'range' ), $keys );
+	}
+
+	/**
+	 * Report callbacks covered by the envelope contract.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function report_envelope_callbacks(): array {
+		return array(
+			'status_breakdown'    => array( 'swh_report_status_breakdown' ),
+			'weekly_trend'        => array( 'swh_report_weekly_trend' ),
+			'avg_resolution_time' => array( 'swh_report_avg_resolution_time' ),
+			'first_response_time' => array( 'swh_report_first_response_time' ),
+			'kpi'                 => array( 'swh_report_kpi_data' ),
+		);
+	}
+
+	// -------------------------------------------------------------------------
 	// swh_report_avg_resolution_time — row exclusion logic
 	// -------------------------------------------------------------------------
 

@@ -35,6 +35,14 @@ All POST, all `nonce`-protected via `wp_create_nonce( 'swh_reporting' )`. All re
 | `swh_report_status_breakdown` | `{ labels: string[], counts: number[] }` |
 | `swh_report_weekly_trend` | `{ labels: string[], counts: number[] }` |
 
+### Response envelope
+
+The `swh_report_data` action returns the same envelope for every `type` (`kpi`, `status_breakdown`, `weekly_trend`, `avg_resolution_time`, `first_response_time`): exactly the keys `data`, `range`, `prior`, `prior_range`. `prior` and `prior_range` are `null` when `compare_to_prior` is off. `ReportingTest::test_report_envelope_has_data_range_prior_prior_range_keys` pins this.
+
+### `swh:report-refresh` (page-internal event)
+
+`assets/dist/reports-v2.js` is the only script that fetches report data (one request per `kpi` plus each `.swh-report-card[data-report-type]`, on load and on every range change). It sets `aria-busy="true"` (and shows the KPI skeletons for `kpi`) before each fetch, then dispatches `swh:report-refresh` on `document` with `detail = { type, payload }`, where `payload` is the envelope above or `{ __error: string }`. `assets/swh-reports.js` only listens: it renders `payload.data` into the Chart.js charts (kept per canvas and updated in place, never re-created), the KPI tiles and the averages, clears `aria-busy`, and sends `{ __error }` to the card's empty-state message. `swh-reports` is a script dependency of `swh-reports-v2` so the listener exists first.
+
 Endpoint paths are private — these are admin-ajax actions, not REST endpoints. Promotion to the public REST API is in scope for v4.1 (see `roadmap.md`).
 
 ---
@@ -56,8 +64,8 @@ A fresh install with no tickets shows zeroes / empty charts, not "loading" — e
 ## Frontend behavior
 
 - The page renders the cards with a "loading" placeholder.
-- Each AJAX call fires after `DOMContentLoaded`.
-- Chart.js renders on response.
+- Fetching is owned by `reports-v2` (see `swh:report-refresh` above); the first fetch uses the saved range, default 30 days.
+- Chart.js renders on the event; a range click updates the existing chart rather than stacking a new one.
 - All charts have explicit `aria-label`s on the `<canvas>` for screen readers.
 - KPI value updates announce via `aria-live="polite"` (see `accessibility.md`).
 

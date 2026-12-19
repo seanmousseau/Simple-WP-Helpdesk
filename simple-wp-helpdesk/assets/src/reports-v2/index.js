@@ -215,9 +215,58 @@ const renderDeltaChip = ( reportType, payload ) => {
 const getPriorSpan = () => document.querySelector( '[data-prior]' );
 const getCurrentSpan = () => document.querySelector( '[data-current]' );
 
+const KPI_IDS = [ 'total', 'open', 'resolution', 'first-response' ];
+
+// Mark a report as loading: KPI skeletons + aria-busy on the grid, aria-busy
+// on a card. Cleared by the swh-reports.js renderer when the event arrives.
+const markLoading = ( type, card ) => {
+	if ( type === 'kpi' ) {
+		const grid = document.getElementById( 'swh-kpi-grid' );
+		if ( grid ) {
+			grid.setAttribute( 'aria-busy', 'true' );
+		}
+		KPI_IDS.forEach( ( id ) => {
+			const skel = document.getElementById( `swh-kpi-${ id }-skeleton` );
+			const val = document.getElementById( `swh-kpi-${ id }` );
+			if ( skel ) {
+				skel.removeAttribute( 'hidden' );
+			}
+			if ( val ) {
+				val.setAttribute( 'hidden', '' );
+			}
+		} );
+	} else if ( card ) {
+		card.setAttribute( 'aria-busy', 'true' );
+	}
+};
+
+// Single fetcher for the page: swh-reports.js only renders what this
+// dispatches (detail = { type, payload }; payload is the server envelope or
+// { __error }).
+const refreshReport = async ( type, card, range, priSpan ) => {
+	markLoading( type, card );
+	let payload;
+	try {
+		payload = await fetchReport( type, range );
+	} catch ( err ) {
+		// eslint-disable-next-line no-console
+		console.error( '[swh-reports] report fetch failed', { type, err } );
+		payload = { __error: ( err && err.message ) || 'Request failed.' };
+	}
+	if ( ! payload.__error ) {
+		renderDeltaChip( type, payload );
+		if ( payload.prior_range && priSpan ) {
+			priSpan.textContent = `${ payload.prior_range.start } → ${ payload.prior_range.end }`;
+		}
+	}
+	document.dispatchEvent(
+		new CustomEvent( 'swh:report-refresh', { detail: { type, payload } } )
+	);
+};
+
 const refreshAll = async ( range ) => {
-	const cards = document.querySelectorAll(
-		'.swh-report-card[data-report-type]'
+	const cards = Array.from(
+		document.querySelectorAll( '.swh-report-card[data-report-type]' )
 	);
 	const curSpan = getCurrentSpan();
 	const priSpan = getPriorSpan();
@@ -228,32 +277,17 @@ const refreshAll = async ( range ) => {
 		priSpan.textContent = '…';
 	}
 
-	const fetches = Array.from( cards ).map( ( card ) => {
-		const type = card.getAttribute( 'data-report-type' );
-		return fetchReport( type, range )
-			.then( ( payload ) => {
-				renderDeltaChip( type, payload );
-				if ( payload.prior_range && priSpan ) {
-					priSpan.textContent = `${ payload.prior_range.start } → ${ payload.prior_range.end }`;
-				}
-				// Notify any chart hooks that fresh data is available.
-				// The existing chart-renderer code subscribes via `swh:report-refresh`.
-				card.dispatchEvent(
-					new CustomEvent( 'swh:report-refresh', {
-						detail: { type, payload, range },
-						bubbles: true,
-					} )
-				);
-			} )
-			.catch( ( err ) => {
-				// eslint-disable-next-line no-console
-				console.error( '[swh-reports] report fetch failed', {
-					type,
-					err,
-				} );
-			} );
-	} );
-	await Promise.all( fetches );
+	await Promise.all( [
+		refreshReport( 'kpi', null, range, priSpan ),
+		...cards.map( ( card ) =>
+			refreshReport(
+				card.getAttribute( 'data-report-type' ),
+				card,
+				range,
+				priSpan
+			)
+		),
+	] );
 };
 
 const setActiveRange = ( key, range ) => {

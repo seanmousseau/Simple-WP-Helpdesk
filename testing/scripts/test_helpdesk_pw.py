@@ -5319,6 +5319,100 @@ def test_73_reports_range_and_drilldown(page: Page):
     wp_login(page, ADMIN_USER, ADMIN_PASS)
 
     reports_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-reports"
+
+    # ── #596: charts / KPI tiles / averages render from the range fetch ──────
+    # Seed one ticket created 60 days ago and resolved just now (counts in the
+    # 90d range and the resolution average), and one created today.
+    seed_ids = []
+    old_date = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 60 * 86400))
+    old_id = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        "--post_title='CLAUDE-TEST-reports-old' "
+        f"--post_date='{old_date}' --post_date_gmt='{old_date}' "
+        "--post_author=1 --porcelain"
+    ).strip()
+    new_id = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        "--post_title='CLAUDE-TEST-reports-new' --post_author=1 --porcelain"
+    ).strip()
+    if old_id.isdigit() and new_id.isdigit():
+        seed_ids = [old_id, new_id]
+        wpcli(f"post meta update {old_id} _ticket_status 'Resolved'")
+        wpcli(f"post meta update {old_id} _resolved_timestamp {int(time.time())}")
+        wpcli(f"post meta update {new_id} _ticket_status 'Open'")
+        # Resolving a ticket bumps post_modified, which the resolution average windows on;
+        # a ticket created with an explicit past date keeps that date as its modified time.
+        wpcli(f"post update {old_id} --post_title='CLAUDE-TEST-reports-old'")
+    else:
+        skip("reports #596: seeded fixtures", "could not create seed tickets")
+
+    try:
+        page.goto(reports_url)
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+
+        if seed_ids:
+            page.locator('#swh-chart-status:not([hidden])').wait_for(timeout=10000)
+            labels = page.evaluate(
+                "() => { const c = window.Chart && Chart.getChart(document.querySelector('#swh-chart-status')); "
+                "return c ? c.data.labels : null; }"
+            )
+            check("reports #596: status chart is a Chart with labels", bool(labels), f"labels={labels!r}")
+            envelope_keys = {"data", "range", "prior", "prior_range"}
+            check("reports #596: status chart labels are statuses, not envelope keys",
+                  bool(labels) and not envelope_keys.intersection(labels),
+                  f"labels={labels!r}")
+            check("reports #596: status chart empty-state hidden",
+                  page.locator('#swh-chart-status-empty').is_hidden())
+            avg_text = page.locator('#swh-avg-resolution').inner_text().strip()
+            check("reports #596: avg resolution is not N/A",
+                  avg_text not in ('N/A', '—', ''), f"text={avg_text!r}")
+
+            # Range click re-renders from the range fetch; 90d includes the old ticket.
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+            total_7d = page.locator('#swh-kpi-total').inner_text().strip()
+            with page.expect_request(
+                lambda r: 'admin-ajax.php' in r.url and 'type=kpi' in (r.post_data or '')
+                and 'range_start=' in (r.post_data or '')
+            ):
+                page.locator('.swh-range-btn[data-range="90d"]').click()
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+            total_90d = page.locator('#swh-kpi-total').inner_text().strip()
+            check("reports #596: KPI total changes between 7d and 90d",
+                  total_7d != total_90d, f"7d={total_7d!r} 90d={total_90d!r}")
+            canvases = page.locator('#swh-chart-status-wrap canvas').count()
+            check("reports #596: range click does not stack canvases", canvases == 1,
+                  f"canvases={canvases}")
+
+            # Pending KPI request shows the skeleton and aria-busy.
+            held = []
+            page.route(
+                "**/admin-ajax.php",
+                lambda route, request: held.append(route)
+                if 'type=kpi' in (request.post_data or '') else route.continue_(),
+            )
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_function("() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'true'")
+            check("reports #596: KPI skeleton visible while request pending",
+                  page.locator('#swh-kpi-total-skeleton').is_visible())
+            check("reports #596: KPI grid aria-busy=true while pending",
+                  page.locator('#swh-kpi-grid').get_attribute('aria-busy') == 'true')
+            for r in held:
+                r.continue_()
+            page.unroute("**/admin-ajax.php")
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+    finally:
+        for sid in seed_ids:
+            wpcli(f"post delete {sid} --force")
+
     page.goto(reports_url)
     page.wait_for_load_state("networkidle")
 

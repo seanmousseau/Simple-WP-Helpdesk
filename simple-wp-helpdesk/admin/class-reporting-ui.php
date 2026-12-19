@@ -93,6 +93,8 @@ function swh_enqueue_reporting_assets( $hook ) {
 			}
 		}
 	}
+	// swh-reports renders the payloads reports-v2 fetches, so it loads first (#596).
+	$rv2_deps[] = 'swh-reports';
 	wp_enqueue_script(
 		'swh-reports-v2',
 		SWH_PLUGIN_URL . 'assets/dist/reports-v2.js',
