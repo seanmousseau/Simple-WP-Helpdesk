@@ -5734,11 +5734,10 @@ def test_77_rest_tickets_crud(page: Page):
 
         # ── One winner (#590): two PATCHes holding the same version, sent at once ──
         # Plain HTTP in two threads (the Playwright page is not thread-safe).
-        import ssl
         import threading
-        import urllib.error
         import urllib.parse
-        import urllib.request
+
+        import requests
         from rest_helpers import _rest_url
 
         r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
@@ -5748,31 +5747,25 @@ def test_77_rest_tickets_crud(page: Page):
             screenshot(page, "77_rest_tickets_crud")
             return
         url = _rest_url(page, f"/tickets/{tid}")
-        # Certificates are verified (the default context); urlopen would also open file: and ftp: URLs.
-        ctx = ssl.create_default_context()
         if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
-            check("77 rest crud: race test URL is http or https", False, f"got {url!r}")
+            check("77 rest crud: race test URL is http or https", False, "got another scheme")
             screenshot(page, "77_rest_tickets_crud")
             return
         outcome: dict = {}
         gate = threading.Barrier(2)
 
         def _patch(label: str, priority: str) -> None:
-            req = urllib.request.Request(
-                url, method="PATCH",
-                data=json.dumps({"priority": priority, "expected_version": v_race}).encode(),
-                headers={"Authorization": f"Bearer {write_key['plaintext']}",
-                         "Content-Type": "application/json"},
-            )
+            # requests speaks only HTTP(S) and verifies certificates by default.
             gate.wait()
             try:
-                # The URL is built from the test's own WP_URL and its scheme is checked above.
-                with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-                    outcome[label] = (resp.status, json.loads(resp.read() or b"{}"))
-            except urllib.error.HTTPError as exc:
-                outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))
-            except urllib.error.URLError as exc:
-                outcome[label] = (0, {"error": str(exc.reason)})
+                resp = requests.patch(
+                    url, timeout=30,
+                    json={"priority": priority, "expected_version": v_race},
+                    headers={"Authorization": f"Bearer {write_key['plaintext']}"},
+                )
+                outcome[label] = (resp.status_code, resp.json() if resp.content else {})
+            except (requests.RequestException, ValueError) as exc:
+                outcome[label] = (0, {"error": type(exc).__name__})
 
         threads = [threading.Thread(target=_patch, args=("a", "Low")),
                    threading.Thread(target=_patch, args=("b", "High"))]
