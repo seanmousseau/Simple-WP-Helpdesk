@@ -693,13 +693,14 @@ final class Subscriptions {
 		global $wpdb;
 		for ( $try = 0; $try < self::CAS_TRIES; $try++ ) {
 			self::clear_error();
-			// get_col(), not get_var(): get_var() returns null for a row whose value is '', which would pass for a missing row.
+			// get_col(), not get_var(): get_var() returns null for a missing row and for one holding ''. get_col() builds each
+			// element with get_var() too, so a row holding '' arrives as array( null ), not array( '' ). Only the row count
+			// says whether the row exists; option_value is NOT NULL, so a null element can only mean ''.
 			$found = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( self::read_failed() ) {
 				return null;
 			}
-			$raw = is_array( $found ) && isset( $found[0] ) && is_string( $found[0] ) ? $found[0] : null;
-			if ( null === $raw ) {
+			if ( ! is_array( $found ) || array() === $found ) {
 				// Missing: create it, unless another request does first.
 				$new = $change( array() );
 				if ( null === $new ) {
@@ -717,6 +718,7 @@ final class Subscriptions {
 				}
 				continue;
 			}
+			$raw     = is_string( $found[0] ?? null ) ? $found[0] : '';
 			$current = self::decode( $raw );
 			$new     = $change( $current );
 			if ( null === $new ) {
