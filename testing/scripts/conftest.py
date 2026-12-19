@@ -62,7 +62,6 @@ def page(browser):
 def _suite_init(request):
     """Wire _page into the test module and reset dirty options before the suite."""
     if _unit_only(request):
-        yield
         return
     page = request.getfixturevalue("page")
     import test_helpdesk_pw as t
