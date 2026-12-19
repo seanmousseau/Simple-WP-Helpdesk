@@ -49,6 +49,14 @@ final class EmailWrapperTest extends TestCase {
 		$this->assertStringContainsString( 'swh-email-card', $html );
 	}
 
+	/** An attachment label is the original name, not the stored name with its random suffix. */
+	public function test_attachment_label_prefers_the_original_name() : void {
+		$url  = 'https://example.com/?swh_file=invoice-0123456789abcdef.pdf&swh_ticket=1&token=t';
+		$html = swh_wrap_html_email( 'hello', array( $url ), array( $url => 'Invoice March.pdf' ) );
+		$this->assertStringContainsString( '>Invoice March.pdf</a>', $html );
+		$this->assertStringNotContainsString( '0123456789abcdef.pdf</a>', $html );
+	}
+
 	/** Inline color-scheme hint is present so clients without <style> still opt in. */
 	public function test_wrapper_emits_color_scheme_inline() : void {
 		$html = swh_wrap_html_email( 'hello' );

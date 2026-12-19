@@ -327,7 +327,10 @@ final class WebhooksAjax {
 			if ( 'queue_full' === $copy['error'] ) {
 				self::error( 'swh_webhook_redeliver_queue_full', __( 'The queue for this webhook is full, so the delivery was not queued. Try again when it has emptied.', 'simple-wp-helpdesk' ), 503 );
 			}
-			self::resend_error( 'paused' );
+			if ( Deliveries::PAUSED === $copy['error'] ) {
+				self::resend_error( 'paused' );
+			}
+			// Any other failure is the cron run's own result for the copy (an HTTP 400, say): it was queued and sent.
 		}
 
 		wp_send_json_success(

@@ -10,6 +10,8 @@ use SWH\Rest\V1\RepliesController;
 use WP_Mock;
 use WP_REST_Request;
 
+require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
+
 /**
  * Unit tests for {@see \SWH\Rest\V1\RepliesController} — the v4.1.0 Phase 4
  * `swh/v1/tickets/{id}/replies` controller (#363).
@@ -31,8 +33,16 @@ use WP_REST_Request;
  */
 final class RepliesControllerTest extends TestCase {
 
+	/** @var mixed */
+	private $previous_wpdb;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		// TicketVersion changes the version in one SQL statement; these tests do not read its result.
+		$GLOBALS['wpdb'] = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		Bootstrap::reset_for_tests();
 
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
@@ -80,6 +90,11 @@ final class RepliesControllerTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		WP_Mock::tearDown();
 	}
 

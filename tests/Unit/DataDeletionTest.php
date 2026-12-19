@@ -64,6 +64,18 @@ final class DataDeletionTest extends TestCase {
 	/** When true, `update_post_meta()` fails for attachment lists. */
 	private bool $post_meta_write_fails = false;
 
+	/** When true, a retention marker above 0 cannot be written (the park write fails). */
+	private bool $park_write_fails = false;
+
+	/** When true, `delete_post_meta()` fails for attachment keys. */
+	private bool $key_delete_fails = false;
+
+	/** @var int[] Posts whose retention marker `delete_post_meta()` never removes. */
+	private array $stuck_markers = array();
+
+	/** @var array<string, mixed> Transient values, by name. */
+	private array $transients = array();
+
 	/** @var string[] Options that `delete_option()` leaves in place. */
 	private array $stuck_options = array();
 
@@ -87,16 +99,16 @@ final class DataDeletionTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
-			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, $value ),
+			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, $value ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
 				unset( $this->stale_meta[ $group . ':' . $id ] );
 				return true;
 			},
 			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . '_meta:' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
-			'delete_post_meta'        => fn( $id, $key ) => $this->delete_meta( 'post', $id, $key ),
+			'delete_post_meta'        => fn( $id, $key ) => ! ( $this->key_delete_fails && str_starts_with( $key, '_ticket_attachment' ) ) && ! ( '_swh_retention_retry_after' === $key && in_array( $id, $this->stuck_markers, true ) ) && $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
-			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, $value ),
+			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, $value ),
 			'delete_comment_meta'     => fn( $id, $key ) => $this->delete_meta( 'comment', $id, $key ),
 			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			// No clean-up may rewrite a reply.
@@ -179,10 +191,16 @@ final class DataDeletionTest extends TestCase {
 				$this->db->run( 'DELETE FROM wp_options WHERE option_name = ?', array( $key ) );
 				return true;
 			},
-			'get_transient'           => fn( $key ) => $this->locks[ $key ] ?? false,
-			'set_transient'           => fn( $key ) => $this->locks[ $key ] = true,
+			'get_transient'           => fn( $key ) => $this->locks[ $key ] ?? ( $this->transients[ $key ] ?? false ),
+			'set_transient'           => function ( $key, $value = 1 ) {
+				if ( 'swh_orphan_marker_cursor' === $key ) {
+					$this->transients[ $key ] = $value;
+					return true;
+				}
+				return $this->locks[ $key ] = true;
+			},
 			'delete_transient'        => function ( $key ) {
-				unset( $this->locks[ $key ] );
+				unset( $this->locks[ $key ], $this->transients[ $key ] );
 				return true;
 			},
 			'wp_clear_scheduled_hook' => function ( $hook ) {
@@ -1199,6 +1217,77 @@ final class DataDeletionTest extends TestCase {
 		$this->run_retention( 'attachments' );
 		$this->assertFalse( metadata_exists( 'comment', $reply, '_attachments' ) );
 		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_a_failed_trim_keeps_the_marker_and_logs_the_id(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $gone, $stuck ) ) );
+		$this->stuck_files           = array( 'swh-helpdesk/stuck.txt' );
+		$this->post_meta_write_fails = true;
+		$this->run_retention( 'attachments' );
+		$this->assertGreaterThan( time() + DAY_IN_SECONDS - 60, (int) $this->meta( 'post', 1, '_swh_retention_retry_after' ), 'The marker is one day ahead.' );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'ticket 1', $log );
+		$this->assertStringNotContainsString( 'gone.txt', $log, 'The log names no file.' );
+
+		$this->add_post( 2 );
+		$one                       = $this->file( 'swh-helpdesk/one.txt' );
+		$two                       = $this->file( 'swh-helpdesk/two.txt' );
+		$reply                     = $this->add_reply( 2, self::OLD, array( $one, $two ) );
+		$this->stuck_files         = array( 'swh-helpdesk/two.txt' );
+		$this->comment_write_fails = true;
+		$this->run_retention( 'attachments' );
+		$this->assertGreaterThan( time() + DAY_IN_SECONDS - 60, (int) $this->meta( 'comment', $reply, '_swh_retention_retry_after' ) );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( sprintf( 'reply %d', $reply ), $log );
+		$this->assertStringNotContainsString( 'one.txt', $log );
+	}
+
+	public function test_a_later_marker_update_failure_leaves_the_files_hidden(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $gone, $stuck ) ) );
+		$this->stuck_files      = array( 'swh-helpdesk/stuck.txt' );
+		$this->park_write_fails = true;
+		swh_purge_ticket_attachments( 1, 30 );
+		$this->assertSame( 0, (int) $this->meta( 'post', 1, '_swh_retention_retry_after' ), 'The write-ahead marker stays.' );
+		$this->assertTrue( metadata_exists( 'post', 1, '_swh_retention_retry_after' ) );
+		$this->add_post( 2, gmdate( 'Y-m-d H:i:s' ), array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/gone.txt' ) ) ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'gone.txt' ), 'A token still gets no file.' );
+		$this->assertFalse( swh_ticket_has_file( 1, 'stuck.txt' ) );
+	}
+
+	public function test_a_key_delete_failure_keeps_the_marker(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/one.txt' ) ) ) );
+		$this->key_delete_fails = true;
+		$this->assertTrue( swh_purge_ticket_attachments( 1, 30 ) );
+		$this->assertTrue( metadata_exists( 'post', 1, '_swh_retention_retry_after' ), 'The marker stays while the list stays.' );
+		$this->assertTrue( metadata_exists( 'post', 1, '_ticket_attachments' ) );
+		$this->assertFalse( swh_ticket_has_file( 1, 'one.txt' ) );
+	}
+
+	public function test_the_orphan_sweep_moves_past_a_row_whose_marker_delete_keeps_failing(): void {
+		for ( $id = 1; $id <= 11; $id++ ) {
+			$this->add_post( $id, self::OLD, array( '_swh_retention_retry_after' => 0 ) );
+		}
+		$this->stuck_markers = array( 1 );
+		swh_clear_orphan_retention_markers();
+		swh_clear_orphan_retention_markers();
+		$left = $this->db->get_col( "SELECT post_id FROM wp_postmeta WHERE meta_key = '_swh_retention_retry_after'" );
+		$this->assertSame( array( '1' ), array_map( 'strval', $left ), 'Only the stuck row is left.' );
+		$this->assertStringContainsString( 'ticket 1 could not be removed', (string) file_get_contents( $this->log ) );
+	}
+
+	public function test_ten_stuck_orphan_markers_do_not_starve_the_rows_behind_them(): void {
+		for ( $id = 1; $id <= 12; $id++ ) {
+			$this->add_post( $id, self::OLD, array( '_swh_retention_retry_after' => 0 ) );
+		}
+		$this->stuck_markers = range( 1, 10 );
+		swh_clear_orphan_retention_markers();
+		swh_clear_orphan_retention_markers();
+		$left = array_map( 'intval', $this->db->get_col( "SELECT post_id FROM wp_postmeta WHERE meta_key = '_swh_retention_retry_after' ORDER BY post_id" ) );
+		$this->assertSame( range( 1, 10 ), $left, 'Rows 11 and 12 are cleared although ten rows ahead of them keep failing.' );
 	}
 
 	public function test_a_parked_ticket_keeps_only_the_files_that_are_still_there(): void {

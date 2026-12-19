@@ -14,9 +14,12 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\TicketController;
+use SWH\Tests\Support\VersionWpdb;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
+
+require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class TicketControllerContractTest extends TestCase {
 
@@ -27,7 +30,37 @@ final class TicketControllerContractTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		if ( $this->wpdb_swapped ) {
+			if ( null === $this->previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				$GLOBALS['wpdb'] = $this->previous_wpdb;
+			}
+			$this->wpdb_swapped = false;
+		}
 		WP_Mock::tearDown();
+	}
+
+	/** @var mixed */
+	private $previous_wpdb;
+
+	/** Whether this test replaced the global, so tearDown() restores it even when it was unset before. */
+	private bool $wpdb_swapped = false;
+
+	/**
+	 * The ticket version is claimed in one SQL statement; this database changes $rows rows
+	 * (0 = the version moved on, 1 = the claim is won) and the version row already exists.
+	 */
+	private function claim_db( int $rows ): void {
+		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$this->wpdb_swapped  = true;
+		$GLOBALS['wpdb']     = new VersionWpdb( fn(): int => $rows );
+		\SWH\Concurrency\TicketVersion::forget_claims();
+		WP_Mock::userFunction( 'add_post_meta', array( 'return' => false ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
+		WP_Mock::userFunction( 'has_filter', array( 'return' => false ) );
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $default = false ) => 'swh_ticket_statuses' === $key ? 'Open, Resolved, Closed' : $default ) );
 	}
 
 	public function test_get_item_404_envelope_for_missing_ticket(): void {
@@ -72,6 +105,7 @@ final class TicketControllerContractTest extends TestCase {
 	}
 
 	public function test_update_item_409_envelope_shape(): void {
+		$this->claim_db( 0 );
 		// This is the v4.0.0 regression test. The 409 envelope must include both
 		// the `error` key AND a `current` key carrying the full current ticket
 		// payload so the React inbox can reconcile state without a refetch.
@@ -143,6 +177,7 @@ final class TicketControllerContractTest extends TestCase {
 	}
 
 	public function test_create_reply_409_envelope_shape(): void {
+		$this->claim_db( 0 );
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
 		WP_Mock::userFunction(
 			'get_post',
@@ -189,6 +224,7 @@ final class TicketControllerContractTest extends TestCase {
 	 * skipped the lifecycle hook entirely.
 	 */
 	public function test_update_item_assignee_writes_canonical_meta_and_fires_action(): void {
+		$this->claim_db( 1 );
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
 		WP_Mock::userFunction(
 			'get_post',

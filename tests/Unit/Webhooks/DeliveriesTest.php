@@ -556,6 +556,60 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( 1, Subscriptions::state( $this->sub['id'] )['failures'] );
 	}
 
+	/** A sweep that reclaims the delivery before settle() starts must keep its result: settle writes nothing (#587). */
+	public function test_a_reclaim_before_settle_writes_anything_keeps_the_reclaim_result(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->before_query = function ( string $sql ): void {
+			// The first statement of settle() is the one that takes the claim again.
+			$this->db->before_query = null;
+			Deliveries::reclaim_stale( time() + 310 );
+		};
+
+		$this->assertFalse( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		$this->assertSame( array( 'swh_queued', 'interrupted', '0' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ), $this->meta( $id, 'code' ) ) );
+	}
+
+	/** A sweep that would have reclaimed the old claim, landing at settle()'s first meta write, finds a fresh one, so the result stands (#587). */
+	public function test_a_sweep_between_settle_and_its_meta_write_finds_a_fresh_claim_and_keeps_the_result(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$sweep_at = (int) strtotime( $this->rows()[0]['post_modified_gmt'] . ' UTC' ) + 301; // Just past the five minutes of the claim.
+		$swept    = -1;
+		$this->meta_write_fails = function () use ( &$swept, $sweep_at ): bool {
+			if ( -1 === $swept ) {
+				$swept = Deliveries::reclaim_stale( $sweep_at );
+			}
+			return false;
+		};
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		$this->assertSame( 0, $swept, 'The retake refreshed the claim time, so the sweep finds nothing stale.' );
+		$this->assertSame( array( 'swh_delivered', '200' ), array( $this->status_of( $id ), $this->meta( $id, 'code' ) ) );
+	}
+
+	public function test_settle_takes_the_claim_again_under_a_new_time(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$before = (string) $this->rows()[0]['post_modified_gmt'];
+		$seen   = array();
+		$this->db->before_query = function ( string $sql ) use ( &$seen ): void {
+			if ( str_starts_with( $sql, 'UPDATE wp_posts' ) ) {
+				$seen[] = $sql;
+			}
+		};
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		$this->assertCount( 2, $seen, 'The retake, then the final move.' );
+		$this->assertStringContainsString( "post_status = 'swh_sending'", $seen[0] );
+		$this->assertStringContainsString( "AND post_modified_gmt = '$before'", $seen[0] );
+		$this->assertStringNotContainsString( "AND post_modified_gmt = '$before'", $seen[1], 'The final move needs the new claim time.' );
+		$this->assertStringContainsString( 'AND post_modified_gmt = ', $seen[1] );
+	}
+
 	public function test_one_stale_delivery_that_throws_does_not_stop_the_others(): void {
 		$first  = $this->enqueue();
 		$second = $this->enqueue();
@@ -718,8 +772,57 @@ final class DeliveriesTest extends TestCase {
 
 		$got = Deliveries::get( $id );
 		$this->assertSame( array( 'swh_queued', $at, 503, 'http_error' ), array( $got['status'], $got['next_attempt_at'], $got['code'], $got['error'] ) );
-		$this->assertSame( array( (string) $at ), $seen, 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
+		$this->assertSame( array( (string) $at ), array_slice( $seen, -1 ), 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
 		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
+	}
+
+	/** @return array<string, array{0: string}> The write of the settle during which the pause mark appears. */
+	public function settle_writes(): array {
+		return array(
+			'the first meta write' => array( 'first' ),
+			'the error write'      => array( 'error' ),
+		);
+	}
+
+	/** @dataProvider settle_writes */
+	public function test_a_pause_mark_written_during_settle_is_not_overwritten_and_the_row_is_not_requeued( string $when ): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$marked = false;
+		$mark   = function () use ( &$marked ): void {
+			if ( ! $marked ) {
+				$marked = true;
+				$this->db->before_query = null;
+				$this->meta_write_fails = null;
+				Deliveries::abandon( $this->sub['id'] ); // The webhook is paused and resumed.
+			}
+		};
+		if ( 'first' === $when ) {
+			$this->meta_write_fails = function () use ( $mark ): bool {
+				$mark();
+				return false;
+			};
+		} else {
+			// Right before the error is written, however it is written.
+			$this->meta_write_fails = function ( int $post, string $key ) use ( $mark ): bool {
+				if ( '_swh_webhook_error' === $key ) {
+					$mark();
+				}
+				return false;
+			};
+			$this->db->before_query = function ( string $sql ) use ( $mark ): void {
+				if ( str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value' ) ) {
+					$mark();
+				}
+			};
+		}
+
+		Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'duration_ms' => 12, 'error' => 'http_error' ) );
+
+		$this->assertTrue( $marked, 'Setup: the pause came during the write.' );
+		$got = Deliveries::get( $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $got['status'], $got['error'] ) );
+		$this->assertNotContains( $id, Deliveries::due( time() + 3600, 10 ) );
 	}
 
 	/** @return array<string, array{0: string|null}> */
@@ -766,7 +869,7 @@ final class DeliveriesTest extends TestCase {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
 		$this->db->before_query = function ( string $sql ) use ( $id ): void {
-			if ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+			if ( str_starts_with( $sql, "UPDATE wp_posts SET post_status = 'swh_delivered'" ) ) { // The last move, after the meta.
 				$this->db->pdo->exec( "DELETE FROM wp_posts WHERE ID = $id" );
 			}
 		};
@@ -863,7 +966,6 @@ final class DeliveriesTest extends TestCase {
 		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
 
 		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
-		$this->assertSame( '', $this->meta( $id, 'error' ) );
 	}
 
 	public function test_delete_for_subscription_removes_all_its_deliveries(): void {
@@ -1034,15 +1136,121 @@ final class DeliveriesTest extends TestCase {
 		$this->assertTrue( Deliveries::ticket_gone( 4242 ) );
 	}
 
-	public function test_fail_queued_reports_false_when_one_delivery_could_not_be_failed(): void {
+	public function test_fail_queued_reports_false_when_a_chunk_could_not_be_failed(): void {
 		$first           = $this->enqueue();
 		$second          = $this->enqueue();
-		$this->db->fails = fn( $sql ) => 1 === preg_match( '/^UPDATE wp_posts .* WHERE ID = ' . $first . ' /', $sql );
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'UPDATE wp_posts' );
 
 		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
 
 		$this->db->fails = null;
-		$this->assertSame( array( 'swh_queued', 'swh_failed' ), array( $this->status_of( $first ), $this->status_of( $second ) ), 'The others are still failed.' );
+		$this->assertSame( array( 'swh_queued', 'swh_queued' ), array( $this->status_of( $first ), $this->status_of( $second ) ) );
 		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+		$this->assertSame( array( 'swh_failed', 'swh_failed' ), array( $this->status_of( $first ), $this->status_of( $second ) ) );
+	}
+
+	public function test_fail_paused_leaves_the_status_alone_when_the_reason_could_not_be_written(): void {
+		$id              = $this->enqueue();
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'UPDATE wp_postmeta' );
+
+		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->db->fails = null;
+		$this->assertSame( array( 'swh_queued', '' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ), 'Reason first, status after.' );
+		$this->assertTrue( Deliveries::fail_paused( $id ) );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_fail_queued_leaves_the_status_alone_when_the_reason_could_not_be_written(): void {
+		$id              = $this->enqueue();
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'UPDATE wp_postmeta' );
+
+		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'Reason first, status after.' );
+	}
+
+	public function test_fail_queued_stores_the_reason_before_it_changes_the_status(): void {
+		$id    = $this->enqueue();
+		$order = array();
+		$this->db->before_query = function ( string $sql ) use ( &$order ): void {
+			if ( 0 === strpos( $sql, 'UPDATE wp_postmeta' ) ) {
+				$order[] = 'meta';
+			} elseif ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+				$order[] = 'status';
+			}
+		};
+
+		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
+
+		$this->assertSame( array( 'meta', 'status' ), $order );
+		$this->assertSame( 'subscription_paused', $this->meta( $id, 'error' ) );
+	}
+
+	public function test_fail_queued_gives_a_delivery_without_a_reason_row_its_reason(): void {
+		$id = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_fail_queued_leaves_the_status_alone_when_the_missing_reason_row_could_not_be_added(): void {
+		$id                     = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->meta_write_fails = fn( int $post, string $key ) => '_swh_webhook_error' === $key;
+
+		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->meta_write_fails = null;
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'A delivery never becomes failed with an empty reason.' );
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_pausing_with_1000_queued_deliveries_uses_few_queries(): void {
+		for ( $i = 0; $i < 1000; $i++ ) {
+			$this->write_meta( $this->seed_delivery( 'swh_queued', $this->sub['id'] ), '_swh_webhook_error', '' );
+		}
+		$before = count( $this->db->queries );
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertLessThan( 15, count( $this->db->queries ) - $before );
+		$count = fn( string $sql ) => (int) $this->db->pdo->query( $sql )->fetchColumn();
+		$this->assertSame( 0, $count( "SELECT COUNT(*) FROM wp_posts WHERE post_status = 'swh_queued'" ) );
+		$this->assertSame( Deliveries::KEEP_FINISHED, $count( "SELECT COUNT(*) FROM wp_posts WHERE post_status = 'swh_failed'" ), 'Trimmed once, to the keep limit.' );
+		$this->assertSame( Deliveries::KEEP_FINISHED, $count( "SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = '_swh_webhook_error' AND meta_value = 'subscription_paused'" ) );
+	}
+
+	public function test_orphan_delivery_meta_is_swept(): void {
+		$id = $this->seed_delivery( 'swh_failed', $this->sub['id'] );
+		foreach ( array( '_swh_webhook_code', '_swh_webhook_duration_ms', '_swh_webhook_error' ) as $key ) {
+			$this->write_meta( $id, $key, '1' );
+		}
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'DELETE FROM wp_postmeta' );
+		Deliveries::delete_for_subscription( $this->sub['id'] );
+		$this->db->fails = null;
+		$this->assertSame( 8, count( $this->read_meta( $id ) ), 'The post is gone, its meta is left behind.' );
+		$this->assertNull( $this->status_of( $id ) );
+		$this->write_meta( $id, 'unrelated', 'keep' );
+
+		Deliveries::reclaim_stale( time() );
+
+		$this->assertSame( array( 'unrelated' ), array_keys( $this->read_meta( $id ) ) );
+		$runs = count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) );
+		Deliveries::reclaim_stale( time() );
+		$this->assertCount( $runs, $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ), 'Once a day.' );
+	}
+
+	public function test_a_failed_orphan_sweep_is_logged_by_code_and_retried(): void {
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'DELETE FROM wp_postmeta' );
+
+		Deliveries::reclaim_stale( time() );
+
+		$this->assertStringContainsString( 'webhook orphan_sweep_failed', $this->log() );
+		$this->db->fails = null;
+		$runs            = count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) );
+		Deliveries::reclaim_stale( time() );
+		$this->assertGreaterThan( $runs, count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) ), 'A failed sweep does not set the day marker.' );
 	}
 }

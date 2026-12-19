@@ -92,9 +92,10 @@ function swh_parse_template( $template, $data ) {
  * @param array<string, mixed> $data        Template data for placeholder substitution.
  * @param string[]             $attachments Optional. Array of attachment file proxy URLs.
  * @param int                  $ticket_id   Optional. Ticket post ID for CC email resolution. Default 0.
+ * @param array<string,string> $attachment_names Optional. Attachment proxy URL => original file name, used as the label.
  * @return bool True if wp_mail() succeeded, false otherwise.
  */
-function swh_send_email( $to, $subject_key, $body_key, $data, $attachments = array(), $ticket_id = 0 ) {
+function swh_send_email( $to, $subject_key, $body_key, $data, $attachments = array(), $ticket_id = 0, $attachment_names = array() ) {
 	$defs        = swh_get_defaults();
 	$subject_dfl = isset( $defs[ $subject_key ] ) && is_string( $defs[ $subject_key ] ) ? $defs[ $subject_key ] : '';
 	$body_dfl    = isset( $defs[ $body_key ] ) && is_string( $defs[ $body_key ] ) ? $defs[ $body_key ] : '';
@@ -122,13 +123,13 @@ function swh_send_email( $to, $subject_key, $body_key, $data, $attachments = arr
 		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
 	if ( 'html' === $format ) {
-		$body = swh_wrap_html_email( $body, $attachments );
+		$body = swh_wrap_html_email( $body, $attachments, $attachment_names );
 	} elseif ( ! empty( $attachments ) ) {
 			$lines = array();
 		foreach ( $attachments as $url ) {
 			$query_string = wp_parse_url( $url, PHP_URL_QUERY );
 			parse_str( is_string( $query_string ) ? $query_string : '', $qs );
-			$name    = ! empty( $qs['swh_file'] ) && is_string( $qs['swh_file'] ) ? rawurldecode( $qs['swh_file'] ) : basename( $url );
+			$name    = ! empty( $attachment_names[ $url ] ) ? $attachment_names[ $url ] : ( ! empty( $qs['swh_file'] ) && is_string( $qs['swh_file'] ) ? rawurldecode( $qs['swh_file'] ) : basename( $url ) );
 			$lines[] = $name . ' — ' . $url;
 		}
 			$body .= "\n\nAttachments:\n" . implode( "\n", $lines );
@@ -152,11 +153,12 @@ function swh_send_email( $to, $subject_key, $body_key, $data, $attachments = arr
  *
  * Converts newlines to <br>, auto-links bare URLs, and appends an attachment list.
  *
- * @param string   $body        The plain-text email body.
- * @param string[] $attachments Optional. Array of attachment file proxy URLs.
+ * @param string               $body        The plain-text email body.
+ * @param string[]             $attachments Optional. Array of attachment file proxy URLs.
+ * @param array<string,string> $attachment_names Optional. Attachment proxy URL => original file name, used as the label.
  * @return string A complete HTML email document string.
  */
-function swh_wrap_html_email( $body, $attachments = array() ) {
+function swh_wrap_html_email( $body, $attachments = array(), $attachment_names = array() ) {
 	$html_body = nl2br( esc_html( $body ) );
 	// Auto-link URLs that are not already inside HTML tags.
 	$html_body       = preg_replace(
@@ -170,7 +172,7 @@ function swh_wrap_html_email( $body, $attachments = array() ) {
 		foreach ( $attachments as $url ) {
 			$query_string = wp_parse_url( $url, PHP_URL_QUERY );
 			parse_str( is_string( $query_string ) ? $query_string : '', $qs );
-			$label            = ! empty( $qs['swh_file'] ) && is_string( $qs['swh_file'] ) ? rawurldecode( $qs['swh_file'] ) : basename( $url );
+			$label            = ! empty( $attachment_names[ $url ] ) ? $attachment_names[ $url ] : ( ! empty( $qs['swh_file'] ) && is_string( $qs['swh_file'] ) ? rawurldecode( $qs['swh_file'] ) : basename( $url ) );
 			$attachment_html .= '<a href="' . esc_url( $url ) . '" style="color:#0073aa;">' . esc_html( $label ) . '</a><br>';
 		}
 		$attachment_html .= '</p>';

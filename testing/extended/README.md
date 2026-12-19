@@ -43,6 +43,22 @@ export WP_CONTAINER=<docker-container-name>
 export WP_PATH=<absolute-path-to-WP-inside-container>
 ```
 
+Pin the dev host key first. The scripts verify SSH host keys against your
+`known_hosts` (paramiko's `RejectPolicy`) and never auto-add an unknown host:
+
+```bash
+ssh-keyscan -t ed25519 <host> > /tmp/swh-host.key
+ssh-keygen -lf /tmp/swh-host.key      # print the fingerprint
+```
+
+Compare that fingerprint with one you got through a trusted channel (the host's
+console, or `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run there) before
+you append it. Only when they match: `cat /tmp/swh-host.key >> ~/.ssh/known_hosts`.
+A key accepted without that check lets anyone on the path pose as the host.
+
+Without it every SSH call fails with
+`paramiko.ssh_exception.SSHException: Server '<host>' not found in known_hosts`.
+
 Then run the verifier — it checks every required var, IMAP/SMTP login, and
 SSH+wp-cli reachability in one go:
 

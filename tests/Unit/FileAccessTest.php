@@ -24,8 +24,8 @@ final class FileAccessTest extends TestCase {
 
 	private TicketTablesWpdb $db;
 	private string $uploads;
-	private bool $staff = false;
-	private int $token_days = 90;
+	private bool $staff      = false;
+	private int $token_days  = 90;
 	private bool $restricted = false;
 	/** @var array<int,string> Ticket ID => assignee, for restricted mode. */
 	private array $assignees = array();
@@ -33,53 +33,79 @@ final class FileAccessTest extends TestCase {
 	/** @var array<int, array<string, mixed>> */
 	private array $meta = array();
 
+	/** @var array<int, array<string, mixed>> Comment ID => comment meta, for the original-name lookup. */
+	private array $comment_meta = array();
+
+	/** @var mixed The $wpdb global before the test; null when there was none. */
+	private $saved_wpdb;
+
+	private string $saved_error_log = '';
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}
 		$this->db        = new TicketTablesWpdb();
-		$GLOBALS['wpdb'] = $this->db;
+		$this->saved_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']  = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-fileaccess-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
 		$this->staff      = false;
 		$this->token_days = 90;
 		$this->restricted = false;
 		$this->assignees  = array();
-		$this->meta       = array();
+		$this->meta         = array();
+		$this->comment_meta = array();
 
 		$stubs = array(
-			'get_post'          => function ( $id ) {
+			'get_post'            => function ( $id ) {
 				$rows = $this->db->get_col( "SELECT post_type FROM wp_posts WHERE ID = $id" );
-				return array() === $rows ? null : (object) array( 'ID' => $id, 'post_type' => $rows[0] );
+				return array() === $rows ? null : (object) array(
+					'ID'        => $id,
+					'post_type' => $rows[0],
+				);
 			},
-			'get_post_meta'     => fn( $id, $key = '', $single = false ) => '_ticket_assigned_to' === $key ? ( $this->assignees[ $id ] ?? '' ) : ( $this->meta[ $id ][ $key ] ?? '' ),
-			'current_user_can'  => fn( $cap ) => $this->staff && 'edit_posts' === $cap,
-			'get_option'        => function ( $key, $fallback = false ) {
+			'get_post_meta'       => fn( $id, $key = '', $single = false ) => '_ticket_assigned_to' === $key ? ( $this->assignees[ $id ] ?? '' ) : ( $this->meta[ $id ][ $key ] ?? '' ),
+			'current_user_can'    => fn( $cap ) => $this->staff && 'edit_posts' === $cap,
+			'get_option'          => function ( $key, $fallback = false ) {
 				if ( 'swh_settings_routing' === $key ) {
 					return array( 'restrict_to_assigned' => $this->restricted ? 'yes' : 'no' );
 				}
 				return 'swh_token_expiration_days' === $key ? $this->token_days : $fallback;
 			},
 			'get_current_user_id' => fn() => 7,
-			'get_userdata'      => fn( $id ) => (object) array( 'ID' => $id, 'roles' => array( 'technician' ) ),
-			'get_post_type'     => fn( $id ) => 'helpdesk_ticket',
-			'get_post_status'   => fn( $id ) => 'publish',
-			'get_post_field'    => fn( $f, $id ) => 0,
-			'maybe_unserialize' => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
-			'wp_get_upload_dir' => fn() => array( 'basedir' => $this->uploads, 'baseurl' => 'https://example.com/up' ),
-			'trailingslashit'   => fn( $s ) => rtrim( $s, '/' ) . '/',
-			'__'                => fn( $s ) => $s,
+			'get_userdata'        => fn( $id ) => (object) array(
+				'ID'    => $id,
+				'roles' => array( 'technician' ),
+			),
+			'get_post_type'       => fn( $id ) => 'helpdesk_ticket',
+			'get_post_status'     => fn( $id ) => 'publish',
+			'get_post_field'      => fn( $f, $id ) => 0,
+			'maybe_unserialize'   => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
+			'wp_get_upload_dir'   => fn() => array(
+				'basedir' => $this->uploads,
+				'baseurl' => 'https://example.com/up',
+			),
+			'trailingslashit'     => fn( $s ) => rtrim( $s, '/' ) . '/',
+			'__'                  => fn( $s ) => $s,
+			'get_comments'        => fn( $args = array() ) => array_keys( array_filter( $this->comment_meta, fn( $m ) => isset( $m['_swh_reply_orignames'] ) ) ),
+			'get_comment_meta'    => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 		);
 		foreach ( $stubs as $name => $fn ) {
 			WP_Mock::userFunction( $name, array( 'return' => $fn ) );
 		}
-		$ignore = ini_get( 'error_log' );
+		$this->saved_error_log = (string) ini_get( 'error_log' );
 		ini_set( 'error_log', $this->uploads . '.log' );
-		unset( $ignore );
 	}
 
 	protected function tearDown(): void {
+		ini_set( 'error_log', $this->saved_error_log );
+		if ( null === $this->saved_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->saved_wpdb;
+		}
 		WP_Mock::tearDown();
 		foreach ( glob( $this->uploads . '/swh-helpdesk/*' ) ?: array() as $f ) {
 			unlink( $f );
@@ -115,7 +141,11 @@ final class FileAccessTest extends TestCase {
 
 	/** @return array{name: string, sha1: string, comment: int} A grant as swh_merge_tickets() records it. */
 	private function grant( string $name, int $comment = 0, ?string $content = null ): array {
-		return array( 'name' => $name, 'sha1' => sha1( $content ?? $name ), 'comment' => $comment );
+		return array(
+			'name'    => $name,
+			'sha1'    => sha1( $content ?? $name ),
+			'comment' => $comment,
+		);
 	}
 
 	private function trash_reply( int $comment, string $status ): void {
@@ -279,9 +309,54 @@ final class FileAccessTest extends TestCase {
 		$this->assertContains( 'Content-Length: 3', $headers );
 	}
 
+	public function test_download_offers_the_original_name_and_falls_back_to_the_stored_one(): void {
+		$stored = 'invoice-0123456789abcdef.pdf';
+		$this->meta[1]['_swh_attachment_orignames'] = array( $this->url( $stored ) => "My \"Invoice\";\r\n é.pdf" );
+		$name = swh_original_file_name( 1, $stored );
+		$this->assertSame( "My \"Invoice\";\r\n é.pdf", $name );
+		$headers = swh_file_response_headers( $stored, 'application/pdf', 3, $name );
+		$this->assertContains( 'Content-Disposition: inline; filename="My Invoice _.pdf"; filename*=UTF-8\'\'My%20Invoice%20%C3%A9.pdf', $headers );
+		$this->assertContains( 'Content-Disposition: inline; filename="' . $stored . '"', swh_file_response_headers( $stored, 'application/pdf', 3, swh_original_file_name( 1, 'other.pdf' ) ) );
+	}
+
+	public function test_a_client_never_gets_the_label_of_an_internal_note_with_the_same_base_name(): void {
+		$this->comment_meta[5] = array(
+			'_swh_reply_orignames' => array( $this->url( 'report.pdf' ) => 'Secret internal name.pdf' ),
+			'_is_internal_note'    => '1',
+		);
+		$this->comment_meta[6] = array( '_swh_reply_orignames' => array( $this->url( 'other.pdf' ) => 'Public other.pdf' ) );
+
+		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf' ), 'A client gets no label from an internal note.' );
+		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf', false ) );
+		$this->assertSame( 'Secret internal name.pdf', swh_original_file_name( 1, 'report.pdf', true ), 'Staff keep the label.' );
+		$this->assertSame( 'Public other.pdf', swh_original_file_name( 1, 'other.pdf' ), 'A public reply still labels its file.' );
+	}
+
+	public function test_a_label_belongs_to_the_file_in_the_plugin_folder_not_to_the_same_base_name_elsewhere(): void {
+		// The ticket map holds the helpdesk file; a reply map holds the colliding media-library path.
+		$this->meta[1]['_swh_attachment_orignames'] = array( 'https://example.com/up/swh-helpdesk/report.pdf' => 'Helpdesk copy.pdf' );
+		$this->comment_meta[7]                      = array( '_swh_reply_orignames' => array( 'https://example.com/up/2026/12/report.pdf' => 'Media library copy.pdf' ) );
+		$this->assertSame( 'Helpdesk copy.pdf', swh_original_file_name( 1, 'report.pdf' ) );
+
+		// The other way round: the helpdesk file is in the reply map and the colliding path in the ticket map.
+		$this->meta[1]['_swh_attachment_orignames'] = array( 'https://example.com/up/2026/12/report.pdf' => 'Media library copy.pdf' );
+		$this->comment_meta[7]                      = array( '_swh_reply_orignames' => array( 'https://example.com/up/swh-helpdesk/report.pdf' => 'Reply helpdesk copy.pdf' ) );
+		$this->assertSame( 'Reply helpdesk copy.pdf', swh_original_file_name( 1, 'report.pdf' ), 'Found across maps.' );
+
+		$this->comment_meta = array();
+		$this->assertSame( '', swh_original_file_name( 1, 'report.pdf', true ), 'A file outside swh-helpdesk/ is never the served file.' );
+	}
+
 	public function test_expired_token_is_refused_with_403(): void {
 		$this->file( 'own.pdf' );
-		$this->ticket( 1, 'tok', array( '_ticket_attachments' => array( $this->url( 'own.pdf' ) ), '_ticket_token_created' => time() - 91 * 86400 ) );
+		$this->ticket(
+			1,
+			'tok',
+			array(
+				'_ticket_attachments'   => array( $this->url( 'own.pdf' ) ),
+				'_ticket_token_created' => time() - 91 * 86400,
+			)
+		);
 		$r = $this->request( 1, 'own.pdf' );
 		$this->assertSame( 403, $r['status'] );
 		$this->assertSame( 'This link has expired.', $r['message'] );
@@ -327,7 +402,14 @@ final class FileAccessTest extends TestCase {
 	private function merged_pair(): void {
 		$this->file( 'a.pdf' );
 		$this->file( 'r.pdf' );
-		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ), $this->grant( 'r.pdf', 30 ) ) ) );
+		$this->ticket(
+			1,
+			'src',
+			array(
+				'_swh_merged_into'  => array( 22 ),
+				'_swh_merged_files' => array( $this->grant( 'a.pdf' ), $this->grant( 'r.pdf', 30 ) ),
+			)
+		);
 		$this->ticket( 22, 'tgt', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
 		$this->reply( 22, 30, array( $this->url( 'r.pdf' ) ) );
 	}
@@ -342,7 +424,14 @@ final class FileAccessTest extends TestCase {
 
 	public function test_internal_note_on_the_target_with_the_same_file_name_grants_nothing(): void {
 		$this->file( 'n.pdf' );
-		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ), '_swh_merged_files' => array( $this->grant( 'n.pdf' ) ) ) );
+		$this->ticket(
+			1,
+			'src',
+			array(
+				'_swh_merged_into'  => array( 22 ),
+				'_swh_merged_files' => array( $this->grant( 'n.pdf' ) ),
+			)
+		);
 		$this->ticket( 22, 'tgt' );
 		$this->reply( 22, 31, array( $this->url( 'n.pdf' ) ), true );
 		$this->assertSame( 404, $this->request( 1, 'n.pdf', 'src' )['status'], 'Ticket-level grant, file only in an internal note.' );
@@ -351,7 +440,14 @@ final class FileAccessTest extends TestCase {
 
 	public function test_a_grant_for_a_reply_needs_that_very_reply(): void {
 		$this->file( 'r.pdf' );
-		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ), '_swh_merged_files' => array( $this->grant( 'r.pdf', 30 ) ) ) );
+		$this->ticket(
+			1,
+			'src',
+			array(
+				'_swh_merged_into'  => array( 22 ),
+				'_swh_merged_files' => array( $this->grant( 'r.pdf', 30 ) ),
+			)
+		);
 		$this->ticket( 22, 'tgt' );
 		// Reply 30 is gone; another reply of the target lists the same name.
 		$this->reply( 22, 99, array( $this->url( 'r.pdf' ) ) );
@@ -409,8 +505,22 @@ final class FileAccessTest extends TestCase {
 	public function test_chain_all_old_links_work_and_a_deleted_middle_ticket_breaks_them(): void {
 		$this->file( 'a.pdf' );
 		// A(1) into B(2), then B into C(3). C holds the file.
-		$this->ticket( 1, 'ta', array( '_swh_merged_into' => array( 2 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
-		$this->ticket( 2, 'tb', array( '_swh_merged_into' => array( 3 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->ticket(
+			1,
+			'ta',
+			array(
+				'_swh_merged_into'  => array( 2 ),
+				'_swh_merged_files' => array( $this->grant( 'a.pdf' ) ),
+			)
+		);
+		$this->ticket(
+			2,
+			'tb',
+			array(
+				'_swh_merged_into'  => array( 3 ),
+				'_swh_merged_files' => array( $this->grant( 'a.pdf' ) ),
+			)
+		);
 		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
 		foreach ( array( array( 1, 'ta' ), array( 2, 'tb' ), array( 3, 'tc' ) ) as list( $id, $token ) ) {
 			$this->assertSame( 200, $this->request( $id, 'a.pdf', $token )['status'], "ticket $id opens a.pdf" );
@@ -422,7 +532,14 @@ final class FileAccessTest extends TestCase {
 
 	public function test_one_missing_target_refuses_the_grant_even_when_another_target_lists_the_file(): void {
 		$this->file( 'a.pdf' );
-		$this->ticket( 1, 'ta', array( '_swh_merged_into' => array( 2, 3 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
+		$this->ticket(
+			1,
+			'ta',
+			array(
+				'_swh_merged_into'  => array( 2, 3 ),
+				'_swh_merged_files' => array( $this->grant( 'a.pdf' ) ),
+			)
+		);
 		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
 		// Ticket 2 does not exist.
 		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'ta' )['status'] );
@@ -430,8 +547,22 @@ final class FileAccessTest extends TestCase {
 
 	public function test_a_loop_in_the_chain_ends(): void {
 		$this->file( 'a.pdf' );
-		$this->ticket( 1, 'ta', array( '_swh_merged_into' => array( 2 ), '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
-		$this->ticket( 2, 'tb', array( '_swh_merged_into' => array( 1 ), '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		$this->ticket(
+			1,
+			'ta',
+			array(
+				'_swh_merged_into'  => array( 2 ),
+				'_swh_merged_files' => array( $this->grant( 'a.pdf' ) ),
+			)
+		);
+		$this->ticket(
+			2,
+			'tb',
+			array(
+				'_swh_merged_into'    => array( 1 ),
+				'_ticket_attachments' => array( $this->url( 'a.pdf' ) ),
+			)
+		);
 		$this->assertSame( 200, $this->request( 1, 'a.pdf', 'ta' )['status'] );
 		$this->assertSame( 404, $this->request( 1, 'zzz.pdf', 'ta' )['status'] );
 	}
@@ -440,11 +571,47 @@ final class FileAccessTest extends TestCase {
 		$this->file( 'a.pdf' );
 		$this->ticket( 1, 'ta', array( '_swh_merged_files' => array( $this->grant( 'a.pdf' ) ) ) );
 		$this->assertSame( 404, $this->request( 1, 'a.pdf', 'ta' )['status'], 'No target recorded.' );
-		$this->ticket( 2, 'tb', array( '_swh_merged_into' => array( 3 ), '_swh_merged_files' => 'garbage' ) );
+		$this->ticket(
+			2,
+			'tb',
+			array(
+				'_swh_merged_into'  => array( 3 ),
+				'_swh_merged_files' => 'garbage',
+			)
+		);
 		$this->ticket( 3, 'tc', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
 		$this->assertSame( 404, $this->request( 2, 'a.pdf', 'tb' )['status'] );
-		$this->ticket( 4, 'td', array( '_swh_merged_into' => array( 3 ), '_swh_merged_files' => array( array( 'name' => 'a.pdf' ), 'x', array( 'name' => 'a.pdf', 'sha1' => '' ) ) ) );
+		$this->ticket(
+			4,
+			'td',
+			array(
+				'_swh_merged_into'  => array( 3 ),
+				'_swh_merged_files' => array(
+					array( 'name' => 'a.pdf' ),
+					'x',
+					array(
+						'name' => 'a.pdf',
+						'sha1' => '',
+					),
+				),
+			)
+		);
 		$this->assertSame( 404, $this->request( 4, 'a.pdf', 'td' )['status'] );
+	}
+
+	public function test_a_deleted_name_is_not_issued_again(): void {
+		$dir   = $this->uploads . '/swh-helpdesk';
+		$first = swh_unique_upload_name( $dir, 'a.pdf', '.pdf' );
+		$this->file( $first );
+		$this->ticket( 1, 'ta', array( '_ticket_attachments' => array( $this->url( $first ) ) ) );
+		$this->assertSame( 200, $this->request( 1, $first, 'ta' )['status'] );
+		unlink( $dir . '/' . $first );
+		$second = swh_unique_upload_name( $dir, 'a.pdf', '.pdf' );
+		$this->assertNotSame( $first, $second );
+		$this->file( $second );
+		$this->ticket( 2, 'tb', array( '_ticket_attachments' => array( $this->url( $second ) ) ) );
+		$this->assertSame( 404, $this->request( 1, $first, 'ta' )['status'], 'The old link must not open the new file.' );
+		$this->assertSame( 200, $this->request( 2, $second, 'tb' )['status'] );
 	}
 
 	public function test_identical_content_uploaded_under_the_same_name_is_the_remaining_case(): void {
@@ -461,11 +628,11 @@ final class FileAccessTest extends TestCase {
 	/** @return array<string, array{string, int}> */
 	public function reply_states(): array {
 		return array(
-			'approved'        => array( '1', 200 ),
-			'pending'         => array( '0', 200 ),
-			'trash'           => array( 'trash', 404 ),
-			'spam'            => array( 'spam', 404 ),
-			'post-trashed'    => array( 'post-trashed', 404 ),
+			'approved'     => array( '1', 200 ),
+			'pending'      => array( '0', 200 ),
+			'trash'        => array( 'trash', 404 ),
+			'spam'         => array( 'spam', 404 ),
+			'post-trashed' => array( 'post-trashed', 404 ),
 		);
 	}
 
@@ -535,8 +702,11 @@ final class FileAccessTest extends TestCase {
 		$this->ticket( 2, 'tok2', array( '_ticket_attachments' => array( $this->url( 'secret-b.pdf' ) ) ) );
 		$this->staff      = true;
 		$this->restricted = true;
-		$this->assignees  = array( 1 => '7', 2 => '' );
-		$r = $this->request( 1, 'secret-b.pdf', 'x' );
+		$this->assignees  = array(
+			1 => '7',
+			2 => '',
+		);
+		$r                = $this->request( 1, 'secret-b.pdf', 'x' );
 		$this->assertSame( 404, $r['status'], 'Ticket A in the link, ticket B\'s file: refused.' );
 		$this->assertSame( '', $r['path'] );
 		$this->assertSame( 403, $this->request( 2, 'secret-b.pdf', 'x' )['status'], 'Ticket B in the link: not theirs.' );
@@ -553,6 +723,13 @@ final class FileAccessTest extends TestCase {
 		$this->assignees  = array( 1 => '7' );
 		$this->assertSame( 200, $this->request( 1, 'a.pdf', '' )['status'] );
 		$this->assertSame( 200, $this->request( 1, 'r.pdf', '' )['status'] );
+	}
+
+	public function test_a_token_gets_404_for_a_merged_reply_file_whose_chain_ticket_is_marked(): void {
+		$this->merged_pair();
+		$this->assertSame( 200, $this->request( 1, 'r.pdf', 'src' )['status'], 'Unmarked: the reply file opens.' );
+		$this->db->run( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (22, '_swh_retention_retry_after', '0')" );
+		$this->assertSame( 404, $this->request( 1, 'r.pdf', 'src' )['status'], 'The chain ticket is marked: a token is refused.' );
 	}
 
 	public function test_unrestricted_staff_still_open_any_file(): void {

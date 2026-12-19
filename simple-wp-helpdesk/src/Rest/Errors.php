@@ -32,6 +32,7 @@ use WP_Error;
  * | NOT_FOUND                | 404    | swh_rest_not_found             |
  * | VALIDATION_FAILED        | 400    | swh_rest_validation_failed     |
  * | VERSION_CONFLICT         | 409    | swh_rest_version_conflict      |
+ * | SERVER_ERROR             | 500    | swh_rest_server_error          |
  *
  * @since 4.1.0
  */
@@ -45,6 +46,7 @@ final class Errors {
 	public const NOT_FOUND           = 'swh_rest_not_found';
 	public const VALIDATION_FAILED   = 'swh_rest_validation_failed';
 	public const VERSION_CONFLICT    = 'swh_rest_version_conflict';
+	public const SERVER_ERROR        = 'swh_rest_server_error';
 
 	/**
 	 * Build a `WP_Error` whose JSON envelope matches the locked v4.1.0 shape.

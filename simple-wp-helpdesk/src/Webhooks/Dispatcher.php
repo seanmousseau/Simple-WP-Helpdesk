@@ -28,7 +28,7 @@ use function wp_schedule_event;
  * only the event name and exception class.
  *
  * @phpstan-import-type Delivery from Deliveries
- * @phpstan-type Result array{outcome: string, code: int, duration_ms: int, error: string}
+ * @phpstan-type Result array{outcome: string, code: int, duration_ms: int, error: string, url?: string}
  *
  * @since 4.2.0
  */
@@ -233,7 +233,7 @@ final class Dispatcher {
 			}
 			return $result;
 		}
-		$result = self::attempt( $delivery );
+		$result = self::attempt( $id, $delivery );
 		if ( 'delivered' !== $result['outcome'] ) {
 			$result['outcome'] = 'failed';
 		}
@@ -247,6 +247,7 @@ final class Dispatcher {
 		} catch ( \Throwable $e ) {
 			Events::log( Payload::PING, $e ); // The result below is what the admin asked for.
 		}
+		unset( $result['url'] ); // For the caller's response: never the URL.
 		return $result;
 	}
 
@@ -365,6 +366,11 @@ final class Dispatcher {
 				return $subscription_id; // The ticket could not be read: not now.
 			}
 		}
+		// Stored before the webhook was paused and resumed: it belongs to the time before the pause.
+		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] && Deliveries::predates_resume( $subscription_id, $listed['created_at'] ) ) {
+			Deliveries::fail_paused( $id );
+			return $subscription_id;
+		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;
 		}
@@ -372,7 +378,7 @@ final class Dispatcher {
 		if ( null === $delivery ) {
 			return $subscription_id; // Its ticket was deleted just now.
 		}
-		self::settle( $id, $delivery, self::attempt( $delivery ) );
+		self::settle( $id, $delivery, self::attempt( $id, $delivery ) );
 		return $subscription_id;
 	}
 
@@ -415,12 +421,13 @@ final class Dispatcher {
 	/**
 	 * Sign a claimed delivery with the current secret and send it. Never throws.
 	 *
+	 * @param int   $id       Delivery post ID.
 	 * @param array $delivery Delivery as stored.
 	 * @phpstan-param Delivery $delivery
 	 * @return array
 	 * @phpstan-return Result
 	 */
-	private static function attempt( array $delivery ): array {
+	private static function attempt( int $id, array $delivery ): array {
 		if ( '' === $delivery['subscription_id'] ) {
 			return self::read_failed() ? self::retry( 'delivery_unreadable' ) : self::failure( 'invalid_delivery' );
 		}
@@ -445,10 +452,16 @@ final class Dispatcher {
 			if ( ! $is_ping && ! $active ) {
 				return self::failure( Deliveries::PAUSED );
 			}
+			// A pause and a resume since the claim leave `$active` true; only the mark shows them. A pause that
+			// lands after this read, while the request is open, is accepted: the delivery is already on its way.
+			if ( ! $is_ping && Deliveries::is_abandoned( $id ) ) {
+				return self::failure( Deliveries::PAUSED );
+			}
 			$headers = Signer::headers( $delivery['event'], $delivery['delivery_id'], $subscription['id'], $delivery['body'], $subscription['secret'], self::now() );
 			$started = self::now();
 			try {
-				return Transport::send( $subscription['target_url'], $delivery['body'], $headers );
+				// The URL travels with the result, so that it counts only for the URL it was sent to.
+				return Transport::send( $subscription['target_url'], $delivery['body'], $headers ) + array( 'url' => $subscription['target_url'] );
 			} finally {
 				self::note_speed( $subscription['id'], self::now() - $started );
 			}
@@ -492,7 +505,7 @@ final class Dispatcher {
 		if ( 'delivered' === $result['outcome'] ) {
 			// Only a result that the log accepted counts: a reclaimed or deleted delivery does not.
 			if ( Deliveries::finish( $id, Deliveries::DELIVERED, $result ) ) {
-				Subscriptions::record_success( $subscription_id, $is_ping );
+				Subscriptions::record_success( $subscription_id, $is_ping, $result['url'] ?? null );
 			}
 			return;
 		}
@@ -512,7 +525,7 @@ final class Dispatcher {
 		if ( ! Deliveries::finish( $id, Deliveries::FAILED, $result ) || $is_ping || Deliveries::PAUSED === $result['error'] ) {
 			return;
 		}
-		if ( Subscriptions::record_failure( $subscription_id ) ) {
+		if ( Subscriptions::record_failure( $subscription_id, $result['url'] ?? null ) ) {
 			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		}
 		Deliveries::announce_failure( $delivery['delivery_id'], $subscription_id, $delivery['event'], $result['error'] );

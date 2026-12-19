@@ -264,16 +264,11 @@ function swh_render_client_portal() {
 				)
 			);
 			// phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText -- dynamic fallback intentional
-			$data['message'] = $reply_text ? $reply_text : ( $has_files ? __( 'Attached file(s)', 'simple-wp-helpdesk' ) : '' );
-			$admin_email     = swh_get_admin_email( $ticket_id );
-			$proxy_urls      = array_map(
-				function ( $u ) use ( $ticket_id ) {
-					return swh_get_file_proxy_url( $u, $ticket_id );
-				},
-				$attach_urls
-			);
+			$data['message']                  = $reply_text ? $reply_text : ( $has_files ? __( 'Attached file(s)', 'simple-wp-helpdesk' ) : '' );
+			$admin_email                      = swh_get_admin_email( $ticket_id );
+			list( $proxy_urls, $proxy_names ) = swh_proxy_attachments( $attach_urls, $ticket_id, is_array( $reopen_orignames ) ? $reopen_orignames : array() );
 			if ( $comment_id || ! $has_message ) {
-				swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls );
+				swh_send_email( $admin_email, 'swh_em_admin_reopen_sub', 'swh_em_admin_reopen_body', $data, $proxy_urls, 0, $proxy_names );
 				swh_send_email( $data['email'], 'swh_em_user_reopen_sub', 'swh_em_user_reopen_body', $data );
 				echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reopen', is_string( $defs['swh_msg_success_reopen'] ) ? $defs['swh_msg_success_reopen'] : '' ) ) . '</div>';
 			} else {
@@ -325,16 +320,11 @@ function swh_render_client_portal() {
 					swh_set_ticket_status( $ticket_id, $reopened_status );
 					delete_post_meta( $ticket_id, '_resolved_timestamp' );
 				}
-				$data['message'] = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
-				$admin_email     = swh_get_admin_email( $ticket_id );
-				$proxy_urls      = array_map(
-					function ( $u ) use ( $ticket_id ) {
-						return swh_get_file_proxy_url( $u, $ticket_id );
-					},
-					$attach_urls
-				);
+				$data['message']                  = $reply_text ? $reply_text : __( 'Attached file(s)', 'simple-wp-helpdesk' );
+				$admin_email                      = swh_get_admin_email( $ticket_id );
+				list( $proxy_urls, $proxy_names ) = swh_proxy_attachments( $attach_urls, $ticket_id, is_array( $reply_orignames ) ? $reply_orignames : array() );
 				if ( $comment_id ) {
-					swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls );
+					swh_send_email( $admin_email, 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data, $proxy_urls, 0, $proxy_names );
 					echo '<div class="swh-alert swh-alert-success" role="status">' . esc_html( swh_get_string_option( 'swh_msg_success_reply', is_string( $defs['swh_msg_success_reply'] ) ? $defs['swh_msg_success_reply'] : '' ) ) . '</div>';
 				} else {
 					// The admin email carries the text, so it is not lost. It has no file

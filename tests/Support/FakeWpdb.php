@@ -43,11 +43,16 @@ final class FakeWpdb {
 
 	/**
 	 * @param string|null $query Null reads the result of the last query(), which finds no tickets.
-	 * @return array<int, string>
+	 * @return array<int, string|null>
 	 */
 	public function get_col( ?string $query = null ): array {
 		if ( null === $query ) {
 			return array();
+		}
+		if ( 1 === preg_match( "/^SELECT option_value FROM {$this->options} WHERE option_name = '([^']*)'\$/", $query, $m ) ) {
+			$value = $this->read_option( $query, $m[1] );
+			// As core's wpdb::get_col(): each element comes from get_var(), so a stored '' is null.
+			return null === $value ? array() : array( '' === $value ? null : $value );
 		}
 		$this->queries[] = $query;
 		if ( $this->failed( $query ) ) {
@@ -65,6 +70,11 @@ final class FakeWpdb {
 	 * @return string|null The count, or null after a failed query.
 	 */
 	public function get_var( string $query ) {
+		if ( 1 === preg_match( "/^SELECT option_value FROM {$this->options} WHERE option_name = '([^']*)'\$/", $query, $m ) ) {
+			// As core's wpdb::get_var(): a stored '' comes back as null, the same as no row.
+			$value = $this->read_option( $query, $m[1] );
+			return '' === $value ? null : $value;
+		}
 		$this->queries[] = $query;
 		if ( $this->failed( $query ) ) {
 			return null;
@@ -112,8 +122,92 @@ final class FakeWpdb {
 		return array_values( array_filter( array_map( 'strval', array_keys( $this->store->options ) ), fn( $k ) => 1 === preg_match( '/^' . $regex . '/s', $k ) ) );
 	}
 
-	public function query( string $sql ): int {
+	/**
+	 * Only the statement shapes the plugin issues are accepted; anything else is a test bug.
+	 *
+	 * @return int|false Rows changed, as MySQL counts them (a value set to itself is 0), or false after an error.
+	 */
+	public function query( string $sql ) {
+		if ( 1 === preg_match( "/^UPDATE {$this->options} SET option_value = '(.*)' WHERE option_name = '([^']*)' AND BINARY option_value = '(.*)'\$/s", $sql, $m ) ) {
+			return $this->update_option_if( $sql, $m[2], $m[1], $m[3] );
+		}
+		if ( 1 === preg_match( "/^INSERT IGNORE INTO {$this->options} \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '(.*)', 'no'\\)\$/s", $sql, $m ) ) {
+			return $this->insert_option_ignore( $sql, $m[1], $m[2] );
+		}
+		if ( str_starts_with( $sql, "UPDATE {$this->options}" ) || str_starts_with( $sql, "INSERT" ) || str_starts_with( $sql, "SELECT option_value FROM {$this->options}" ) ) {
+			throw new \LogicException( 'FakeWpdb does not know this statement: ' . $sql );
+		}
 		$this->queries[] = $sql;
 		return 0;
+	}
+
+	/**
+	 * The serialized value as the options table holds it: arrays and objects serialized, anything else as it is.
+	 *
+	 * @param mixed $value Option value.
+	 */
+	private function stored( $value ): string {
+		return is_array( $value ) || is_object( $value ) ? serialize( $value ) : (string) $value;
+	}
+
+	/** One option's stored value, or null when it does not exist or the read fails. */
+	private function read_option( string $query, string $name ): ?string {
+		$this->queries[] = $query;
+		if ( null !== $this->store->before_get ) {
+			( $this->store->before_get )( $name );
+		}
+		if ( $this->failed( $query ) || $this->store->read_fails( $name ) ) {
+			$this->last_error = 'simulated database error';
+			return null;
+		}
+		return array_key_exists( $name, $this->store->options ) ? $this->stored( $this->store->options[ $name ] ) : null;
+	}
+
+	/** UPDATE ... SET option_value = new WHERE option_name = name AND BINARY option_value = old. Leaves the object cache alone, as the database does. */
+	/**
+	 * INSERT IGNORE of a new, non-autoloaded option: 1 row when created, 0 when the name exists. Leaves the object cache alone.
+	 *
+	 * @return int|false
+	 */
+	private function insert_option_ignore( string $sql, string $name, string $value ) {
+		$this->queries[]      = $sql;
+		$this->store->calls[] = array( 'cas_insert', $name, $value );
+		if ( null !== $this->store->before_write ) {
+			( $this->store->before_write )( $name );
+		}
+		if ( $this->failed( $sql ) || $this->store->write_fails( $name ) ) {
+			$this->last_error = 'simulated database error';
+			return false;
+		}
+		if ( array_key_exists( $name, $this->store->options ) ) {
+			return 0;
+		}
+		$this->store->options[ $name ]  = unserialize( $value, array( 'allowed_classes' => false ) );
+		$this->store->autoload[ $name ] = 'no';
+		if ( null !== $this->store->after_update ) {
+			( $this->store->after_update )( $name );
+		}
+		return 1;
+	}
+
+	/** @return int|false */
+	private function update_option_if( string $sql, string $name, string $new, string $old ) {
+		$this->queries[]      = $sql;
+		$this->store->calls[] = array( 'cas_update', $name, $new );
+		if ( null !== $this->store->before_write ) {
+			( $this->store->before_write )( $name );
+		}
+		if ( $this->failed( $sql ) || $this->store->write_fails( $name ) ) {
+			$this->last_error = 'simulated database error';
+			return false;
+		}
+		if ( ! array_key_exists( $name, $this->store->options ) || $this->stored( $this->store->options[ $name ] ) !== $old || $new === $old ) {
+			return 0;
+		}
+		$this->store->options[ $name ] = unserialize( $new, array( 'allowed_classes' => false ) );
+		if ( null !== $this->store->after_update ) {
+			( $this->store->after_update )( $name );
+		}
+		return 1;
 	}
 }

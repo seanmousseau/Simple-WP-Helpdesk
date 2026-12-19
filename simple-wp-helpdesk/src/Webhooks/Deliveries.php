@@ -7,9 +7,11 @@ use function __;
 use function do_action;
 use function get_date_from_gmt;
 use function get_post_meta;
+use function get_transient;
 use function is_wp_error;
 use function register_post_status;
 use function register_post_type;
+use function set_transient;
 use function update_meta_cache;
 use function update_post_meta;
 use function wp_cache_delete;
@@ -85,6 +87,13 @@ final class Deliveries {
 	private const META_CODE         = '_swh_webhook_code';
 	private const META_DURATION     = '_swh_webhook_duration_ms';
 	private const META_ERROR        = '_swh_webhook_error';
+
+	/** Transient that keeps {@see sweep_orphans()} to once a day. */
+	private const ORPHAN_SWEEP = 'swh_webhook_orphan_sweep';
+
+	/** Rows {@see sweep_orphans()} deletes in one run, and IDs {@see fail_queued()} changes in one statement. */
+	private const ORPHAN_BATCH = 1000;
+	private const FAIL_CHUNK   = 200;
 
 	/**
 	 * Claim time (GMT) of each delivery this process is sending.
@@ -242,11 +251,77 @@ final class Deliveries {
 			if ( Payload::PING !== $event ) {
 				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
 			}
-		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED ) ) {
-			self::remove( array( $id ) );
-			throw new \RuntimeException( 'save_failed' );
+		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED, null, null, self::not_paused_sql() ) ) {
+			if ( self::is_abandoned( $id ) ) {
+				// The subscription was paused and resumed while this was stored: it belongs to the time before the pause.
+				self::finish_paused( $id );
+			} else {
+				self::remove( array( $id ) );
+				throw new \RuntimeException( 'save_failed' );
+			}
+		} elseif ( Payload::PING !== $event && self::predates_resume( $subscription_id, self::created_at( $id ) ) ) {
+			// Stored before the pause, queued after the resume: it never goes out. A pause may fail it first.
+			self::fail_paused( $id );
 		}
 		return $id;
+	}
+
+	/**
+	 * Fail a queued delivery that was stored before its subscription was last resumed.
+	 *
+	 * Nothing is counted and no hook fires. Does nothing for a ping, or when the delivery is no longer queued.
+	 *
+	 * @param int $id Delivery post ID.
+	 * @return bool Whether it failed now.
+	 */
+	public static function fail_paused( int $id ): bool {
+		// The reason first, like every other failing path: once the status changes, another process may act on it.
+		// The same status condition as fail_queued(): a row that is no longer queued keeps its own result.
+		global $wpdb;
+		$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+		self::forget( $id );
+		if ( false === $written ) {
+			return false; // Without its reason, the status is left alone.
+		}
+		if ( ! self::move( $id, self::QUEUED, self::FAILED ) ) {
+			return false;
+		}
+		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		return true;
+	}
+
+	/**
+	 * Whether a delivery of this subscription was stored before the subscription was last resumed.
+	 *
+	 * A delivery stored in the same second as the resume counts as after it.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param int    $created_at      Unix time the delivery was stored; 0 when unknown.
+	 */
+	public static function predates_resume( string $subscription_id, int $created_at ): bool {
+		return $created_at > 0 && $created_at < Subscriptions::resumed_at( $subscription_id );
+	}
+
+	/** Unix time a delivery was stored, read fresh; 0 when unknown. */
+	private static function created_at( int $id ): int {
+		global $wpdb;
+		$stored  = $wpdb->get_var( $wpdb->prepare( "SELECT post_date_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s", $id, self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$created = is_string( $stored ) ? strtotime( $stored . ' UTC' ) : false;
+		return false === $created ? 0 : $created;
+	}
+
+	/** Fail a delivery in `swh_sending` as paused. The result and the claim are the caller's. */
+	private static function finish_paused( int $id ): void {
+		if ( self::move( $id, self::SENDING, self::FAILED ) ) {
+			self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		}
+	}
+
+	/** Prepared SQL condition: the delivery has no pause mark. */
+	private static function not_paused_sql(): string {
+		global $wpdb;
+		return $wpdb->prepare( " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pm WHERE pm.post_id = {$wpdb->posts}.ID AND pm.meta_key = %s AND pm.meta_value = %s )", self::META_ERROR, self::PAUSED ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/**
@@ -424,6 +499,11 @@ final class Deliveries {
 	 */
 	public static function reclaim_stale( int $now ): int {
 		global $wpdb;
+		if ( ! self::sweep_orphans() ) {
+			// A code only, no names or text. The sweep tries again on the next run, because its day marker stays unset.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a clean-up that failed.
+			error_log( 'Simple WP Helpdesk: webhook orphan_sweep_failed' );
+		}
 		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_modified_gmt FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s AND post_modified_gmt < %s ORDER BY ID", self::POST_TYPE, self::SENDING, gmdate( 'Y-m-d H:i:s', $now - self::STALE_AFTER ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$moved = 0;
 		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
@@ -437,6 +517,31 @@ final class Deliveries {
 			}
 		}
 		return $moved;
+	}
+
+	/**
+	 * Delete delivery meta whose post is gone, at most once a day.
+	 *
+	 * {@see remove()} deletes the post first, so a failed second statement leaves its meta behind. Nothing
+	 * else ever reads those rows. A full batch leaves the day marker unset, so the next run continues.
+	 *
+	 * @return bool False after a database error.
+	 */
+	public static function sweep_orphans(): bool {
+		global $wpdb;
+		if ( false !== get_transient( self::ORPHAN_SWEEP ) ) {
+			return true;
+		}
+		$keys    = array( self::META_SUBSCRIPTION, self::META_EVENT, self::META_DELIVERY_ID, self::META_ATTEMPTS, self::META_NEXT, self::META_CODE, self::META_DURATION, self::META_ERROR );
+		$marks   = implode( ', ', array_fill( 0, count( $keys ), '%s' ) );
+		$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id IN ( SELECT meta_id FROM ( SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_key IN ( $marks ) AND post_id NOT IN ( SELECT ID FROM {$wpdb->posts} ) LIMIT %d ) AS orphans )", ...array_merge( $keys, array( self::ORPHAN_BATCH ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+		if ( false === $deleted ) {
+			return false;
+		}
+		if ( $deleted < self::ORPHAN_BATCH ) {
+			set_transient( self::ORPHAN_SWEEP, 1, DAY_IN_SECONDS );
+		}
+		return true;
 	}
 
 	/**
@@ -593,14 +698,48 @@ final class Deliveries {
 		if ( null === $ids ) {
 			return false;
 		}
-		$ok = true;
-		foreach ( $ids as $id ) {
-			if ( self::move( $id, self::QUEUED, self::FAILED ) ) {
-				if ( ! self::store_meta( $id, array( self::META_ERROR => self::short_code( $reason ) ) ) ) {
-					$ok = false;
-				}
-			} elseif ( '' !== $wpdb->last_error ) {
+		$ok     = true;
+		$code   = self::short_code( $reason );
+		$at     = gmdate( 'Y-m-d H:i:s' );
+		$status = self::QUEUED;
+		foreach ( array_chunk( $ids, self::FAIL_CHUNK ) as $chunk ) {
+			$in = implode( ', ', array_fill( 0, count( $chunk ), '%d' ) );
+			// The reason first: once the status changes, another process may act on the row. A row that is
+			// no longer queued keeps its value, and one that never had the meta row gets it below.
+			$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id IN ( $in ) AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", $code, self::META_ERROR, ...array_merge( $chunk, array( $status ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+			if ( false === $written ) {
 				$ok = false;
+				continue; // Without its reason, the status is left alone.
+			}
+			if ( $written < count( $chunk ) ) {
+				$have = self::ids( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id IN ( $in )", self::META_ERROR, ...$chunk ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+				if ( null === $have ) {
+					$ok = false;
+					foreach ( $chunk as $id ) {
+						self::forget( $id );
+					}
+					continue;
+				}
+				$repaired = true;
+				foreach ( array_diff( $chunk, $have ) as $missing ) {
+					if ( ! self::store_meta( $missing, array( self::META_ERROR => $code ) ) ) {
+						$repaired = false;
+					}
+				}
+				if ( ! $repaired ) {
+					$ok = false;
+					foreach ( $chunk as $id ) {
+						self::forget( $id );
+					}
+					continue; // A row without its reason must not become failed: the status is left alone.
+				}
+			}
+			$moved = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_status = %s, post_modified = %s, post_modified_gmt = %s WHERE ID IN ( $in ) AND post_type = %s AND post_status = %s", self::FAILED, get_date_from_gmt( $at ), $at, ...array_merge( $chunk, array( self::POST_TYPE, $status ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+			if ( false === $moved ) {
+				$ok = false; // A row claimed meanwhile is not an error: it is simply not matched.
+			}
+			foreach ( $chunk as $id ) {
+				self::forget( $id );
 			}
 		}
 		self::trim( $subscription_id );
@@ -655,7 +794,7 @@ final class Deliveries {
 	}
 
 	/** Whether {@see abandon()} marked this delivery. Read past this process's caches. */
-	private static function is_abandoned( int $id ): bool {
+	public static function is_abandoned( int $id ): bool {
 		self::forget( $id );
 		return self::PAUSED === self::meta_string( $id, self::META_ERROR );
 	}
@@ -837,7 +976,9 @@ final class Deliveries {
 	/**
 	 * Store the result of a claimed delivery and move it out of `swh_sending`.
 	 *
-	 * Meta goes first: once the status changes, another process may act on it.
+	 * The claim is taken again first (a new claim time, set only while the old one still stands), so a sweep
+	 * that reclaimed the delivery meanwhile wins and nothing is written. Meta goes next: once the status
+	 * changes, another process may act on it. The status changes only under the new claim time.
 	 *
 	 * @param int                       $id     Delivery post ID.
 	 * @param string                    $status New status.
@@ -849,14 +990,34 @@ final class Deliveries {
 		global $wpdb;
 		$claim = self::$claims[ $id ] ?? null;
 		unset( self::$claims[ $id ] );
-		$since = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( ! is_string( $since ) || ( null !== $claim && $claim !== $since ) ) {
+		if ( null === $claim ) {
+			// Not claimed by this process: the claim on record is the one to take over.
+			$claim = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( ! is_string( $claim ) ) {
+				return false;
+			}
+		}
+		// Take the claim again before anything is written, in one statement that the database decides.
+		// A sweep that reclaimed this delivery since the claim changed its time, so this fails and
+		// nothing is written over the sweep's result. The new time is never the old one: a statement
+		// that changes nothing reports no changed row.
+		$since = gmdate( 'Y-m-d H:i:s', max( time(), (int) strtotime( $claim . ' UTC' ) + 1 ) );
+		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $since ) ) {
 			return false;
 		}
-		if ( ! self::store_meta( $id, $meta ) ) {
+		// A pause mark that appears during this write must survive it: the error is only written where it is
+		// not there, and a delivery that goes back to the queue does so only while the mark is absent.
+		if ( ! self::store_meta( $id, $meta, self::QUEUED === $status ) ) {
 			return false;
 		}
-		if ( self::move( $id, self::SENDING, $status, $since ) ) {
+		$extra = self::QUEUED === $status ? self::not_paused_sql() : '';
+		if ( self::move( $id, self::SENDING, $status, $since, null, $extra ) ) {
+			return true;
+		}
+		if ( self::QUEUED === $status && self::is_abandoned( $id ) && self::move( $id, self::SENDING, self::FAILED, $since ) ) {
+			// Paused during the attempt: it fails instead of being sent again.
+			self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
 			return true;
 		}
 		if ( null === self::get( $id ) ) {
@@ -872,12 +1033,34 @@ final class Deliveries {
 	 * `update_post_meta()` returns false for an unchanged value as well as for a failure, so a
 	 * false counts as a failure only when a fresh read differs from the value.
 	 *
-	 * @param int                       $id   Delivery post ID.
-	 * @param array<string, int|string> $meta Meta to store.
+	 * @param int                       $id         Delivery post ID.
+	 * @param array<string, int|string> $meta       Meta to store.
+	 * @param bool                      $keep_pause Leave an error that {@see abandon()} marked as it is.
 	 * @return bool Whether every value is stored.
 	 */
-	private static function store_meta( int $id, array $meta ): bool {
+	private static function store_meta( int $id, array $meta, bool $keep_pause = false ): bool {
+		global $wpdb;
 		foreach ( $meta as $key => $value ) {
+			if ( $keep_pause && self::META_ERROR === $key ) {
+				// One statement that the database decides: a mark written by another process in between is not overwritten.
+				$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value <> %s", (string) $value, $id, $key, self::PAUSED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				self::forget( $id );
+				if ( false === $written ) {
+					return false;
+				}
+				$stored = self::meta_string( $id, $key );
+				if ( $stored === (string) $value || self::PAUSED === $stored ) {
+					continue;
+				}
+				// No such row yet: add it, unless the mark appears first.
+				update_post_meta( $id, $key, $value );
+				self::forget( $id );
+				$stored = self::meta_string( $id, $key );
+				if ( $stored !== (string) $value && self::PAUSED !== $stored ) {
+					return false;
+				}
+				continue;
+			}
 			if ( false !== update_post_meta( $id, $key, $value ) ) {
 				continue;
 			}
@@ -924,7 +1107,7 @@ final class Deliveries {
 	 */
 	private static function remove( array $ids ): bool {
 		global $wpdb;
-		foreach ( array_chunk( $ids, 200 ) as $chunk ) {
+		foreach ( array_chunk( $ids, 1000 ) as $chunk ) {
 			$in    = implode( ',', $chunk );
 			$posts = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->posts} WHERE ID IN ($in) AND post_type = %s", self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
 			$metas = false === $posts ? false : $wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ($in)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
