@@ -122,13 +122,15 @@ Go to **Tickets → Reports** to view the reporting dashboard:
 
 | Report | Description |
 |--------|-------------|
-| **KPI Cards** | Total tickets, Open tickets, Avg resolution time, Avg first response time |
+| **KPI Cards** | Total tickets, Open tickets, Avg resolution time, Avg first response time, Satisfaction (CSAT) |
 | **Status Breakdown** | Doughnut chart showing ticket counts by status |
-| **Weekly Trend** | Bar chart of ticket volume over the past 7 days |
+| **Weekly Trend** | Bar chart of ticket volume over the selected range |
 | **Avg Resolution Time** | Average time from ticket creation to resolution |
 | **Avg First Response** | Average time from ticket creation to first staff reply |
 
-Report data is cached for one hour. The KPI cards load asynchronously after page load.
+Pick a range (7d, 30d, 90d, YTD or custom) with the range bar; every card and chart follows the selected range, and card titles do not name a fixed window. The Satisfaction (CSAT) card shows the average rating (out of 5) and how many ratings it covers, counted by the date each ticket was created; it appears whenever ratings exist in the range, or whenever CSAT is switched on. The dashboard always requests the range you pick, so the one-hour cache does not apply to it (it serves only direct requests without a range). The KPI cards load asynchronously after page load.
+
+Each of the four report cards shows a change chip against the range before it: an arrow, a percentage, and green or red. Lower resolution time, lower first-response time and a lower open backlog (the status chip reads "Open") are green; higher is red. Total and weekly ticket volume (the weekly chip reads "Opened") stay grey, because more tickets is not good or bad. Screen readers also hear "better", "worse" or "no change". A change under 0.05% counts as no change.
 
 ### Inbound Email Webhook
 

@@ -28,6 +28,7 @@ Requirements (testing/.venv):
     pip install -r testing/requirements.txt
     playwright install chromium
 """
+import calendar
 import json
 import os
 import re
@@ -5319,6 +5320,222 @@ def test_73_reports_range_and_drilldown(page: Page):
     wp_login(page, ADMIN_USER, ADMIN_PASS)
 
     reports_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-reports"
+
+    # ── #596: charts / KPI tiles / averages render from the range fetch ──────
+    # Seed one ticket created 60 days ago and resolved just now (counts in the
+    # 90d range and the resolution average), and one created today.
+    seed_ids = []
+    old_date = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 60 * 86400))
+    old_id = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        "--post_title='CLAUDE-TEST-reports-old' "
+        f"--post_date='{old_date}' --post_date_gmt='{old_date}' "
+        "--post_author=1 --porcelain"
+    ).strip()
+    new_id = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        "--post_title='CLAUDE-TEST-reports-new' --post_author=1 --porcelain"
+    ).strip()
+    if old_id.isdigit() and new_id.isdigit():
+        seed_ids = [old_id, new_id]
+        wpcli(f"post meta update {old_id} _ticket_status 'Resolved'")
+        wpcli(f"post meta update {old_id} _resolved_timestamp {int(time.time())}")
+        wpcli(f"post meta update {new_id} _ticket_status 'Open'")
+        # Resolving a ticket bumps post_modified, which the resolution average windows on;
+        # a ticket created with an explicit past date keeps that date as its modified time.
+        wpcli(f"post update {old_id} --post_title='CLAUDE-TEST-reports-old'")
+    else:
+        skip("reports #596: seeded fixtures", "could not create seed tickets")
+
+    try:
+        page.goto(reports_url)
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+
+        if seed_ids:
+            page.locator('#swh-chart-status:not([hidden])').wait_for(timeout=10000)
+            labels = page.evaluate(
+                "() => { const c = window.Chart && Chart.getChart(document.querySelector('#swh-chart-status')); "
+                "return c ? c.data.labels : null; }"
+            )
+            check("reports #596: status chart is a Chart with labels", bool(labels), f"labels={labels!r}")
+            envelope_keys = {"data", "range", "prior", "prior_range"}
+            check("reports #596: status chart labels are statuses, not envelope keys",
+                  bool(labels) and not envelope_keys.intersection(labels),
+                  f"labels={labels!r}")
+            check("reports #596: status chart empty-state hidden",
+                  page.locator('#swh-chart-status-empty').is_hidden())
+            avg_text = page.locator('#swh-avg-resolution').inner_text().strip()
+            check("reports #596: avg resolution is not N/A",
+                  avg_text not in ('N/A', '—', ''), f"text={avg_text!r}")
+
+            # Range click re-renders from the range fetch; 90d includes the old ticket.
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+            total_7d = page.locator('#swh-kpi-total').inner_text().strip()
+            with page.expect_request(
+                lambda r: 'admin-ajax.php' in r.url and 'type=kpi' in (r.post_data or '')
+                and 'range_start=' in (r.post_data or '')
+            ):
+                page.locator('.swh-range-btn[data-range="90d"]').click()
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+            total_90d = page.locator('#swh-kpi-total').inner_text().strip()
+            check("reports #596: KPI total changes between 7d and 90d",
+                  total_7d != total_90d, f"7d={total_7d!r} 90d={total_90d!r}")
+            canvases = page.locator('#swh-chart-status-wrap canvas').count()
+            check("reports #596: range click does not stack canvases", canvases == 1,
+                  f"canvases={canvases}")
+
+            # Stale responses: click 7d, 30d, 90d fast with the 30d replies held until
+            # the 90d paint is done; releasing them must not overwrite the 90d total.
+            held30 = []
+
+            def _hold_30d(route, request):
+                body = request.post_data or ''
+                start30 = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 30 * 86400))
+                if 'type=kpi' in body and f'range_start={start30}' in body:
+                    held30.append(route)
+                else:
+                    route.continue_()
+
+            page.route("**/admin-ajax.php", _hold_30d)
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.locator('.swh-range-btn[data-range="30d"]').click()
+            page.locator('.swh-range-btn[data-range="90d"]').click()
+            page.wait_for_timeout(1500)
+            total_before = page.locator('#swh-kpi-total').inner_text().strip()
+            for r in held30:
+                r.continue_()
+            page.unroute("**/admin-ajax.php")
+            page.wait_for_timeout(1000)
+            total_after = page.locator('#swh-kpi-total').inner_text().strip()
+            check("reports #596: stale 30d response does not overwrite the 90d paint",
+                  bool(held30) and total_before == total_90d and total_after == total_90d,
+                  f"held={len(held30)} before={total_before!r} after={total_after!r} 90d={total_90d!r}")
+
+            # Pending KPI request shows the skeleton and aria-busy.
+            held = []
+            page.route(
+                "**/admin-ajax.php",
+                lambda route, request: held.append(route)
+                if 'type=kpi' in (request.post_data or '') else route.continue_(),
+            )
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_function("() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'true'")
+            check("reports #596: KPI skeleton visible while request pending",
+                  page.locator('#swh-kpi-total-skeleton').is_visible())
+            check("reports #596: KPI grid aria-busy=true while pending",
+                  page.locator('#swh-kpi-grid').get_attribute('aria-busy') == 'true')
+            for r in held:
+                r.continue_()
+            page.unroute("**/admin-ajax.php")
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+    finally:
+        for sid in seed_ids:
+            wpcli(f"post delete {sid} --force")
+
+    # ── #596: change chips carry direction (colour, arrow and hidden text) ───
+    # A custom 2-day range 12..10 days back and the 2 days before it. Prior window:
+    # one ticket resolved in 1h and one Open; current: one resolved in 5h and two
+    # Open, so resolution time is up (worse) and Open is up (worse).
+    def _day(n, hour):
+        return time.strftime('%Y-%m-%d', time.gmtime(time.time() - n * 86400)) + f" {hour:02d}:00:00"
+
+    chip_ids = []
+    spec = (
+        ("prior-fast", _day(13, 10), 'Closed', 3600),
+        ("prior-open", _day(13, 12), 'Open', None),
+        ("cur-slow", _day(11, 6), 'Closed', 5 * 3600),
+        ("cur-open-a", _day(11, 12), 'Open', None),
+        ("cur-open-b", _day(11, 13), 'Open', None),
+    )
+    try:
+        for label, created, status, took in spec:
+            raw = wpcli(
+                "post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='CLAUDE-TEST-chip-{label}' --post_date='{created}' "
+                f"--post_date_gmt='{created}' --post_author=1 --porcelain"
+            ).strip()
+            check(f"reports #596 chips: seeded {label}", raw.isdigit(), f"got {raw!r}")
+            if not raw.isdigit():
+                continue
+            chip_ids.append(raw)
+            wpcli(f"post meta update {raw} _ticket_status '{status}'")
+            if took:
+                resolved = calendar.timegm(time.strptime(created, '%Y-%m-%d %H:%M:%S')) + took
+                modified = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(resolved))
+                wpcli(f"post meta update {raw} _resolved_timestamp {resolved}")
+                wpcli(
+                    "eval \"global \\$wpdb; \\$wpdb->update(\\$wpdb->posts, "
+                    f"array('post_modified_gmt' => '{modified}', 'post_modified' => '{modified}'), "
+                    f"array('ID' => {raw}));\""
+                )
+        start = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 12 * 86400))
+        end = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 10 * 86400))
+        page.goto(reports_url)
+        page.evaluate(
+            "r => localStorage.setItem('swh_reports_range', JSON.stringify(r))",
+            {"start": start, "end": end, "mode": "shift", "preset": "custom"},
+        )
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+        # A painted chip gains an is-* class (the unpainted placeholder has none).
+        page.wait_for_function(
+            "() => ['avg_resolution_time', 'weekly_trend', 'status_breakdown'].every("
+            "k => document.querySelector(`.swh-report-delta[data-delta-for=\"${k}\"]`).classList.length > 1)",
+            timeout=10000,
+        )
+        page.wait_for_timeout(500)
+
+        res_chip = page.locator('.swh-report-delta[data-delta-for="avg_resolution_time"]')
+        res_cls = res_chip.get_attribute('class') or ''
+        check("reports #596 chips: resolution chip is-bad when resolution slows",
+              'is-bad' in res_cls, f"class={res_cls!r} text={res_chip.inner_text()!r}")
+        check("reports #596 chips: resolution chip has hidden 'worse' text",
+              'worse' in (res_chip.locator('.screen-reader-text').text_content() or ''))
+        check("reports #596 chips: resolution chip shows an up arrow",
+              '↑' in res_chip.inner_text())
+        colours = page.evaluate(
+            "() => { const c = (el) => getComputedStyle(el).color + '|' + getComputedStyle(el).backgroundColor;"
+            "const bad = document.querySelector('.swh-report-delta.is-bad');"
+            "const probe = document.createElement('span'); probe.className = 'swh-report-delta is-neutral';"
+            "document.querySelector('.swh-report-grid').appendChild(probe);"
+            "const neutral = c(probe); probe.remove();"
+            "return { bad: bad ? c(bad) : null, neutral }; }"
+        )
+        check("reports #596 chips: is-bad colours differ from is-neutral",
+              bool(colours['bad']) and colours['bad'] != colours['neutral'], f"{colours!r}")
+
+        trend_chip = page.locator('.swh-report-delta[data-delta-for="weekly_trend"]')
+        trend_text = trend_chip.inner_text()
+        check("reports #596 chips: weekly_trend chip is neutral and reads Opened",
+              'is-neutral' in (trend_chip.get_attribute('class') or '') and trend_text.startswith('Opened'),
+              f"text={trend_text!r}")
+        status_chip = page.locator('.swh-report-delta[data-delta-for="status_breakdown"]')
+        status_text = status_chip.inner_text()
+        check("reports #596 chips: status_breakdown chip reads Open (not Total)",
+              status_text.startswith('Open') and 'is-bad' in (status_chip.get_attribute('class') or ''),
+              f"text={status_text!r} class={status_chip.get_attribute('class')!r}")
+
+        fns = page.evaluate(
+            "() => { const d = window.swhReportsV2.directionClass; return ["
+            "d('avg_resolution_time', 12), d('avg_resolution_time', -12), d('weekly_trend', 12),"
+            "d('avg_resolution_time', 0.01), d('first_response_time', 3), d('status_breakdown', -3)]; }"
+        )
+        check("reports #596 chips: directionClass pure function",
+              fns == ['is-bad', 'is-good', 'is-neutral', 'is-neutral', 'is-bad', 'is-good'], f"{fns!r}")
+    finally:
+        for sid in chip_ids:
+            wpcli(f"post delete {sid} --force")
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+
     page.goto(reports_url)
     page.wait_for_load_state("networkidle")
 
@@ -5336,6 +5553,19 @@ def test_73_reports_range_and_drilldown(page: Page):
         check(
             "reports #359: 90d button becomes active",
             page.locator('.swh-range-btn[data-range="90d"].is-active').count() > 0,
+        )
+        # Labels must not claim a fixed window once another range is picked.
+        page.wait_for_function(
+            "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+        )
+        label_text = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.swh-kpi-label, .swh-report-card-header h2'))"
+            ".map(e => e.textContent).join(' | ')"
+        )
+        check(
+            "reports #596: labels do not claim 30d / 30 Days / 8 Weeks after 90d",
+            not any(t in label_text for t in ('30d', '30 Days', '8 Weeks')),
+            f"labels={label_text!r}",
         )
     else:
         skip("reports #359: 90d button click", "button not found — range bar may not have rendered")
@@ -7128,6 +7358,112 @@ def test_87_restrict_assigned_everywhere(page: Page):
 
 # ── Section registry ──────────────────────────────────────────────────────────
 
+def _csat_rekey(old: str, new: str) -> None:
+    """Rename a postmeta key in bulk (used to set existing CSAT ratings aside)."""
+    php = (
+        "global $wpdb; "
+        f"$wpdb->query( 'UPDATE ' . $wpdb->postmeta . ' SET meta_key=\"{new}\" WHERE meta_key=\"{old}\"' );"
+    )
+    # wpcli() runs the command through `sh -c`, so $ and " must survive double quotes.
+    wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+
+
+@pytest.mark.slow
+def test_90_reports_csat_tile(page: Page):
+    """v4.2.3 #596 — Reports shows a Satisfaction (CSAT) tile.
+
+    Three rated tickets (5, 4, 3), one out-of-range rating (7) and one unrated
+    ticket, all created today: the tile reads "4.0 / 5" and "3 ratings", and
+    keeps those values after switching to 7d and back. With portal.csat_enabled
+    off the tile still shows while ratings exist in the range, and is hidden
+    when there are none. Pre-existing ratings are set aside and put back.
+    """
+    print("\n[90] Reports CSAT tile (#596)")
+    wp_login(page, ADMIN_USER, ADMIN_PASS)
+    reports_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-reports"
+
+    csat_was = wpcli("eval \"echo var_export(swh_get_option('portal','csat_enabled',true),true);\"").strip()
+    _csat_rekey("_ticket_csat", "_ticket_csat_stash90")
+
+    seeded = []
+    for label, rating in (("5", "5"), ("4", "4"), ("3", "3"), ("7", "7"), ("none", None)):
+        raw = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f"--post_title='CLAUDE-TEST-csat-{label}' --post_author=1 --porcelain"
+        ).strip()
+        if not raw.isdigit():
+            check(f"90 csat: ticket {label} created", False, f"wp post create returned {raw!r}")
+            continue
+        seeded.append(raw)
+        wpcli(f"post meta update {raw} _ticket_status 'Closed'")
+        if rating is not None:
+            wpcli(f"post meta update {raw} _ticket_csat {rating}")
+
+    def tile_text():
+        page.wait_for_function(
+            "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+        )
+        return (page.locator('#swh-kpi-csat').inner_text().strip(),
+                page.locator('#swh-kpi-csat-count').inner_text().strip())
+
+    def load_reports():
+        page.goto(reports_url)
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+
+    try:
+        check("90 csat: all five fixture tickets were created", len(seeded) == 5,
+              f"created {len(seeded)} of 5")
+        if len(seeded) == 5:
+            wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+            load_reports()
+            val, cnt = tile_text()
+            check("90 csat: tile shows the average", val == "4.0 / 5", f"got {val!r}")
+            check("90 csat: tile shows the rating count (7 ignored, unrated not counted)",
+                  cnt == "3 ratings", f"got {cnt!r}")
+            check("90 csat: tile is a polite live region",
+                  page.locator('[data-metric="csat"][aria-live="polite"][aria-atomic="true"]').count() == 1)
+
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_timeout(500)
+            val7, cnt7 = tile_text()
+            page.locator('.swh-range-btn[data-range="30d"]').click()
+            page.wait_for_timeout(500)
+            val30, cnt30 = tile_text()
+            check("90 csat: same values after switching to 7d and back",
+                  (val7, cnt7, val30, cnt30) == ("4.0 / 5", "3 ratings", "4.0 / 5", "3 ratings"),
+                  f"7d=({val7!r},{cnt7!r}) 30d=({val30!r},{cnt30!r})")
+
+            # CSAT off, ratings present: still visible (R2).
+            wpcli("eval \"swh_set_option('portal','csat_enabled',false);\"")
+            load_reports()
+            tile_text()
+            check("90 csat: tile stays visible with CSAT off while ratings exist",
+                  page.locator('#swh-kpi-csat-card').is_visible())
+
+            # CSAT off, no ratings in range: hidden. Remove the ratings.
+            for sid in seeded:
+                wpcli(f"post meta delete {sid} _ticket_csat")
+            load_reports()
+            tile_text()
+            check("90 csat: tile hidden with CSAT off and no ratings",
+                  not page.locator('#swh-kpi-csat-card').is_visible())
+
+            # CSAT on, no ratings: visible with the empty message.
+            wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+            load_reports()
+            val0, cnt0 = tile_text()
+            check("90 csat: tile visible with CSAT on and no ratings",
+                  page.locator('#swh-kpi-csat-card').is_visible() and cnt0 == "No ratings yet",
+                  f"got {cnt0!r}")
+    finally:
+        for sid in seeded:
+            wpcli(f"post delete {sid} --force")
+        _csat_rekey("_ticket_csat_stash90", "_ticket_csat")
+        wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -7213,6 +7549,7 @@ SECTIONS = [
     test_85_webhooks_retry,                    # 85 — v4.2.0 retries + resend (#373, #375)
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
+    test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_28_cleanup,                  # 28 — always last
 ]
 

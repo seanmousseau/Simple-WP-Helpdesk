@@ -77,7 +77,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `editor-resolved` | Ticket editor, Resolved ticket, with internal note |
 | `editor-closed` | Ticket editor, Closed ticket |
 | `merge-ui` | Ticket editor with the Merge panel open |
-| `reports` | Reports page, all KPI cards loaded |
+| `reports` | Reports page, all five KPI cards (including Satisfaction (CSAT)) loaded, both charts painted |
 
 ### Portal (frontend)
 

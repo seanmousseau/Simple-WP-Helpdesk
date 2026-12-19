@@ -10,6 +10,18 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Added
+
+- A Satisfaction (CSAT) tile in Reports (average rating and number of ratings for tickets created in the range).
+
+### Changed
+
+- Report change chips now show green or red (with an arrow and hidden text) for open backlog, resolution time and first-response time; "(30d)" labels removed.
+
+### Fixed
+
+- Reports charts and averages painted blank because the page read the old data shape; the KPI tiles now follow the 7, 30 and 90 day buttons.
+
 ### Internal
 
 - The wp-phpunit integration suite now runs: the bootstrap finds its framework, `bin/install-wp-tests.sh` downloads a pinned, SHA-256-checked WordPress 6.9.12 and creates the database itself, and CI runs it on MySQL 8.0 and MariaDB 10.6 and 11.4. `make test-integration-docker` runs it locally. A shared `DbTestCase` gives real-database race tests a second connection, a deterministic interleave, a two-process race runner and a MyISAM switch (#597).

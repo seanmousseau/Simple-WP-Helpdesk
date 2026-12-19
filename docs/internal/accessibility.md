@@ -11,7 +11,7 @@ The plugin targets **WCAG 2.2 Level AA** across both light and dark themes, in b
 - **Skip-to-content** link on Settings and Reports pages — the first focusable element jumps over WP chrome.
 - **`:focus-visible` focus rings** using `--swh-color-focus` — visible for keyboard users, hidden for mouse clicks.
 - **44×44 px touch targets** on CSAT stars, merge toggle, and status filter chips (WCAG 2.5.5).
-- **ARIA live regions** on SLA badge transitions and KPI card value updates (`aria-live="polite"`).
+- **ARIA live regions** on SLA badge transitions and KPI card value updates (`aria-live="polite"`). The Satisfaction (CSAT) tile is one polite, atomic live region that announces the average and the rating count together.
 - **Semantic fieldsets + `<legend>`** group every settings tab and form section.
 - **Heading hierarchy** has been audited — no skipped levels, no duplicate `<h1>` across portal or admin views.
 - **Helper `swh_render_empty_state( $title, $desc, $icon_svg_path, $heading_level = 'h2' )`** so every empty-state emits the correct heading level for its surrounding context.
@@ -54,6 +54,8 @@ The icon itself is `aria-hidden="true"` so screen readers don't read out "dashic
 
 Status badges have a colored background **and** an unambiguous label. SLA states use both color and the words "Warning" / "Breach". Form errors use color + an icon + an error message.
 
+Report change chips (`.swh-report-delta`) pair green or red with an arrow (`↑ ↓ →`), the percentage and hidden text ("better", "worse", "no change").
+
 ### 5. Contrast minimums
 
 | Surface | Minimum |
@@ -63,6 +65,16 @@ Status badges have a colored background **and** an unambiguous label. SLA states
 | Focus rings | 3:1 against adjacent colors |
 | UI components (button borders, form inputs) | 3:1 |
 | Internal notes amber background | 7:1 (AAA — we exceed AA here intentionally) |
+
+Report change chips (4.2.3), measured with the WCAG relative-luminance formula. Each chip carries its own background, so the pair is the same in the light, dark and midnight schemes and no new token was needed:
+
+| Chip | Text token on background token | Ratio |
+|---|---|---|
+| `.is-good` | `--swh-color-success-text` `#155724` on `--swh-color-success-bg` `#d4edda` | 6.99:1 |
+| `.is-bad` | `--swh-color-error-text` `#721c24` on `--swh-color-error-bg` `#f8d7da` | 8.25:1 |
+| `.is-neutral` | `#50575e` on `#f0f0f1` | 6.43:1 |
+
+On the dark card (`#1c1917`) the good and bad pill backgrounds measure 14.1:1 and 13.1:1, so the pill edge is clear against the page.
 
 Check with Chrome DevTools or `mcp__plugin_chrome-devtools-mcp_chrome-devtools__lighthouse_audit`.
 

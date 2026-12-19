@@ -229,7 +229,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 
 - **Do:** From the portal, close the ticket. The page should display a 1–5 satisfaction prompt.
 - **Expect:** Prompt is visible, keyboard-focusable. Submit a rating of 4.
-- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4.
+- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4. Reports shows a Satisfaction (CSAT) tile with the average and the number of ratings.
 
 ### 4.4a — CSAT can be disabled (v4.0.3 #471)
 
@@ -359,11 +359,11 @@ Tick each tab below:
 - **Expect:** Tile values change between ranges (unless the test data is genuinely identical). Active button is visually distinct.
 - **Verify:** Eye check.
 
-### 7.3 — Prior-period comparison delta chip
+### 7.3 — Change chips show direction
 
-- **Do:** Enable "Compare to prior period" if not already on.
-- **Expect:** Delta chip appears next to each KPI showing a percentage change.
-- **Verify:** Chip is visible AND its color reflects the direction of change (red for worsening metrics, green for improving).
+- **Do:** Open Reports on a site with tickets in both the range and the range before it. Pick `30d`, then `90d`.
+- **Expect:** The four report cards each show a change chip with an arrow, a percentage and green or red; lower resolution time, first-response time and open backlog are green. Total and weekly volume stay grey.
+- **Verify:** Each chip has hidden text ("better", "worse" or "no change") that a screen reader reads. The status chip starts with "Open", the weekly chip with "Opened".
 
 ### 7.4 — Dark mode visual sanity (**partly scripted**)
 
