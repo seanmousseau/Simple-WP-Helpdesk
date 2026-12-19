@@ -5390,6 +5390,33 @@ def test_73_reports_range_and_drilldown(page: Page):
             check("reports #596: range click does not stack canvases", canvases == 1,
                   f"canvases={canvases}")
 
+            # Stale responses: click 7d, 30d, 90d fast with the 30d replies held until
+            # the 90d paint is done; releasing them must not overwrite the 90d total.
+            held30 = []
+
+            def _hold_30d(route, request):
+                body = request.post_data or ''
+                start30 = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 30 * 86400))
+                if 'type=kpi' in body and f'range_start={start30}' in body:
+                    held30.append(route)
+                else:
+                    route.continue_()
+
+            page.route("**/admin-ajax.php", _hold_30d)
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.locator('.swh-range-btn[data-range="30d"]').click()
+            page.locator('.swh-range-btn[data-range="90d"]').click()
+            page.wait_for_timeout(1500)
+            total_before = page.locator('#swh-kpi-total').inner_text().strip()
+            for r in held30:
+                r.continue_()
+            page.unroute("**/admin-ajax.php")
+            page.wait_for_timeout(1000)
+            total_after = page.locator('#swh-kpi-total').inner_text().strip()
+            check("reports #596: stale 30d response does not overwrite the 90d paint",
+                  bool(held30) and total_before == total_90d and total_after == total_90d,
+                  f"held={len(held30)} before={total_before!r} after={total_after!r} 90d={total_90d!r}")
+
             # Pending KPI request shows the skeleton and aria-busy.
             held = []
             page.route(

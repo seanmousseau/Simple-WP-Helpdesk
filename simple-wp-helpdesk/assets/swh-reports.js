@@ -33,6 +33,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		return ( h > 0 ? h + 'h ' : '' ) + m + 'm';
 	}
 
+	var i18n = swhReports.i18n || {};
 	var kpiIds = [ 'total', 'open', 'resolution', 'first-response' ];
 
 	/**
@@ -41,20 +42,45 @@ document.addEventListener( 'DOMContentLoaded', function () {
 	 * @param {HTMLElement} canvas  - The chart canvas element.
 	 * @param {HTMLElement} emptyEl - The empty-state paragraph element.
 	 */
+	function hideChartSkeleton( canvas ) {
+		if ( ! canvas ) { return; }
+		var skel = document.getElementById( canvas.id + '-skeleton' );
+		if ( skel ) { skel.setAttribute( 'hidden', '' ); }
+	}
+
+	/**
+	 * Shows the empty-state placeholder and hides the canvas for a chart.
+	 * Restores the original empty text if an error message replaced it.
+	 *
+	 * @param {HTMLElement} canvas  - The chart canvas element.
+	 * @param {HTMLElement} emptyEl - The empty-state paragraph element.
+	 */
 	function showEmpty( canvas, emptyEl ) {
+		hideChartSkeleton( canvas );
 		if ( canvas ) { canvas.hidden = true; }
-		if ( emptyEl ) { emptyEl.hidden = false; }
+		if ( emptyEl ) {
+			if ( emptyEl.hasAttribute( 'data-original-text' ) ) {
+				emptyEl.textContent = emptyEl.getAttribute( 'data-original-text' );
+			}
+			emptyEl.hidden = false;
+		}
 	}
 
 	function showError( canvas, emptyEl, message ) {
+		hideChartSkeleton( canvas );
 		if ( canvas ) { canvas.hidden = true; }
 		if ( emptyEl ) {
+			if ( ! emptyEl.hasAttribute( 'data-original-text' ) ) {
+				emptyEl.setAttribute( 'data-original-text', emptyEl.textContent );
+			}
 			emptyEl.hidden = false;
-			emptyEl.textContent = message || 'Could not load report data.';
+			emptyEl.textContent = message || i18n.loadError || 'Could not load report data.';
 		}
 	}
 
 	function hideKpiSkeleton() {
+		var errEl = document.getElementById( 'swh-kpi-error' );
+		if ( errEl ) { errEl.hidden = true; }
 		var grid = document.getElementById( 'swh-kpi-grid' );
 		if ( grid ) { grid.setAttribute( 'aria-busy', 'false' ); }
 		kpiIds.forEach( function ( id ) {
@@ -151,8 +177,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			data: {
 				labels: data.map( function ( d ) { return d.week; } ),
 				datasets: [
-					{ label: 'Opened', data: data.map( function ( d ) { return d.opened; } ), backgroundColor: '#0073aa' },
-					{ label: 'Closed', data: data.map( function ( d ) { return d.closed; } ), backgroundColor: '#00a32a' },
+					{ label: i18n.opened || 'Opened', data: data.map( function ( d ) { return d.opened; } ), backgroundColor: '#0073aa' },
+					{ label: i18n.closed || 'Closed', data: data.map( function ( d ) { return d.closed; } ), backgroundColor: '#00a32a' },
 				],
 			},
 			options: { plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: false } } },
@@ -177,7 +203,11 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		var data = failed ? null : payload.data;
 		switch ( type ) {
 			case 'kpi':
-				if ( failed ) { hideKpiSkeleton(); } else { renderKpi( data ); }
+				if ( failed ) {
+					hideKpiSkeleton();
+					var kpiErr = document.getElementById( 'swh-kpi-error' );
+					if ( kpiErr ) { kpiErr.textContent = message || i18n.loadError || 'Could not load report data.'; kpiErr.hidden = false; }
+				} else { renderKpi( data ); }
 				break;
 			case 'status_breakdown':
 				if ( failed ) {

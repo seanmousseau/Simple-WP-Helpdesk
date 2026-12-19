@@ -240,23 +240,45 @@ const markLoading = ( type, card ) => {
 	}
 };
 
+// Bumped by every refreshAll(); a response from an older generation is dropped
+// so a slow 7d reply can't overwrite a newer 90d paint or clear its aria-busy.
+let generation = 0;
+
 // Single fetcher for the page: swh-reports.js only renders what this
 // dispatches (detail = { type, payload }; payload is the server envelope or
 // { __error }).
-const refreshReport = async ( type, card, range, priSpan ) => {
+const refreshReport = async ( type, card, range, priSpan, gen ) => {
 	markLoading( type, card );
 	let payload;
 	try {
 		payload = await fetchReport( type, range );
+		if ( gen !== generation ) {
+			return;
+		}
 	} catch ( err ) {
+		if ( gen !== generation ) {
+			return;
+		}
 		// eslint-disable-next-line no-console
 		console.error( '[swh-reports] report fetch failed', { type, err } );
-		payload = { __error: ( err && err.message ) || 'Request failed.' };
+		const i18n = ( window.swhReports && window.swhReports.i18n ) || {};
+		payload = {
+			__error:
+				( err && err.message ) ||
+				i18n.requestFailed ||
+				'Request failed.',
+		};
 	}
 	if ( ! payload.__error ) {
-		renderDeltaChip( type, payload );
-		if ( payload.prior_range && priSpan ) {
-			priSpan.textContent = `${ payload.prior_range.start } → ${ payload.prior_range.end }`;
+		// A chip failure must not stop the chart/tile render below.
+		try {
+			renderDeltaChip( type, payload );
+			if ( payload.prior_range && priSpan ) {
+				priSpan.textContent = `${ payload.prior_range.start } → ${ payload.prior_range.end }`;
+			}
+		} catch ( err ) {
+			// eslint-disable-next-line no-console
+			console.error( '[swh-reports] delta chip failed', { type, err } );
 		}
 	}
 	document.dispatchEvent(
@@ -265,6 +287,7 @@ const refreshReport = async ( type, card, range, priSpan ) => {
 };
 
 const refreshAll = async ( range ) => {
+	const gen = ++generation;
 	const cards = Array.from(
 		document.querySelectorAll( '.swh-report-card[data-report-type]' )
 	);
@@ -278,13 +301,14 @@ const refreshAll = async ( range ) => {
 	}
 
 	await Promise.all( [
-		refreshReport( 'kpi', null, range, priSpan ),
+		refreshReport( 'kpi', null, range, priSpan, gen ),
 		...cards.map( ( card ) =>
 			refreshReport(
 				card.getAttribute( 'data-report-type' ),
 				card,
 				range,
-				priSpan
+				priSpan,
+				gen
 			)
 		),
 	] );
@@ -301,7 +325,10 @@ const setActiveRange = ( key, range ) => {
 	if ( custom ) {
 		custom.hidden = key !== 'custom';
 	}
-	refreshAll( range );
+	refreshAll( range ).catch( ( err ) => {
+		// eslint-disable-next-line no-console
+		console.error( '[swh-reports] refresh failed', err );
+	} );
 };
 
 const wireRangeSelector = () => {

@@ -73,6 +73,12 @@ function swh_enqueue_reporting_assets( $hook ) {
 			'ajaxUrl'  => admin_url( 'admin-ajax.php' ),
 			'nonce'    => wp_create_nonce( 'swh_report_data' ),
 			'inboxUrl' => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
+			'i18n'     => array(
+				'opened'        => __( 'Opened', 'simple-wp-helpdesk' ),
+				'closed'        => __( 'Closed', 'simple-wp-helpdesk' ),
+				'loadError'     => __( 'Could not load report data.', 'simple-wp-helpdesk' ),
+				'requestFailed' => __( 'Request failed.', 'simple-wp-helpdesk' ),
+			),
 		)
 	);
 
@@ -177,6 +183,7 @@ function swh_render_reports_page() {
 				<p class="swh-kpi-label"><?php esc_html_e( 'Avg. First Response (30d)', 'simple-wp-helpdesk' ); ?></p>
 			</div>
 		</div>
+		<p id="swh-kpi-error" class="swh-chart-empty" role="alert" hidden></p>
 		<div class="swh-report-grid">
 			<div class="swh-report-card" id="swh-report-card-status" data-report-type="status_breakdown" data-filter-key="status" aria-busy="true">
 				<header class="swh-report-card-header">
