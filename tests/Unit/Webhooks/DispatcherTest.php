@@ -1113,7 +1113,6 @@ final class DispatcherTest extends TestCase {
 			}
 		};
 		$method = new \ReflectionMethod( Dispatcher::class, 'may_send' );
-		$method->setAccessible( true );
 
 		$this->assertNull( $method->invoke( null, $this->sub['id'] ), 'Not now: the answer is unknown.' );
 
@@ -1133,7 +1132,6 @@ final class DispatcherTest extends TestCase {
 			}
 		};
 		$method = new \ReflectionMethod( Dispatcher::class, 'attempt' );
-		$method->setAccessible( true );
 
 		$result = $method->invoke( null, $id, $delivery );
 

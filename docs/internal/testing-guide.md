@@ -126,6 +126,7 @@ make phpcs               # WordPress Coding Standards
 vendor/bin/phpcbf && make phpcs   # auto-fix then re-check
 make phpstan             # Level 9
 make phpunit             # Unit tests
+make phpunit-isolated    # Each unit test file in its own process (slow; CI runs it on the PHP 8.2 leg only)
 make semgrep             # SAST
 make coverage            # → coverage.xml
 make bench               # Performance baseline against Docker stack (COUNT=N to override)
@@ -328,6 +329,8 @@ Rules for these sections:
 - Adding network-dependent tests without a fallback path.
 - Hardcoding ticket IDs across sections — use the shared `state` dict.
 - Raising on non-zero `wpcli()` return — it is a normal result for absent meta.
+- A unit test that uses a plugin function without loading its file. A test file must load every function it uses (`require_once` in `setUp()`, or stub it with `WP_Mock::userFunction()`); it must not depend on another file having run first. `make phpunit-isolated` runs each file alone to catch this.
+- Restoring global state inline at the end of a test. Harness state (`$GLOBALS['wpdb']`, `error_log`, static caches such as `Events::$records`) is restored in `tearDown()`, not inline, so a failing assertion cannot leak it into the next test. `WebhookQueueHarness::reset_webhook_statics()` clears the webhook statics.
 
 ## CI configuration
 
@@ -335,7 +338,7 @@ Rules for these sections:
 
 | File | Purpose |
 |---|---|
-| `php-tests.yml` | Lint, PHPCS, PHPStan, PHPUnit, Semgrep gate on push and PR. |
+| `php-tests.yml` | Lint, PHPCS, PHPStan, PHPUnit (plus `make phpunit-isolated` on the PHP 8.2 leg), Semgrep gate on push and PR. |
 | `e2e.yml` | Playwright E2E against the Docker stack on PR. |
 | `semgrep.yml` | Standalone Semgrep scan. |
 | `coverage.yml` | PHPUnit coverage report. |

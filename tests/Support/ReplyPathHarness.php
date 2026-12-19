@@ -389,9 +389,7 @@ trait ReplyPathHarness {
 	 */
 	private function record_actions(): void {
 		$manager = ( new \ReflectionClass( WP_Mock::class ) )->getProperty( 'event_manager' );
-		$manager->setAccessible( true );
 		$actions = new \ReflectionProperty( \WP_Mock\EventManager::class, 'actions' );
-		$actions->setAccessible( true );
 
 		$recorders = array( 'swh_ticket_replied' => fn( array $args ) => $this->record_replied( ...$args ) );
 		foreach ( array( 'swh_ticket_status_changed', 'swh_ticket_closed', 'swh_ticket_reopened', 'swh_ticket_assigned', 'swh_ticket_created' ) as $name ) {

@@ -42,6 +42,7 @@ final class RepliesControllerTest extends TestCase {
 		// TicketVersion changes the version in one SQL statement; these tests do not read its result.
 		$GLOBALS['wpdb'] = new \SWH\Tests\Support\VersionWpdb( fn(): int => 1 );
 		WP_Mock::userFunction( 'add_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		Bootstrap::reset_for_tests();
 

@@ -81,13 +81,7 @@ trait WebhookQueueHarness {
 		$this->log_file      = (string) tempnam( sys_get_temp_dir(), 'swh' );
 		$this->previous_log  = (string) ini_set( 'error_log', $this->log_file );
 
-		foreach ( array( Events::class => array( 'records' => array(), 'active' => array() ), Deliveries::class => array( 'claims' => array() ) ) as $class => $statics ) {
-			foreach ( $statics as $name => $value ) {
-				$property = new \ReflectionProperty( $class, $name );
-				$property->setAccessible( true );
-				$property->setValue( null, $value );
-			}
-		}
+		self::reset_webhook_statics();
 
 		$stubs = array(
 			'wp_insert_post'     => fn( $args, $wp_error = false ) => $this->insert_post( $args ),
@@ -153,14 +147,29 @@ trait WebhookQueueHarness {
 		}
 	}
 
+	/** Empty the webhook classes' static state, so one test cannot see another's. */
+	public static function reset_webhook_statics(): void {
+		foreach ( array( Events::class => array( 'records' => array(), 'active' => array() ), Deliveries::class => array( 'claims' => array() ) ) as $class => $statics ) {
+			foreach ( $statics as $name => $value ) {
+				( new \ReflectionProperty( $class, $name ) )->setValue( null, $value );
+			}
+		}
+	}
+
+	/** Restore what boot_queue() changed; safe on a harness that never finished booting. */
 	private function shut_down_queue(): void {
+		if ( isset( $this->log_file ) && '' !== $this->log_file ) {
+			ini_set( 'error_log', $this->previous_log );
+			if ( file_exists( $this->log_file ) ) {
+				unlink( $this->log_file );
+			}
+		}
 		if ( null === $this->previous_wpdb ) {
 			unset( $GLOBALS['wpdb'] );
 		} else {
 			$GLOBALS['wpdb'] = $this->previous_wpdb;
 		}
-		ini_set( 'error_log', $this->previous_log );
-		unlink( $this->log_file );
+		self::reset_webhook_statics();
 		WP_Mock::tearDown();
 	}
 

@@ -102,6 +102,7 @@ final class TicketControllerTest extends TestCase {
 		// v4.1.0 Phase 3: PATCH path routes through swh_update_ticket_fields().
 		WP_Mock::userFunction( 'swh_update_ticket_fields', [ 'return' => [ 'ok' => true, 'errors' => [], 'applied' => [ 'status' ] ] ] );
 		WP_Mock::userFunction( 'get_current_user_id', [ 'return' => 1 ] );
+		WP_Mock::userFunction( 'update_post_meta', [ 'return' => true ] );
 
 		$req = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/42' );
 		$req->set_param( 'id', 42 );

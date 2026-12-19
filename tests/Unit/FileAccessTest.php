@@ -43,6 +43,7 @@ final class FileAccessTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once __DIR__ . '/_csat_absint_stub.php';
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}

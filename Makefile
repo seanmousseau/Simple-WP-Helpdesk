@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help lint phpcs phpstan phpunit test-invariants test-integration matrix-lint visual visual-update semgrep test test-docker e2e e2e-docker coverage test-all js-build bench test-extended test-extended-cleanup test-extended-verify
+.PHONY: help lint phpcs phpstan phpunit phpunit-isolated test-invariants test-integration matrix-lint visual visual-update semgrep test test-docker e2e e2e-docker coverage test-all js-build bench test-extended test-extended-cleanup test-extended-verify
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*##"}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -34,6 +34,13 @@ phpunit: ## Unit tests
 	@echo "→ PHPUnit..."
 	@vendor/bin/phpunit
 	@echo "✓ PHPUnit passed"
+
+phpunit-isolated: ## Run every unit test file on its own (catches tests that rely on another file having loaded their functions)
+	@echo "→ PHPUnit, one file per process..."
+	@find tests/Unit -name '*Test.php' | sort | while read -r f; do \
+	  vendor/bin/phpunit "$$f" >/dev/null 2>&1 || { echo "  ✗ $$f fails when run alone:"; vendor/bin/phpunit "$$f" | tail -30; exit 1; }; \
+	done
+	@echo "✓ Every unit test file passes alone"
 
 test-invariants: ## L1 invariant tests (source-pattern checks; see docs/internal/test-coverage-matrix.md)
 	@echo "→ Invariants..."

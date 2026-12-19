@@ -17,6 +17,27 @@ require_once dirname( __DIR__ ) . '/Support/ReplyPathHarness.php';
 final class InternalNoteFlagTest extends TestCase {
 	use ReplyPathHarness;
 
+	/** @var mixed */
+	private $previous_wpdb;
+
+	private string $previous_error_log = '';
+
+	public function setUp(): void {
+		parent::setUp();
+		$this->previous_wpdb      = $GLOBALS['wpdb'] ?? null;
+		$this->previous_error_log = (string) ini_get( 'error_log' );
+	}
+
+	public function tearDown(): void {
+		ini_set( 'error_log', $this->previous_error_log );
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
+		parent::tearDown();
+	}
+
 	private function boot(): void {
 		$this->load_reply_path_files();
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
@@ -48,11 +69,10 @@ final class InternalNoteFlagTest extends TestCase {
 		$this->comment_meta_fails   = fn( string $key ): bool => '_is_internal_note' === $key;
 		$this->delete_comment_fails = true;
 		$log                        = tempnam( sys_get_temp_dir(), 'swhlog' );
-		$previous                   = ini_set( 'error_log', (string) $log );
+		ini_set( 'error_log', (string) $log );
 
 		$id = swh_insert_helpdesk_reply( 80, array( 'body' => 'Secret staff text', 'author_user_id' => 7, 'is_internal_note' => true ) );
 
-		ini_set( 'error_log', (string) $previous );
 		$written = (string) file_get_contents( (string) $log );
 		unlink( (string) $log );
 		$this->assertFalse( $id );

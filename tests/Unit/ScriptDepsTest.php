@@ -12,6 +12,11 @@ use WP_Mock\Tools\TestCase;
  */
 class ScriptDepsTest extends TestCase {
 
+	public function setUp(): void {
+		parent::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+	}
+
 	/** Empty and non-string handles are dropped and the result is a list. */
 	public function test_empty_and_non_string_handles_are_dropped(): void {
 		WP_Mock::userFunction( 'wp_script_is' )->andReturn( true );

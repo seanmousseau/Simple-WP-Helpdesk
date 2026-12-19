@@ -50,6 +50,10 @@ jobs:
       - name: PHPUnit
         run: make phpunit
 
+      - name: PHPUnit, one file per process
+        if: matrix.php == '8.2'
+        run: make phpunit-isolated
+
   openapi:
     name: OpenAPI — lint + YAML/JSON sync
     runs-on: ubuntu-latest

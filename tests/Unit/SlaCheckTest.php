@@ -61,6 +61,7 @@ final class SlaCheckTest extends TestCase {
 		WP_Mock::userFunction( 'add_action', array( 'return' => true ) );
 		WP_Mock::userFunction( 'add_filter', array( 'return' => true ) );
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
 
 		$this->offset_hours        = 0;

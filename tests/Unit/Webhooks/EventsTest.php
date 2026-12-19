@@ -173,7 +173,6 @@ final class EventsTest extends TestCase {
 		$this->subscribe( array( 'ticket.created' ) );
 		$this->subscribe( array( 'ticket.closed' ), false );
 		$records = new \ReflectionProperty( Events::class, 'records' );
-		$records->setAccessible( true );
 
 		do_action( 'swh_ticket_closed', 42, 'Open' );
 		$this->assertSame( array(), $records->getValue() );
@@ -271,7 +270,6 @@ final class EventsTest extends TestCase {
 		$this->subscribe();
 		do_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
 		$records = new \ReflectionProperty( Events::class, 'records' );
-		$records->setAccessible( true );
 		$list             = $records->getValue();
 		$list[0]['at']    = 1700000000;
 		$records->setValue( null, $list );
