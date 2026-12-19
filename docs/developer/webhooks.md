@@ -1128,7 +1128,7 @@ The test event. `data` is not a ticket. `X-SWH-Event` is `ping`.
 
 **Redirects are not followed.** A 301 or 302 answer is final, and the delivery fails. Give the plugin the final URL.
 
-**Failing webhooks are paused.** After 20 failed deliveries in a row, by default, the plugin pauses the webhook and drops what was waiting. The limit can be changed in the settings. A test never counts. An admin resumes the webhook once the receiver works. Events stored before the resume are never sent after it.
+**Failing webhooks are paused.** After 20 failed deliveries in a row, by default, the plugin pauses the webhook and drops what was waiting. The limit can be changed in the settings. A test never counts. An admin resumes the webhook once the receiver works. Events stored before the resume are never sent after it. (If the plugin cannot read the time of the resume when it checks, it does not fail the delivery.)
 
 **The site needs cron.** Deliveries are sent by WordPress cron, once a minute. WordPress cron runs only when somebody visits the site. On a quiet site, webhooks wait until the next visit, and with `DISABLE_WP_CRON` they are never sent. The site owner should add a system cron job:
 

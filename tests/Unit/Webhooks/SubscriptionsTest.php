@@ -39,7 +39,11 @@ final class SubscriptionsTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		WP_Mock::tearDown();
 	}
 
@@ -585,6 +589,13 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertFalse( Subscriptions::record_failure( $id ), 'record_failure() reads past the stale cache too.' );
 		Subscriptions::record_success( $id, false );
 		$this->assertSame( array(), $this->store->calls_to( 'update_option' ), 'No write for a subscription another process deleted.' );
+	}
+
+	public function test_create_succeeds_when_the_option_row_holds_an_empty_string(): void {
+		$this->store->seed( 'swh_webhook_subscriptions', '' );
+		$made = $this->make();
+		$this->assertSame( array( $made['subscription']['id'] ), array_column( Subscriptions::all(), 'id' ), 'The empty row is replaced, not mistaken for a missing one.' );
+		$this->assertSame( array(), array_filter( $this->store->calls, fn( $c ) => 'cas_insert' === $c[0] ), 'An existing row is never INSERTed.' );
 	}
 
 	public function test_a_delivery_sees_a_subscription_created_after_it_cached_a_miss(): void {

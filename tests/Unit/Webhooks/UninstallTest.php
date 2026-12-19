@@ -56,7 +56,11 @@ final class UninstallTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
 		WP_Mock::tearDown();
 	}
 

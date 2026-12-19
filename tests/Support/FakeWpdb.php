@@ -49,6 +49,10 @@ final class FakeWpdb {
 		if ( null === $query ) {
 			return array();
 		}
+		if ( 1 === preg_match( "/^SELECT option_value FROM {$this->options} WHERE option_name = '([^']*)'\$/", $query, $m ) ) {
+			$value = $this->read_option( $query, $m[1] );
+			return null === $value ? array() : array( $value );
+		}
 		$this->queries[] = $query;
 		if ( $this->failed( $query ) ) {
 			return array();
@@ -66,7 +70,9 @@ final class FakeWpdb {
 	 */
 	public function get_var( string $query ) {
 		if ( 1 === preg_match( "/^SELECT option_value FROM {$this->options} WHERE option_name = '([^']*)'\$/", $query, $m ) ) {
-			return $this->read_option( $query, $m[1] );
+			// As core's wpdb::get_var(): a stored '' comes back as null, the same as no row.
+			$value = $this->read_option( $query, $m[1] );
+			return '' === $value ? null : $value;
 		}
 		$this->queries[] = $query;
 		if ( $this->failed( $query ) ) {

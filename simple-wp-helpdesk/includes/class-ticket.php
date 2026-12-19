@@ -106,12 +106,18 @@ function swh_content_disposition( string $disposition, string $stored, string $o
 /**
  * Finds the original name of a stored file from the ticket's and its replies' name maps.
  *
+ * A key matches only when it is the same file in the plugin's folder (swh_plugin_file_name()),
+ * not just a file with the same last part: the served file always lives in `swh-helpdesk/`, so a
+ * media-library file of an internal note with the same base name never matches. For a client the
+ * replies marked as internal notes are skipped as well, so their labels are never offered.
+ *
  * @since 4.2.2
- * @param int    $ticket_id Ticket post ID.
- * @param string $stored    Stored file name (the last part of the URL).
+ * @param int    $ticket_id        Ticket post ID.
+ * @param string $stored           Stored file name (the file in `swh-helpdesk/`).
+ * @param bool   $include_internal True for staff; false skips internal notes.
  * @return string The original name, or an empty string when none is recorded.
  */
-function swh_original_file_name( int $ticket_id, string $stored ): string {
+function swh_original_file_name( int $ticket_id, string $stored, bool $include_internal = false ): string {
 	$maps     = array( get_post_meta( $ticket_id, '_swh_attachment_orignames', true ) );
 	$comments = get_comments(
 		array(
@@ -123,14 +129,20 @@ function swh_original_file_name( int $ticket_id, string $stored ): string {
 		)
 	);
 	foreach ( is_array( $comments ) ? $comments : array() as $comment_id ) {
-		$maps[] = get_comment_meta( $comment_id instanceof WP_Comment ? (int) $comment_id->comment_ID : absint( $comment_id ), '_swh_reply_orignames', true );
+		$comment_id = $comment_id instanceof WP_Comment ? (int) $comment_id->comment_ID : absint( $comment_id );
+		// Same rule as swh_client_visible_reply_sql(): any value except '' and '0' is internal.
+		$internal = get_comment_meta( $comment_id, '_is_internal_note', true );
+		if ( ! $include_internal && ! in_array( is_scalar( $internal ) ? (string) $internal : '', array( '', '0' ), true ) ) {
+			continue;
+		}
+		$maps[] = get_comment_meta( $comment_id, '_swh_reply_orignames', true );
 	}
 	foreach ( $maps as $map ) {
 		if ( ! is_array( $map ) ) {
 			continue;
 		}
 		foreach ( $map as $url => $name ) {
-			if ( is_string( $url ) && is_string( $name ) && '' !== $name && rawurldecode( basename( $url ) ) === $stored ) {
+			if ( is_string( $url ) && is_string( $name ) && '' !== $name && swh_plugin_file_name( $url ) === $stored ) {
 				return $name;
 			}
 		}
@@ -508,7 +520,7 @@ function swh_serve_file() {
 	$mimetype = $filetype['type'] ? $filetype['type'] : 'application/octet-stream';
 
 	$filename = str_replace( array( "\r", "\n", '"', ';' ), '', $filename );
-	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ), swh_original_file_name( $ticket_id, $filename ) ) as $line ) {
+	foreach ( swh_file_response_headers( $filename, $mimetype, (int) filesize( $real_path ), swh_original_file_name( $ticket_id, $filename, current_user_can( 'edit_posts' ) && swh_user_can_access_ticket( $ticket_id ) ) ) as $line ) {
 		header( $line );
 	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile

@@ -499,7 +499,11 @@ final class Deliveries {
 	 */
 	public static function reclaim_stale( int $now ): int {
 		global $wpdb;
-		self::sweep_orphans();
+		if ( ! self::sweep_orphans() ) {
+			// A code only, no names or text. The sweep tries again on the next run, because its day marker stays unset.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a clean-up that failed.
+			error_log( 'Simple WP Helpdesk: webhook orphan_sweep_failed' );
+		}
 		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_modified_gmt FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s AND post_modified_gmt < %s ORDER BY ID", self::POST_TYPE, self::SENDING, gmdate( 'Y-m-d H:i:s', $now - self::STALE_AFTER ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$moved = 0;
 		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
@@ -713,10 +717,15 @@ final class Deliveries {
 					$ok = false;
 					continue;
 				}
+				$repaired = true;
 				foreach ( array_diff( $chunk, $have ) as $missing ) {
 					if ( ! self::store_meta( $missing, array( self::META_ERROR => $code ) ) ) {
-						$ok = false;
+						$repaired = false;
 					}
+				}
+				if ( ! $repaired ) {
+					$ok = false;
+					continue; // A row without its reason must not become failed: the status is left alone.
 				}
 			}
 			$moved = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_status = %s, post_modified = %s, post_modified_gmt = %s WHERE ID IN ( $in ) AND post_type = %s AND post_status = %s", self::FAILED, get_date_from_gmt( $at ), $at, ...array_merge( $chunk, array( self::POST_TYPE, $status ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.

@@ -38,7 +38,11 @@ final class MetaStore {
 	/** Put the $wpdb global back; call from tearDown(). */
 	public function uninstall(): void {
 		if ( null !== $this->saved_wpdb ) {
-			$GLOBALS['wpdb']  = $this->saved_wpdb[0];
+			if ( null === $this->saved_wpdb[0] ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				$GLOBALS['wpdb'] = $this->saved_wpdb[0];
+			}
 			$this->saved_wpdb = null;
 		}
 	}

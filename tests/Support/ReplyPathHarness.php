@@ -124,7 +124,11 @@ trait ReplyPathHarness {
 	 */
 	public function restore_version_wpdb(): void {
 		if ( null !== $this->saved_wpdb ) {
-			$GLOBALS['wpdb'] = $this->saved_wpdb[0];
+			if ( null === $this->saved_wpdb[0] ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				$GLOBALS['wpdb'] = $this->saved_wpdb[0];
+			}
 			$this->saved_wpdb = null;
 		}
 	}

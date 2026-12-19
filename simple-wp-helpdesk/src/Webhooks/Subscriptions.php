@@ -681,7 +681,7 @@ final class Subscriptions {
 	 * Read an option's serialized value from the database, compute a change, store it only if the value is unchanged.
 	 *
 	 * The decision is made by the database in one statement, never by a value read through the
-	 * options cache. 0 rows means another writer got in between, so the change is computed again
+	 * options cache. A row holding '' is an existing row (it reads as an empty value and the change replaces it); only a missing row is created. 0 rows means another writer got in between, so the change is computed again
 	 * on a fresh read. A missing option is created with INSERT IGNORE and autoload off; 0 rows (another request created it first)
 	 * counts as a lost try. A database error ends it at once and is never mistaken for a lost race.
 	 *
@@ -693,11 +693,13 @@ final class Subscriptions {
 		global $wpdb;
 		for ( $try = 0; $try < self::CAS_TRIES; $try++ ) {
 			self::clear_error();
-			$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			// get_col(), not get_var(): get_var() returns null for a row whose value is '', which would pass for a missing row.
+			$found = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( self::read_failed() ) {
 				return null;
 			}
-			if ( ! is_string( $raw ) ) {
+			$raw = is_array( $found ) && isset( $found[0] ) && is_string( $found[0] ) ? $found[0] : null;
+			if ( null === $raw ) {
 				// Missing: create it, unless another request does first.
 				$new = $change( array() );
 				if ( null === $new ) {

@@ -1195,6 +1195,18 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
 	}
 
+	public function test_fail_queued_leaves_the_status_alone_when_the_missing_reason_row_could_not_be_added(): void {
+		$id                     = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->meta_write_fails = fn( int $post, string $key ) => '_swh_webhook_error' === $key;
+
+		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->meta_write_fails = null;
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'A delivery never becomes failed with an empty reason.' );
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
 	public function test_pausing_with_1000_queued_deliveries_uses_few_queries(): void {
 		for ( $i = 0; $i < 1000; $i++ ) {
 			$this->write_meta( $this->seed_delivery( 'swh_queued', $this->sub['id'] ), '_swh_webhook_error', '' );
@@ -1228,5 +1240,17 @@ final class DeliveriesTest extends TestCase {
 		$runs = count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) );
 		Deliveries::reclaim_stale( time() );
 		$this->assertCount( $runs, $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ), 'Once a day.' );
+	}
+
+	public function test_a_failed_orphan_sweep_is_logged_by_code_and_retried(): void {
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'DELETE FROM wp_postmeta' );
+
+		Deliveries::reclaim_stale( time() );
+
+		$this->assertStringContainsString( 'webhook orphan_sweep_failed', $this->log() );
+		$this->db->fails = null;
+		$runs            = count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) );
+		Deliveries::reclaim_stale( time() );
+		$this->assertGreaterThan( $runs, count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) ), 'A failed sweep does not set the day marker.' );
 	}
 }
