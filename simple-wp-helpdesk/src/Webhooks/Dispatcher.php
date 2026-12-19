@@ -233,7 +233,7 @@ final class Dispatcher {
 			}
 			return $result;
 		}
-		$result = self::attempt( $delivery );
+		$result = self::attempt( $id, $delivery );
 		if ( 'delivered' !== $result['outcome'] ) {
 			$result['outcome'] = 'failed';
 		}
@@ -366,6 +366,11 @@ final class Dispatcher {
 				return $subscription_id; // The ticket could not be read: not now.
 			}
 		}
+		// Stored before the webhook was paused and resumed: it belongs to the time before the pause.
+		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] && Deliveries::predates_resume( $subscription_id, $listed['created_at'] ) ) {
+			Deliveries::fail_paused( $id );
+			return $subscription_id;
+		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;
 		}
@@ -373,7 +378,7 @@ final class Dispatcher {
 		if ( null === $delivery ) {
 			return $subscription_id; // Its ticket was deleted just now.
 		}
-		self::settle( $id, $delivery, self::attempt( $delivery ) );
+		self::settle( $id, $delivery, self::attempt( $id, $delivery ) );
 		return $subscription_id;
 	}
 
@@ -416,12 +421,13 @@ final class Dispatcher {
 	/**
 	 * Sign a claimed delivery with the current secret and send it. Never throws.
 	 *
+	 * @param int   $id       Delivery post ID.
 	 * @param array $delivery Delivery as stored.
 	 * @phpstan-param Delivery $delivery
 	 * @return array
 	 * @phpstan-return Result
 	 */
-	private static function attempt( array $delivery ): array {
+	private static function attempt( int $id, array $delivery ): array {
 		if ( '' === $delivery['subscription_id'] ) {
 			return self::read_failed() ? self::retry( 'delivery_unreadable' ) : self::failure( 'invalid_delivery' );
 		}
@@ -444,6 +450,11 @@ final class Dispatcher {
 				return Subscriptions::is_gone( $delivery['subscription_id'] ) ? self::failure( 'subscription_deleted' ) : self::retry( 'subscription_unreadable' );
 			}
 			if ( ! $is_ping && ! $active ) {
+				return self::failure( Deliveries::PAUSED );
+			}
+			// A pause and a resume since the claim leave `$active` true; only the mark shows them. A pause that
+			// lands after this read, while the request is open, is accepted: the delivery is already on its way.
+			if ( ! $is_ping && Deliveries::is_abandoned( $id ) ) {
 				return self::failure( Deliveries::PAUSED );
 			}
 			$headers = Signer::headers( $delivery['event'], $delivery['delivery_id'], $subscription['id'], $delivery['body'], $subscription['secret'], self::now() );

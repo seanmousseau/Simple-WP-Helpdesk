@@ -50,7 +50,7 @@ use function wp_cache_set;
  * they target and keep a malformed entry as it is.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
- * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool}
+ * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, resumed_at: int}
  *
  * @since 4.2.0
  */
@@ -410,6 +410,7 @@ final class Subscriptions {
 			'failures'         => 0,
 			'auto_paused'      => false,
 			'ever_delivered'   => false,
+			'resumed_at'       => 0,
 		);
 		if ( isset( $raw['last_delivery_at'] ) && is_int( $raw['last_delivery_at'] ) && $raw['last_delivery_at'] > 0 ) {
 			$state['last_delivery_at'] = $raw['last_delivery_at'];
@@ -419,6 +420,9 @@ final class Subscriptions {
 		}
 		$state['auto_paused']    = isset( $raw['auto_paused'] ) && true === $raw['auto_paused'];
 		$state['ever_delivered'] = isset( $raw['ever_delivered'] ) && true === $raw['ever_delivered'];
+		if ( isset( $raw['resumed_at'] ) && is_int( $raw['resumed_at'] ) && $raw['resumed_at'] > 0 ) {
+			$state['resumed_at'] = $raw['resumed_at'];
+		}
 		return $state;
 	}
 
@@ -797,17 +801,30 @@ final class Subscriptions {
 		return '' !== $wpdb->last_error;
 	}
 
-	/** Clear the failure count and auto-pause. False when that could not be read or stored. */
+	/**
+	 * When the subscription was last switched on again, as a Unix time; 0 when never.
+	 *
+	 * A delivery stored before that moment belongs to the time before a pause and is never sent.
+	 * Read from the database, not the cache. A database error reads as 0: see {@see read_failed()}.
+	 */
+	public static function resumed_at( string $id ): int {
+		return self::read_state( $id, true )['resumed_at'];
+	}
+
+	/**
+	 * Clear the failure count and auto-pause, and note the moment as the resume time.
+	 *
+	 * Written before the subscription is switched on, so that a delivery stored while it was off is older
+	 * than the mark. False when that could not be read or stored.
+	 */
 	private static function reset_failures( string $id ): bool {
 		return self::write_state(
 			$id,
-			static function ( array $raw ): ?array {
-				$state = self::normalise_state( $raw );
-				if ( 0 === $state['failures'] && ! $state['auto_paused'] ) {
-					return null;
-				}
+			static function ( array $raw ): array {
+				$state                = self::normalise_state( $raw );
 				$state['failures']    = 0;
 				$state['auto_paused'] = false;
+				$state['resumed_at']  = max( time(), $state['resumed_at'] );
 				return $state;
 			}
 		);

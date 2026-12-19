@@ -242,11 +242,70 @@ final class Deliveries {
 			if ( Payload::PING !== $event ) {
 				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
 			}
-		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED ) ) {
-			self::remove( array( $id ) );
-			throw new \RuntimeException( 'save_failed' );
+		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED, null, null, self::not_paused_sql() ) ) {
+			if ( self::is_abandoned( $id ) ) {
+				// The subscription was paused and resumed while this was stored: it belongs to the time before the pause.
+				self::finish_paused( $id );
+			} else {
+				self::remove( array( $id ) );
+				throw new \RuntimeException( 'save_failed' );
+			}
+		} elseif ( Payload::PING !== $event && self::predates_resume( $subscription_id, self::created_at( $id ) ) ) {
+			// Stored before the pause, queued after the resume: it never goes out. A pause may fail it first.
+			self::fail_paused( $id );
 		}
 		return $id;
+	}
+
+	/**
+	 * Fail a queued delivery that was stored before its subscription was last resumed.
+	 *
+	 * Nothing is counted and no hook fires. Does nothing for a ping, or when the delivery is no longer queued.
+	 *
+	 * @param int $id Delivery post ID.
+	 * @return bool Whether it failed now.
+	 */
+	public static function fail_paused( int $id ): bool {
+		if ( ! self::move( $id, self::QUEUED, self::FAILED ) ) {
+			return false;
+		}
+		self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		return true;
+	}
+
+	/**
+	 * Whether a delivery of this subscription was stored before the subscription was last resumed.
+	 *
+	 * A delivery stored in the same second as the resume counts as after it.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @param int    $created_at      Unix time the delivery was stored; 0 when unknown.
+	 */
+	public static function predates_resume( string $subscription_id, int $created_at ): bool {
+		return $created_at > 0 && $created_at < Subscriptions::resumed_at( $subscription_id );
+	}
+
+	/** Unix time a delivery was stored, read fresh; 0 when unknown. */
+	private static function created_at( int $id ): int {
+		global $wpdb;
+		$stored  = $wpdb->get_var( $wpdb->prepare( "SELECT post_date_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s", $id, self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$created = is_string( $stored ) ? strtotime( $stored . ' UTC' ) : false;
+		return false === $created ? 0 : $created;
+	}
+
+	/** Fail a delivery in `swh_sending` as paused. The result and the claim are the caller's. */
+	private static function finish_paused( int $id ): void {
+		if ( self::move( $id, self::SENDING, self::FAILED ) ) {
+			self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		}
+	}
+
+	/** Prepared SQL condition: the delivery has no pause mark. */
+	private static function not_paused_sql(): string {
+		global $wpdb;
+		return $wpdb->prepare( " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pm WHERE pm.post_id = {$wpdb->posts}.ID AND pm.meta_key = %s AND pm.meta_value = %s )", self::META_ERROR, self::PAUSED ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/**
@@ -655,7 +714,7 @@ final class Deliveries {
 	}
 
 	/** Whether {@see abandon()} marked this delivery. Read past this process's caches. */
-	private static function is_abandoned( int $id ): bool {
+	public static function is_abandoned( int $id ): bool {
 		self::forget( $id );
 		return self::PAUSED === self::meta_string( $id, self::META_ERROR );
 	}
@@ -837,7 +896,9 @@ final class Deliveries {
 	/**
 	 * Store the result of a claimed delivery and move it out of `swh_sending`.
 	 *
-	 * Meta goes first: once the status changes, another process may act on it.
+	 * The claim is taken again first (a new claim time, set only while the old one still stands), so a sweep
+	 * that reclaimed the delivery meanwhile wins and nothing is written. Meta goes next: once the status
+	 * changes, another process may act on it. The status changes only under the new claim time.
 	 *
 	 * @param int                       $id     Delivery post ID.
 	 * @param string                    $status New status.
@@ -849,14 +910,34 @@ final class Deliveries {
 		global $wpdb;
 		$claim = self::$claims[ $id ] ?? null;
 		unset( self::$claims[ $id ] );
-		$since = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( ! is_string( $since ) || ( null !== $claim && $claim !== $since ) ) {
+		if ( null === $claim ) {
+			// Not claimed by this process: the claim on record is the one to take over.
+			$claim = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status = %s", $id, self::POST_TYPE, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( ! is_string( $claim ) ) {
+				return false;
+			}
+		}
+		// Take the claim again before anything is written, in one statement that the database decides.
+		// A sweep that reclaimed this delivery since the claim changed its time, so this fails and
+		// nothing is written over the sweep's result. The new time is never the old one: a statement
+		// that changes nothing reports no changed row.
+		$since = gmdate( 'Y-m-d H:i:s', max( time(), (int) strtotime( $claim . ' UTC' ) + 1 ) );
+		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $since ) ) {
 			return false;
 		}
-		if ( ! self::store_meta( $id, $meta ) ) {
+		// A pause mark that appears during this write must survive it: the error is only written where it is
+		// not there, and a delivery that goes back to the queue does so only while the mark is absent.
+		if ( ! self::store_meta( $id, $meta, self::QUEUED === $status ) ) {
 			return false;
 		}
-		if ( self::move( $id, self::SENDING, $status, $since ) ) {
+		$extra = self::QUEUED === $status ? self::not_paused_sql() : '';
+		if ( self::move( $id, self::SENDING, $status, $since, null, $extra ) ) {
+			return true;
+		}
+		if ( self::QUEUED === $status && self::is_abandoned( $id ) && self::move( $id, self::SENDING, self::FAILED, $since ) ) {
+			// Paused during the attempt: it fails instead of being sent again.
+			self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
 			return true;
 		}
 		if ( null === self::get( $id ) ) {
@@ -872,12 +953,34 @@ final class Deliveries {
 	 * `update_post_meta()` returns false for an unchanged value as well as for a failure, so a
 	 * false counts as a failure only when a fresh read differs from the value.
 	 *
-	 * @param int                       $id   Delivery post ID.
-	 * @param array<string, int|string> $meta Meta to store.
+	 * @param int                       $id         Delivery post ID.
+	 * @param array<string, int|string> $meta       Meta to store.
+	 * @param bool                      $keep_pause Leave an error that {@see abandon()} marked as it is.
 	 * @return bool Whether every value is stored.
 	 */
-	private static function store_meta( int $id, array $meta ): bool {
+	private static function store_meta( int $id, array $meta, bool $keep_pause = false ): bool {
+		global $wpdb;
 		foreach ( $meta as $key => $value ) {
+			if ( $keep_pause && self::META_ERROR === $key ) {
+				// One statement that the database decides: a mark written by another process in between is not overwritten.
+				$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value <> %s", (string) $value, $id, $key, self::PAUSED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				self::forget( $id );
+				if ( false === $written ) {
+					return false;
+				}
+				$stored = self::meta_string( $id, $key );
+				if ( $stored === (string) $value || self::PAUSED === $stored ) {
+					continue;
+				}
+				// No such row yet: add it, unless the mark appears first.
+				update_post_meta( $id, $key, $value );
+				self::forget( $id );
+				$stored = self::meta_string( $id, $key );
+				if ( $stored !== (string) $value && self::PAUSED !== $stored ) {
+					return false;
+				}
+				continue;
+			}
 			if ( false !== update_post_meta( $id, $key, $value ) ) {
 				continue;
 			}
