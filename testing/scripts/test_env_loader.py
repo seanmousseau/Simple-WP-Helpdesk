@@ -13,6 +13,10 @@ SENTINEL = "s3ntinel-VALUE-9f2c"
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    env_loader._printed.clear()
+    for name in ("WP_MODE", "SWH_NO_HOME_ENV", "USERNAME", "PASSWORD", "MAIL_USERNAME",
+                 "MAIL_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
     for name in ("WP_TESTING_USER", "WP_TESTING_PASS", "WP_TESTING_URL", "FOO_KEY",
                  "USER", "PASS", "WPT_URL", "NPM_OK", "SECRET_X"):
         monkeypatch.delenv(name, raising=False)
@@ -89,3 +93,55 @@ def test_no_value_appears_in_captured_output(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr()
     assert SENTINEL not in out.out + out.err
     assert "alias USER -> WP_TESTING_USER" in out.out
+
+
+def test_docker_mode_never_reads_the_home_file(tmp_path, monkeypatch):
+    home = _write(tmp_path / "h.env", "FOO_KEY=home\n")
+    monkeypatch.setenv("WP_MODE", "docker")
+    env_loader.load_env([], home)
+    assert "FOO_KEY" not in os.environ
+    monkeypatch.delenv("WP_MODE")
+    monkeypatch.setenv("SWH_NO_HOME_ENV", "1")
+    env_loader.load_env([], home)
+    assert "FOO_KEY" not in os.environ
+
+
+def test_a_lone_shell_username_is_not_used_as_a_login(tmp_path, monkeypatch):
+    empty = tmp_path / "none.env"
+    monkeypatch.setenv("USERNAME", "login-name")
+    env_loader.load_env([empty], empty)
+    assert "MAIL_USERNAME" not in os.environ
+    monkeypatch.setenv("USER", "login-name")
+    env_loader.load_env([empty], empty)
+    assert "WP_TESTING_USER" not in os.environ
+
+
+def test_mail_aliases_fill_from_the_openbao_pair(tmp_path, monkeypatch):
+    empty = tmp_path / "none.env"
+    monkeypatch.setenv("USERNAME", "m-user")
+    monkeypatch.setenv("PASSWORD", "m-pass")
+    env_loader.load_env([empty], empty)
+    assert os.environ["MAIL_USERNAME"] == "m-user"
+    assert os.environ["MAIL_PASSWORD"] == "m-pass"
+
+
+def test_wpt_rule_ignores_empty_values(tmp_path, monkeypatch):
+    empty = tmp_path / "none.env"
+    monkeypatch.setenv("WPT_URL", "")
+    env_loader.load_env([empty], empty)
+    assert not os.environ.get("WP_TESTING_URL")
+
+
+def test_an_unreadable_file_is_reported_by_path_only(tmp_path, capsys):
+    bad = tmp_path / "bad.env"
+    bad.write_bytes(b"FOO_KEY=\xff\xfe\n")
+    env_loader.load_env([bad], tmp_path / "none.env")
+    err = capsys.readouterr().err
+    assert str(bad) in err and "FOO_KEY" not in os.environ
+
+
+def test_lines_print_once_per_process(tmp_path, capsys):
+    proj = _write(tmp_path / "p.env", "FOO_KEY=a\n")
+    env_loader.load_env([proj], tmp_path / "none.env")
+    env_loader.load_env([proj], tmp_path / "none.env")
+    assert capsys.readouterr().out.count("Loaded env from") == 1

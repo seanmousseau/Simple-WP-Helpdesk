@@ -43,7 +43,21 @@ ALIASES: dict[str, tuple[str, ...]] = {
 
 # ``USER`` is also the login-name variable every shell sets, so it only counts as
 # an OpenBao field when its companion ``PASS`` was injected alongside it.
-_REQUIRES: dict[str, str] = {"USER": "PASS"}
+_REQUIRES: dict[str, str] = {"USER": "PASS", "USERNAME": "PASSWORD"}
+
+# Printed once per process, so importing several scripts does not repeat the lines.
+_printed: set[str] = set()
+
+
+def _say(line: str) -> None:
+    if line not in _printed:
+        _printed.add(line)
+        print(line)
+
+
+def _skip_home_file() -> bool:
+    """Docker mode and SWH_NO_HOME_ENV=1 never read ~/.claude/dev-secrets.env."""
+    return os.environ.get("WP_MODE") == "docker" or os.environ.get("SWH_NO_HOME_ENV") == "1"
 
 
 def _project_files() -> list[Path]:
@@ -104,8 +118,11 @@ def load_env(
     """Load the files, then apply aliases. Returns the aliases applied ("FROM -> TO")."""
     seen: set[Path] = set()
     paths = list(project_files) if project_files is not None else _project_files()
-    paths.append(home_file if home_file is not None else _home_file())
+    home = home_file if home_file is not None else _home_file()
+    paths.append(home)
     for path in paths:
+        if path is home and _skip_home_file():
+            continue
         path = Path(os.path.normpath(path))
         try:
             resolved = path.resolve()
@@ -114,13 +131,18 @@ def load_env(
         if resolved in seen or not path.is_file():
             continue
         seen.add(resolved)
-        for key, val in _parse(path):
+        try:
+            pairs = list(_parse(path))
+        except (OSError, UnicodeDecodeError):
+            print(f"WARNING: could not read env file: {path}", file=sys.stderr)
+            continue
+        for key, val in pairs:
             if key not in os.environ:
                 os.environ[key] = val
-        print(f"Loaded env from: {path}")
+        _say(f"Loaded env from: {path}")
     applied = _apply_aliases()
     for line in applied:
-        print(f"alias {line}")
+        _say(f"alias {line}")
     return applied
 
 
@@ -142,3 +164,11 @@ def env(name: str, default: Optional[str] = None) -> str:
         )
         sys.exit(2)
     return val
+
+
+if __name__ == "__main__":
+    # `make` targets call this to echo the target host (never a credential).
+    load_env()
+    from urllib.parse import urlsplit
+
+    print(f"WP target: {urlsplit(os.environ.get('WP_TESTING_URL', '')).hostname or 'NOT SET'}")

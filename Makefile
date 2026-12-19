@@ -77,9 +77,11 @@ matrix-lint-diff: ## Compare matrix vs base ref (default origin/main); fail if a
 	 php bin/matrix-lint.php --diff
 
 visual: ## Visual regression — diff admin surfaces against committed baselines
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/visual/visual_regression.py
 
 visual-update: ## Regenerate visual-regression baselines (run after intentional UI changes)
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/visual/visual_regression.py --mode update
 	@echo ""
 	@echo "Review testing/visual/baselines/, then: git add testing/visual/baselines/ && git commit"
@@ -128,6 +130,7 @@ e2e-docker: js-build ## Full E2E in Docker — spin up stack, run suite, tear do
 	 bash docker/setup-test-wp.sh; \
 	 echo "→ Running Playwright E2E..."; \
 	 cd testing && source .venv/bin/activate && \
+	 export SWH_NO_HOME_ENV=1 && \
 	 set -a && source /tmp/swh-docker-test.env && set +a && \
 	 pytest scripts/test_helpdesk_pw.py -v
 
@@ -142,10 +145,12 @@ bench: ## Run perf baseline against the Docker stack (override count with COUNT=
 	@bash testing/scripts/bench.sh $${COUNT:-100}
 
 test-extended-verify: ## Verify RC env (vars present, IMAP/SMTP login, SSH+wp-cli) — always run first
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/extended/verify_env.py
 
 test-extended-cleanup: ## Pre/post-RC cleanup — delete CLAUDE-TEST-* tickets + test mailbox messages
 	@echo "→ Extended-test cleanup (dev WP + test mailbox)..."
+	@python3 testing/scripts/env_loader.py
 	@python3 testing/extended/cleanup.py $(if $(CONFIRM),--confirm,) $(if $(DRYRUN),--dry-run,)
 
 test-extended: ## RC sign-off runbook (manual, ~60-90 min) — see docs/internal/extended-test-plan.md
@@ -160,6 +165,7 @@ test-extended: ## RC sign-off runbook (manual, ~60-90 min) — see docs/internal
 	@echo "  Runbook:  docs/internal/extended-test-plan.md"
 	@echo "  Scripts:  testing/extended/   (README in same directory)"
 	@echo ""
+	@python3 testing/scripts/env_loader.py
 	@echo "  Environment: the scripts load it themselves (testing/scripts/env_loader.py)."
 	@echo "  Real environment > testing/.env > .env > ~/.claude/dev-secrets.env; OpenBao"
 	@echo "  fields are aliased. Run them under the wrapper, for example:"
