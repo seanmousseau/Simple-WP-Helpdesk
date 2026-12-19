@@ -55,6 +55,7 @@ Repo-root `composer.json` (`require-dev`):
 | `szepeviktor/phpstan-wordpress` ^2.0 | PHPStan + WP stubs |
 | `php-stubs/wordpress-stubs` ^7.2 | WP function/class stubs for static analysis |
 | `doctrine/instantiator` ^1.5 | Indirect — PHPUnit + WP-Mock |
+| Test fixtures downloaded, not packaged: WordPress core 6.9.12 tarball | Pinned by SHA-256 in `bin/install-wp-tests.sh`, fetched from wordpress.org, cached in `.cache/`. Used only by the integration suite, never shipped. Bump it with `wp-phpunit/wp-phpunit` (a unit test fails if they differ). |
 
 ---
 

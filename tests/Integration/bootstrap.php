@@ -19,7 +19,8 @@
  * @package Simple_WP_Helpdesk
  */
 
-$swh_tests_dir = dirname( __DIR__, 1 ) . '/vendor/wp-phpunit/wp-phpunit';
+$swh_root      = dirname( __DIR__, 2 );
+$swh_tests_dir = $swh_root . '/vendor/wp-phpunit/wp-phpunit';
 if ( ! is_dir( $swh_tests_dir ) ) {
 	echo "ERROR: wp-phpunit framework not found at $swh_tests_dir\n";
 	echo "  Run: composer install --dev\n";
@@ -32,9 +33,11 @@ if ( ! file_exists( __DIR__ . '/wp-tests-config.php' ) ) {
 	exit( 1 );
 }
 
-// wp-phpunit looks for the config file via the WP_TESTS_CONFIG_FILE_PATH env
-// var. Point it at our local file.
-putenv( 'WP_TESTS_CONFIG_FILE_PATH=' . __DIR__ . '/wp-tests-config.php' );
+// wp-phpunit reads the WP_TESTS_CONFIG_FILE_PATH constant (a putenv() call is
+// ignored). Define it before wp-phpunit's bootstrap loads.
+if ( ! defined( 'WP_TESTS_CONFIG_FILE_PATH' ) ) {
+	define( 'WP_TESTS_CONFIG_FILE_PATH', __DIR__ . '/wp-tests-config.php' );
+}
 
 // Load wp-phpunit's "functions" file FIRST so we can register the
 // muplugins_loaded hook that activates our plugin before WP loads anything else.
@@ -49,8 +52,8 @@ require_once $swh_tests_dir . '/includes/functions.php';
  */
 tests_add_filter(
 	'muplugins_loaded',
-	static function () {
-		require dirname( __DIR__, 1 ) . '/simple-wp-helpdesk/simple-wp-helpdesk.php';
+	static function () use ( $swh_root ) {
+		require $swh_root . '/simple-wp-helpdesk/simple-wp-helpdesk.php';
 	}
 );
 
@@ -60,4 +63,4 @@ require $swh_tests_dir . '/includes/bootstrap.php';
 
 // Ensure our Composer autoload is on the path AFTER WP boots (so PSR-4 namespaced
 // test classes under SWH\Tests\Integration\ are autoloadable).
-require_once dirname( __DIR__, 1 ) . '/vendor/autoload.php';
+require_once $swh_root . '/vendor/autoload.php';

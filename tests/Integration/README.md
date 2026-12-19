@@ -48,9 +48,16 @@ bin/install-wp-tests.sh swh_phpunit_test root '' 127.0.0.1:3306
 
 The installer:
 
-- Creates (and drops if exists) the test database
-- Writes `tests/Integration/wp-tests-config.php` — **gitignored**, contains
-  DB credentials. Re-run the installer to regenerate.
+- Downloads WordPress core 6.9.12 from wordpress.org, checks it against a
+  pinned SHA-256 and caches it in `.cache/wp-core/6.9.12/` (git-ignored). A
+  mismatch deletes the download and exits 1 without extracting. Set
+  `WP_CORE_DIR` to use an existing WordPress directory instead.
+- Drops and recreates the test database. The name must match
+  `^[A-Za-z0-9_]+$` and end in `_test`; any database failure exits non-zero.
+  `db_host` may be `host`, `host:port` or `[::1]:port`.
+- Writes `tests/Integration/wp-tests-config.php` (mode 600, **gitignored**,
+  contains DB credentials, outbound HTTP blocked). Re-run the installer to
+  regenerate.
 
 ## Running
 
