@@ -11,6 +11,7 @@ RUN apk add --no-cache git unzip curl bash python3 py3-pip $PHPIZE_DEPS \
     && rm /tmp/semgrep-requirements.txt \
     && pecl install pcov-1.0.12 \
     && docker-php-ext-enable pcov \
+    && docker-php-ext-install mysqli \
     && apk del $PHPIZE_DEPS \
     && apk add --no-cache make \
     && addgroup -S phptest \

@@ -14,6 +14,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | PHPUnit | `make phpunit` (`tests/Unit/`) | Pure-PHP logic in isolation. WordPress functions stubbed via `10up/wp_mock`. | seconds |
 | Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
+| Integration (wp-phpunit) | `make test-integration` (`tests/Integration/`) | Real WordPress on a real MySQL/MariaDB: REST permission callbacks, real queries, and race tests on `DbTestCase` (`interleave()` for deterministic races, `run_pair()` for two concurrent processes). Not in the per-push gate. Setup and the race-test guide: `tests/Integration/README.md`. | seconds, plus the installer |
 | Playwright E2E | `make e2e` / `make e2e-docker` | 87 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
 `make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
@@ -26,6 +27,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | Bug fix (regression) | New or extended section that covers the bug scenario. |
 | Admin-only UI change | New or extended admin section. |
 | Pure logic helper (no WP API surface) | PHPUnit case under `tests/Unit/`. |
+| Concurrency: lost update, compare-and-set, deadlock | Integration test on `DbTestCase` (`tests/Integration/README.md`, "Writing race tests"). |
 | Internal refactor with no UX change | None required — but existing sections must still pass. |
 | Security fix | Extend or add a `security`-marked Playwright section. |
 
@@ -130,6 +132,7 @@ make phpunit-isolated    # Each unit test file in its own process (slow; CI runs
 make semgrep             # SAST
 make coverage            # → coverage.xml
 make bench               # Performance baseline against Docker stack (COUNT=N to override)
+make test-integration    # wp-phpunit suite; needs bin/install-wp-tests.sh <db>_test <user> <pass> <host[:port]> first
 ```
 
 ### Self-contained Docker E2E

@@ -153,6 +153,7 @@ Every gate is **non-negotiable**. A gate that hasn't been met means no merge —
 2. All CI failures and PR comments addressed (including CodeRabbit — see [non-negotiables](#non-negotiable-rules) on push-back).
 3. Documentation and test updates for this step are in the PR.
 4. **OpenAPI bumped?** If the PR adds, modifies, or removes a `swh/v1` REST route (or changes any `src/Rest/V1/Schemas/*.php` shape), `docs/openapi.yaml` must be updated AND `bash bin/openapi-sync.sh` run — and confirm both `docs/openapi.json` AND `simple-wp-helpdesk/openapi.json` are committed in sync (the plugin-bundled copy is what `GET /swh/v1/openapi.json` actually serves on production single-plugin installs). CI's `openapi` job will fail otherwise.
+5. **The `integration` CI job passes on all three legs** (`integration (mysql:8.0.46)`, `integration (mariadb:10.6.28)`, `integration (mariadb:11.4.14)`). These three are required checks in branch protection (a manual repo setting; when an image tag is bumped, update the check names there).
 
 → Merge when satisfied.
 

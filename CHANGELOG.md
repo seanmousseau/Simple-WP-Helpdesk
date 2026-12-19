@@ -12,6 +12,7 @@ starting from the next release after 1.8.
 
 ### Internal
 
+- The wp-phpunit integration suite now runs: the bootstrap finds its framework, `bin/install-wp-tests.sh` downloads a pinned, SHA-256-checked WordPress 6.9.12 and creates the database itself, and CI runs it on MySQL 8.0 and MariaDB 10.6 and 11.4. `make test-integration-docker` runs it locally. A shared `DbTestCase` gives real-database race tests a second connection, a deterministic interleave, a two-process race runner and a MyISAM switch (#597).
 - Developer tooling: PHPStan now runs against `php-stubs/wordpress-stubs` 7.2, with the type errors fixed in code (#632). The gate's Semgrep Python dependencies are hash-pinned and `SEMGREP_CONFIG` / `SEMGREP_TARGET` cannot be overridden from the environment. `@redocly/cli` is pinned and `bin/openapi-sync.sh` no longer expands paths into Python source (#593).
 - Tests: tests that only passed in a full run now pass alone, harnesses restore global state after a failure, risky tests were given assertions and `failOnRisky` is on. Section 86 checks the real `https://` message, the Python sample receiver is threaded with a 10-second read timeout, `capture_screenshots.py` signs in on one host and switches the real theme settings, each npm override names its advisory and parent, and one OpenBao-aware loader reads the test secrets (#593, #630, #544). The test scripts share one env loader that reads OpenBao field names through `bao-env`.
 

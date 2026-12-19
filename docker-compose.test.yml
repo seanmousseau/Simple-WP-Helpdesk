@@ -71,6 +71,9 @@ services:
   phptest:
     build:
       context: docker/phptest
+    depends_on:
+      db:
+        condition: service_healthy
     volumes:
       - .:/workspace
       - composer_cache:/root/.composer/cache
