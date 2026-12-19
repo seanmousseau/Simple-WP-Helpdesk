@@ -7506,19 +7506,22 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
             if tab == "integrations":
                 ch.assert_contrast(page, f"93 {tag}: 'Existing keys' heading",
                                    ".swh-api-keys-subheading", nth=1)
-        # Dialog headings (API-key generate / revoke, webhook modals): force the
-        # hidden dialogs visible so computed colours can be read.
-        page.evaluate("""() => document.querySelectorAll(
-            '.swh-apikey-modal, [id^="swh-webhook"][role="dialog"], .swh-webhook-modal'
-        ).forEach(m => { m.hidden = false; m.style.display = 'block'; })""")
+        # Dialog headings (API-key generate / revoke, webhook secret / confirm): the
+        # dialogs are hidden until used, so unhide them to read computed colours.
+        # The confirm heading is filled by JS at open time; give it text.
+        page.evaluate("""() => {
+            const c = document.querySelector('#swh-webhook-confirm-heading');
+            if (c && !c.textContent.trim()) c.textContent = 'Delete webhook';
+            document.querySelectorAll('.swh-apikey-modal').forEach(m => { m.hidden = false; m.style.display = 'block'; });
+        }""")
         for sel, nm in (("#swh-apikey-modal .swh-apikey-modal-dialog h2", "API-key generate dialog h2"),
-                        ("#swh-apikey-revoke-modal .swh-apikey-modal-dialog h2", "API-key revoke dialog h2")):
-            if page.locator(sel).count():
+                        ("#swh-apikey-revoke-modal .swh-apikey-modal-dialog h2", "API-key revoke dialog h2"),
+                        ("#swh-webhook-secret-modal .swh-apikey-modal-dialog h2", "webhook secret modal h2"),
+                        ("#swh-webhook-confirm-modal .swh-apikey-modal-dialog h2", "webhook confirm modal h2")):
+            if ch.must_exist(page, f"93 {tag}: {nm} exists", sel):
                 ch.assert_contrast(page, f"93 {tag}: {nm}", sel)
-        for i in range(page.locator(".swh-webhook-modal h2, .swh-webhook-modal h3").count()):
-            ch.assert_contrast(page, f"93 {tag}: webhook modal heading #{i}",
-                               ".swh-webhook-modal h2, .swh-webhook-modal h3", nth=i)
         # Form-control borders are UI components: 3:1.
+        ch.must_exist(page, f"93 {tag}: general form controls exist", "#tab-general input[type=text], #tab-general select", min_count=3)
         n = page.locator("#tab-general input[type=text], #tab-general select").count()
         for i in range(min(n, 3)):
             ch.assert_contrast(page, f"93 {tag}: general form-control border #{i}",
@@ -7528,15 +7531,22 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
         page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
         with suppress(PlaywrightTimeoutError):
             page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
-        rows = page.locator(".swh-inbox-row").count()
-        if rows >= 2:
-            bgs = [ch.canvas_background(page, f".swh-inbox-row:nth-of-type({i})") for i in (1, 2)]
+        ch.must_exist(page, f"93 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2)
+        rows = page.locator(".swh-inbox-row")
+        if rows.count() >= 2:
+            bgs = [rows.nth(i).evaluate("el => getComputedStyle(el).backgroundColor") for i in (0, 1)]
             ch.report(f"93 {tag}: inbox rows are not white", "rgb(255, 255, 255)" not in bgs, f"row backgrounds {bgs}")
             ch.report(f"93 {tag}: odd and even inbox rows differ", bgs[0] != bgs[1], f"row backgrounds {bgs}")
             for i in (0, 1):
-                ch.assert_contrast(page, f"93 {tag}: inbox row {i} text", ".swh-inbox-row", nth=i)
-        else:
-            skip(f"93 {tag}: inbox rows", f"only {rows} row(s) rendered")
+                for part in ("title", "email", "age", "id"):
+                    ch.assert_contrast(page, f"93 {tag}: inbox row {i} {part}",
+                                       f".swh-inbox-row .swh-inbox-row-{part}", nth=i)
+            # Selected row: tick the first row's checkbox.
+            rows.nth(0).locator(".swh-inbox-row-check").click()
+            if ch.must_exist(page, f"93 {tag}: selected inbox row exists", ".swh-inbox-row.is-selected"):
+                for part in ("title", "email", "age", "id"):
+                    ch.assert_contrast(page, f"93 {tag}: selected inbox row {part}",
+                                       f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
 
 
 @pytest.mark.slow
@@ -7549,6 +7559,9 @@ def test_93_admin_dark_contrast(page: Page):
     print("\n[93] Admin dark contrast (#596, #593)")
 
     ch.selftest(page, check)
+
+    def _on(v: str) -> bool:
+        return v.strip().strip('"').lower() in ("1", "true", "yes", "on")
 
     saved = {
         "theme": _get_flat_option("swh_admin_theme"),
@@ -7611,13 +7624,12 @@ def test_93_admin_dark_contrast(page: Page):
                     ch.assert_contrast(page, f"93 editor: metabox title #{i}", ".postbox .hndle", nth=i)
                 for kind in ("user", "tech", "note"):
                     sel = f".swh-bubble.swh-bubble-{kind}"
-                    if page.locator(sel).count():
+                    if ch.must_exist(page, f"93 editor: {kind} bubble exists", sel):
                         ch.assert_contrast(page, f"93 editor: {kind} bubble text", sel)
                         ch.assert_contrast(page, f"93 editor: {kind} bubble meta", f"{sel} .swh-bubble-meta")
-                    else:
-                        skip(f"93 editor: {kind} bubble", "not rendered")
+                        ch.assert_contrast(page, f"93 editor: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
         else:
-            skip("93 editor", f"ticket create returned {raw!r}")
+            check("93 editor: fixture ticket created", False, f"ticket create returned {raw!r}")
 
         # Settings must not scroll sideways at 375 px (#593, Task 4.9).
         wpcli("option update swh_admin_theme dark")
@@ -7635,7 +7647,7 @@ def test_93_admin_dark_contrast(page: Page):
                 wpcli(f"post delete {tid} --force")
         wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
         wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
-        _set_swh_option("general", "use_violet_theme", "true" if saved["violet"] == "true" else "false")
+        _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
 
 
 def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bool, expect_dark: bool):
@@ -7646,11 +7658,11 @@ def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bo
     page.wait_for_load_state("load")
     page.locator(".swh-helpdesk-wrapper").first.wait_for(timeout=10000)
     bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
-    want = "rgb(15, 23, 42)" if expect_dark else "rgb(255, 255, 255)"
     if expect_dark:
+        want = "rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"
         ch.report(f"94 {tag}: wrapper background is dark {want}", bg == want, f"got {bg}")
     else:
-        ch.report(f"94 {tag}: wrapper stays light", bg != "rgb(15, 23, 42)", f"got {bg}")
+        ch.report(f"94 {tag}: wrapper stays light", bg != "rgb(15, 23, 42)" and bg != "rgb(10, 10, 10)", f"got {bg}")
     ch.assert_contrast(page, f"94 {tag}: form label", ".swh-form-group label")
     ch.assert_contrast(page, f"94 {tag}: input text", ".swh-form-group input[type=text], .swh-form-group input[type=email]")
     ch.assert_contrast(page, f"94 {tag}: input border (3:1)",
@@ -7708,23 +7720,21 @@ def test_94_portal_dark_contrast(page: Page):
                 try:
                     portal_root(page).wait_for(timeout=10000)
                 except Exception:
-                    skip(f"94 {v} ticket view", "portal v2 wrapper not rendered")
+                    check(f"94 {v} ticket view: portal v2 wrapper renders", False, "portal v2 wrapper not rendered")
                     continue
                 ch.assert_contrast(page, f"94 {v} ticket: title", ".swh-portal-v2 h1, .swh-portal-v2 h2")
                 for author in ("customer", "staff"):
                     sel = f'[data-message-author="{author}"] .swh-msg-bubble'
-                    if page.locator(sel).count():
+                    if ch.must_exist(page, f"94 {v} ticket: {author} bubble exists", sel):
                         ch.assert_contrast(page, f"94 {v} ticket: {author} bubble text", sel)
                         ch.assert_contrast(page, f"94 {v} ticket: {author} bubble border (3:1)", sel,
                                            min_ratio=3.0, prop="borderTopColor")
-                    else:
-                        skip(f"94 {v} ticket: {author} bubble", "not rendered")
                 ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
                                   ".swh-portal-v2",
                                   "h1, h2, h3, label, textarea, .swh-pill, .swh-pill-status, .swh-pill-priority, "
                                   "[class*=banner], [class*=csat] button, [class*=csat] p")
         else:
-            skip("94 ticket view", f"ticket create returned {raw!r}")
+            check("94 ticket view: fixture ticket created", False, f"ticket create returned {raw!r}")
 
         # "My tickets" View buttons, light and dark, classic and violet (Task 4.8).
         if WP_PORTAL_PAGE and ticket_id:
@@ -7739,10 +7749,8 @@ def test_94_portal_dark_contrast(page: Page):
                     with as_user(page, ADMIN_USER, ADMIN_PASS):
                         page.goto(WP_PORTAL_PAGE)
                         page.wait_for_load_state("load")
-                        if page.locator("a.swh-btn").count():
+                        if ch.must_exist(page, f"94 my tickets {v} {device}: View button exists", "a.swh-btn"):
                             ch.assert_contrast(page, f"94 my tickets {v} {device}: View button", "a.swh-btn")
-                        else:
-                            skip(f"94 my tickets {v} {device}", "no My tickets View button rendered")
         else:
             skip("94 my tickets", "no WP_PORTAL_PAGE configured or no fixture ticket")
     finally:
@@ -7750,7 +7758,7 @@ def test_94_portal_dark_contrast(page: Page):
         if ticket_id:
             wpcli(f"post delete {ticket_id} --force")
         wpcli(f"option update swh_portal_theme {saved_theme or 'auto'}")
-        _set_swh_option("general", "use_violet_theme", "true" if saved_violet == "true" else "false")
+        _set_swh_option("general", "use_violet_theme", "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 
 
 SECTIONS = [

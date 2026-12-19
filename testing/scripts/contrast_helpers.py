@@ -6,6 +6,9 @@ translucent layers over the next one) and returns the WCAG contrast ratio.
 
 Limits: background images and gradients are ignored (only background-color
 counts); the fallback behind the last ancestor is white (canvas default).
+The foreground alpha is multiplied by the element's and its ancestors'
+`opacity`; opacity on a background-bearing ancestor is not applied to its
+background layer.
 
 Gating: the dark-mode sections 93/94 are the red baseline until Tasks 4.2-4.8
 land. Unless SWH_CONTRAST_STRICT=1 is set, a failing named-element assertion
@@ -72,7 +75,9 @@ _JS_LIB = r"""
   function measure(el, prop) {
     const bg = bgOf(el);
     let fg = parse(getComputedStyle(el)[prop || 'color']);
-    fg = over(fg, bg);
+    let op = 1;
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) op *= parseFloat(getComputedStyle(n).opacity);
+    fg = over([fg[0], fg[1], fg[2], fg[3] * op], bg);
     const cs = getComputedStyle(el);
     const px = parseFloat(cs.fontSize), w = parseInt(cs.fontWeight, 10) || 400;
     return { ratio: ratio(fg, bg), fg: fmt(fg), bg: fmt(bg), large: px >= 24 || (px >= 18.66 && w >= 700) };
@@ -107,18 +112,31 @@ _JS_SWEEP = "([scope, sels, minRatio, minLarge]) => { const L = " + _JS_LIB + r"
   return { missing: false, checked, bad }; }"""
 
 
+def _measure(page, selector: str, nth: int, prop: str) -> dict:
+    res = page.evaluate(_JS_ONE, [selector, nth, prop])
+    if res is None:
+        raise LookupError(f"no element for {selector!r} (nth={nth})")
+    return res
+
+
 def contrast_ratio(page, selector: str, *, nth: int = 0, large: bool = False,
                    prop: str = "color") -> tuple[float, str, str]:
     """Return (ratio, fg, effective_bg) for the nth match of selector.
 
-    `prop` may be "borderTopColor" (UI borders, 3:1). `large` is accepted for
-    callers that want to state the threshold they apply; the measured ratio is
-    the same either way. Raises LookupError when the selector has no nth match.
+    `prop` may be "borderTopColor" (UI borders, 3:1). The ratio is the same for
+    large text; `large` only matters to assert_contrast, which uses it (or the
+    element's measured size) to pick the 3:1 threshold. Raises LookupError when
+    the selector has no nth match.
     """
-    res = page.evaluate(_JS_ONE, [selector, nth, prop])
-    if res is None:
-        raise LookupError(f"no element for {selector!r} (nth={nth})")
+    res = _measure(page, selector, nth, prop)
     return float(res["ratio"]), res["fg"], res["bg"]
+
+
+def must_exist(page, label: str, selector: str, *, min_count: int = 1) -> bool:
+    """Hard check (never KNOWN-RED): a named element must be present."""
+    n = page.locator(selector).count()
+    _check(label, n >= min_count, f"{selector!r} matched {n} element(s), expected >= {min_count}")
+    return n >= min_count
 
 
 def report(label: str, ok: bool, detail: str) -> None:
@@ -131,14 +149,23 @@ def report(label: str, ok: bool, detail: str) -> None:
         _skip(f"KNOWN-RED {label}", detail)
 
 
-def assert_contrast(page, label: str, selector: str, *, min_ratio: float = 4.5,
-                    nth: int = 0, prop: str = "color") -> bool:
-    """check() that selector's text (or `prop`) meets min_ratio on its effective bg."""
+def assert_contrast(page, label: str, selector: str, *, min_ratio: float | None = None,
+                    nth: int = 0, prop: str = "color", large: bool = False) -> bool:
+    """check() that selector's text (or `prop`) meets min_ratio on its effective bg.
+
+    min_ratio defaults to 4.5, or 3.0 for large text (`large=True` or measured
+    24px / 18.66px bold). A missing element is a hard failure, never KNOWN-RED.
+    """
+    if _check is None:
+        raise RuntimeError("contrast_helpers.configure(check, skip) not called")
     try:
-        ratio, fg, bg = contrast_ratio(page, selector, nth=nth, prop=prop)
+        m = _measure(page, selector, nth, prop)
     except LookupError as exc:
-        report(label, False, str(exc))
+        _check(label, False, str(exc))
         return False
+    ratio, fg, bg = float(m["ratio"]), m["fg"], m["bg"]
+    if min_ratio is None:
+        min_ratio = 3.0 if (large or (prop == "color" and m["large"])) else 4.5
     ok = ratio >= min_ratio
     report(label, ok, f"{selector} [{nth}] {prop} {fg} on {bg} = {ratio:.2f}:1 (need {min_ratio}:1)")
     return ok
@@ -149,7 +176,10 @@ def sweep_contrast(page, label: str, scope: str, selectors: str, *,
     """Check every visible text element matching selectors inside scope."""
     res = page.evaluate(_JS_SWEEP, [scope, selectors, min_ratio, min_large])
     if res["missing"]:
-        report(label, False, f"scope {scope!r} not found")
+        _check(label, False, f"scope {scope!r} not found")
+        return False
+    if res["checked"] == 0:
+        _check(label, False, f"no visible text elements matched {selectors!r} in {scope!r}")
         return False
     ok = not res["bad"]
     detail = f"{len(res['bad'])}/{res['checked']} below {min_ratio}:1: " + "; ".join(res["bad"][:8])
