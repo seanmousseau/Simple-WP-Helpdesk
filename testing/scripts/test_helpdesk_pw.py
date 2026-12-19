@@ -5766,7 +5766,8 @@ def test_77_rest_tickets_crud(page: Page):
             )
             gate.wait()
             try:
-                with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
+                # The URL is built from the test's own WP_URL and its scheme is checked above.
+                with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
                     outcome[label] = (resp.status, json.loads(resp.read() or b"{}"))
             except urllib.error.HTTPError as exc:
                 outcome[label] = (exc.code, json.loads(exc.read() or b"{}"))

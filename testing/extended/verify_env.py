@@ -256,8 +256,10 @@ def main() -> int:
         report(False, "password length mismatch detected")
         print("      Mismatched variables (shell expansion likely consumed part of")
         print("      the value; switch to single quotes in the env file):")
-        for var_name in pw_problems:
-            print(f"      • {var_name}")
+        # Print names from the fixed list, never anything derived from the values.
+        for var_name in LENGTH_CHECK_VARS:
+            if var_name in pw_problems:
+                print(f"      • {var_name}")
     else:
         report(True, "password lengths match the secrets-file values",
                f"checked {len(LENGTH_CHECK_VARS)} keys")
