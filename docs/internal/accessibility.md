@@ -154,6 +154,10 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] Revoked rows: keep DOM order, drop opacity to 0.55, strike-through the label cell, and replace the Revoke button with a `<span class="swh-api-key-revoked-label">Revoked <date></span>` — opacity is a reinforcing signal, the strike-through + the textual "Revoked" label are the primary signals (no color-only encoding).
 - [x] Confirmation modal for revoke uses the same dialog/aria-modal pattern; default focus is **Cancel** so accidental Enter presses don't destroy a working key.
 
+#### Admin dark canvas (4.2.3)
+
+In the admin Dark and Midnight schemes the page canvas (`#wpcontent`, `#wpbody-content`) takes `--swh-color-bg` (violet dark: `--swh-surface-page`) on plugin screens only, so the settings heading, tab labels, legends, labels and descriptions meet 4.5:1 against it. The active tab uses the primary token, inactive tabs the text token on the subtle surface. Section 93 asserts the canvas, `.wrap h1` and both tab states in classic dark, Midnight and violet dark, plus that the light canvas and `/wp-admin/index.php` stay `rgb(240, 240, 241)`.
+
 ### 8. Dark mode parity
 
 Every check above applies in dark mode too. A focus ring that's visible in light mode but invisible in dark is a bug. Run audits in both modes.

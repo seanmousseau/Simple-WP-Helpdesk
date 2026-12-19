@@ -1301,8 +1301,7 @@ if ( ! function_exists( 'swh_admin_color_is_dark' ) ) {
 	 */
 	function swh_admin_color_is_dark() {
 		// v4.0.0: admin_theme setting overrides the auto-detect.
-		// Default 'light' — the dark variant of the Violet theme is incomplete
-		// and produces visual issues on the inbox; opt-in only until v4.1.
+		// Default 'light'; 'dark' and 'auto' opt in.
 		$setting = swh_get_string_option( 'swh_admin_theme', 'light' );
 		if ( 'light' === $setting ) {
 			return false;
