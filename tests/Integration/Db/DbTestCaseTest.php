@@ -213,6 +213,83 @@ class DbTestCaseTest extends DbTestCase {
 		$this->assertSame( array( array( array( 'CLAUDE-TEST-arg', 7 ), array( 'CLAUDE-TEST-arg', 7 ) ) ), $rows );
 	}
 
+	public function test_run_pair_kills_a_pair_that_overruns(): void {
+		$this->race_timeout = 1.0;
+		$start              = microtime( true );
+
+		try {
+			$this->run_pair( self::class . '::race_probe', self::class . '::race_sleep', 1 );
+			$this->fail( 'An overrunning side must fail the pair.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'did not finish within 1', $e->getMessage() );
+			$this->assertStringContainsString( 'killed', $e->getMessage() );
+		}
+
+		$this->assertLessThan( 15.0, microtime( true ) - $start, 'The deadline, not the 30 s sleep, ends the pair.' );
+	}
+
+	public function test_run_pair_reads_both_children_together(): void {
+		$rows = $this->run_pair( self::class . '::race_noisy', self::class . '::race_noisy', 1 );
+
+		$this->assertSame( array( array( 'done', 'done' ) ), $rows );
+	}
+
+	public function test_run_pair_children_boot_like_the_parent(): void {
+		$rows = $this->run_pair( self::class . '::race_mail', self::class . '::race_die', 1 );
+
+		$this->assertSame(
+			array(
+				'sent'     => true,
+				'mock'     => true,
+				'captured' => 1,
+				'to'       => 'claude-test@example.org',
+				'rest_num' => true,
+			),
+			$rows[0][0],
+			'wp_mail() in a child is captured by MockPHPMailer, never sent.'
+		);
+		$this->assertSame( 'WPDieException', $rows[0][1]['error'] );
+		$this->assertSame( 'CLAUDE-TEST- died', $rows[0][1]['message'] );
+	}
+
+	public function test_race_child_reports_a_harness_error(): void {
+		$pipes = array();
+		$proc  = proc_open(
+			array( PHP_BINARY, dirname( __DIR__ ) . '/Support/race-child.php' ),
+			array(
+				0 => array( 'pipe', 'r' ),
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		$this->assertIsResource( $proc );
+		fwrite(
+			$pipes[0],
+			(string) json_encode(
+				array(
+					'config'          => WP_TESTS_CONFIG_FILE_PATH,
+					'callable'        => 'CLAUDE_TEST_No_Such_Class::nope',
+					'file'            => '',
+					'args'            => array(),
+					'lock'            => 'swh_race_claude_test_unused',
+					'barrier_timeout' => 1,
+				)
+			)
+		);
+		fclose( $pipes[0] );
+		$out = (string) stream_get_contents( $pipes[1] );
+		fclose( $pipes[1] );
+		stream_get_contents( $pipes[2] );
+		fclose( $pipes[2] );
+		$exit = proc_close( $proc );
+
+		$this->assertSame( 3, $exit );
+		$this->assertStringContainsString( DbTestCase::RACE_HARNESS_ERROR_MARKER, $out );
+		$this->assertStringContainsString( 'not callable here: CLAUDE_TEST_No_Such_Class::nope', $out );
+		$this->assertStringNotContainsString( DbTestCase::RACE_RESULT_MARKER, $out );
+	}
+
 	public function test_run_pair_rejects_a_closure(): void {
 		$this->expectException( \InvalidArgumentException::class );
 		$this->run_pair( static fn() => 1, self::class . '::race_probe', 1 );
@@ -273,6 +350,47 @@ class DbTestCaseTest extends DbTestCase {
 		$wpdb->suppress_errors( true );
 		$wpdb->query( 'SELECT * FROM swh_claude_test_no_such_table' );
 		throw new \RuntimeException( 'CLAUDE-TEST- side failed: ' . $wpdb->last_error );
+	}
+
+	/**
+	 * run_pair() side that outlives any reasonable deadline.
+	 */
+	public static function race_sleep(): string {
+		sleep( 30 );
+		return 'late';
+	}
+
+	/**
+	 * run_pair() side that prints far more than a pipe buffer holds.
+	 */
+	public static function race_noisy(): string {
+		echo str_repeat( 'CLAUDE-TEST-noise ', 20000 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- test noise.
+		return 'done';
+	}
+
+	/**
+	 * run_pair() side that sends mail through wp_mail().
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function race_mail(): array {
+		$sent   = wp_mail( 'claude-test@example.org', 'CLAUDE-TEST- subject', 'CLAUDE-TEST- body' );
+		$mailer = tests_retrieve_phpmailer_instance();
+		return array(
+			'sent'     => $sent,
+			'mock'     => $mailer instanceof \MockPHPMailer,
+			'captured' => $mailer instanceof \MockPHPMailer ? count( $mailer->mock_sent ) : 0,
+			'to'       => $mailer instanceof \MockPHPMailer ? $mailer->get_recipient( 'to' )->address : null,
+			'rest_num' => defined( 'REST_TESTS_IMPOSSIBLY_HIGH_NUMBER' ),
+		);
+	}
+
+	/**
+	 * run_pair() side that calls wp_die().
+	 */
+	public static function race_die(): string {
+		wp_die( 'CLAUDE-TEST- died', '', array( 'response' => 418 ) );
+		return 'not reached';
 	}
 
 	/**

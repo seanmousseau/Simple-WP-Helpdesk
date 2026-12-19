@@ -123,12 +123,22 @@ Two ways to race:
 | Tool | Use it for | How it works |
 |---|---|---|
 | `interleave( $sql_regex, $other )` | Lost updates, compare-and-set, "B changes it between A's read and A's write" | Just before the next query on connection A that matches the regex, `$other` runs once as process B on a second connection (`on_second_connection()`). It is deterministic: no threads, no sleeps. If the pattern never matches, `tear_down()` fails the test and names the pattern. |
-| `run_pair( 'Class::a', 'Class::b', $n, $reset, $args )` | Deadlocks and races that only appear under real parallelism | Two child PHP processes (`Support/race-child.php`) boot the same WordPress test install, each with its own connection. The parent releases them together with a `GET_LOCK` barrier. Sides must be public static methods named as strings, because closures cannot cross into another process. Arguments and return values go through JSON. A side that throws returns `array( 'error' => class, 'message' => ..., 'db_errno' => int )`. |
+| `run_pair( 'Class::a', 'Class::b', $n, $reset, $args )` | Deadlocks and races that only appear under real parallelism | Two child PHP processes (`Support/race-child.php`) boot the same WordPress test install, each with its own connection. The parent releases them together with a `GET_LOCK` barrier. Sides must be public static methods named as strings, because closures cannot cross into another process. Arguments and return values go through JSON. A side that throws returns `array( 'error' => class, 'message' => ..., 'db_errno' => int )`. Each iteration has a deadline, `$this->race_timeout` (60 s by default): past it, both children are killed and the test fails. If the harness itself fails (a child cannot reach the barrier, or the side is not callable in the child), `run_pair()` throws. |
 
 Other helpers: `second_wpdb()`, `connection( $name )` (a raw `mysqli`, for
 example to hold a row lock while plugin code runs), `use_myisam( ...$tables )`
 to prove a code path that has no transactions, `table_engine()`,
 `skip_unless_innodb()`, `server_info()` and `unfired()`.
+
+`db_errno` is the errno of the side's **last** query when it threw (or the code of a
+`mysqli_sql_exception`). `$wpdb` does not throw on a database error, so a side that
+retries or runs another query after the failure loses the errno. A side that has to
+prove a deadlock (1213) or a lock wait timeout (1205) must read
+`mysqli_errno( $wpdb->dbh )` straight after the failing query and return it.
+
+A child boots like the parent's tests: the plugin, wp-phpunit's filters,
+`MockPHPMailer` (so `wp_mail()` sends nothing), and the `WP_UnitTestCase` die
+handler (so `wp_die()` throws `WPDieException`, which comes back as an error entry).
 
 `on_second_connection()` gives process B an empty object cache and gives A's
 cache back afterwards, as it was. This is what a real second process would

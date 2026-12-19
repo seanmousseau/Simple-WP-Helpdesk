@@ -42,6 +42,21 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 	private const BARRIER_WAIT_SECONDS = 30;
 
 	/**
+	 * Marker of the line a race-child.php prints when the harness itself
+	 * failed (barrier timeout, side not callable). run_pair() throws on it.
+	 */
+	public const RACE_HARNESS_ERROR_MARKER = 'SWH_RACE_HARNESS_ERROR ';
+
+	/**
+	 * Seconds one run_pair() iteration may run after the barrier opens before
+	 * both children are killed and the pair fails. Lower it in a test that
+	 * needs a shorter bound.
+	 *
+	 * @var float
+	 */
+	protected float $race_timeout = 60.0;
+
+	/**
 	 * Post ids to delete in tear_down().
 	 *
 	 * @var list<int>
@@ -99,49 +114,75 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 
 	/**
 	 * Restores engines, deletes tracked posts and every swh_% option, closes
-	 * the extra connections, then runs the stock tear_down. Fails the test if
-	 * an interleave() never fired.
+	 * the extra connections, then runs the stock tear_down. Each cleanup step
+	 * is guarded, so one failure does not skip the rest; failures are thrown
+	 * after the stock tear_down. Fails the test if an interleave() never fired.
+	 *
+	 * @throws \RuntimeException When a cleanup step failed.
 	 */
 	public function tear_down(): void {
 		global $wpdb;
 
 		$unfired = $this->unfired();
+		$errors  = array();
+		$guard   = static function ( string $step, callable $fn ) use ( &$errors ): void {
+			try {
+				$fn();
+			} catch ( \Throwable $e ) {
+				$errors[] = array( $step, $e );
+			}
+		};
 
-		try {
-			foreach ( $this->interleaves as $interleave ) {
-				remove_filter( 'query', $interleave['filter'], PHP_INT_MAX );
-			}
-			$this->interleaves = array();
+		foreach ( $this->interleaves as $interleave ) {
+			remove_filter( 'query', $interleave['filter'], PHP_INT_MAX );
+		}
+		$this->interleaves = array();
 
-			foreach ( array_keys( $this->myisam_tables ) as $table ) {
-				$this->alter_engine( $table, 'InnoDB' );
-			}
-			$this->myisam_tables = array();
+		foreach ( array_keys( $this->myisam_tables ) as $table ) {
+			$guard( "restore InnoDB on $table", fn() => $this->alter_engine( $table, 'InnoDB' ) );
+		}
+		$this->myisam_tables = array();
 
-			foreach ( $this->tracked_posts as $post_id ) {
-				wp_delete_post( $post_id, true );
-			}
-			$this->tracked_posts = array();
+		foreach ( $this->tracked_posts as $post_id ) {
+			$guard( "delete post $post_id", static fn() => wp_delete_post( $post_id, true ) );
+		}
+		$this->tracked_posts = array();
 
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_' ) . '%' ) );
-			wp_cache_flush();
+		$guard(
+			'delete swh_% options',
+			static function () use ( $wpdb ): void {
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_' ) . '%' ) );
+				wp_cache_flush();
+			}
+		);
 
-			if ( null !== $this->second ) {
-				$this->second->close();
-				$this->second = null;
-			}
-			foreach ( $this->connections as $connection ) {
-				$connection->close();
-			}
-			$this->connections = array();
-			if ( null !== $this->barrier ) {
-				$this->barrier->close();
-				$this->barrier = null;
-			}
-		} finally {
-			parent::tear_down();
+		if ( null !== $this->second ) {
+			$second = $this->second;
+			$guard( 'close the second wpdb', static fn() => $second->close() );
+			$this->second = null;
+		}
+		foreach ( $this->connections as $name => $connection ) {
+			$guard( "close connection('$name')", static fn() => $connection->close() );
+		}
+		$this->connections = array();
+		if ( null !== $this->barrier ) {
+			$barrier = $this->barrier;
+			$guard( 'close the barrier connection', static fn() => $barrier->close() );
+			$this->barrier = null;
 		}
 
+		parent::tear_down();
+
+		if ( array() !== $errors ) {
+			$lines = array();
+			foreach ( $errors as list( $step, $e ) ) {
+				$lines[] = "$step: " . get_class( $e ) . ': ' . $e->getMessage();
+			}
+			if ( array() !== $unfired ) {
+				$lines[] = 'interleave() never fired for: ' . implode( ', ', $unfired );
+			}
+			throw new \RuntimeException( "DbTestCase::tear_down() cleanup failed:\n" . implode( "\n", $lines ), 0, $errors[0][1] );
+		}
 		if ( array() !== $unfired ) {
 			$this->fail( 'interleave() never fired for: ' . implode( ', ', $unfired ) );
 		}
@@ -431,13 +472,13 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 
 	/**
 	 * One run_pair() iteration: hold the barrier, start both children, wait
-	 * until both are blocked on it, release, collect.
+	 * until both are blocked on it, release, collect within $race_timeout.
 	 *
 	 * @param array{0: array{callable: string, file: string}, 1: array{callable: string, file: string}} $sides Both sides.
 	 * @param string                                                                                    $args  JSON args.
 	 * @param string                                                                                    $lock  Barrier lock name.
 	 * @return array{0: mixed, 1: mixed}
-	 * @throws \RuntimeException When the barrier or a child fails.
+	 * @throws \RuntimeException When the barrier or a child fails, or the pair overruns.
 	 */
 	private function race_once( array $sides, string $args, string $lock ): array {
 		if ( null === $this->barrier ) {
@@ -446,8 +487,7 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 		$barrier = $this->barrier;
 		$quoted  = "'" . $barrier->real_escape_string( $lock ) . "'";
 
-		$res = $barrier->query( "SELECT GET_LOCK($quoted, 0)" );
-		if ( ! $res instanceof \mysqli_result || '1' !== (string) ( $res->fetch_row()[0] ?? '' ) ) {
+		if ( '1' !== $this->scalar( $barrier, "SELECT GET_LOCK($quoted, 0)" ) ) {
 			throw new \RuntimeException( "run_pair(): could not take the barrier lock $lock" );
 		}
 
@@ -458,20 +498,33 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 			}
 			$this->wait_for_barrier( $barrier, $quoted, $children );
 		} catch ( \Throwable $e ) {
-			foreach ( $children as $child ) {
-				proc_terminate( $child['proc'] );
-				fclose( $child['stdout'] );
-				proc_close( $child['proc'] );
-				if ( is_file( $child['stderr'] ) ) {
-					unlink( $child['stderr'] );
-				}
-			}
+			$this->scalar( $barrier, "SELECT RELEASE_LOCK($quoted)" );
+			$this->kill_children( $children );
 			throw $e;
-		} finally {
-			$barrier->query( "SELECT RELEASE_LOCK($quoted)" );
 		}
 
-		return array( $this->collect_child( $children[0] ), $this->collect_child( $children[1] ) );
+		if ( '1' !== $this->scalar( $barrier, "SELECT RELEASE_LOCK($quoted)" ) ) {
+			$this->kill_children( $children );
+			throw new \RuntimeException( "run_pair(): could not release the barrier lock $lock" );
+		}
+
+		$this->read_children( $children, microtime( true ) + $this->race_timeout );
+		return array( $this->child_result( $children[0] ), $this->child_result( $children[1] ) );
+	}
+
+	/**
+	 * First column of the first row, as a string ('' when there is none).
+	 *
+	 * @param \mysqli $mysqli Connection.
+	 * @param string  $sql    Query.
+	 */
+	private function scalar( \mysqli $mysqli, string $sql ): string {
+		$res = $mysqli->query( $sql );
+		if ( ! $res instanceof \mysqli_result ) {
+			return '';
+		}
+		$row = $res->fetch_row();
+		return null === $row || null === $row[0] ? '' : (string) $row[0];
 	}
 
 	/**
@@ -480,18 +533,19 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 	 * @param array{callable: string, file: string} $side Side to run.
 	 * @param string                                $args JSON args.
 	 * @param string                                $lock Barrier lock name.
-	 * @return array{proc: resource, stdout: resource, stderr: string}
+	 * @return array{proc: resource, stdout: resource, stderr: string, out: string, open: bool}
 	 * @throws \RuntimeException When the process cannot start.
 	 */
 	private function spawn_child( array $side, string $args, string $lock ): array {
 		$stderr = (string) tempnam( sys_get_temp_dir(), 'swh-race-' );
 		$spec   = json_encode(
 			array(
-				'config'   => WP_TESTS_CONFIG_FILE_PATH,
-				'callable' => $side['callable'],
-				'file'     => $side['file'],
-				'args'     => json_decode( $args, true ),
-				'lock'     => $lock,
+				'config'          => WP_TESTS_CONFIG_FILE_PATH,
+				'callable'        => $side['callable'],
+				'file'            => $side['file'],
+				'args'            => json_decode( $args, true ),
+				'lock'            => $lock,
+				'barrier_timeout' => self::BARRIER_WAIT_SECONDS,
 			),
 			JSON_THROW_ON_ERROR
 		);
@@ -511,90 +565,173 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 		}
 		fwrite( $pipes[0], $spec );
 		fclose( $pipes[0] );
+		stream_set_blocking( $pipes[1], false );
 
 		return array(
 			'proc'   => $proc,
 			'stdout' => $pipes[1],
 			'stderr' => $stderr,
+			'out'    => '',
+			'open'   => true,
 		);
 	}
 
 	/**
-	 * Polls until both children are blocked in GET_LOCK on the barrier.
+	 * Polls until both children are blocked in GET_LOCK on the barrier,
+	 * draining their stdout meanwhile.
 	 *
-	 * @param \mysqli                                                       $barrier  Barrier connection.
-	 * @param string                                                        $quoted   Quoted lock name.
-	 * @param list<array{proc: resource, stdout: resource, stderr: string}> $children The children.
+	 * @param \mysqli                                                                                $barrier  Barrier connection.
+	 * @param string                                                                                 $quoted   Quoted lock name.
+	 * @param list<array{proc: resource, stdout: resource, stderr: string, out: string, open: bool}> $children The children.
 	 * @throws \RuntimeException When a child exits early or the wait times out.
 	 */
-	private function wait_for_barrier( \mysqli $barrier, string $quoted, array $children ): void {
+	private function wait_for_barrier( \mysqli $barrier, string $quoted, array &$children ): void {
 		$deadline = microtime( true ) + self::BARRIER_WAIT_SECONDS;
 		$sql      = 'SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() '
 			. "AND INSTR(INFO, 'GET_LOCK') > 0 AND INSTR(INFO, $quoted) > 0";
 
 		while ( true ) {
-			$res = $barrier->query( $sql );
-			if ( $res instanceof \mysqli_result && 2 <= (int) ( $res->fetch_row()[0] ?? 0 ) ) {
+			if ( 2 <= (int) $this->scalar( $barrier, $sql ) ) {
 				return;
 			}
-			foreach ( $children as $child ) {
+			foreach ( $children as $i => $child ) {
+				$this->drain( $children[ $i ] );
 				$status = proc_get_status( $child['proc'] );
 				if ( ! $status['running'] ) {
-					$output = (string) stream_get_contents( $child['stdout'] );
-					throw new \RuntimeException( "run_pair(): a child exited before the barrier.\n" . $this->child_diagnostics( $output, $child['stderr'] ) );
+					$this->drain( $children[ $i ] );
+					throw new \RuntimeException( "run_pair(): a child exited before the barrier.\n" . $this->child_diagnostics( $children[ $i ] ) );
 				}
 			}
 			if ( microtime( true ) > $deadline ) {
-				throw new \RuntimeException( 'run_pair(): the children did not reach the barrier within ' . self::BARRIER_WAIT_SECONDS . 's' );
+				throw new \RuntimeException( 'run_pair(): the children did not reach the barrier within ' . self::BARRIER_WAIT_SECONDS . "s.\n" . $this->child_diagnostics( $children[0] ) . "\n" . $this->child_diagnostics( $children[1] ) );
 			}
 			usleep( 5000 );
 		}
 	}
 
 	/**
-	 * Reads a child's result line and reaps it.
+	 * Reads whatever a child has written so far without blocking.
 	 *
-	 * @param array{proc: resource, stdout: resource, stderr: string} $child The child.
-	 * @return mixed The side's decoded return value, or its error entry.
-	 * @throws \RuntimeException When the child printed no result.
+	 * @param array{proc: resource, stdout: resource, stderr: string, out: string, open: bool} $child The child.
 	 */
-	private function collect_child( array $child ) {
-		$output = (string) stream_get_contents( $child['stdout'] );
-		fclose( $child['stdout'] );
-		$exit = proc_close( $child['proc'] );
+	private function drain( array &$child ): void {
+		if ( ! $child['open'] ) {
+			return;
+		}
+		while ( true ) {
+			$chunk = fread( $child['stdout'], 65536 );
+			if ( false === $chunk || '' === $chunk ) {
+				break;
+			}
+			$child['out'] .= $chunk;
+		}
+		if ( feof( $child['stdout'] ) ) {
+			fclose( $child['stdout'] );
+			$child['open'] = false;
+		}
+	}
 
-		$line = null;
-		foreach ( explode( "\n", $output ) as $candidate ) {
-			if ( str_starts_with( $candidate, self::RACE_RESULT_MARKER ) ) {
-				$line = substr( $candidate, strlen( self::RACE_RESULT_MARKER ) );
+	/**
+	 * Reads both children's stdout together until both close it, then reaps
+	 * them. Past the deadline both are killed and the pair fails.
+	 *
+	 * @param list<array{proc: resource, stdout: resource, stderr: string, out: string, open: bool}> $children The children.
+	 * @param float                                                                                  $deadline microtime() limit.
+	 * @throws \RuntimeException When the deadline passes.
+	 */
+	private function read_children( array &$children, float $deadline ): void {
+		while ( true ) {
+			$streams = array();
+			foreach ( $children as $child ) {
+				if ( $child['open'] ) {
+					$streams[] = $child['stdout'];
+				}
+			}
+			if ( array() === $streams ) {
+				break;
+			}
+			$left = $deadline - microtime( true );
+			if ( $left <= 0 ) {
+				$diagnostics = $this->child_diagnostics( $children[0] ) . "\n" . ( isset( $children[1] ) ? $this->child_diagnostics( $children[1] ) : '' );
+				$this->kill_children( $children );
+				throw new \RuntimeException( sprintf( "run_pair(): the pair did not finish within %ss of the barrier opening; both children were killed.\n%s", $this->race_timeout, $diagnostics ) );
+			}
+			$write  = null;
+			$except = null;
+			stream_select( $streams, $write, $except, (int) $left, (int) ( ( $left - (int) $left ) * 1000000 ) );
+			foreach ( $children as $i => $child ) {
+				$this->drain( $children[ $i ] );
 			}
 		}
-		if ( null === $line ) {
-			throw new \RuntimeException( "run_pair(): a child (exit $exit) printed no result.\n" . $this->child_diagnostics( $output, $child['stderr'] ) );
+		foreach ( $children as $i => $child ) {
+			$children[ $i ]['exit'] = proc_close( $child['proc'] );
 		}
-		$stderr_file = $child['stderr'];
-		if ( is_file( $stderr_file ) ) {
-			unlink( $stderr_file );
+	}
+
+	/**
+	 * Kills and reaps children, deleting their stderr files.
+	 *
+	 * @param list<array{proc: resource, stdout: resource, stderr: string, out: string, open: bool}> $children The children.
+	 */
+	private function kill_children( array $children ): void {
+		foreach ( $children as $child ) {
+			if ( is_resource( $child['proc'] ) ) {
+				proc_terminate( $child['proc'], 9 );
+			}
+			if ( $child['open'] && is_resource( $child['stdout'] ) ) {
+				fclose( $child['stdout'] );
+			}
+			if ( is_resource( $child['proc'] ) ) {
+				proc_close( $child['proc'] );
+			}
+			if ( is_file( $child['stderr'] ) ) {
+				unlink( $child['stderr'] );
+			}
+		}
+	}
+
+	/**
+	 * A reaped child's result: the side's decoded return value or its error entry.
+	 *
+	 * @param array{proc: resource, stdout: resource, stderr: string, out: string, open: bool, exit?: int} $child The child.
+	 * @return mixed
+	 * @throws \RuntimeException On a harness error or when the child printed no result.
+	 */
+	private function child_result( array $child ) {
+		$result  = null;
+		$harness = null;
+		foreach ( explode( "\n", $child['out'] ) as $line ) {
+			if ( str_starts_with( $line, self::RACE_RESULT_MARKER ) ) {
+				$result = substr( $line, strlen( self::RACE_RESULT_MARKER ) );
+			} elseif ( str_starts_with( $line, self::RACE_HARNESS_ERROR_MARKER ) ) {
+				$harness = substr( $line, strlen( self::RACE_HARNESS_ERROR_MARKER ) );
+			}
+		}
+		$exit = $child['exit'] ?? -1;
+		if ( null !== $harness ) {
+			throw new \RuntimeException( "run_pair(): race-child.php harness error (exit $exit): $harness\n" . $this->child_diagnostics( $child ) );
+		}
+		if ( null === $result ) {
+			throw new \RuntimeException( "run_pair(): a child (exit $exit) printed no result.\n" . $this->child_diagnostics( $child ) );
+		}
+		if ( is_file( $child['stderr'] ) ) {
+			unlink( $child['stderr'] );
 		}
 
-		$decoded = json_decode( $line, true, 512, JSON_THROW_ON_ERROR );
+		$decoded = json_decode( $result, true, 512, JSON_THROW_ON_ERROR );
 		if ( ! is_array( $decoded ) || ! array_key_exists( 'ok', $decoded ) ) {
-			throw new \RuntimeException( "run_pair(): malformed child result: $line" );
+			throw new \RuntimeException( "run_pair(): malformed child result: $result" );
 		}
 		return $decoded['ok'] ? ( $decoded['result'] ?? null ) : $decoded['error'];
 	}
 
 	/**
-	 * Stdout and the tail of stderr of a failed child, for the exception message.
+	 * A child's stdout and the tail of its stderr, for an exception message.
 	 *
-	 * @param string $stdout      What the child printed.
-	 * @param string $stderr_file Its stderr file (deleted here).
+	 * @param array{proc: resource, stdout: resource, stderr: string, out: string, open: bool} $child The child.
 	 */
-	private function child_diagnostics( string $stdout, string $stderr_file ): string {
-		$stderr = is_file( $stderr_file ) ? (string) file_get_contents( $stderr_file ) : '';
-		if ( is_file( $stderr_file ) ) {
-			unlink( $stderr_file );
-		}
-		return 'stdout: ' . substr( $stdout, -2000 ) . "\nstderr: " . substr( $stderr, -2000 );
+	private function child_diagnostics( array $child ): string {
+		$stderr = is_file( $child['stderr'] ) ? (string) file_get_contents( $child['stderr'] ) : '';
+		return 'stdout: ' . substr( $child['out'], -2000 ) . "\nstderr: " . substr( $stderr, -2000 );
 	}
 }
