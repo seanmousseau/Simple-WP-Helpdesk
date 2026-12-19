@@ -80,7 +80,6 @@ See `js-architecture.md`. The short version: vanilla JS, `@wordpress/scripts` bu
 | Admin pages | `swh_admin_theme` setting (Light / Dark / Auto). Auto falls back to per-user WP admin colour (midnight / modern / ectoplasm) | `body.swh-helpdesk-admin.swh-admin-theme-dark` | `swh-shared.css` (tokens) and `swh-admin.css` (components) |
 | Email | `<meta name="color-scheme">` + inline `@media (prefers-color-scheme: dark)` | inline in wrapper | `swh_wrap_html_email()` at `class-email.php:145` |
 
-
 **Dark canvas rule (4.2.3).** The dark schemes flip tokens, so the WordPress canvas must go dark too. One rule under `body.swh-helpdesk-admin.swh-admin-theme-dark` sets `#wpcontent, #wpbody-content` to `--swh-color-bg` (violet: `--swh-surface-page`). `.wrap` text, headings, legends, labels, descriptions and `.nav-tab` states read tokens there. The scope is the plugin-screen body class, so `/wp-admin/index.php` and other screens keep the light canvas. Do not add token colours on text that sits on the canvas without this rule; do not add colours outside the existing dark palette.
 
 ## Violet theme tokens (v4.0.0, opt-in)

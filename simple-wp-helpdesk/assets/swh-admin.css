@@ -560,6 +560,15 @@ a.swh-kpi-card:focus-visible {
 	outline-offset: 2px;
 }
 
+/*
+ * Emails tab rows that mark a related group (4.2.3). The light values are the
+ * ones the rows carried inline before; the dark block below swaps them for the
+ * existing dark surfaces so the row headers stay readable.
+ */
+.swh-email-row--muted { background: #f9f9f9; }
+.swh-email-row--info { background: #e6f7ff; }
+.swh-email-row--warning { background: #fff3cd; }
+
 /* ── Admin dark mode component overrides (#339) ──────────────────────────── */
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-panel,
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-conversation,
@@ -631,6 +640,17 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab-active:hover {
 	border-color: var( --swh-color-border );
 	color: var( --swh-color-primary );
 }
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--muted,
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--warning {
+	background: var( --swh-color-bg-subtle );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--info {
+	background: var( --swh-color-bg-highlight );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-danger-zone {
+	background: var( --swh-color-bg-subtle );
+}
+/* WordPress core's default notice text colour; notices keep their white background. */
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .notice {
 	color: #3c434a;
 }

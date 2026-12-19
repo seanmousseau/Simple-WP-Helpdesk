@@ -7503,6 +7503,18 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
             page.locator(f"#swh-tab-{tab}").click(force=True)
             page.wait_for_timeout(150)
             ch.sweep_contrast(page, f"93 {tag}: {tab} tab text", f"#tab-{tab}", _TEXT_SELECTORS)
+            if tab == "emails":
+                # Hard checks: row headers inside the tinted rows keep readable text.
+                for kind in ("muted", "info", "warning"):
+                    sel = f"#tab-emails tr.swh-email-row--{kind} th"
+                    if ch.must_exist(page, f"93 {tag}: emails {kind} row header exists", sel):
+                        r, fg, bg = ch.contrast_ratio(page, sel)
+                        check(f"93 {tag}: emails {kind} row header >= 4.5:1", r >= 4.5,
+                              f"{fg} on {bg} = {r:.2f}")
+            if tab == "tools" and ch.must_exist(page, f"93 {tag}: tools danger zone paragraph exists",
+                                                "#tab-tools .swh-danger-zone p"):
+                r, fg, bg = ch.contrast_ratio(page, "#tab-tools .swh-danger-zone p")
+                check(f"93 {tag}: tools danger zone paragraph >= 4.5:1", r >= 4.5, f"{fg} on {bg} = {r:.2f}")
             if tab == "integrations":
                 ch.assert_contrast(page, f"93 {tag}: 'Existing keys' heading",
                                    ".swh-api-keys-subheading", nth=1)
