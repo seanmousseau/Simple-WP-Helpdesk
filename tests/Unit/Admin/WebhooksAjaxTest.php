@@ -1346,6 +1346,24 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( $before, $this->rows() );
 	}
 
+	public function test_a_resend_whose_copy_cron_already_failed_with_http_400_reports_success_not_paused(): void {
+		$original               = $this->finished();
+		$this->db->before_query = function () use ( $original ): void {
+			// The cron run gets to the copy before the answer is built.
+			foreach ( $this->rows() as $row ) {
+				if ( (int) $row['ID'] > $original && 'swh_queued' === $row['post_status'] ) {
+					$this->set_column( (int) $row['ID'], 'post_status', 'swh_failed' );
+					$this->write_meta( (int) $row['ID'], '_swh_webhook_error', 'http_400' );
+				}
+			}
+		};
+
+		$stop = $this->redeliver( $original );
+
+		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
+		$this->assertSame( 'queued', $stop->payload['outcome'] );
+	}
+
 	public function test_resend_of_a_paused_webhook_explains_how_to_fix_it(): void {
 		$id = $this->finished();
 		$this->edit_state_disable_first();

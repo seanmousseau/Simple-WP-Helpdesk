@@ -162,6 +162,12 @@ final class Transport {
 		$headers = $args['headers'] ?? array();
 		if ( is_array( $headers ) ) {
 			// A blank value makes cURL leave the header out. See CURLOPT_REFERER in apply_pin().
+			// Header names are case-insensitive: a filter's `referer` would otherwise be sent next to ours.
+			foreach ( array_keys( $headers ) as $name ) {
+				if ( 'referer' === strtolower( (string) $name ) ) {
+					unset( $headers[ $name ] );
+				}
+			}
 			$args['headers'] = array_merge( $headers, array( 'Referer' => '' ) );
 		}
 		return $args;

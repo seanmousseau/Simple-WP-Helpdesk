@@ -7,9 +7,11 @@ use function __;
 use function do_action;
 use function get_date_from_gmt;
 use function get_post_meta;
+use function get_transient;
 use function is_wp_error;
 use function register_post_status;
 use function register_post_type;
+use function set_transient;
 use function update_meta_cache;
 use function update_post_meta;
 use function wp_cache_delete;
@@ -85,6 +87,13 @@ final class Deliveries {
 	private const META_CODE         = '_swh_webhook_code';
 	private const META_DURATION     = '_swh_webhook_duration_ms';
 	private const META_ERROR        = '_swh_webhook_error';
+
+	/** Transient that keeps {@see sweep_orphans()} to once a day. */
+	private const ORPHAN_SWEEP = 'swh_webhook_orphan_sweep';
+
+	/** Rows {@see sweep_orphans()} deletes in one run, and IDs {@see fail_queued()} changes in one statement. */
+	private const ORPHAN_BATCH = 1000;
+	private const FAIL_CHUNK   = 200;
 
 	/**
 	 * Claim time (GMT) of each delivery this process is sending.
@@ -483,6 +492,7 @@ final class Deliveries {
 	 */
 	public static function reclaim_stale( int $now ): int {
 		global $wpdb;
+		self::sweep_orphans();
 		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_modified_gmt FROM {$wpdb->posts} WHERE post_type = %s AND post_status = %s AND post_modified_gmt < %s ORDER BY ID", self::POST_TYPE, self::SENDING, gmdate( 'Y-m-d H:i:s', $now - self::STALE_AFTER ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$moved = 0;
 		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
@@ -496,6 +506,31 @@ final class Deliveries {
 			}
 		}
 		return $moved;
+	}
+
+	/**
+	 * Delete delivery meta whose post is gone, at most once a day.
+	 *
+	 * {@see remove()} deletes the post first, so a failed second statement leaves its meta behind. Nothing
+	 * else ever reads those rows. A full batch leaves the day marker unset, so the next run continues.
+	 *
+	 * @return bool False after a database error.
+	 */
+	public static function sweep_orphans(): bool {
+		global $wpdb;
+		if ( false !== get_transient( self::ORPHAN_SWEEP ) ) {
+			return true;
+		}
+		$keys    = array( self::META_SUBSCRIPTION, self::META_EVENT, self::META_DELIVERY_ID, self::META_ATTEMPTS, self::META_NEXT, self::META_CODE, self::META_DURATION, self::META_ERROR );
+		$marks   = implode( ', ', array_fill( 0, count( $keys ), '%s' ) );
+		$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id IN ( SELECT meta_id FROM ( SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_key IN ( $marks ) AND post_id NOT IN ( SELECT ID FROM {$wpdb->posts} ) LIMIT %d ) AS orphans )", ...array_merge( $keys, array( self::ORPHAN_BATCH ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+		if ( false === $deleted ) {
+			return false;
+		}
+		if ( $deleted < self::ORPHAN_BATCH ) {
+			set_transient( self::ORPHAN_SWEEP, 1, DAY_IN_SECONDS );
+		}
+		return true;
 	}
 
 	/**
@@ -652,14 +687,37 @@ final class Deliveries {
 		if ( null === $ids ) {
 			return false;
 		}
-		$ok = true;
-		foreach ( $ids as $id ) {
-			if ( self::move( $id, self::QUEUED, self::FAILED ) ) {
-				if ( ! self::store_meta( $id, array( self::META_ERROR => self::short_code( $reason ) ) ) ) {
-					$ok = false;
-				}
-			} elseif ( '' !== $wpdb->last_error ) {
+		$ok     = true;
+		$code   = self::short_code( $reason );
+		$at     = gmdate( 'Y-m-d H:i:s' );
+		$status = self::QUEUED;
+		foreach ( array_chunk( $ids, self::FAIL_CHUNK ) as $chunk ) {
+			$in = implode( ', ', array_fill( 0, count( $chunk ), '%d' ) );
+			// The reason first: once the status changes, another process may act on the row. A row that is
+			// no longer queued keeps its value, and one that never had the meta row gets it below.
+			$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id IN ( $in ) AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", $code, self::META_ERROR, ...array_merge( $chunk, array( $status ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+			if ( false === $written ) {
 				$ok = false;
+				continue; // Without its reason, the status is left alone.
+			}
+			if ( $written < count( $chunk ) ) {
+				$have = self::ids( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id IN ( $in )", self::META_ERROR, ...$chunk ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+				if ( null === $have ) {
+					$ok = false;
+					continue;
+				}
+				foreach ( array_diff( $chunk, $have ) as $missing ) {
+					if ( ! self::store_meta( $missing, array( self::META_ERROR => $code ) ) ) {
+						$ok = false;
+					}
+				}
+			}
+			$moved = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_status = %s, post_modified = %s, post_modified_gmt = %s WHERE ID IN ( $in ) AND post_type = %s AND post_status = %s", self::FAILED, get_date_from_gmt( $at ), $at, ...array_merge( $chunk, array( self::POST_TYPE, $status ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+			if ( false === $moved ) {
+				$ok = false; // A row claimed meanwhile is not an error: it is simply not matched.
+			}
+			foreach ( $chunk as $id ) {
+				self::forget( $id );
 			}
 		}
 		self::trim( $subscription_id );
@@ -1027,7 +1085,7 @@ final class Deliveries {
 	 */
 	private static function remove( array $ids ): bool {
 		global $wpdb;
-		foreach ( array_chunk( $ids, 200 ) as $chunk ) {
+		foreach ( array_chunk( $ids, 1000 ) as $chunk ) {
 			$in    = implode( ',', $chunk );
 			$posts = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->posts} WHERE ID IN ($in) AND post_type = %s", self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.
 			$metas = false === $posts ? false : $wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ($in)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Integers only.

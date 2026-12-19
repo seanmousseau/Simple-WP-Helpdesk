@@ -66,6 +66,9 @@ trait WebhookQueueHarness {
 
 	private string $previous_log = '';
 
+	/** @var array<string, mixed> Transients set during the test. */
+	private array $transients = array();
+
 	private function boot_queue(): void {
 		WP_Mock::setUp();
 		$this->bus   = HookBus::install();
@@ -137,6 +140,11 @@ trait WebhookQueueHarness {
 				return false;
 			},
 			'rest_url'           => fn( $path = '' ) => 'https://example.com/wp-json/' . ltrim( $path, '/' ),
+			'get_transient'      => fn( $key ) => $this->transients[ $key ] ?? false,
+			'set_transient'      => function ( $key, $value ) {
+				$this->transients[ $key ] = $value;
+				return true;
+			},
 			'register_post_type' => fn() => true,
 			'register_post_status' => fn() => true,
 		);
