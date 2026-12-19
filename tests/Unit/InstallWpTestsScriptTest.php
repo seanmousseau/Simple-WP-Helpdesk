@@ -50,5 +50,19 @@ class InstallWpTestsScriptTest extends TestCase {
 		);
 		exec( $cmd, $out, $code );
 		$this->assertNotSame( 0, $code );
+		$this->assertStringContainsString( 'letters, digits', implode( "\n", $out ) );
+	}
+
+	public function test_the_script_rejects_a_non_numeric_port(): void {
+		foreach ( array( '127.0.0.1:abc', '[::1]:x1' ) as $host ) {
+			$out = array();
+			exec(
+				sprintf( 'bash %s swh_x_test root x %s 2>&1', escapeshellarg( $this->script_path() ), escapeshellarg( $host ) ),
+				$out,
+				$code
+			);
+			$this->assertNotSame( 0, $code, $host );
+			$this->assertStringContainsString( 'must be numeric', implode( "\n", $out ), $host );
+		}
 	}
 }

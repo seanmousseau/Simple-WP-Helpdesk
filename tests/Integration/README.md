@@ -51,7 +51,9 @@ The installer:
 - Downloads WordPress core 6.9.12 from wordpress.org, checks it against a
   pinned SHA-256 and caches it in `.cache/wp-core/6.9.12/` (git-ignored). A
   mismatch deletes the download and exits 1 without extracting. Set
-  `WP_CORE_DIR` to use an existing WordPress directory instead.
+  `WP_CORE_DIR` to use an existing WordPress directory instead. Once verified,
+  the extracted core is trusted through its `.sha256-ok` marker; delete
+  `.cache/` to force a fresh verified download.
 - Drops and recreates the test database. The name must match
   `^[A-Za-z0-9_]+$` and end in `_test`; any database failure exits non-zero.
   `db_host` may be `host`, `host:port` or `[::1]:port`.

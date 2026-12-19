@@ -55,6 +55,18 @@ if [[ "${DB_NAME}" != *_test ]]; then
     exit 2
 fi
 
+# Validate the port early (host, host:port or [::1]:port), before any network access.
+DB_PORT_PART=""
+if [[ "${DB_HOST}" =~ ^\[[^]]+\]:(.*)$ ]]; then
+    DB_PORT_PART="${BASH_REMATCH[1]}"
+elif [[ "${DB_HOST}" =~ ^[^:]+:(.*)$ ]]; then
+    DB_PORT_PART="${BASH_REMATCH[1]}"
+fi
+if [ -n "${DB_PORT_PART}" ] && ! [[ "${DB_PORT_PART}" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: database port '${DB_PORT_PART}' in '${DB_HOST}' must be numeric." >&2
+    exit 2
+fi
+
 REPO_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
 WP_TESTS_DIR="${WP_TESTS_DIR:-${REPO_ROOT}/vendor/wp-phpunit/wp-phpunit}"
 
@@ -119,6 +131,8 @@ fi
 # Write the config. Every value goes through var_export() so a quote, `$` or
 # backslash in the password cannot break out of the string literal.
 CONFIG_PATH="${REPO_ROOT}/tests/Integration/wp-tests-config.php"
+# Never leave a half-written (password-bearing) temp file behind.
+trap 'rm -f "${CONFIG_PATH}.tmp"' EXIT
 (
     umask 077
     SWH_ABSPATH="${CORE_DIR}/" SWH_DB_NAME="${DB_NAME}" SWH_DB_USER="${DB_USER}" \
