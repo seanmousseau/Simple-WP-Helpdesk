@@ -68,6 +68,8 @@ require_once $swh_root . '/vendor/autoload.php';
 require_once $swh_root . '/tests/Support/RateLimitTestHelpers.php';
 
 // Activate the plugin once, before any test: creates the technician role, the default
-// options and upload protection, as a real activation does. wp-phpunit rolls each test's
-// database changes back, but the role is created here, outside any test.
+// options and upload protection, as a real activation does. This runs outside any test, so
+// it is committed. A stock WP_UnitTestCase test rolls its own database changes back. A
+// DbTestCase test commits for real and instead restores the swh_% options it snapshotted
+// in set_up(), so the activation options survive both kinds of test.
 swh_activate();

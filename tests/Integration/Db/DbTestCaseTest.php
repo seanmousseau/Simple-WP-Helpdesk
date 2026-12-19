@@ -141,6 +141,61 @@ class DbTestCaseTest extends DbTestCase {
 		$this->assertSame( 0, $changed, 'B won: A must see zero rows changed, not overwrite B.' );
 	}
 
+	public function test_tear_down_restores_options_the_test_changed(): void {
+		$before = self::swh_option_rows();
+		$this->assertArrayHasKey( 'swh_db_version', $before, 'The bootstrap ran swh_activate().' );
+		$deleted = null;
+		foreach ( array_keys( $before ) as $name ) {
+			if ( 'swh_db_version' !== $name ) {
+				$deleted = $name;
+				break;
+			}
+		}
+		$this->assertNotNull( $deleted, 'Activation creates more than one swh_ option.' );
+		$original = get_option( 'swh_db_version' );
+
+		$inner = new class( 'test_changes_options' ) extends DbTestCase {
+			/**
+			 * Name of the activation option the inner test deletes.
+			 *
+			 * @var string
+			 */
+			public string $to_delete = '';
+
+			/**
+			 * Changes one activation option, deletes another, adds a new one.
+			 */
+			public function test_changes_options(): void {
+				update_option( 'swh_db_version', 'CLAUDE-TEST-changed' );
+				delete_option( $this->to_delete );
+				add_option( 'swh_claude_test_new', 'CLAUDE-TEST-new', '', false );
+				$this->assertSame( 'CLAUDE-TEST-changed', get_option( 'swh_db_version' ) );
+			}
+		};
+		$inner->to_delete = (string) $deleted;
+
+		$result = $inner->run();
+
+		$this->assertTrue( $result->wasSuccessful(), 'The inner test and its tear_down() pass.' );
+		$this->assertSame( $before, self::swh_option_rows(), 'Every swh_% row (value and autoload) is back as it was; the added one is gone.' );
+		$this->assertSame( $original, get_option( 'swh_db_version' ), 'The option cache was cleared: get_option() sees the restored value.' );
+		$this->assertFalse( get_option( 'swh_claude_test_new' ) );
+	}
+
+	/**
+	 * Every swh_% option row, straight from the database.
+	 *
+	 * @return array<string, array{0: string, 1: string}>
+	 */
+	private static function swh_option_rows(): array {
+		global $wpdb;
+		$rows = array();
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value, autoload FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name", $wpdb->esc_like( 'swh_' ) . '%' ), ARRAY_A ) as $row ) {
+			$rows[ (string) $row['option_name'] ] = array( (string) $row['option_value'], (string) $row['autoload'] );
+		}
+		return $rows;
+	}
+
 	public function test_an_interleave_that_never_fires_fails_the_test(): void {
 		$inner = new class( 'test_unmatched' ) extends DbTestCase {
 			/**

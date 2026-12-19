@@ -33,6 +33,7 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 
 	public function set_up(): void {
 		parent::set_up();
+		$this->assertNotEmpty( get_option( 'swh_db_version' ), 'The bootstrap must have activated the plugin (swh_db_version is set).' );
 		swh_test_clear_rate_limits();
 	}
 
@@ -106,6 +107,7 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		// on a specific ticket must NOT be able to read it via REST. This is
 		// the exact path that the mocked Contract tests can't exercise
 		// because they bypass permission_callback entirely.
+		$this->assertContains( 'swh-admin/v1', rest_get_server()->get_namespaces(), 'The swh-admin/v1 namespace must be registered.' );
 		swh_set_option( 'routing', 'restrict_to_assigned', 'yes' );
 
 		$user_a = $this->factory()->user->create( array( 'role' => 'technician' ) );
@@ -131,10 +133,8 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		$missing_response = rest_do_request( $missing );
 		$this->assertEquals( 404, $response->get_status(), 'Restricted technician must get not-found for an unassigned ticket.' );
 		$this->assertSame( $missing_response->get_status(), $response->get_status() );
-		$missing_code = $missing_response->get_data()['code'] ?? null;
-		$this->assertNotEmpty( $missing_code, 'The missing-ticket response must carry an error code.' );
-		$this->assertSame( $missing_code, $response->get_data()['code'] ?? null, 'An unreachable ticket must carry the same error code as a missing one.' );
-		$this->assertContains( 'swh-admin/v1', rest_get_server()->get_namespaces(), 'The swh-admin/v1 namespace must be registered.' );
+		$this->assertNotEmpty( $missing_response->get_data()['code'] ?? null, 'The missing-ticket response must carry an error code.' );
+		$this->assertSame( $missing_response->get_data(), $response->get_data(), 'An unreachable ticket must carry the same error payload (code, message, data) as a missing one.' );
 
 		// swh-admin/v1 (drawer): refused by the per-ticket edit_post gate.
 		$drawer = new WP_REST_Request( 'GET', "/swh-admin/v1/tickets/{$ticket}" );

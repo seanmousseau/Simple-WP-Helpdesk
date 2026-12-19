@@ -64,6 +64,13 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 	private array $tracked_posts = array();
 
 	/**
+	 * Every swh_% row of the options table as set_up() found it, by name.
+	 *
+	 * @var array<string, array{option_value: string, autoload: string}>|null
+	 */
+	private ?array $option_snapshot = null;
+
+	/**
 	 * Tables switched to MyISAM, restored to InnoDB in tear_down().
 	 *
 	 * @var array<string, true>
@@ -113,7 +120,17 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Restores engines, deletes tracked posts and every swh_% option, closes
+	 * Snapshots every swh_% option row, so tear_down() can put the options
+	 * swh_activate() created back exactly as they were.
+	 */
+	public function set_up(): void {
+		parent::set_up();
+		$this->option_snapshot = $this->read_swh_options();
+	}
+
+	/**
+	 * Restores engines, deletes tracked posts, restores the swh_% options to
+	 * the set_up() snapshot, closes
 	 * the extra connections, then runs the stock tear_down. Each cleanup step
 	 * is guarded, so one failure does not skip the rest; failures are thrown
 	 * after the stock tear_down. Fails the test if an interleave() never fired.
@@ -149,11 +166,8 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 		$this->tracked_posts = array();
 
 		$guard(
-			'delete swh_% options',
-			static function () use ( $wpdb ): void {
-				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'swh_' ) . '%' ) );
-				wp_cache_flush();
-			}
+			'restore swh_% options',
+			fn() => $this->restore_swh_options()
 		);
 
 		if ( null !== $this->second ) {
@@ -185,6 +199,81 @@ abstract class DbTestCase extends \WP_UnitTestCase {
 		}
 		if ( array() !== $unfired ) {
 			$this->fail( 'interleave() never fired for: ' . implode( ', ', $unfired ) );
+		}
+	}
+
+	/**
+	 * Every swh_% row of the options table, by name.
+	 *
+	 * @return array<string, array{option_value: string, autoload: string}>
+	 * @throws \RuntimeException When the read fails.
+	 */
+	private function read_swh_options(): array {
+		global $wpdb;
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare( "SELECT option_name, option_value, autoload FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name", $wpdb->esc_like( 'swh_' ) . '%' ),
+			ARRAY_A
+		);
+		if ( ! is_array( $rows ) || '' !== $wpdb->last_error ) {
+			throw new \RuntimeException( 'Could not read the swh_% options: ' . $wpdb->last_error );
+		}
+		$options = array();
+		foreach ( $rows as $row ) {
+			$options[ (string) $row['option_name'] ] = array(
+				'option_value' => (string) $row['option_value'],
+				'autoload'     => (string) $row['autoload'],
+			);
+		}
+		return $options;
+	}
+
+	/**
+	 * Puts the swh_% options back to the set_up() snapshot: deletes the ones
+	 * the test added, writes back the ones it changed or deleted, then clears
+	 * the option caches. Every row is attempted; failures are thrown together.
+	 *
+	 * @throws \RuntimeException When a write failed.
+	 */
+	private function restore_swh_options(): void {
+		global $wpdb;
+
+		if ( null === $this->option_snapshot ) {
+			return;
+		}
+		$snapshot = $this->option_snapshot;
+		$current  = $this->read_swh_options();
+		$failed   = array();
+		$touched  = array();
+
+		foreach ( array_diff_key( $current, $snapshot ) as $name => $row ) {
+			$touched[] = $name;
+			if ( false === $wpdb->delete( $wpdb->options, array( 'option_name' => $name ) ) ) {
+				$failed[] = "delete $name: {$wpdb->last_error}";
+			}
+		}
+		foreach ( $snapshot as $name => $row ) {
+			if ( ! isset( $current[ $name ] ) ) {
+				$touched[] = $name;
+				if ( false === $wpdb->insert( $wpdb->options, array( 'option_name' => $name ) + $row ) ) {
+					$failed[] = "re-insert $name: {$wpdb->last_error}";
+				}
+			} elseif ( $current[ $name ] !== $row ) {
+				$touched[] = $name;
+				if ( false === $wpdb->update( $wpdb->options, $row, array( 'option_name' => $name ) ) ) {
+					$failed[] = "write back $name: {$wpdb->last_error}";
+				}
+			}
+		}
+
+		foreach ( $touched as $name ) {
+			wp_cache_delete( $name, 'options' );
+		}
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+
+		if ( array() !== $failed ) {
+			throw new \RuntimeException( implode( '; ', $failed ) );
 		}
 	}
 
