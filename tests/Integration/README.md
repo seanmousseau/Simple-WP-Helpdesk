@@ -199,8 +199,7 @@ sides are plugin code, for example the same `claim()` call on A and B.
 
 ## CI integration
 
-The `integration` job in `.github/workflows/php-tests.yml` runs on every push and
-pull request, once per database: `mysql:8.0.46`, `mariadb:10.6.28` and
+The `integration` job in `.github/workflows/php-tests.yml` runs on pushes to main, dev and release branches, and pull requests into them, once per database: `mysql:8.0.46`, `mariadb:10.6.28` and
 `mariadb:11.4.14` (service images pinned by exact tag). Each leg sets
 `DB_MATRIX_VENDOR` (`mysql` or `mariadb`), runs `bin/install-wp-tests.sh
 swh_phpunit_test root root 127.0.0.1:3306` and then `make test-integration`.
