@@ -97,10 +97,11 @@ The Reports dashboard (**Tickets → Reports**) shows:
 - Total tickets, open tickets
 - Average resolution time
 - Average first-response time
+- Satisfaction (CSAT): average rating and number of ratings
 - Status breakdown (doughnut chart)
 - Weekly trend (bar chart)
 
-All of these follow the range you pick on the range bar. The one-hour cache applies only to a page load without a range.
+All of these follow the range you pick on the range bar. The dashboard always requests the range you pick, so the one-hour cache does not apply to it (it serves only direct requests without a range).
 
 SLA warn / breach thresholds are configurable in **Settings → General**. Breached tickets are highlighted in the ticket list with a colored badge, and a daily digest email summarizes breaches.
 

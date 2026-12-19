@@ -34,7 +34,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 	}
 
 	var i18n = swhReports.i18n || {};
-	var kpiIds = [ 'total', 'open', 'resolution', 'first-response' ];
+	var kpiIds = [ 'total', 'open', 'resolution', 'first-response', 'csat' ];
 
 	/**
 	 * Shows the empty-state placeholder and hides the canvas for a chart.
@@ -89,6 +89,38 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			if ( skel ) { skel.setAttribute( 'hidden', '' ); }
 			if ( val )  { val.removeAttribute( 'hidden' ); }
 		} );
+		var csatCount = document.getElementById( 'swh-kpi-csat-count' );
+		if ( csatCount ) { csatCount.removeAttribute( 'hidden' ); }
+	}
+
+	/**
+	 * Fills the Satisfaction tile and shows it only while ratings exist in the
+	 * range (it renders visible when CSAT is on, hidden when off).
+	 *
+	 * @param {Object} data - KPI payload with csat_avg and csat_count.
+	 */
+	function renderCsat( data ) {
+		var val   = document.getElementById( 'swh-kpi-csat' );
+		var cnt   = document.getElementById( 'swh-kpi-csat-count' );
+		var card  = document.getElementById( 'swh-kpi-csat-card' );
+		var count = Number( data.csat_count ) || 0;
+		if ( ! val || ! cnt ) { return; }
+		var valText;
+		var cntText;
+		if ( count > 0 ) {
+			valText = ( i18n.csat_value || '%s / 5' ).replace( '%s', Number( data.csat_avg ).toFixed( 1 ) );
+			var tpl = count === 1 ? ( i18n.csat_count_one || '%d rating' ) : ( i18n.csat_count_other || '%d ratings' );
+			cntText = tpl.replace( '%d', count );
+			if ( card ) { card.hidden = false; }
+		} else {
+			valText = '\u2014';
+			cntText = i18n.csat_none || 'No ratings yet';
+			// Hidden with CSAT off, visible (and empty) with CSAT on.
+			if ( card && card.dataset.csatEnabled !== '1' ) { card.hidden = true; }
+		}
+		val.textContent = valText;
+		cnt.textContent = cntText;
+		announce( 'csat', valText + ', ' + cntText );
 	}
 
 	function announce( metricKey, displayValue ) {
@@ -144,6 +176,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			frt.textContent = frtVal;
 			announce( 'first-response', frtVal );
 		}
+		renderCsat( data );
 	}
 
 	function renderStatus( data ) {

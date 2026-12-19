@@ -313,7 +313,7 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 /* ── Reporting KPI cards (#318) ──────────────────────────────────────────── */
 .swh-kpi-grid {
 	display: grid;
-	grid-template-columns: repeat( 4, 1fr );
+	grid-template-columns: repeat( auto-fit, minmax( 180px, 1fr ) );
 	gap: var( --swh-space-md );
 	margin-bottom: var( --swh-space-lg );
 }
@@ -329,6 +329,10 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 	color: inherit;
 	text-decoration: none;
 	transition: transform 100ms ease, box-shadow 100ms ease;
+}
+/* display:block above would otherwise beat the UA [hidden] rule (CSAT tile). */
+.swh-kpi-card[hidden] {
+	display: none;
 }
 a.swh-kpi-card:hover {
 	transform: translateY(-1px);
@@ -366,6 +370,12 @@ a.swh-kpi-card:focus-visible {
 	margin: var( --swh-space-xs ) 0;
 	color: var( --swh-color-primary );
 	line-height: 1.1;
+}
+
+.swh-kpi-count {
+	margin: 0;
+	color: var( --swh-color-muted );
+	font-size: 0.875rem;
 }
 
 .swh-kpi-card--warning .swh-kpi-value { color: var( --swh-color-warning ); }

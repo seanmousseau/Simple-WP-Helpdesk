@@ -216,7 +216,7 @@ const renderDeltaChip = ( reportType, payload ) => {
 const getPriorSpan = () => document.querySelector( '[data-prior]' );
 const getCurrentSpan = () => document.querySelector( '[data-current]' );
 
-const KPI_IDS = [ 'total', 'open', 'resolution', 'first-response' ];
+const KPI_IDS = [ 'total', 'open', 'resolution', 'first-response', 'csat' ];
 
 // Mark a report as loading: KPI skeletons + aria-busy on the grid, aria-busy
 // on a card. Cleared by the swh-reports.js renderer when the event arrives.
@@ -236,6 +236,10 @@ const markLoading = ( type, card ) => {
 				val.setAttribute( 'hidden', '' );
 			}
 		} );
+		const csatCount = document.getElementById( 'swh-kpi-csat-count' );
+		if ( csatCount ) {
+			csatCount.setAttribute( 'hidden', '' );
+		}
 	} else if ( card ) {
 		card.setAttribute( 'aria-busy', 'true' );
 	}

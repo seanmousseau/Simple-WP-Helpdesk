@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-19T18:15:57+00:00\n"
+"POT-Creation-Date: 2026-12-19T18:31:17+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -44,7 +44,7 @@ msgid "Docs"
 msgstr ""
 
 #: admin/class-reporting-ui.php:22
-#: admin/class-reporting-ui.php:134
+#: admin/class-reporting-ui.php:141
 msgid "Helpdesk Reports"
 msgstr ""
 
@@ -72,107 +72,131 @@ msgstr ""
 msgid "Server error"
 msgstr ""
 
-#: admin/class-reporting-ui.php:129
+#. translators: %s: average CSAT rating out of 5, e.g. 4.3
+#: admin/class-reporting-ui.php:83
+#, php-format
+msgid "%s / 5"
+msgstr ""
+
+#. translators: %d: number of CSAT ratings (singular form)
+#. translators: %d: number of CSAT ratings (plural form)
+#: admin/class-reporting-ui.php:85
+#: admin/class-reporting-ui.php:87
+#, php-format
+msgid "%d rating"
+msgid_plural "%d ratings"
+msgstr[0] ""
+msgstr[1] ""
+
+#: admin/class-reporting-ui.php:88
+msgid "No ratings yet"
+msgstr ""
+
+#: admin/class-reporting-ui.php:136
 #: admin/class-reporting.php:28
 #: admin/class-settings.php:1370
 #: simple-wp-helpdesk.php:273
 msgid "Permission denied."
 msgstr ""
 
-#: admin/class-reporting-ui.php:133
+#: admin/class-reporting-ui.php:140
 msgid "Skip to report content"
 msgstr ""
 
-#: admin/class-reporting-ui.php:136
+#: admin/class-reporting-ui.php:143
 msgid "Reporting time range"
 msgstr ""
 
-#: admin/class-reporting-ui.php:138
+#: admin/class-reporting-ui.php:145
 msgid "7d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:139
+#: admin/class-reporting-ui.php:146
 msgid "30d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:140
+#: admin/class-reporting-ui.php:147
 msgid "90d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:141
+#: admin/class-reporting-ui.php:148
 msgid "YTD"
 msgstr ""
 
-#: admin/class-reporting-ui.php:142
+#: admin/class-reporting-ui.php:149
 msgid "Custom"
 msgstr ""
 
-#: admin/class-reporting-ui.php:145
+#: admin/class-reporting-ui.php:152
 msgid "From"
 msgstr ""
 
-#: admin/class-reporting-ui.php:148
+#: admin/class-reporting-ui.php:155
 msgid "To"
 msgstr ""
 
-#: admin/class-reporting-ui.php:151
+#: admin/class-reporting-ui.php:158
 msgid "Apply"
 msgstr ""
 
-#: admin/class-reporting-ui.php:154
+#: admin/class-reporting-ui.php:161
 msgid "Period:"
 msgstr ""
 
-#: admin/class-reporting-ui.php:156
+#: admin/class-reporting-ui.php:163
 msgid "vs prior:"
 msgstr ""
 
-#: admin/class-reporting-ui.php:160
+#: admin/class-reporting-ui.php:167
 msgid "Key performance indicators"
 msgstr ""
 
-#: admin/class-reporting-ui.php:162
+#: admin/class-reporting-ui.php:169
 msgid "View all tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:166
+#: admin/class-reporting-ui.php:173
 msgid "Total Tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:168
+#: admin/class-reporting-ui.php:175
 msgid "View open tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:172
+#: admin/class-reporting-ui.php:179
 msgid "Open Tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:178
+#: admin/class-reporting-ui.php:185
 msgid "Avg. Resolution"
 msgstr ""
 
-#: admin/class-reporting-ui.php:184
+#: admin/class-reporting-ui.php:191
 msgid "Avg. First Response"
 msgstr ""
 
-#: admin/class-reporting-ui.php:191
+#: admin/class-reporting-ui.php:202
+msgid "Satisfaction (CSAT)"
+msgstr ""
+
+#: admin/class-reporting-ui.php:209
 msgid "Tickets by Status"
 msgstr ""
 
-#: admin/class-reporting-ui.php:198
-#: admin/class-reporting-ui.php:207
+#: admin/class-reporting-ui.php:216
+#: admin/class-reporting-ui.php:225
 msgid "No ticket data yet."
 msgstr ""
 
-#: admin/class-reporting-ui.php:202
+#: admin/class-reporting-ui.php:220
 msgid "Weekly Trend"
 msgstr ""
 
-#: admin/class-reporting-ui.php:211
+#: admin/class-reporting-ui.php:229
 msgid "Avg. Resolution Time"
 msgstr ""
 
-#: admin/class-reporting-ui.php:218
+#: admin/class-reporting-ui.php:236
 msgid "First Response Time"
 msgstr ""
 

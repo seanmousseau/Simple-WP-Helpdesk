@@ -17,7 +17,7 @@ The **Tickets → Reports** dashboard. KPI cards + four chart panels backed by A
 
 | Panel | KPI / Chart | Data source |
 |---|---|---|
-| **KPI Cards** (4) | Total tickets, Open tickets, Avg resolution time, Avg first response | Aggregate query on `wp_posts` + `wp_postmeta` |
+| **KPI Cards** (5) | Total tickets, Open tickets, Avg resolution time, Avg first response, Satisfaction (CSAT) | Aggregate query on `wp_posts` + `wp_postmeta` |
 | **Status Breakdown** | Doughnut chart by status | Group-by `_ticket_status` |
 | **Weekly Trend** | Bar chart, selected range | Group-by ticket created day |
 | **Avg Resolution Time** | Number on KPI card; trend over time computed in same endpoint | Diff between `post_date` and the resolved `swh_ticket_status_changed` timestamp meta |
@@ -31,7 +31,7 @@ All POST, all `nonce`-protected via `wp_create_nonce( 'swh_reporting' )`. All re
 
 | Action | Returns |
 |---|---|
-| `swh_report_kpi_cards` | `{ total, open, avg_resolution_seconds, avg_first_response_seconds }` |
+| `swh_report_kpi_cards` | `{ total, open, avg_resolution_seconds, avg_first_response_seconds, csat_avg, csat_count }` |
 | `swh_report_status_breakdown` | `{ labels: string[], counts: number[] }` |
 | `swh_report_weekly_trend` | `{ labels: string[], counts: number[] }` |
 
@@ -69,6 +69,7 @@ A fresh install with no tickets shows zeroes / empty charts, not "loading" — e
 - Chart.js renders on the event; a range click updates the existing chart rather than stacking a new one.
 - All charts have explicit `aria-label`s on the `<canvas>` for screen readers.
 - KPI value updates announce via `aria-live="polite"` (see `accessibility.md`).
+- **Satisfaction (CSAT) tile (4.2.3).** `swh_report_csat_query()` returns the average `_ticket_csat` (ratings 1 to 5 only, rounded to one decimal) and the number of ratings for tickets **created** in the range; `swh_report_kpi_data_query()` exposes them as `csat_avg` and `csat_count`, so the prior window comes from the same second call. Counting is by ticket created date because no rating timestamp exists (a known limitation: a rating given today on an old ticket lands in the range that holds the ticket's creation). A reopened ticket counts as unrated until it is rated again (Task 6.7 clears the rating on reopen). The tile reads `4.3 / 5` and `12 ratings` (`1 rating`), or `No ratings yet` at a count of 0. It renders visible when `portal.csat_enabled` is on and hidden when it is off; `swh-reports.js` un-hides it whenever `csat_count > 0` (so ratings that already exist still show with CSAT turned off) and hides it again at 0 when CSAT is off.
 
 ---
 
@@ -97,7 +98,7 @@ Measured in `performance-baseline.md`. Exceeding the cold-cache budget on a 10k-
 ## What integrators may rely on
 
 - The panels enumerated above exist and remain in the admin Reports page.
-- KPI cards include at least: total, open, avg resolution, avg first response. Additional cards may be added.
+- KPI cards include at least: total, open, avg resolution, avg first response, CSAT. Additional cards may be added.
 - Capability requirement remains `edit_posts` minimum within v4.x.
 
 ## What integrators may NOT rely on

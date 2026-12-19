@@ -74,11 +74,18 @@ function swh_enqueue_reporting_assets( $hook ) {
 			'nonce'    => wp_create_nonce( 'swh_report_data' ),
 			'inboxUrl' => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
 			'i18n'     => array(
-				'opened'        => __( 'Opened', 'simple-wp-helpdesk' ),
-				'closed'        => __( 'Closed', 'simple-wp-helpdesk' ),
-				'loadError'     => __( 'Could not load report data.', 'simple-wp-helpdesk' ),
-				'requestFailed' => __( 'Request failed.', 'simple-wp-helpdesk' ),
-				'serverError'   => __( 'Server error', 'simple-wp-helpdesk' ),
+				'opened'           => __( 'Opened', 'simple-wp-helpdesk' ),
+				'closed'           => __( 'Closed', 'simple-wp-helpdesk' ),
+				'loadError'        => __( 'Could not load report data.', 'simple-wp-helpdesk' ),
+				'requestFailed'    => __( 'Request failed.', 'simple-wp-helpdesk' ),
+				'serverError'      => __( 'Server error', 'simple-wp-helpdesk' ),
+				/* translators: %s: average CSAT rating out of 5, e.g. 4.3 */
+				'csat_value'       => __( '%s / 5', 'simple-wp-helpdesk' ),
+				/* translators: %d: number of CSAT ratings (singular form) */
+				'csat_count_one'   => _n( '%d rating', '%d ratings', 1, 'simple-wp-helpdesk' ),
+				/* translators: %d: number of CSAT ratings (plural form) */
+				'csat_count_other' => _n( '%d rating', '%d ratings', 2, 'simple-wp-helpdesk' ),
+				'csat_none'        => __( 'No ratings yet', 'simple-wp-helpdesk' ),
 			),
 		)
 	);
@@ -182,6 +189,17 @@ function swh_render_reports_page() {
 				<div class="swh-skeleton swh-kpi-skeleton" id="swh-kpi-first-response-skeleton" aria-hidden="true"></div>
 				<div data-metric="first-response" aria-live="polite" aria-atomic="true"><p class="swh-kpi-value" id="swh-kpi-first-response" hidden>&mdash;</p></div>
 				<p class="swh-kpi-label"><?php esc_html_e( 'Avg. First Response', 'simple-wp-helpdesk' ); ?></p>
+			</div>
+			<?php /* Shown whenever ratings exist in the range (JS un-hides it); rendered visible when CSAT is on. */ ?>
+			<?php $swh_csat_on = (bool) swh_get_option( 'portal', 'csat_enabled', true ); ?>
+			<div class="swh-kpi-card" id="swh-kpi-csat-card" data-csat-enabled="<?php echo $swh_csat_on ? '1' : '0'; ?>"<?php echo $swh_csat_on ? '' : ' hidden'; ?>>
+				<svg class="swh-kpi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
+				<div class="swh-skeleton swh-kpi-skeleton" id="swh-kpi-csat-skeleton" aria-hidden="true"></div>
+				<div data-metric="csat" aria-live="polite" aria-atomic="true">
+					<p class="swh-kpi-value" id="swh-kpi-csat" hidden>&mdash;</p>
+					<p class="swh-kpi-count" id="swh-kpi-csat-count" hidden></p>
+				</div>
+				<p class="swh-kpi-label"><?php esc_html_e( 'Satisfaction (CSAT)', 'simple-wp-helpdesk' ); ?></p>
 			</div>
 		</div>
 		<p id="swh-kpi-error" class="swh-chart-empty" role="alert" hidden></p>

@@ -247,6 +247,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 85 | webhooks_retry | |
 | 86 | webhooks_ssrf | security |
 | 87 | restrict_assigned_everywhere | security |
+| 90 | reports_csat_tile | slow |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
 

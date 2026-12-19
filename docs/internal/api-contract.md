@@ -426,6 +426,7 @@ Registered at `simple-wp-helpdesk/simple-wp-helpdesk.php:213`. Handler at `simpl
 > - `compare_to_prior` (`1`/`0`; default `1`) — compute prior-period data.
 >
 > Response shape extends with `range`, `prior`, and `prior_range` keys when range params are supplied.
+> The `kpi` type's `data` and `prior` objects carry `csat_avg` (float, one decimal, `0.0` when none) and `csat_count` (int) from 4.2.3. This is an admin-ajax payload, not a `swh/v1` route, so there is no OpenAPI change.
 > Existing callers that ignore those keys keep working. Transient cache is bypassed when a custom range is provided.
 
 Registered:

@@ -7262,6 +7262,110 @@ def test_87_restrict_assigned_everywhere(page: Page):
 
 # ── Section registry ──────────────────────────────────────────────────────────
 
+def _csat_rekey(old: str, new: str) -> None:
+    """Rename a postmeta key in bulk (used to set existing CSAT ratings aside)."""
+    php = (
+        "global $wpdb; "
+        f"$wpdb->query( 'UPDATE ' . $wpdb->postmeta . ' SET meta_key=\"{new}\" WHERE meta_key=\"{old}\"' );"
+    )
+    # wpcli() runs the command through `sh -c`, so $ and " must survive double quotes.
+    wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+
+
+@pytest.mark.slow
+def test_90_reports_csat_tile(page: Page):
+    """v4.2.3 #596 — Reports shows a Satisfaction (CSAT) tile.
+
+    Three rated tickets (5, 4, 3), one out-of-range rating (7) and one unrated
+    ticket, all created today: the tile reads "4.0 / 5" and "3 ratings", and
+    keeps those values after switching to 7d and back. With portal.csat_enabled
+    off the tile still shows while ratings exist in the range, and is hidden
+    when there are none. Pre-existing ratings are set aside and put back.
+    """
+    print("\n[90] Reports CSAT tile (#596)")
+    wp_login(page, ADMIN_USER, ADMIN_PASS)
+    reports_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-reports"
+
+    csat_was = wpcli("eval \"echo var_export(swh_get_option('portal','csat_enabled',true),true);\"").strip()
+    _csat_rekey("_ticket_csat", "_ticket_csat_stash90")
+
+    seeded = []
+    for label, rating in (("5", "5"), ("4", "4"), ("3", "3"), ("7", "7"), ("none", None)):
+        raw = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f"--post_title='CLAUDE-TEST-csat-{label}' --post_author=1 --porcelain"
+        ).strip()
+        if not raw.isdigit():
+            skip("90 csat: setup", f"could not create ticket {label}")
+            continue
+        seeded.append(raw)
+        wpcli(f"post meta update {raw} _ticket_status 'Closed'")
+        if rating is not None:
+            wpcli(f"post meta update {raw} _ticket_csat {rating}")
+
+    def tile_text():
+        page.wait_for_function(
+            "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+        )
+        return (page.locator('#swh-kpi-csat').inner_text().strip(),
+                page.locator('#swh-kpi-csat-count').inner_text().strip())
+
+    def load_reports():
+        page.goto(reports_url)
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+
+    try:
+        if len(seeded) == 5:
+            wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+            load_reports()
+            val, cnt = tile_text()
+            check("90 csat: tile shows the average", val == "4.0 / 5", f"got {val!r}")
+            check("90 csat: tile shows the rating count (7 ignored, unrated not counted)",
+                  cnt == "3 ratings", f"got {cnt!r}")
+            check("90 csat: tile is a polite live region",
+                  page.locator('[data-metric="csat"][aria-live="polite"][aria-atomic="true"]').count() == 1)
+
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_timeout(500)
+            val7, cnt7 = tile_text()
+            page.locator('.swh-range-btn[data-range="30d"]').click()
+            page.wait_for_timeout(500)
+            val30, cnt30 = tile_text()
+            check("90 csat: same values after switching to 7d and back",
+                  (val7, cnt7, val30, cnt30) == ("4.0 / 5", "3 ratings", "4.0 / 5", "3 ratings"),
+                  f"7d=({val7!r},{cnt7!r}) 30d=({val30!r},{cnt30!r})")
+
+            # CSAT off, ratings present: still visible (R2).
+            wpcli("eval \"swh_set_option('portal','csat_enabled',false);\"")
+            load_reports()
+            tile_text()
+            check("90 csat: tile stays visible with CSAT off while ratings exist",
+                  page.locator('#swh-kpi-csat-card').is_visible())
+
+            # CSAT off, no ratings in range: hidden. Remove the ratings.
+            for sid in seeded:
+                wpcli(f"post meta delete {sid} _ticket_csat")
+            load_reports()
+            tile_text()
+            check("90 csat: tile hidden with CSAT off and no ratings",
+                  not page.locator('#swh-kpi-csat-card').is_visible())
+
+            # CSAT on, no ratings: visible with the empty message.
+            wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+            load_reports()
+            val0, cnt0 = tile_text()
+            check("90 csat: tile visible with CSAT on and no ratings",
+                  page.locator('#swh-kpi-csat-card').is_visible() and cnt0 == "No ratings yet",
+                  f"got {cnt0!r}")
+    finally:
+        for sid in seeded:
+            wpcli(f"post delete {sid} --force")
+        _csat_rekey("_ticket_csat_stash90", "_ticket_csat")
+        wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -7347,6 +7451,7 @@ SECTIONS = [
     test_85_webhooks_retry,                    # 85 — v4.2.0 retries + resend (#373, #375)
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
+    test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_28_cleanup,                  # 28 — always last
 ]
 

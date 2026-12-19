@@ -11,7 +11,7 @@ The plugin targets **WCAG 2.2 Level AA** across both light and dark themes, in b
 - **Skip-to-content** link on Settings and Reports pages — the first focusable element jumps over WP chrome.
 - **`:focus-visible` focus rings** using `--swh-color-focus` — visible for keyboard users, hidden for mouse clicks.
 - **44×44 px touch targets** on CSAT stars, merge toggle, and status filter chips (WCAG 2.5.5).
-- **ARIA live regions** on SLA badge transitions and KPI card value updates (`aria-live="polite"`).
+- **ARIA live regions** on SLA badge transitions and KPI card value updates (`aria-live="polite"`). The Satisfaction (CSAT) tile is one polite, atomic live region that announces the average and the rating count together.
 - **Semantic fieldsets + `<legend>`** group every settings tab and form section.
 - **Heading hierarchy** has been audited — no skipped levels, no duplicate `<h1>` across portal or admin views.
 - **Helper `swh_render_empty_state( $title, $desc, $icon_svg_path, $heading_level = 'h2' )`** so every empty-state emits the correct heading level for its surrounding context.
