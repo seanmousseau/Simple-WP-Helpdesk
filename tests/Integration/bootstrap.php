@@ -64,3 +64,10 @@ require $swh_tests_dir . '/includes/bootstrap.php';
 // Ensure our Composer autoload is on the path AFTER WP boots (so PSR-4 namespaced
 // test classes under SWH\Tests\Integration\ are autoloadable).
 require_once $swh_root . '/vendor/autoload.php';
+
+require_once $swh_root . '/tests/Support/RateLimitTestHelpers.php';
+
+// Activate the plugin once, before any test: creates the technician role, the default
+// options and upload protection, as a real activation does. wp-phpunit rolls each test's
+// database changes back, but the role is created here, outside any test.
+swh_activate();
