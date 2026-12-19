@@ -25,7 +25,7 @@ This is the "PR 7" layer from the testing-overhaul migration plan
 | **Assert `permission_callback` rejects an unauthorised user** | `tests/Integration/Rest/` |
 | **Assert real auth (cookie/app password) is honoured** | `tests/Integration/` |
 | **Assert a `WP_Query` meta_query joins the right rows** | `tests/Integration/` |
-| **Assert concurrent writes hit the optimistic-lock guard** | `tests/Integration/` |
+| **Assert concurrent writes hit the optimistic-lock guard** | `tests/Integration/` on `DbTestCase` (see "Writing race tests") |
 
 Mocked tests are still the bulk of the suite — they're fast and catch most
 regressions. Integration tests cover the gap mocks structurally can't reach.
@@ -96,6 +96,89 @@ class MyTest extends \WP_UnitTestCase {
 
 Group integration tests with PHPDoc `@group integration` so they're
 selectable independently if needed.
+
+## Writing race tests
+
+`SWH\Tests\Integration\Support\DbTestCase` (in `Support/DbTestCase.php`)
+is the base class for tests that race plugin code against itself on a real
+database. Its self-tests are in `Db/DbTestCaseTest.php`.
+
+What changes compared with `WP_UnitTestCase`:
+
+- **Writes commit for real.** The stock test case wraps each test in a
+  transaction and rolls it back, and a second connection cannot see
+  uncommitted rows. `DbTestCase` turns that off. In exchange, register every
+  post you create with `track_post()`. `tear_down()` deletes those posts and
+  every `swh_%` option, restores table engines and closes the extra
+  connections.
+- **Groups:** the base class carries `@group integration` and `@group db`,
+  and PHPUnit 9 passes them on to subclasses. Repeat them on your class
+  anyway so a reader can see them. The integration config runs only the
+  `integration` group.
+
+Two ways to race:
+
+| Tool | Use it for | How it works |
+|---|---|---|
+| `interleave( $sql_regex, $other )` | Lost updates, compare-and-set, "B changes it between A's read and A's write" | Just before the next query on connection A that matches the regex, `$other` runs once as process B on a second connection (`on_second_connection()`). It is deterministic: no threads, no sleeps. If the pattern never matches, `tear_down()` fails the test and names the pattern. |
+| `run_pair( 'Class::a', 'Class::b', $n, $reset, $args )` | Deadlocks and races that only appear under real parallelism | Two child PHP processes (`Support/race-child.php`) boot the same WordPress test install, each with its own connection. The parent releases them together with a `GET_LOCK` barrier. Sides must be public static methods named as strings, because closures cannot cross into another process. Arguments and return values go through JSON. A side that throws returns `array( 'error' => class, 'message' => ..., 'db_errno' => int )`. |
+
+Other helpers: `second_wpdb()`, `connection( $name )` (a raw `mysqli`, for
+example to hold a row lock while plugin code runs), `use_myisam( ...$tables )`
+to prove a code path that has no transactions, `table_engine()`,
+`skip_unless_innodb()`, `server_info()` and `unfired()`.
+
+`on_second_connection()` gives process B an empty object cache and gives A's
+cache back afterwards, as it was. This is what a real second process would
+do: B's writes do not clear A's in-memory cache. Call `wp_cache_flush()`
+before you read B's writes back through a cached API such as
+`get_post_meta()`.
+
+### Worked example: a compare-and-set raced through `interleave()`
+
+```php
+namespace SWH\Tests\Integration\Db;
+
+use SWH\Tests\Integration\Support\DbTestCase;
+
+/**
+ * @group integration
+ * @group db
+ */
+class CasRaceTest extends DbTestCase {
+    public function test_a_compare_and_set_loses_a_race_it_must_lose(): void {
+        global $wpdb;
+        $post_id = $this->track_post( self::factory()->post->create() );
+        add_post_meta( $post_id, 'swh_probe_version', '1' );
+
+        // Process B bumps the version between A's read and A's write.
+        $this->interleave(
+            '/^UPDATE .*postmeta.*swh_probe_version/s',
+            static function () use ( $post_id ) {
+                global $wpdb; // Connection B here.
+                $wpdb->update(
+                    $wpdb->postmeta,
+                    array( 'meta_value' => '2' ),
+                    array( 'post_id' => $post_id, 'meta_key' => 'swh_probe_version' )
+                );
+            }
+        );
+
+        // Process A: read version 1, then compare-and-set 1 -> 2.
+        $seen    = get_post_meta( $post_id, 'swh_probe_version', true );
+        $changed = $wpdb->query( $wpdb->prepare(
+            "UPDATE {$wpdb->postmeta} SET meta_value = %s
+             WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+            (string) ( (int) $seen + 1 ), $post_id, 'swh_probe_version', $seen
+        ) );
+
+        $this->assertSame( 0, $changed, 'B won: A must see zero rows changed, not overwrite B.' );
+    }
+}
+```
+
+The same test runs in `Db/DbTestCaseTest.php`. In a real race test the two
+sides are plugin code, for example the same `claim()` call on A and B.
 
 ## CI integration
 

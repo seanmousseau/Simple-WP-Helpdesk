@@ -11,6 +11,7 @@ High-level map of every test suite we run against Simple WP Helpdesk. Each suite
 | Suite | Doc | Trigger | Audience |
 |---|---|---|---|
 | **PHP suite** (lint, PHPCS, PHPStan, PHPUnit, Semgrep) | `testing-guide.md` | Every push (pre-push hook enforces `make test-docker`) | Automated |
+| **Integration suite** (wp-phpunit, real database; `DbTestCase` race harness) | `testing-guide.md` + `tests/Integration/README.md` | `make test-integration`, locally against a throwaway MySQL/MariaDB | Automated |
 | **E2E suite** (Playwright + pytest) | `testing-guide.md` | Per PR + every push to feature/step branches | Automated |
 | **Extended test suite** (RC sign-off runbook) | `extended-test-plan.md` | Once per release candidate, before `release → dev` | Human-driven, scripted |
 | **Manual visual regression suite** | `visual-regression-suite.md` | Once per release, before `dev → main` | Human, scripted via Playwright MCP |
