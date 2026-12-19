@@ -571,8 +571,8 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_queued', 'interrupted', '0' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ), $this->meta( $id, 'code' ) ) );
 	}
 
-	/** A sweep that would have reclaimed the old claim, landing at settle()'s first meta write, finds a fresh one (#587). */
-	public function test_a_reclaim_between_settle_and_its_meta_write_keeps_the_reclaim_result(): void {
+	/** A sweep that would have reclaimed the old claim, landing at settle()'s first meta write, finds a fresh one, so the result stands (#587). */
+	public function test_a_sweep_between_settle_and_its_meta_write_finds_a_fresh_claim_and_keeps_the_result(): void {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
 		$sweep_at = (int) strtotime( $this->rows()[0]['post_modified_gmt'] . ' UTC' ) + 301; // Just past the five minutes of the claim.
@@ -1147,6 +1147,18 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_queued', 'swh_queued' ), array( $this->status_of( $first ), $this->status_of( $second ) ) );
 		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
 		$this->assertSame( array( 'swh_failed', 'swh_failed' ), array( $this->status_of( $first ), $this->status_of( $second ) ) );
+	}
+
+	public function test_fail_paused_leaves_the_status_alone_when_the_reason_could_not_be_written(): void {
+		$id              = $this->enqueue();
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'UPDATE wp_postmeta' );
+
+		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->db->fails = null;
+		$this->assertSame( array( 'swh_queued', '' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ), 'Reason first, status after.' );
+		$this->assertTrue( Deliveries::fail_paused( $id ) );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
 	}
 
 	public function test_fail_queued_leaves_the_status_alone_when_the_reason_could_not_be_written(): void {

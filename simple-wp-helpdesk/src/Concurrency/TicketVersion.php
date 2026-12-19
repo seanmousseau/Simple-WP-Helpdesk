@@ -10,7 +10,7 @@ use function wp_cache_delete;
 /**
  * Optimistic-concurrency version counter for helpdesk tickets.
  *
- * Wraps _swh_version post meta. Every change is ONE SQL statement, so two
+ * Wraps _swh_version post meta. Every change is ONE UPDATE (after a plain read of the row id), so two
  * requests cannot both pass a check and then both write (#590):
  *
  * - claim() is the compare-and-set: the version moves from the one the caller
@@ -91,7 +91,7 @@ final class TicketVersion {
 	}
 
 	/**
-	 * Moves the version from $expected to $expected + 1 in one statement.
+	 * Moves the version from $expected to $expected + 1 in one UPDATE (after a plain read of the row id).
 	 *
 	 * The WHERE clause holds the expected value, so the decision is the
 	 * database's, never a cached read. True when at least one row changed.
@@ -167,24 +167,46 @@ final class TicketVersion {
 		global $wpdb;
 		// One canonical row: the lowest meta_id for the ticket. wp_postmeta has no unique key, so a
 		// seed race can leave a second row; updating only the first keeps one counter that cannot
-		// drift. The derived table lets MySQL read the table it updates.
+		// drift. The id is read first and the UPDATE goes by primary key: a subquery (or derived
+		// table) that reads wp_postmeta inside the UPDATE takes locks on MySQL 8.0, and two
+		// concurrent claims on one ticket then deadlock (ERROR 1213). MariaDB does not.
+		$meta_id = self::canonical_row_id( $ticket_id );
+		if ( false === $meta_id ) {
+			return false;
+		}
+		if ( null === $meta_id ) {
+			return 0; // No version row: nothing to change.
+		}
 		if ( $only_if_expected ) {
 			$sql = $wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE meta_id = ( SELECT m FROM ( SELECT MIN( meta_id ) AS m FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ) AS t ) AND meta_value = %s",
-				$ticket_id,
-				self::META_KEY,
+				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE meta_id = %d AND meta_value = %s",
+				$meta_id,
 				(string) $expected
 			);
 		} else {
 			$sql = $wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE meta_id = ( SELECT m FROM ( SELECT MIN( meta_id ) AS m FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ) AS t )",
-				$ticket_id,
-				self::META_KEY
+				"UPDATE {$wpdb->postmeta} SET meta_value = meta_value + 1 WHERE meta_id = %d",
+				$meta_id
 			);
 		}
 		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
 		$failed  = false === $changed || self::db_failed();
 		wp_cache_delete( $ticket_id, 'post_meta' );
 		return $failed ? false : (int) $changed;
+	}
+
+	/**
+	 * Reads the id of the canonical version row with a plain SELECT, which takes no locks.
+	 *
+	 * @return int|null|false The lowest meta_id, null when the ticket has no row, false on a database error.
+	 */
+	private static function canonical_row_id( int $ticket_id ) {
+		global $wpdb;
+		self::clear_db_error();
+		$meta_id = $wpdb->get_var( $wpdb->prepare( "SELECT MIN( meta_id ) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $ticket_id, self::META_KEY ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared inline.
+		if ( self::db_failed() ) {
+			return false;
+		}
+		return null === $meta_id ? null : (int) $meta_id;
 	}
 }

@@ -686,7 +686,8 @@ def test_07_technician_workflow(page: Page):
     wp_logout(page)
     href = wp_login(page, TECH1_USER, TECH1_PASS)
     check("tech1 login: success",
-          "wp-admin" in href or "wp-login" not in href, f"href={href[:60]}")
+          "wp-admin" in href or "wp-login" not in href,
+          "tech1 login did not reach wp-admin")
 
     _navigate_admin_list(page)
     check("tech1: assigned ticket visible in list",

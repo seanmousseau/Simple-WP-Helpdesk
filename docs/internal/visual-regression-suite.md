@@ -27,7 +27,7 @@ The manual suite covers exactly those gaps with a fixed list of pages to capture
 | Dev WP instance | `https://dev-direct.seanmousseau.com/` (see global `~/.claude/CLAUDE.md`) |
 | Auth | `~/.claude/dev-secrets.env` for HTTP Basic on `/claude/`; WP login via temporary token |
 | Browser | Playwright MCP (`mcp__plugin_playwright_playwright__*`) at 1440×900 |
-| Output dir | `releases/vX.Y.Z/visual/` |
+| Output dir | `releases/vX.Y.Z/visual/` (git-ignored via `releases/*/visual/`; new runs stay local, folders already committed stay tracked) |
 
 Before starting:
 

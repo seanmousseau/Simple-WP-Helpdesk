@@ -10,7 +10,7 @@ use SWH\Tests\Support\WebhookQueueHarness;
 require_once dirname( __DIR__, 2 ) . '/Support/WebhookQueueHarness.php';
 
 /**
- * The ticket version is claimed and bumped in single SQL statements (#590).
+ * The ticket version is claimed and bumped in one UPDATE each, after a plain read of the row id (#590).
  */
 final class TicketVersionTest extends TestCase {
 
@@ -163,6 +163,62 @@ final class TicketVersionTest extends TestCase {
 			$this->db->fails = null;
 			$this->assertSame( '3', $this->stored() );
 		}
+	}
+
+	public function test_a_database_error_on_the_row_read_is_not_a_conflict_for_a_claim(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT MIN( meta_id )' );
+		$thrown          = false;
+		try {
+			TicketVersion::claim( 42, 3 );
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		} finally {
+			$this->db->fails = null;
+		}
+		$this->assertTrue( $thrown, 'a failed row read must throw, not return false' );
+		$this->assertSame( '3', $this->stored() );
+		$this->assertStringContainsString( '42', $this->log() );
+	}
+
+	public function test_a_database_error_on_the_row_read_is_logged_and_leaves_a_bump_unchanged(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT MIN( meta_id )' );
+		$this->assertSame( 3, TicketVersion::bump( 42 ) );
+		$this->db->fails = null;
+		$this->assertSame( '3', $this->stored() );
+		$this->assertStringContainsString( '42', $this->log() );
+	}
+
+	public function test_a_claim_with_no_canonical_row_returns_false(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		// The seed is a no-op and the row read finds nothing: the row vanished after seeding.
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, 'SELECT MIN( meta_id )' ) ) {
+				$this->db->before_query = null;
+				$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE meta_key = '_swh_version'" );
+			}
+		};
+		$this->assertFalse( TicketVersion::claim( 42, 3 ) );
+		$this->assertFalse( TicketVersion::claimed( 42 ) );
+		$this->assertNull( $this->stored() );
+	}
+
+	public function test_the_update_goes_by_primary_key_with_no_subquery(): void {
+		$this->add_ticket( 42, array( '_swh_version' => '3' ) );
+		$this->db->queries = array();
+		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
+		$updates = $this->db->queries_like( 'UPDATE wp_postmeta' );
+		$this->assertCount( 1, $updates );
+		$this->assertMatchesRegularExpression( "/^UPDATE wp_postmeta SET meta_value = meta_value \\+ 1 WHERE meta_id = \\d+ AND meta_value = '3'$/", $updates[0] );
+		$this->assertStringNotContainsStringIgnoringCase( 'SELECT', $updates[0] );
+		$this->assertCount( 1, $this->db->queries_like( 'SELECT MIN( meta_id )' ) );
+
+		$this->db->queries = array();
+		TicketVersion::bump( 42 );
+		$updates = $this->db->queries_like( 'UPDATE wp_postmeta' );
+		$this->assertCount( 1, $updates );
+		$this->assertMatchesRegularExpression( '/^UPDATE wp_postmeta SET meta_value = meta_value \\+ 1 WHERE meta_id = \\d+$/', $updates[0] );
 	}
 
 	public function test_a_database_error_on_a_bump_is_logged_by_id_and_changes_nothing(): void {

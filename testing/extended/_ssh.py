@@ -87,10 +87,8 @@ def ssh_run(
     command = shlex.join(argv)
 
     client = paramiko.SSHClient()
-    # The dev environment is operator-owned and lives on a private network;
-    # we trust the host on first connect and let known_hosts pin subsequent
-    # ones. AutoAddPolicy is the right choice for a personal dev runbook.
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    # Host keys are verified: paramiko's default policy is RejectPolicy, so an
+    # unknown host fails closed. Pin the dev host key first (see README).
     client.load_system_host_keys()
     key_file = os.environ.get("SSH_KEY_FILE", "")
     try:

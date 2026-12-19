@@ -275,10 +275,17 @@ final class Deliveries {
 	 * @return bool Whether it failed now.
 	 */
 	public static function fail_paused( int $id ): bool {
+		// The reason first, like every other failing path: once the status changes, another process may act on it.
+		// The same status condition as fail_queued(): a row that is no longer queued keeps its own result.
+		global $wpdb;
+		$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+		self::forget( $id );
+		if ( false === $written ) {
+			return false; // Without its reason, the status is left alone.
+		}
 		if ( ! self::move( $id, self::QUEUED, self::FAILED ) ) {
 			return false;
 		}
-		self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
 		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
 		return true;
 	}

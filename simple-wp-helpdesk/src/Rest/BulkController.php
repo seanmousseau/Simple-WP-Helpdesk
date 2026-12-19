@@ -25,6 +25,7 @@ use function get_current_user_id;
 use function swh_get_defaults;
 use function swh_get_option;
 use function swh_update_ticket_fields;
+use function swh_validate_ticket_fields;
 use function register_rest_route;
 use function wp_set_post_terms;
 
@@ -135,6 +136,20 @@ class BulkController extends WP_REST_Controller {
 				);
 				continue;
 			}
+			// A refused value never moves the version: validate before claiming (like the single-ticket paths).
+			$fields = $this->fields_for( $action, $params );
+			if ( null !== $fields ) {
+				$invalid = swh_validate_ticket_fields( $fields );
+				if ( ! empty( $invalid ) ) {
+					$conflicts[] = array(
+						'id'          => $id,
+						'version_now' => TicketVersion::current( $id ),
+						'error'       => 'invalid_value',
+						'message'     => $this->first_message( $invalid ),
+					);
+					continue;
+				}
+			}
 			$raw_expected = isset( $version_map[ $id ] ) ? $version_map[ $id ] : 0;
 			$expected     = is_scalar( $raw_expected ) ? (int) $raw_expected : 0;
 			// One compare-and-set per ticket, before anything is written (#590).
@@ -198,27 +213,50 @@ class BulkController extends WP_REST_Controller {
 	 * @return string|null Reason the ticket was refused (nothing stored), or null.
 	 */
 	protected function apply( string $action, int $id, array $params ): ?string {
-		switch ( $action ) {
-			case 'status':
-				$status = isset( $params['status'] ) && is_string( $params['status'] ) ? $params['status'] : '';
-				return $this->update_fields( $id, array( 'status' => $status ) );
-			case 'close':
-				return $this->update_fields( $id, array( 'status' => $this->closed_status_label() ) );
-			case 'assign':
-				$raw_assignee = isset( $params['assignee'] ) ? $params['assignee'] : 0;
-				return $this->update_fields( $id, array( 'assignee' => is_scalar( $raw_assignee ) ? $raw_assignee : 0 ) );
-			case 'priority':
-				$priority = isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '';
-				return $this->update_fields( $id, array( 'priority' => $priority ) );
-			case 'tag':
-				$raw_tags = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
-				$tags     = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
-				$append   = ! empty( $params['append'] );
-				// bulk_action() claimed the version before this runs, so the change is already counted.
-				wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );
-				return null;
+		$fields = $this->fields_for( $action, $params );
+		if ( null !== $fields ) {
+			return $this->update_fields( $id, $fields );
+		}
+		if ( 'tag' === $action ) {
+			$raw_tags = isset( $params['tags'] ) && is_array( $params['tags'] ) ? $params['tags'] : array();
+			$tags     = array_map( static fn( $v ) => sanitize_text_field( is_scalar( $v ) ? (string) $v : '' ), $raw_tags );
+			$append   = ! empty( $params['append'] );
+			// bulk_action() claimed the version before this runs, so the change is already counted.
+			wp_set_post_terms( $id, $tags, 'helpdesk_category', $append );
 		}
 		return null;
+	}
+
+	/**
+	 * The helper fields an action writes, or null when it writes none (tag, unknown action).
+	 *
+	 * @param string  $action Action key.
+	 * @param mixed[] $params Action parameters.
+	 * @return array<string,mixed>|null
+	 */
+	private function fields_for( string $action, array $params ): ?array {
+		switch ( $action ) {
+			case 'status':
+				return array( 'status' => isset( $params['status'] ) && is_string( $params['status'] ) ? $params['status'] : '' );
+			case 'close':
+				return array( 'status' => $this->closed_status_label() );
+			case 'assign':
+				$raw_assignee = isset( $params['assignee'] ) ? $params['assignee'] : 0;
+				return array( 'assignee' => is_scalar( $raw_assignee ) ? $raw_assignee : 0 );
+			case 'priority':
+				return array( 'priority' => isset( $params['priority'] ) && is_string( $params['priority'] ) ? $params['priority'] : '' );
+		}
+		return null;
+	}
+
+	/**
+	 * First non-empty message of a field-error map.
+	 *
+	 * @param array<string,string> $errors Field key => reason.
+	 */
+	private function first_message( array $errors ): string {
+		$message = reset( $errors );
+		return is_string( $message ) && '' !== $message ? $message : __( 'The ticket could not be updated.', 'simple-wp-helpdesk' );
 	}
 
 	/**
@@ -241,8 +279,7 @@ class BulkController extends WP_REST_Controller {
 			)
 		);
 		if ( ! $result['ok'] ) {
-			$message = reset( $result['errors'] );
-			return is_string( $message ) && '' !== $message ? $message : __( 'The ticket could not be updated.', 'simple-wp-helpdesk' );
+			return $this->first_message( $result['errors'] );
 		}
 		return null;
 	}

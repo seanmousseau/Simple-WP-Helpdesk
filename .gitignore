@@ -50,3 +50,6 @@ __pycache__/
 .phpunit.result.cache
 coverage.xml
 testing/testing/
+
+# Visual-regression screenshots are per-run output, not committed
+releases/*/visual/

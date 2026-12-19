@@ -174,7 +174,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
 		$this->assertNotSame( '', $data['conflicts'][0]['message'] );
 		$this->assertSame( 'Open', $this->store->meta[7]['_ticket_status'] );
-		$this->assertSame( array( array( 7, '_swh_version', 2 ), array( 8, '_swh_version', 2 ) ), $this->store->writes, 'Only the claims were written.' );
+		$this->assertSame( array(), $this->store->writes, 'A refused value claims no version and stores nothing.' );
 		$this->assertSame( array(), $this->store->actions() );
 	}
 
@@ -190,7 +190,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->ticket( 7 );
 		$data = $this->run_bulk( 'status', array(), array( 7 ) );
 		$this->assertSame( array(), $data['succeeded'] );
-		$this->assertSame( array( array( 7, '_swh_version', 2 ) ), $this->store->writes, 'Only the claim was written.' );
+		$this->assertSame( array(), $this->store->writes, 'A refused value claims no version.' );
 	}
 
 	public function test_priority_is_stored_as_configured_label_with_one_bump(): void {
@@ -213,7 +213,15 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( array(), $data['succeeded'] );
 		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
 		$this->assertSame( 'Low', $this->store->meta[9]['_ticket_priority'] );
-		$this->assertSame( array( array( 9, '_swh_version', 2 ) ), $this->store->writes, 'Only the claim was written; the refused value was not.' );
+		$this->assertSame( array(), $this->store->writes, 'A refused value claims no version and stores nothing.' );
+	}
+
+	public function test_a_refused_assignee_claims_no_version(): void {
+		$this->ticket( 10 );
+		$this->store->users[4] = array( 'subscriber' );
+		$data                  = $this->run_bulk( 'assign', array( 'assignee' => 4 ), array( 10 ) );
+		$this->assertSame( 'invalid_value', $data['conflicts'][0]['error'] );
+		$this->assertSame( array(), $this->store->writes );
 	}
 
 	public function test_assign_fires_assigned_once_and_bumps_once(): void {

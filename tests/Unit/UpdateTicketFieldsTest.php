@@ -346,6 +346,9 @@ final class UpdateTicketFieldsTest extends TestCase {
 
 		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
 
-		$this->assertCount( 1, $GLOBALS['wpdb']->queries );
+		$updates = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'UPDATE' ) );
+		$this->assertCount( 1, $updates );
+		$reads = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'SELECT MIN' ) );
+		$this->assertCount( 1, $reads );
 	}
 }
