@@ -2,6 +2,8 @@
 #
 #   SWH_WEBHOOK_SECRET=swhs_... SWH_DEDUP_DB=/var/lib/swh/seen.sqlite python3 receive.py
 #
+# SWH_PORT (default 8000) sets the port it listens on, on 127.0.0.1.
+#
 # It checks the signature, drops repeated deliveries and answers quickly. It is threaded,
 # and a client that stops sending is dropped after 10 seconds, so it cannot hold up the others.
 # Run it behind HTTPS. A real receiver must serve the URL you give the plugin over TLS.

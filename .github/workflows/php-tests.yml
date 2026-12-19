@@ -126,7 +126,7 @@ jobs:
         run: bash tests/webhook-examples/run-fixture.sh python3 -I tests/webhook-examples/verify.py
 
       - name: Python receiver stays responsive (receive.py)
-        run: python3 -m pip install pytest==8.3.4 && python3 -m pytest tests/webhook-examples/test_receive_threading.py
+        run: python3 -m pip install pytest==9.2.0 && python3 -m pytest tests/webhook-examples/test_receive_threading.py
 
   composer-audit:
     name: Composer Security Audit

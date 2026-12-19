@@ -54,4 +54,8 @@ def test_a_stalled_client_does_not_block_another(tmp_path):
         if stalled:
             stalled.close()
         proc.terminate()
-        proc.wait(5)
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
