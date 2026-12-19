@@ -26,18 +26,19 @@ if [ ! -f "$YAML" ]; then
   exit 1
 fi
 
-python3 - <<PY
+python3 - "$YAML" "$JSON" "$PLUGIN_JSON" <<'PY'
 import json, sys
 try:
     import yaml
 except ImportError:
     sys.stderr.write("openapi-sync: PyYAML not installed. Run `pip install pyyaml` or use the testing venv.\n")
     sys.exit(2)
-with open("$YAML", "r", encoding="utf-8") as f:
+yaml_path, json_path, plugin_path = sys.argv[1:4]
+with open(yaml_path, "r", encoding="utf-8") as f:
     spec = yaml.safe_load(f)
 payload = json.dumps(spec, indent=2, sort_keys=False) + "\n"
-for path in ("$JSON", "$PLUGIN_JSON"):
+for path in (json_path, plugin_path):
     with open(path, "w", encoding="utf-8") as f:
         f.write(payload)
-print(f"openapi-sync: wrote {len(spec.get('paths', {}))} paths to {'$JSON'} and {'$PLUGIN_JSON'}")
+print(f"openapi-sync: wrote {len(spec.get('paths', {}))} paths to {json_path} and {plugin_path}")
 PY
