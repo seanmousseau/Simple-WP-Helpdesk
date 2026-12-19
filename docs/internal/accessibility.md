@@ -158,6 +158,10 @@ Error messages that appear without a page load use `role="alert"` on an element 
 
 In the admin Dark and Midnight schemes the page canvas (`#wpcontent`, `#wpbody-content`) takes `--swh-color-bg` (violet dark: `--swh-surface-page`) on plugin screens only, so the settings heading, tab labels, legends, labels and descriptions meet 4.5:1 against it. The active tab uses the primary token, inactive tabs the text token on the subtle surface. Section 93 asserts the canvas, `.wrap h1` and both tab states in classic dark, Midnight and violet dark, plus that the light canvas and `/wp-admin/index.php` stay `rgb(240, 240, 241)`.
 
+#### Portal dark surface (4.2.3)
+
+`.swh-helpdesk-wrapper` gets a real dark surface in Dark and in Auto on a dark device (`--swh-color-bg`, `#0f172a`; violet `#0a0a0a`), so labels, inputs and links are measured against it, not the page behind. `Light` keeps the light surface on a dark device. Form-control borders use the muted token (`--swh-color-muted`; violet `--swh-text-muted`) so they meet 3:1 (WCAG 1.4.11) in both themes; the old `#ccc` and violet `#e5e7eb` borders were 1.61:1 and 1.24:1. Section 94 asserts the submit form and the ticket-lookup form in all four Auto/Light/Dark and device combinations, classic and violet.
+
 ### 8. Dark mode parity
 
 Every check above applies in dark mode too. A focus ring that's visible in light mode but invisible in dark is a bug. Run audits in both modes.

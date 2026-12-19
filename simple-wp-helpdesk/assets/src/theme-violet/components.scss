@@ -149,6 +149,23 @@
 }
 
 /* Portal (client-facing) */
+/* Dark wrapper: map the violet dark values onto the surface/text/border tokens
+   (same values as .swh-theme-violet.swh-admin-theme-dark in tokens.scss). */
+@mixin swh-violet-portal-dark {
+    --swh-surface-page: #0a0a0a;
+    --swh-surface-card: #1c1917;
+    --swh-surface-elev: #292524;
+    --swh-text-strong: #f4f4f5;
+    --swh-text-body: #e4e4e7;
+    --swh-text-muted: #a1a1aa;
+    --swh-border: #27272a;
+    --swh-link: #c4b5fd;
+    background: var(--swh-surface-page);
+}
+.swh-theme-violet .swh-helpdesk-wrapper[data-swh-theme="dark"] { @include swh-violet-portal-dark; }
+@media (prefers-color-scheme: dark) {
+    .swh-theme-violet .swh-helpdesk-wrapper:not([data-swh-theme="light"]) { @include swh-violet-portal-dark; }
+}
 .swh-theme-violet .swh-helpdesk-wrapper {
     color: var(--swh-text-body);
     background: var(--swh-surface-page);
@@ -158,8 +175,13 @@
 .swh-theme-violet .swh-helpdesk-wrapper textarea,
 .swh-theme-violet .swh-helpdesk-wrapper select {
     border-radius: var(--swh-radius-sm);
-    border-color: var(--swh-border);
+    border-color: var(--swh-text-muted); /* >= 3:1 UI border (WCAG 1.4.11), light and dark */
     &:focus { box-shadow: var(--swh-focus-ring); border-color: var(--swh-primary); }
+}
+.swh-theme-violet .swh-helpdesk-wrapper input:not([type="submit"]):not([type="button"]),
+.swh-theme-violet .swh-helpdesk-wrapper textarea,
+.swh-theme-violet .swh-helpdesk-wrapper select {
+    background: var(--swh-surface-card);
 }
 .swh-theme-violet .swh-helpdesk-wrapper button[type="submit"],
 .swh-theme-violet .swh-helpdesk-wrapper .swh-portal-cta {

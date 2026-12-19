@@ -75,7 +75,7 @@ See `js-architecture.md`. The short version: vanilla JS, `@wordpress/scripts` bu
 
 | Surface | Activation | Selector | Defined in |
 |---|---|---|---|
-| Frontend portal | `prefers-color-scheme: dark` (auto) | `@media (prefers-color-scheme: dark)` in `swh-shared.css` | `swh-shared.css` |
+| Frontend portal | `prefers-color-scheme: dark` (auto) or `data-swh-theme="dark"`. The wrapper takes `background: var(--swh-color-bg)` plus padding and radius (violet: `--swh-surface-page`, via `.swh-theme-violet .swh-helpdesk-wrapper`) | `@media (prefers-color-scheme: dark)` in `swh-shared.css` | `swh-shared.css`, `theme-violet/components.scss` |
 | Frontend portal escape | `swh_portal_theme=light` setting | `.swh-helpdesk-wrapper[data-swh-theme="light"]` | `swh-shared.css` |
 | Admin pages | `swh_admin_theme` setting (Light / Dark / Auto). Auto falls back to per-user WP admin colour (midnight / modern / ectoplasm) | `body.swh-helpdesk-admin.swh-admin-theme-dark` | `swh-shared.css` (tokens) and `swh-admin.css` (components) |
 | Email | `<meta name="color-scheme">` + inline `@media (prefers-color-scheme: dark)` | inline in wrapper | `swh_wrap_html_email()` at `class-email.php:145` |

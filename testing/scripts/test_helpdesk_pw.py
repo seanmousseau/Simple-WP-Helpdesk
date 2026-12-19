@@ -7758,6 +7758,18 @@ def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bo
                        ".swh-form-group input[type=text], .swh-form-group input[type=email]",
                        min_ratio=3.0, prop="borderTopColor")
     ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
+    # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
+    toggle = page.locator("#swh-toggle-lookup")
+    if toggle.count() > 0:
+        toggle.click()
+        page.locator("#swh-lookup-form").wait_for(state="visible", timeout=5000)
+        ch.assert_contrast(page, f"94 {tag}: lookup label", "#swh-lookup-form label[for=swh-lookup-email]")
+        ch.assert_contrast(page, f"94 {tag}: lookup input text", "#swh-lookup-email")
+        ch.assert_contrast(page, f"94 {tag}: lookup input border (3:1)", "#swh-lookup-email",
+                           min_ratio=3.0, prop="borderTopColor")
+        ch.assert_contrast(page, f"94 {tag}: lookup toggle link", "#swh-toggle-lookup")
+    else:
+        check(f"94 {tag}: lookup toggle present", False, "#swh-toggle-lookup missing")
 
 
 @pytest.mark.slow

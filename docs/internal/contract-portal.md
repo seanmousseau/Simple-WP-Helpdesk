@@ -139,6 +139,16 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 
 ---
 
+## Theme behaviour
+
+`swh_portal_theme` is `auto`, `light` or `dark`. `.swh-helpdesk-wrapper` carries `data-swh-theme`.
+
+- `auto` follows `prefers-color-scheme`; on a dark device the wrapper takes the dark tokens and a dark surface (`background: var(--swh-color-bg)`, padding, radius).
+- `dark` gives the same dark surface on any device.
+- `light` keeps the light tokens and surface on a dark device (the escape hatch is never overridden by the media query).
+- Violet: `.swh-theme-violet .swh-helpdesk-wrapper` maps the violet dark values (`--swh-surface-page` `#0a0a0a`, text, border, link) in the same cases.
+- Form-control borders meet 3:1 on the field background in both themes. Section 94 asserts all of this, plus the ticket-lookup form.
+
 ## Invariants
 
 1. **Token check uses `hash_equals()` after the empty-token guard** (see [Validation order](#validation-order)).

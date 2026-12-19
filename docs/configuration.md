@@ -326,9 +326,9 @@ Simple WP Helpdesk renders cleanly in dark mode in three places.
 
 The submission form, client portal, My Tickets dashboard, and lookup form follow the **Portal → Frontend portal theme** setting:
 
-- `Auto` (default) — follow `prefers-color-scheme`.
+- `Auto` (default) — follow `prefers-color-scheme`. On a dark device the portal gets a dark surface of its own, not just light text on your page background.
 - `Light` — pin to light regardless of OS preference.
-- `Dark` — pin to dark.
+- `Dark` — pin to dark, with the same dark surface on a light device.
 
 ### Admin (staff-facing)
 
