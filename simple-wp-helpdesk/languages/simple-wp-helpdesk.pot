@@ -1000,22 +1000,6 @@ msgstr ""
 msgid "When enabled, records the last 10 API requests against each ticket (key label, route, action, timestamp). Off by default. Disabling the toggle does not delete existing log entries."
 msgstr ""
 
-#: admin/class-settings.php:1157
-msgid "Coming in future releases"
-msgstr ""
-
-#: admin/class-settings.php:1158
-msgid "Coming soon"
-msgstr ""
-
-#: admin/class-settings.php:1160
-msgid "Native integrations"
-msgstr ""
-
-#: admin/class-settings.php:1160
-msgid "Slack, Microsoft Teams, Discord, Zapier (v4.3)."
-msgstr ""
-
 #: admin/class-settings.php:1165
 msgid "Pre-written reply templates. Select one in the ticket editor to insert it into the reply field."
 msgstr ""

@@ -8,7 +8,7 @@ Last updated: 2026-12-18
 
 ## Lane theme
 
-> Workflow-first admin → eventing → webhooks → native integrations.
+> Workflow-first admin → eventing → webhooks → email.
 
 Each release builds on the last. The order is load-bearing: **v4.1 needs the v3.7 hooks + v4.0 settings migration, v4.2 needs the v4.1 REST surface, v4.3 needs v4.2 signed webhooks.** Don't reorder.
 
@@ -145,20 +145,22 @@ Shipped 2026-12-18. Fixes only; no new features and no data-shape changes beyond
 
 ---
 
-## v4.3.0 — Core Integrations
+## v4.3.0 — Email
 
-Milestone: [#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21) — 0/7 closed (Zapier issue [#382](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/382) **closed/parked** — see `parked_features.md`)
-Theme: Native integrations sitting on the v4.2 webhook layer + reply-by-email v2 + SMTP abstraction.
+Milestone: [#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21) — 0/4 open issues closed.
+Theme: reply-by-email v2, an SMTP abstraction, and an overview of what is connected.
 **Depends on:** v4.2 signed webhooks ([#372](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/372)).
 
-- [ ] [#379](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/379) — Slack native (incoming webhook, pre-formatted blocks)
-- [ ] [#380](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/380) — Microsoft Teams (incoming webhook, Adaptive Cards)
-- [ ] [#381](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/381) — Discord (embed format)
-- ~~[#382](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/382) — Zapier app~~ → **PARKED** (`parked_features.md`)
 - [ ] [#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383) — Reply-by-email v2: DKIM + In-Reply-To threading + multipart attachments
 - [ ] [#384](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/384) — SMTP abstraction (compatible with WP Mail SMTP / FluentSMTP)
-- [ ] [#385](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/385) — Integrations marketing page in admin (cards, setup deep-links)
-- [ ] [#386](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/386) — Playwright: 5 new sections (Slack, Teams, Discord, inbound v2, integrations page)
+- [ ] [#385](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/385) — Integrations overview page in admin (REST API, webhooks, inbound email, SMTP)
+- [ ] [#386](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/386) — Playwright: inbound email v2 and the overview page
+
+Removed 2026-12-19 (not planned; see `parked_features.md`):
+- ~~[#379](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/379) — Slack native~~
+- ~~[#380](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/380) — Microsoft Teams~~
+- ~~[#381](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/381) — Discord~~
+- ~~[#382](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/382) — Zapier app~~ (parked earlier)
 
 ---
 

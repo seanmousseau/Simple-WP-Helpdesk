@@ -52,11 +52,11 @@ See `release_v4.x.x_roadmap.md` for the issue list.
 
 **v4.2.3 — Polish.** Older UI problems from the 4.2.0 test run (#596), small review follow-ups (#593), and the integration test harness (#597). Not yet planned in detail.
 
-**v4.3.0 — Native integrations.**
+**v4.3.0 — Email.**
 
-Slack, Microsoft Teams and Discord on top of the v4.2 webhook queue. Zapier is parked; see `parked_features.md`. Configured in **Settings → Integrations**, where placeholders stand today.
+Reply-by-email v2 (DKIM verification, `In-Reply-To` threading, multipart attachments, #383) and an SMTP abstraction that works with WP Mail SMTP and FluentSMTP (#384), plus an Integrations overview page (#385). Not yet planned in detail.
 
-**Theme:** "Use the helpdesk from the tools people already have open." The v4.1 REST API (pull) and the v4.2 webhooks (push) shipped before it.
+Native Slack, Microsoft Teams, Discord and Zapier integrations are not planned (removed 2026-12-19; see `parked_features.md`). The v4.1 REST API and the v4.2 signed webhooks connect the helpdesk to those services.
 
 ---
 
