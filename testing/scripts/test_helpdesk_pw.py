@@ -7698,18 +7698,25 @@ def test_93_admin_dark_contrast(page: Page):
                 "if ( $r[1] ) { update_comment_meta( $c, $r[1], 1 ); } }"
             )
             wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
-            wpcli("option update swh_admin_theme dark")
-            with as_user(page, ADMIN_USER, ADMIN_PASS):
-                _navigate_ticket_editor(page, ticket_id)
-                ch.assert_contrast(page, "93 editor: h1.wp-heading-inline", "h1.wp-heading-inline")
-                for i in range(page.locator(".postbox .hndle").count()):
-                    ch.assert_contrast(page, f"93 editor: metabox title #{i}", ".postbox .hndle", nth=i)
-                for kind in ("user", "tech", "note"):
-                    sel = f".swh-bubble.swh-bubble-{kind}"
-                    if ch.must_exist(page, f"93 editor: {kind} bubble exists", sel):
-                        ch.assert_contrast(page, f"93 editor: {kind} bubble text", sel)
-                        ch.assert_contrast(page, f"93 editor: {kind} bubble meta", f"{sel} .swh-bubble-meta")
-                        ch.assert_contrast(page, f"93 editor: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
+            for tag, admin_theme, admin_color, violet in (
+                ("classic-dark", "dark", "fresh", False),
+                ("midnight", "auto", "midnight", False),
+                ("violet-dark", "dark", "fresh", True),
+            ):
+                wpcli(f"option update swh_admin_theme {admin_theme}")
+                wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                with as_user(page, ADMIN_USER, ADMIN_PASS):
+                    _navigate_ticket_editor(page, ticket_id)
+                    ch.assert_contrast(page, f"93 editor {tag}: h1.wp-heading-inline", "h1.wp-heading-inline")
+                    for i in range(page.locator(".postbox .hndle").count()):
+                        ch.assert_contrast(page, f"93 editor {tag}: metabox title #{i}", ".postbox .hndle", nth=i)
+                    for kind in ("user", "tech", "note"):
+                        sel = f".swh-bubble.swh-bubble-{kind}"
+                        if ch.must_exist(page, f"93 editor {tag}: {kind} bubble exists", sel):
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble text", sel)
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble meta", f"{sel} .swh-bubble-meta")
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
         else:
             check("93 editor: fixture ticket created", False, f"ticket create returned {raw!r}")
 

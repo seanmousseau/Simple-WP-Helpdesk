@@ -122,7 +122,16 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 .swh-bubble-timestamp {
 	font-weight: normal;
 	font-size: 0.8em;
-	color: var( --swh-color-muted );
+	color: var( --swh-color-text-secondary );
+}
+
+/* Tech and note bubbles keep their light backgrounds in both themes, so their
+   timestamp uses the matching dark token (the grey muted token measured 4.3:1). */
+.swh-bubble-tech .swh-bubble-timestamp {
+	color: var( --swh-color-info-text );
+}
+.swh-bubble-note .swh-bubble-timestamp {
+	color: var( --swh-color-warning-text );
 }
 
 .swh-bubble-attachments {
@@ -749,4 +758,31 @@ body.swh-theme-violet.swh-helpdesk-admin.swh-admin-theme-dark #wpbody-content {
 }
 .swh-status-filter + .swh-status-filter {
 	margin-left: 8px;
+}
+
+/*
+ * Classic ticket editor in dark (v4.2.3, #596). Metabox titles and the user
+ * bubble follow the dark tokens. Tech and note bubbles keep their light
+ * backgrounds, so their text uses the matching dark token instead.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox {
+	background: var( --swh-color-bg-subtle );
+	border-color: var( --swh-color-border );
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox .hndle,
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox-header h2 {
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox-header {
+	border-bottom-color: var( --swh-color-border );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-user {
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-note {
+	color: var( --swh-color-warning-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-tech {
+	color: var( --swh-color-info-text );
 }

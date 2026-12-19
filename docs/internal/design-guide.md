@@ -84,6 +84,8 @@ See `js-architecture.md`. The short version: vanilla JS, `@wordpress/scripts` bu
 
 **Inbox rows (4.2.3).** `.swh-inbox`, `-list`, `-row` (odd `#0f172a`, even `#1e293b`, hover and selected `#1e3a5f`), `-id`, `-email`, `-age`, chips, empty, loading and error states have a `body.swh-admin-theme-dark:not(.swh-theme-violet)` branch in `admin-inbox/style.scss`. Violet dark reads its own tokens in `theme-violet/components.scss` (`.swh-inbox-list` on `--swh-surface-card`, even rows on `--swh-surface-elev`). Light rows keep `#fff` / `#f6f7f7`.
 
+**Classic ticket editor (4.2.3).** Under the dark body class `.postbox` sits on `--swh-color-bg-subtle` with `--swh-color-text` titles (`.hndle`, `.postbox-header h2`). `.swh-bubble-user` reads `--swh-color-text` on `--swh-color-bg-subtle`; `-tech` and `-note` keep their light `--swh-color-info-bg` / `--swh-color-warning-bg` backgrounds in dark, so their text is `--swh-color-info-text` / `--swh-color-warning-text`. Timestamps use `--swh-color-text-secondary` (user) or the same info/warning text token (tech, note) in both themes; the grey muted token measured 4.3:1 on those light backgrounds.
+
 ## Violet theme tokens (v4.0.0, opt-in)
 
 Activated when `body.swh-theme-violet` is present (toggled by `swh_settings_general.use_violet_theme`). Combined with `.swh-admin-theme-dark` for dark variant.

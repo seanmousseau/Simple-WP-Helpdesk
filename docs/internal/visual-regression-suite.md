@@ -116,7 +116,7 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `settings/07-webhooks-table`, `settings/07-webhooks-log` and `settings/07-webhooks-secret` (also the violet theme)
 - every settings tab (`settings/01-general` to `settings/10-tools`), in classic dark, Midnight and violet dark: text, form controls, buttons, "Existing keys" heading, API-key and webhook dialogs (v4.2.3)
 - `admin/inbox-light` (capture `inbox-dark`), and `admin/inbox-violet-dark` (4.2.3): odd, even and selected rows readable
-- `admin/editor-open` (capture `editor-open-dark`)
+- `admin/editor-open` (capture `editor-open-dark`), in classic dark, Midnight and violet dark (4.2.3): heading, metabox titles, client / technician / note bubbles with meta and timestamp readable
 - `portal/submit-form` (capture `submit-form-dark`)
 - `portal/portal-active` (capture `portal-active-dark`)
 
