@@ -7477,8 +7477,7 @@ _DARK_CANVAS = "#wpcontent"
 _SETTINGS_TABS = ("general", "routing", "portal", "emails", "messages",
                   "spam", "integrations", "canned", "templates", "tools")
 _TEXT_SELECTORS = "label, legend, h2, h3, h4, th, td, .description, button, p, input, select, textarea, a.button, .swh-apikey-modal-warning"
-_CONTROL_SELECTORS = ("input[type=text], input[type=email], input[type=number], input[type=url], "
-                      "input[type=password], select, textarea")
+_CONTROL_SELECTORS = ("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]), select, textarea")
 
 
 def _set_swh_option(group: str, key: str, value: str) -> None:
@@ -7487,6 +7486,36 @@ def _set_swh_option(group: str, key: str, value: str) -> None:
 
 def _get_flat_option(name: str) -> str:
     return wpcli(f"option get {name}").strip()
+
+
+_TABS_WITH_CONTROLS = ("general", "routing", "portal", "emails", "messages", "spam", "integrations", "tools")
+
+
+def _luminance(rgb: str) -> float:
+    r, g, b = [int(float(x)) for x in re.findall(r"[\d.]+", rgb)[:3]]
+    f = lambda v: (v / 255 / 12.92) if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def _rgb_ratio(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _assert_focus_ring(page: Page, label: str, selector: str, nth: int) -> None:
+    """A focused control shows a >= 2px outline with >= 3:1 against canvas and control background."""
+    page.locator(selector).nth(nth).focus()
+    st = page.evaluate(
+        """([sel, n]) => { const el = document.querySelectorAll(sel)[n]; const cs = getComputedStyle(el);
+        return { c: cs.outlineColor, w: parseFloat(cs.outlineWidth), s: cs.outlineStyle, bg: cs.backgroundColor }; }""",
+        [selector, nth])
+    canvas = ch.canvas_background(page, "#wpcontent")
+    ok = st["s"] == "solid" and st["w"] >= 2
+    check(f"{label}: focused control has a >= 2px solid outline", ok, str(st))
+    if ok:
+        r1, r2 = _rgb_ratio(st["c"], canvas), _rgb_ratio(st["c"], st["bg"])
+        check(f"{label}: focus ring >= 3:1 on canvas and control background", r1 >= 3 and r2 >= 3,
+              f"{st['c']} vs canvas {canvas} = {r1:.2f}, vs control {st['bg']} = {r2:.2f}")
 
 
 def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
@@ -7505,13 +7534,20 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
             page.locator(f"#swh-tab-{tab}").click(force=True)
             page.wait_for_timeout(150)
             ch.sweep_contrast(page, f"93 {tag}: {tab} tab text", f"#tab-{tab}", _TEXT_SELECTORS)
-            # Form-control borders on every tab are UI components: 3:1.
-            _visible = [i for i, v in enumerate(page.locator(f"#tab-{tab} {_CONTROL_SELECTORS.replace(', ', f', #tab-{tab} ')}")
+            # Form-control borders on every tab are UI components: 3:1. Every visible control is checked.
+            ctl = ", ".join(f"#tab-{tab} {c.strip()}" for c in _CONTROL_SELECTORS.split(","))
+            _visible = [i for i, v in enumerate(page.locator(ctl)
                                                 .evaluate_all("els => els.map(e => !!(e.offsetWidth || e.offsetHeight))")) if v]
-            for i in _visible[:4]:
-                ch.assert_contrast(page, f"93 {tag}: {tab} form-control border #{i}",
-                                   f"#tab-{tab} {_CONTROL_SELECTORS.replace(', ', f', #tab-{tab} ')}",
+            if tab in _TABS_WITH_CONTROLS:
+                check(f"93 {tag}: {tab} tab has visible form controls", bool(_visible), f"{ctl!r} matched none visible")
+            for i in _visible:
+                ch.assert_contrast(page, f"93 {tag}: {tab} form-control border #{i}", ctl,
                                    min_ratio=3.0, nth=i, prop="borderTopColor")
+            if tab in ("general", "routing") and _visible:
+                _assert_focus_ring(page, f"93 {tag}: {tab}", ctl, _visible[0])
+                btn = f"#tab-{tab} .button:not(.button-primary)"
+                if page.locator(btn).count():
+                    _assert_focus_ring(page, f"93 {tag}: {tab} button", btn, 0)
             if tab == "emails":
                 # Hard checks: row headers inside the tinted rows keep readable text.
                 for kind in ("muted", "info", "warning"):

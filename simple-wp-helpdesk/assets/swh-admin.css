@@ -672,6 +672,18 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete {
 	color: #fca5a5;
 	border-color: #fca5a5;
 }
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete:hover,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete:focus {
+	background: var( --swh-color-bg-highlight );
+	color: #fca5a5;
+	border-color: #fca5a5;
+}
+/* Visible focus ring (WCAG 2.4.7 / 1.4.11): WP's 1px box-shadow is only ~2.9:1 here. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(input, select, textarea, .button):focus,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(input, select, textarea, .button):focus-visible {
+	outline: 2px solid var( --swh-color-primary );
+	outline-offset: 2px;
+}
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-settings-group :is(input, select, textarea),
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table :is(input, select, textarea) {
 	color-scheme: dark;
