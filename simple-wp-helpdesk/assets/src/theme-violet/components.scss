@@ -43,6 +43,28 @@
 }
 .swh-theme-violet .swh-inbox-view-add { color: var(--swh-primary); }
 
+/* The violet-dark topbar is light (--swh-text-strong), so its hint needs a dark ink. */
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-palette-hint {
+    border-color: var(--swh-surface-elev);
+    color: var(--swh-surface-elev);
+    &:hover { color: var(--swh-surface-card); border-color: var(--swh-surface-card); }
+}
+
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-palette-hint kbd { color: #f1f5f9; }
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-row-check:focus-visible,
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-view-link:focus-visible,
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-view-add:focus-visible,
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-view-default-toggle:focus-visible {
+    outline: 2px solid var(--swh-primary);
+    outline-offset: 2px;
+}
+
+/* Chips row */
+.swh-theme-violet .swh-inbox-chips {
+    color: var(--swh-text-muted);
+    border-color: var(--swh-border);
+}
+
 /* List rows */
 .swh-theme-violet .swh-inbox-list { background: var(--swh-surface-card); }
 .swh-theme-violet.swh-admin-theme-dark .swh-inbox-chip { background: var(--swh-surface-elev); color: var(--swh-text-body); }

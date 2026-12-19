@@ -287,9 +287,59 @@ body.swh-admin-theme-dark:not(.swh-theme-violet) {
 		}
 	}
 
+	.swh-inbox-chips {
+		color: #cbd5e1;
+		border-bottom-color: #334155;
+	}
+
 	.swh-inbox-chip {
 		background: #334155;
 		color: #f1f5f9;
+	}
+
+	.swh-inbox-leftrail {
+		background: #1e293b;
+		border-right-color: #334155;
+
+		&-heading {
+			color: #cbd5e1;
+		}
+	}
+
+	.swh-inbox-view-link {
+		color: #cbd5e1;
+
+		&:hover {
+			background: #334155;
+			color: #f1f5f9;
+		}
+
+		&.is-active {
+			background: #0f172a;
+			color: #f1f5f9;
+			border-left-color: #93c5fd;
+		}
+	}
+
+	.swh-inbox-view-add {
+		color: #93c5fd;
+	}
+
+	.swh-inbox-view-default-toggle {
+		color: #cbd5e1;
+	}
+
+	.swh-inbox-row-check:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: 2px;
+	}
+
+	.swh-inbox-row:focus-visible,
+	.swh-inbox-view-link:focus-visible,
+	.swh-inbox-view-add:focus-visible,
+	.swh-inbox-view-default-toggle:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: -2px;
 	}
 
 	.swh-inbox-empty,

@@ -7598,6 +7598,23 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                 for part in ("title", "email", "age", "id"):
                     ch.assert_contrast(page, f"93 {tag}: inbox row {i} {part}",
                                        f".swh-inbox-row .swh-inbox-row-{part}", nth=i)
+            # Everything inside the inbox (chips row, sort, left rail, rows, states).
+            ch.sweep_contrast(page, f"93 {tag}: whole inbox text", ".swh-inbox",
+                              "*:not(.swh-inbox-view-default-toggle:not(.is-default))")
+            # Hover: text on the hovered row.
+            rows.nth(1).hover()
+            for part in ("title", "email", "age", "id"):
+                ch.assert_contrast(page, f"93 {tag}: hovered inbox row {part}",
+                                   f".swh-inbox-row .swh-inbox-row-{part}", nth=1)
+            # Keyboard focus rings: drawn on the row checkbox; >= 3:1 on the rail for a view link.
+            page.keyboard.press("Shift")
+            rows.nth(1).locator(".swh-inbox-row-check").focus()
+            style = page.evaluate("() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth; }")
+            ch.report(f"93 {tag}: inbox row checkbox focus ring drawn", not style.startswith("none"), f"outline {style}")
+            if ch.must_exist(page, f"93 {tag}: inbox view link exists", ".swh-inbox-view-link"):
+                page.locator(".swh-inbox-view-link").first.focus()
+                ch.assert_contrast(page, f"93 {tag}: inbox view link focus ring",
+                                   ".swh-inbox-view-link:focus-visible", min_ratio=3.0, prop="outlineColor")
             # Selected row: tick the first row's checkbox, then wait for the class.
             if ch.must_exist(page, f"93 {tag}: inbox row checkbox exists", ".swh-inbox-row .swh-inbox-row-check"):
                 rows.nth(0).locator(".swh-inbox-row-check").click()
