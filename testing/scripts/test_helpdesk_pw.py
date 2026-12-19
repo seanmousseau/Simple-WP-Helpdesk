@@ -5535,7 +5535,7 @@ def test_76_rest_auth(page: Page):
     key = create_api_key(page, scope="read", label="test_76_auth_read")
     check("76 rest auth: plaintext looks like swhk_* key",
           looks_like_plaintext_key(key["plaintext"]),
-          f"got prefix={key['plaintext'][:8]!r}")
+          "the key does not start with swhk_ (not printed: it is a secret)")
     check("76 rest auth: prefix exposed via API and table",
           isinstance(key.get("prefix"), str) and len(key["prefix"]) > 0)
 
