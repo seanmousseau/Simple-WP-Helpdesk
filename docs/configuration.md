@@ -253,12 +253,6 @@ The log never shows the body of an event, its headers or your secret.
 
 **Delete** removes the webhook and its delivery log.
 
-### Coming soon
-
-The Integrations tab lists this planned feature as a placeholder:
-
-- **Native integrations** — Slack, Microsoft Teams, Discord, Zapier (v4.3)
-
 ---
 
 ## Canned Responses

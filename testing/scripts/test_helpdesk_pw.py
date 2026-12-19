@@ -5479,7 +5479,7 @@ def test_74_portal_tab_csat_settings(page: Page):
 
 
 def test_75_integrations_tab(page: Page):
-    """v4.0.3 #472 — Integrations tab surfaces inbound webhook URL + secret and coming-soon placeholders.
+    """v4.0.3 #472 — Integrations tab surfaces the inbound webhook URL + secret, API keys and webhooks.
 
     NOTE: structural-only test. Field-level save-round-trip is covered by test_18
     (general/email persistence) which exercises the same form save loop. Adding a
@@ -5506,8 +5506,10 @@ def test_75_integrations_tab(page: Page):
     check("integrations tab #472: webhook URL displayed",
           'inbound-email' in panel.inner_text())
     panel_html = panel.inner_html()
-    for marker in ("REST API keys", "Outbound webhooks", "Native integrations"):
+    for marker in ("REST API keys", "Outbound webhooks"):
         check(f"integrations tab #472: tab mentions '{marker}'", marker in panel_html)
+    check("integrations tab: no 'Coming soon' native-integrations placeholder",
+          "Native integrations" not in panel_html)
 
     # Verify the moved-from location is empty.
     page.locator("#swh-tab-emails").click()

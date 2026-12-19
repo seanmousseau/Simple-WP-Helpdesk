@@ -8,6 +8,14 @@ starting from the next release after 1.8.
 
 ---
 
+## [Unreleased]
+
+### Removed
+
+- **"Coming soon: Native integrations" placeholder:** the Integrations tab no longer lists Slack, Microsoft Teams, Discord and Zapier as coming in v4.3. They are no longer planned. Outbound webhooks, the REST API and the action hooks connect the helpdesk to those services instead; the FAQ explains how.
+
+---
+
 ## [4.2.2] — 2026-12-18 — Concurrency & security
 
 ### Changed

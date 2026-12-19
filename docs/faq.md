@@ -139,13 +139,12 @@ The ticket editor in the admin is currently the classic post editor, not Gutenbe
 
 ### Can I integrate with Slack / Teams / Discord / Zapier?
 
-Native integrations are on the roadmap for v4.3. In the meantime:
+Not natively: there are no built-in Slack, Microsoft Teams, Discord or Zapier integrations, and none are planned. Connect them through what the plugin already provides:
 
-- The plugin fires action hooks for every lifecycle event (`swh_ticket_created`, `swh_ticket_replied`, `swh_ticket_status_changed`, etc.) — wire a small custom plugin to those hooks and POST to whatever endpoint you need.
-- The [inbound email webhook](inbound-webhook) accepts replies from any provider.
-- A public REST API for tickets is planned for v4.1.
-
-See the [project roadmap](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/roadmap.md).
+- **Outbound webhooks** (Settings → Integrations) send a signed HTTPS request for each ticket event. Point one at your own receiver, or at an automation service such as Make, n8n or Zapier's "Catch Hook", and post to Slack, Teams or Discord from there. See the [webhook receiver guide](developer/webhooks).
+- The **REST API** lets other tools read and update tickets with an API key. See [API keys](api-keys).
+- **Action hooks** fire for every lifecycle event (`swh_ticket_created`, `swh_ticket_replied`, `swh_ticket_status_changed` and others), for a small custom plugin. See [hooks](hooks).
+- The [inbound email webhook](inbound-webhook) accepts replies from any email provider.
 
 ---
 

@@ -1154,12 +1154,6 @@ function swh_render_settings_page() {
 				 */
 				swh_render_webhooks_section();
 				?>
-				<fieldset class="swh-settings-group swh-coming-soon" aria-label="<?php esc_attr_e( 'Coming in future releases', 'simple-wp-helpdesk' ); ?>">
-					<legend><?php esc_html_e( 'Coming soon', 'simple-wp-helpdesk' ); ?></legend>
-					<ul style="margin:0 0 0 20px;list-style:disc;">
-						<li><strong><?php esc_html_e( 'Native integrations', 'simple-wp-helpdesk' ); ?></strong> — <?php esc_html_e( 'Slack, Microsoft Teams, Discord, Zapier (v4.3).', 'simple-wp-helpdesk' ); ?></li>
-					</ul>
-				</fieldset>
 			</div>
 			<div id="tab-canned" class="swh-tab-content" role="tabpanel" aria-labelledby="swh-tab-canned" tabindex="0" style="display:none;">
 				<p class="description"><?php esc_html_e( 'Pre-written reply templates. Select one in the ticket editor to insert it into the reply field.', 'simple-wp-helpdesk' ); ?></p>
