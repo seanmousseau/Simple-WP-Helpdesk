@@ -139,6 +139,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$rec              = new \stdClass();
 		$rec->post        = array();
 		$rec->comment     = array();
+		$rec->comment_calls = array();
 		$rec->transients  = array();
 		$this->bump_sink  = &$rec->post;
 		WP_Mock::userFunction( 'update_post_meta', array(
@@ -148,8 +149,9 @@ final class InsertHelpdeskReplyTest extends TestCase {
 			},
 		) );
 		WP_Mock::userFunction( 'update_comment_meta', array(
-			'return' => function ( $id, $key ) use ( $rec ) {
-				$rec->comment[] = $key;
+			'return' => function ( $id, $key, $value = '' ) use ( $rec ) {
+				$rec->comment[]       = $key;
+				$rec->comment_calls[] = array( $id, $key, $value );
 				return true;
 			},
 		) );
@@ -328,7 +330,8 @@ final class InsertHelpdeskReplyTest extends TestCase {
 			'author_email'   => 'client@example.com',
 			'dispatch_email' => false,
 		) );
-		$this->assertSame( 1, count( array_keys( $rec->comment, '_is_user_reply', true ) ), '_is_user_reply is written exactly once.' );
+		$this->assertContains( array( 5005, '_is_user_reply', '1' ), $rec->comment_calls, 'update_comment_meta( 5005, _is_user_reply, 1 ) is called.' );
+		$this->assertCount( 1, array_keys( $rec->comment, '_is_user_reply', true ), '_is_user_reply is written exactly once.' );
 	}
 
 	public function test_client_reply_clears_unread_count_transient(): void {
@@ -341,7 +344,7 @@ final class InsertHelpdeskReplyTest extends TestCase {
 			'author_email'   => 'client@example.com',
 			'dispatch_email' => false,
 		) );
-		$this->assertSame( 1, count( array_keys( $rec->transients, 'swh_unread_count', true ) ), 'The unread-count transient is cleared exactly once.' );
+		$this->assertCount( 1, array_keys( $rec->transients, 'swh_unread_count', true ), 'The unread-count transient is cleared exactly once.' );
 	}
 
 	public function test_system_note_does_not_bump_version_unread_or_activity(): void {
