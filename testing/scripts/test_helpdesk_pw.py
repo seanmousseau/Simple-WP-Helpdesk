@@ -6879,9 +6879,9 @@ def test_86_webhooks_ssrf(page: Page):
         posts_before = wh.count_delivery_posts(wpcli)
 
         cases = [
-            ("http://127.0.0.1/", "https://"), ("https://127.0.0.1/", "not allowed"),
-            ("http://169.254.169.254/", "https://"), ("https://169.254.169.254/", "not allowed"),
-            ("http://10.0.0.1/", "https://"), ("https://10.0.0.1/", "not allowed"),
+            ("http://127.0.0.1/", "The URL must start with https://"), ("https://127.0.0.1/", "not allowed"),
+            ("http://169.254.169.254/", "The URL must start with https://"), ("https://169.254.169.254/", "not allowed"),
+            ("http://10.0.0.1/", "The URL must start with https://"), ("https://10.0.0.1/", "not allowed"),
         ]
         for i, (url, needle) in enumerate(cases):
             page.locator("#swh-webhooks-add").click()

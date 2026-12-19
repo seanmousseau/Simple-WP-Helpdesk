@@ -521,7 +521,7 @@ if __name__ == "__main__":
 
 Run it the same way as the PHP version: `python3 tests/webhook-examples/verify.py /tmp/body "$TIMESTAMP" "$SIGNATURE"` with `SWH_WEBHOOK_SECRET` and `SWH_NOW` set.
 
-A receiver on `http.server`, with the delivery IDs in SQLite. It works like the PHP one: one insert decides if a delivery is a repeat, a failure in your code rolls back and answers 500, and `SWH_DEDUP_DB` must point outside your web folder. Put it next to `verify.py`. If you use Flask, call `request.get_data()` before anything else reads the body, and do not use `request.json`. In Django, use `request.body`.
+A receiver on `http.server`, threaded; reads time out after 10 seconds, so a client that stops sending cannot block the others. The delivery IDs are in SQLite. It works like the PHP one: one insert decides if a delivery is a repeat, a failure in your code rolls back and answers 500, and `SWH_DEDUP_DB` must point outside your web folder. Put it next to `verify.py`. If you use Flask, call `request.get_data()` before anything else reads the body, and do not use `request.json`. In Django, use `request.body`.
 
 <!-- example:receive.py -->
 ```python
@@ -529,7 +529,8 @@ A receiver on `http.server`, with the delivery IDs in SQLite. It works like the 
 #
 #   SWH_WEBHOOK_SECRET=swhs_... SWH_DEDUP_DB=/var/lib/swh/seen.sqlite python3 receive.py
 #
-# It checks the signature, drops repeated deliveries and answers quickly.
+# It checks the signature, drops repeated deliveries and answers quickly. It is threaded,
+# and a client that stops sending is dropped after 10 seconds, so it cannot hold up the others.
 # Run it behind HTTPS. A real receiver must serve the URL you give the plugin over TLS.
 
 import json
@@ -537,11 +538,12 @@ import os
 import sqlite3
 import sys
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from verify import verify
 
 MAX_BODY_BYTES = 1048576
+PORT = int(os.environ.get("SWH_PORT", "8000"))
 SECRET = os.environ.get("SWH_WEBHOOK_SECRET", "")
 # The database of seen delivery IDs. Keep it outside the folder that your web server serves:
 # a file inside it could be downloaded.
@@ -558,6 +560,8 @@ def handle_event(event, db):
 
 
 class Receiver(BaseHTTPRequestHandler):
+    timeout = 10  # seconds to wait for the client to send; a slower read is dropped
+
     def reply(self, status):
         self.send_response(status)
         self.send_header("Content-Length", "0")
@@ -570,7 +574,11 @@ class Receiver(BaseHTTPRequestHandler):
             return self.reply(411)
         if length < 0 or length > MAX_BODY_BYTES:
             return self.reply(413)
-        body = self.rfile.read(length)  # the raw bytes, before any JSON decoding
+        try:
+            body = self.rfile.read(length)  # the raw bytes, before any JSON decoding
+        except OSError:  # the read timed out or the client left: close without answering
+            self.close_connection = True
+            return
 
         timestamp = self.headers.get("X-SWH-Timestamp")
         signature = self.headers.get("X-SWH-Signature")
@@ -620,7 +628,7 @@ if __name__ == "__main__":
     if not SECRET or not DATABASE:
         sys.stderr.write("Set SWH_WEBHOOK_SECRET and SWH_DEDUP_DB.\n")
         sys.exit(2)
-    HTTPServer(("127.0.0.1", 8000), Receiver).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Receiver).serve_forever()
 ```
 
 ---
