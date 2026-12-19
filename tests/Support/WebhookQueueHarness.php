@@ -66,6 +66,9 @@ trait WebhookQueueHarness {
 
 	private string $previous_log = '';
 
+	/** True once boot_queue() has replaced $GLOBALS['wpdb']. */
+	private bool $wpdb_swapped = false;
+
 	/** @var array<string, mixed> Transients set during the test. */
 	private array $transients = array();
 
@@ -78,6 +81,7 @@ trait WebhookQueueHarness {
 		$this->db->comment_meta = fn() => $this->comment_meta;
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wpdb']     = $this->db;
+		$this->wpdb_swapped  = true;
 		$this->log_file      = (string) tempnam( sys_get_temp_dir(), 'swh' );
 		$this->previous_log  = (string) ini_set( 'error_log', $this->log_file );
 
@@ -164,10 +168,13 @@ trait WebhookQueueHarness {
 				unlink( $this->log_file );
 			}
 		}
-		if ( null === $this->previous_wpdb ) {
-			unset( $GLOBALS['wpdb'] );
-		} else {
-			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		if ( $this->wpdb_swapped ) {
+			if ( null === $this->previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				$GLOBALS['wpdb'] = $this->previous_wpdb;
+			}
+			$this->wpdb_swapped = false;
 		}
 		self::reset_webhook_statics();
 		WP_Mock::tearDown();
