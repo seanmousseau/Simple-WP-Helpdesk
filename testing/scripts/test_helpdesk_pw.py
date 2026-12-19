@@ -5458,6 +5458,19 @@ def test_73_reports_range_and_drilldown(page: Page):
             "reports #359: 90d button becomes active",
             page.locator('.swh-range-btn[data-range="90d"].is-active').count() > 0,
         )
+        # Labels must not claim a fixed window once another range is picked.
+        page.wait_for_function(
+            "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+        )
+        label_text = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.swh-kpi-label, .swh-report-card-header h2'))"
+            ".map(e => e.textContent).join(' | ')"
+        )
+        check(
+            "reports #596: labels do not claim 30d / 30 Days / 8 Weeks after 90d",
+            not any(t in label_text for t in ('30d', '30 Days', '8 Weeks')),
+            f"labels={label_text!r}",
+        )
     else:
         skip("reports #359: 90d button click", "button not found — range bar may not have rendered")
 

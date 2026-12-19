@@ -117,7 +117,8 @@ const fetchReport = async ( type, range ) => {
 	}
 	const json = await response.json();
 	if ( ! json.success ) {
-		throw new Error( ( json.data && json.data.message ) || 'Server error' );
+		const i18n = ( window.swhReports && window.swhReports.i18n ) || {};
+		throw new Error( ( json.data && json.data.message ) || i18n.serverError || 'Server error' );
 	}
 	return json.data;
 };

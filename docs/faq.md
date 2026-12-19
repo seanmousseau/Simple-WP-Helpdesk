@@ -100,6 +100,8 @@ The Reports dashboard (**Tickets → Reports**) shows:
 - Status breakdown (doughnut chart)
 - Weekly trend (bar chart)
 
+All of these follow the range you pick on the range bar. The one-hour cache applies only to a page load without a range.
+
 SLA warn / breach thresholds are configurable in **Settings → General**. Breached tickets are highlighted in the ticket list with a colored badge, and a daily digest email summarizes breaches.
 
 ### Can I merge duplicate tickets?

@@ -19,7 +19,7 @@ The **Tickets → Reports** dashboard. KPI cards + four chart panels backed by A
 |---|---|---|
 | **KPI Cards** (4) | Total tickets, Open tickets, Avg resolution time, Avg first response | Aggregate query on `wp_posts` + `wp_postmeta` |
 | **Status Breakdown** | Doughnut chart by status | Group-by `_ticket_status` |
-| **Weekly Trend** | Bar chart, last 7 days | Group-by ticket created day |
+| **Weekly Trend** | Bar chart, selected range | Group-by ticket created day |
 | **Avg Resolution Time** | Number on KPI card; trend over time computed in same endpoint | Diff between `post_date` and the resolved `swh_ticket_status_changed` timestamp meta |
 | **Avg First Response** | Number on KPI card | Diff between `post_date` and first `helpdesk_reply` from a staff user |
 
@@ -65,6 +65,7 @@ A fresh install with no tickets shows zeroes / empty charts, not "loading" — e
 
 - The page renders the cards with a "loading" placeholder.
 - Fetching is owned by `reports-v2` (see `swh:report-refresh` above); the first fetch uses the saved range, default 30 days.
+- Card and KPI labels are range-neutral (`Avg. Resolution`, `Weekly Trend`, ...): never name a fixed window such as "30d" in a label, because the range bar changes it. Total and Open filter on created date; the resolution averages filter on modified date (unchanged).
 - Chart.js renders on the event; a range click updates the existing chart rather than stacking a new one.
 - All charts have explicit `aria-label`s on the `<canvas>` for screen readers.
 - KPI value updates announce via `aria-live="polite"` (see `accessibility.md`).

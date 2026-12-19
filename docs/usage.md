@@ -124,11 +124,11 @@ Go to **Tickets → Reports** to view the reporting dashboard:
 |--------|-------------|
 | **KPI Cards** | Total tickets, Open tickets, Avg resolution time, Avg first response time |
 | **Status Breakdown** | Doughnut chart showing ticket counts by status |
-| **Weekly Trend** | Bar chart of ticket volume over the past 7 days |
+| **Weekly Trend** | Bar chart of ticket volume over the selected range |
 | **Avg Resolution Time** | Average time from ticket creation to resolution |
 | **Avg First Response** | Average time from ticket creation to first staff reply |
 
-Report data is cached for one hour. The KPI cards load asynchronously after page load.
+Pick a range (7d, 30d, 90d, YTD or custom) with the range bar; every card and chart follows the selected range, and card titles do not name a fixed window. Report data is cached for one hour on a page load without a range. The KPI cards load asynchronously after page load.
 
 ### Inbound Email Webhook
 
