@@ -359,11 +359,11 @@ Tick each tab below:
 - **Expect:** Tile values change between ranges (unless the test data is genuinely identical). Active button is visually distinct.
 - **Verify:** Eye check.
 
-### 7.3 — Prior-period comparison delta chip
+### 7.3 — Change chips show direction
 
-- **Do:** Enable "Compare to prior period" if not already on.
-- **Expect:** Delta chip appears next to each KPI showing a percentage change.
-- **Verify:** Chip is visible AND its color reflects the direction of change (red for worsening metrics, green for improving).
+- **Do:** Open Reports on a site with tickets in both the range and the range before it. Pick `30d`, then `90d`.
+- **Expect:** The four report cards each show a change chip with an arrow, a percentage and green or red; lower resolution time, first-response time and open backlog are green. Total and weekly volume stay grey.
+- **Verify:** Each chip has hidden text ("better", "worse" or "no change") that a screen reader reads. The status chip starts with "Open", the weekly chip with "Opened".
 
 ### 7.4 — Dark mode visual sanity (**partly scripted**)
 

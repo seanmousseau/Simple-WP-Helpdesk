@@ -65,16 +65,25 @@ function swh_enqueue_reporting_assets( $hook ) {
 		SWH_VERSION,
 		true
 	);
+	$swh_defs            = swh_get_defaults();
+	$swh_closed_status   = swh_get_string_option( 'swh_closed_status', is_string( $swh_defs['swh_closed_status'] ) ? $swh_defs['swh_closed_status'] : 'Closed' );
+	$swh_resolved_status = swh_get_string_option( 'swh_resolved_status', is_string( $swh_defs['swh_resolved_status'] ) ? $swh_defs['swh_resolved_status'] : 'Resolved' );
 	wp_localize_script(
 		'swh-reports',
 		'swhReports',
 		array(
-			'ajaxurl'  => admin_url( 'admin-ajax.php' ),
-			'ajaxUrl'  => admin_url( 'admin-ajax.php' ),
-			'nonce'    => wp_create_nonce( 'swh_report_data' ),
-			'inboxUrl' => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
-			'i18n'     => array(
+			'ajaxurl'      => admin_url( 'admin-ajax.php' ),
+			'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
+			'nonce'        => wp_create_nonce( 'swh_report_data' ),
+			'inboxUrl'     => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
+			// The Open KPI counts every status except these two (swh_report_kpi_data_query).
+			'doneStatuses' => array( $swh_closed_status, $swh_resolved_status ),
+			'i18n'         => array(
 				'opened'           => __( 'Opened', 'simple-wp-helpdesk' ),
+				'open'             => __( 'Open', 'simple-wp-helpdesk' ),
+				'delta_better'     => __( ' — better', 'simple-wp-helpdesk' ),
+				'delta_worse'      => __( ' — worse', 'simple-wp-helpdesk' ),
+				'delta_same'       => __( ' — no change', 'simple-wp-helpdesk' ),
 				'closed'           => __( 'Closed', 'simple-wp-helpdesk' ),
 				'loadError'        => __( 'Could not load report data.', 'simple-wp-helpdesk' ),
 				'requestFailed'    => __( 'Request failed.', 'simple-wp-helpdesk' ),

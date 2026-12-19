@@ -66,6 +66,16 @@ A fresh install with no tickets shows zeroes / empty charts, not "loading" — e
 - The page renders the cards with a "loading" placeholder.
 - Fetching is owned by `reports-v2` (see `swh:report-refresh` above); the first fetch uses the saved range, default 30 days.
 - Card and KPI labels are range-neutral (`Avg. Resolution`, `Weekly Trend`, ...): never name a fixed window such as "30d" in a label, because the range bar changes it. Total and Open filter on created date; the resolution averages filter on modified date (unchanged).
+- **Change chips (4.2.3).** Each of the four cards shows a chip built by `reports-v2` with `textContent`: an arrow, the percentage and a visually hidden suffix (`screen-reader-text`), so direction is never colour alone. `directionClass( key, pct )` returns `is-neutral` when `|pct| < 0.05`, otherwise `is-good` for a decrease and `is-bad` for an increase on the lower-is-better keys. Text for the hidden suffix comes from `swhReports.i18n` (`delta_better`, `delta_worse`, `delta_same`).
+
+  | Chip (`data-delta-for`) | Compares | Reads | Direction |
+  |---|---|---|---|
+  | `status_breakdown` | Count of the statuses the Open KPI counts (every status except the configured closed and resolved ones, `swhReports.doneStatuses`) | `Open ↑ 12.3%` | lower is better |
+  | `avg_resolution_time` | `avg_seconds` | `↑ 12.3%` | lower is better |
+  | `first_response_time` | `avg_seconds` | `↑ 12.3%` | lower is better |
+  | `weekly_trend` | Sum of `opened` over the weeks | `Opened ↑ 12.3%` | always neutral |
+
+  Total volume stays neutral (more tickets is not good or bad). A prior value of 0 reads `— no prior data`. `directionClass` is exported on `window.swhReportsV2` for the Playwright suite.
 - Chart.js renders on the event; a range click updates the existing chart rather than stacking a new one.
 - All charts have explicit `aria-label`s on the `<canvas>` for screen readers.
 - KPI value updates announce via `aria-live="polite"` (see `accessibility.md`).

@@ -398,6 +398,14 @@ relying on colour alone.
 
 ## v4.1 primitives
 
+### Report change chip (`.swh-report-delta`)
+
+**Status:** Shipped in 4.2.3 (#596).
+**Used by:** Tickets → Reports cards (status, weekly trend, resolution time, first-response time).
+**Files:** `simple-wp-helpdesk/assets/src/reports-v2/index.js`, `simple-wp-helpdesk/assets/src/reports-v2/style.scss`.
+
+A pill with an arrow (`↑`, `↓`, `→`), a percentage and a hidden `.screen-reader-text` suffix (better, worse, no change). Modifiers: `.is-good` (success tokens), `.is-bad` (error tokens), `.is-neutral` (grey). The pill carries its own background and text colour, so it reads the same in the light, dark and midnight schemes. Hook for tests: `data-delta-for="<report type>"`.
+
 ### Webhook table and status badge (`.swh-webhooks-table`, `.swh-webhook-status`)
 
 **Status:** Shipped in 4.2.0 (#371 UI, #376).

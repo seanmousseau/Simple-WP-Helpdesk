@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-19T18:31:17+00:00\n"
+"POT-Creation-Date: 2026-12-19T18:56:09+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -44,7 +44,7 @@ msgid "Docs"
 msgstr ""
 
 #: admin/class-reporting-ui.php:22
-#: admin/class-reporting-ui.php:141
+#: admin/class-reporting-ui.php:150
 msgid "Helpdesk Reports"
 msgstr ""
 
@@ -52,151 +52,167 @@ msgstr ""
 msgid "Reports"
 msgstr ""
 
-#: admin/class-reporting-ui.php:77
+#: admin/class-reporting-ui.php:82
 msgid "Opened"
 msgstr ""
 
-#: admin/class-reporting-ui.php:78
+#: admin/class-reporting-ui.php:83
+msgid "Open"
+msgstr ""
+
+#: admin/class-reporting-ui.php:84
+msgid " — better"
+msgstr ""
+
+#: admin/class-reporting-ui.php:85
+msgid " — worse"
+msgstr ""
+
+#: admin/class-reporting-ui.php:86
+msgid " — no change"
+msgstr ""
+
+#: admin/class-reporting-ui.php:87
 msgid "Closed"
 msgstr ""
 
-#: admin/class-reporting-ui.php:79
+#: admin/class-reporting-ui.php:88
 msgid "Could not load report data."
 msgstr ""
 
-#: admin/class-reporting-ui.php:80
+#: admin/class-reporting-ui.php:89
 msgid "Request failed."
 msgstr ""
 
-#: admin/class-reporting-ui.php:81
+#: admin/class-reporting-ui.php:90
 msgid "Server error"
 msgstr ""
 
 #. translators: %s: average CSAT rating out of 5, e.g. 4.3
-#: admin/class-reporting-ui.php:83
+#: admin/class-reporting-ui.php:92
 #, php-format
 msgid "%s / 5"
 msgstr ""
 
 #. translators: %d: number of CSAT ratings (singular form)
 #. translators: %d: number of CSAT ratings (plural form)
-#: admin/class-reporting-ui.php:85
-#: admin/class-reporting-ui.php:87
+#: admin/class-reporting-ui.php:94
+#: admin/class-reporting-ui.php:96
 #, php-format
 msgid "%d rating"
 msgid_plural "%d ratings"
 msgstr[0] ""
 msgstr[1] ""
 
-#: admin/class-reporting-ui.php:88
+#: admin/class-reporting-ui.php:97
 msgid "No ratings yet"
 msgstr ""
 
-#: admin/class-reporting-ui.php:136
+#: admin/class-reporting-ui.php:145
 #: admin/class-reporting.php:28
 #: admin/class-settings.php:1370
 #: simple-wp-helpdesk.php:273
 msgid "Permission denied."
 msgstr ""
 
-#: admin/class-reporting-ui.php:140
+#: admin/class-reporting-ui.php:149
 msgid "Skip to report content"
 msgstr ""
 
-#: admin/class-reporting-ui.php:143
+#: admin/class-reporting-ui.php:152
 msgid "Reporting time range"
 msgstr ""
 
-#: admin/class-reporting-ui.php:145
+#: admin/class-reporting-ui.php:154
 msgid "7d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:146
+#: admin/class-reporting-ui.php:155
 msgid "30d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:147
+#: admin/class-reporting-ui.php:156
 msgid "90d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:148
+#: admin/class-reporting-ui.php:157
 msgid "YTD"
 msgstr ""
 
-#: admin/class-reporting-ui.php:149
+#: admin/class-reporting-ui.php:158
 msgid "Custom"
 msgstr ""
 
-#: admin/class-reporting-ui.php:152
+#: admin/class-reporting-ui.php:161
 msgid "From"
 msgstr ""
 
-#: admin/class-reporting-ui.php:155
+#: admin/class-reporting-ui.php:164
 msgid "To"
 msgstr ""
 
-#: admin/class-reporting-ui.php:158
+#: admin/class-reporting-ui.php:167
 msgid "Apply"
 msgstr ""
 
-#: admin/class-reporting-ui.php:161
+#: admin/class-reporting-ui.php:170
 msgid "Period:"
 msgstr ""
 
-#: admin/class-reporting-ui.php:163
+#: admin/class-reporting-ui.php:172
 msgid "vs prior:"
 msgstr ""
 
-#: admin/class-reporting-ui.php:167
+#: admin/class-reporting-ui.php:176
 msgid "Key performance indicators"
 msgstr ""
 
-#: admin/class-reporting-ui.php:169
+#: admin/class-reporting-ui.php:178
 msgid "View all tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:173
+#: admin/class-reporting-ui.php:182
 msgid "Total Tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:175
+#: admin/class-reporting-ui.php:184
 msgid "View open tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:179
+#: admin/class-reporting-ui.php:188
 msgid "Open Tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:185
+#: admin/class-reporting-ui.php:194
 msgid "Avg. Resolution"
 msgstr ""
 
-#: admin/class-reporting-ui.php:191
+#: admin/class-reporting-ui.php:200
 msgid "Avg. First Response"
 msgstr ""
 
-#: admin/class-reporting-ui.php:202
+#: admin/class-reporting-ui.php:211
 msgid "Satisfaction (CSAT)"
 msgstr ""
 
-#: admin/class-reporting-ui.php:209
+#: admin/class-reporting-ui.php:218
 msgid "Tickets by Status"
 msgstr ""
 
-#: admin/class-reporting-ui.php:216
 #: admin/class-reporting-ui.php:225
+#: admin/class-reporting-ui.php:234
 msgid "No ticket data yet."
 msgstr ""
 
-#: admin/class-reporting-ui.php:220
+#: admin/class-reporting-ui.php:229
 msgid "Weekly Trend"
 msgstr ""
 
-#: admin/class-reporting-ui.php:229
+#: admin/class-reporting-ui.php:238
 msgid "Avg. Resolution Time"
 msgstr ""
 
-#: admin/class-reporting-ui.php:236
+#: admin/class-reporting-ui.php:245
 msgid "First Response Time"
 msgstr ""
 

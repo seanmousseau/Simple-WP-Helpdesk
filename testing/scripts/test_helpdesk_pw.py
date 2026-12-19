@@ -28,6 +28,7 @@ Requirements (testing/.venv):
     pip install -r testing/requirements.txt
     playwright install chromium
 """
+import calendar
 import json
 import os
 import re
@@ -5440,6 +5441,101 @@ def test_73_reports_range_and_drilldown(page: Page):
         for sid in seed_ids:
             wpcli(f"post delete {sid} --force")
 
+    # ── #596: change chips carry direction (colour, arrow and hidden text) ───
+    # A custom 2-day range 12..10 days back and the 2 days before it. Prior window:
+    # one ticket resolved in 1h and one Open; current: one resolved in 5h and two
+    # Open, so resolution time is up (worse) and Open is up (worse).
+    def _day(n, hour):
+        return time.strftime('%Y-%m-%d', time.gmtime(time.time() - n * 86400)) + f" {hour:02d}:00:00"
+
+    chip_ids = []
+    spec = (
+        ("prior-fast", _day(13, 10), 'Closed', 3600),
+        ("prior-open", _day(13, 12), 'Open', None),
+        ("cur-slow", _day(11, 6), 'Closed', 5 * 3600),
+        ("cur-open-a", _day(11, 12), 'Open', None),
+        ("cur-open-b", _day(11, 13), 'Open', None),
+    )
+    try:
+        for label, created, status, took in spec:
+            raw = wpcli(
+                "post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='CLAUDE-TEST-chip-{label}' --post_date='{created}' "
+                f"--post_date_gmt='{created}' --post_author=1 --porcelain"
+            ).strip()
+            check(f"reports #596 chips: seeded {label}", raw.isdigit(), f"got {raw!r}")
+            if not raw.isdigit():
+                continue
+            chip_ids.append(raw)
+            wpcli(f"post meta update {raw} _ticket_status '{status}'")
+            if took:
+                resolved = calendar.timegm(time.strptime(created, '%Y-%m-%d %H:%M:%S')) + took
+                modified = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(resolved))
+                wpcli(f"post meta update {raw} _resolved_timestamp {resolved}")
+                wpcli(
+                    "eval \"global \\$wpdb; \\$wpdb->update(\\$wpdb->posts, "
+                    f"array('post_modified_gmt' => '{modified}', 'post_modified' => '{modified}'), "
+                    f"array('ID' => {raw}));\""
+                )
+        start = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 12 * 86400))
+        end = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 10 * 86400))
+        page.goto(reports_url)
+        page.evaluate(
+            "r => localStorage.setItem('swh_reports_range', JSON.stringify(r))",
+            {"start": start, "end": end, "mode": "shift", "preset": "custom"},
+        )
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+        # A painted chip gains an is-* class (the unpainted placeholder has none).
+        page.wait_for_function(
+            "() => ['avg_resolution_time', 'weekly_trend', 'status_breakdown'].every("
+            "k => document.querySelector(`.swh-report-delta[data-delta-for=\"${k}\"]`).classList.length > 1)",
+            timeout=10000,
+        )
+        page.wait_for_timeout(500)
+
+        res_chip = page.locator('.swh-report-delta[data-delta-for="avg_resolution_time"]')
+        res_cls = res_chip.get_attribute('class') or ''
+        check("reports #596 chips: resolution chip is-bad when resolution slows",
+              'is-bad' in res_cls, f"class={res_cls!r} text={res_chip.inner_text()!r}")
+        check("reports #596 chips: resolution chip has hidden 'worse' text",
+              'worse' in (res_chip.locator('.screen-reader-text').text_content() or ''))
+        check("reports #596 chips: resolution chip shows an up arrow",
+              '↑' in res_chip.inner_text())
+        colours = page.evaluate(
+            "() => { const c = (el) => getComputedStyle(el).color + '|' + getComputedStyle(el).backgroundColor;"
+            "const bad = document.querySelector('.swh-report-delta.is-bad');"
+            "const probe = document.createElement('span'); probe.className = 'swh-report-delta is-neutral';"
+            "document.querySelector('.swh-report-grid').appendChild(probe);"
+            "const neutral = c(probe); probe.remove();"
+            "return { bad: bad ? c(bad) : null, neutral }; }"
+        )
+        check("reports #596 chips: is-bad colours differ from is-neutral",
+              bool(colours['bad']) and colours['bad'] != colours['neutral'], f"{colours!r}")
+
+        trend_chip = page.locator('.swh-report-delta[data-delta-for="weekly_trend"]')
+        trend_text = trend_chip.inner_text()
+        check("reports #596 chips: weekly_trend chip is neutral and reads Opened",
+              'is-neutral' in (trend_chip.get_attribute('class') or '') and trend_text.startswith('Opened'),
+              f"text={trend_text!r}")
+        status_chip = page.locator('.swh-report-delta[data-delta-for="status_breakdown"]')
+        status_text = status_chip.inner_text()
+        check("reports #596 chips: status_breakdown chip reads Open (not Total)",
+              status_text.startswith('Open') and 'is-bad' in (status_chip.get_attribute('class') or ''),
+              f"text={status_text!r} class={status_chip.get_attribute('class')!r}")
+
+        fns = page.evaluate(
+            "() => { const d = window.swhReportsV2.directionClass; return ["
+            "d('avg_resolution_time', 12), d('avg_resolution_time', -12), d('weekly_trend', 12),"
+            "d('avg_resolution_time', 0.01), d('first_response_time', 3), d('status_breakdown', -3)]; }"
+        )
+        check("reports #596 chips: directionClass pure function",
+              fns == ['is-bad', 'is-good', 'is-neutral', 'is-neutral', 'is-bad', 'is-good'], f"{fns!r}")
+    finally:
+        for sid in chip_ids:
+            wpcli(f"post delete {sid} --force")
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+
     page.goto(reports_url)
     page.wait_for_load_state("networkidle")
 
@@ -7296,7 +7392,7 @@ def test_90_reports_csat_tile(page: Page):
             f"--post_title='CLAUDE-TEST-csat-{label}' --post_author=1 --porcelain"
         ).strip()
         if not raw.isdigit():
-            skip("90 csat: setup", f"could not create ticket {label}")
+            check(f"90 csat: ticket {label} created", False, f"wp post create returned {raw!r}")
             continue
         seeded.append(raw)
         wpcli(f"post meta update {raw} _ticket_status 'Closed'")
@@ -7317,6 +7413,8 @@ def test_90_reports_csat_tile(page: Page):
         page.wait_for_load_state("networkidle")
 
     try:
+        check("90 csat: all five fixture tickets were created", len(seeded) == 5,
+              f"created {len(seeded)} of 5")
         if len(seeded) == 5:
             wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
             load_reports()
