@@ -165,6 +165,7 @@ Every check above applies in dark mode too. A focus ring that's visible in light
 ### Automated checks
 
 - **Lighthouse** via Chrome DevTools MCP: `mcp__plugin_chrome-devtools-mcp_chrome-devtools__lighthouse_audit` on every new page or major UI change. Accessibility category must score ≥ 95.
+- **Computed contrast sweep** (E2E sections 93 and 94, `testing/scripts/contrast_helpers.py`) — measures each named element's computed `color` against its effective background (ancestor walk, alpha composited) and asserts WCAG 2.2 ratio: 4.5:1 text, 3:1 large text, borders and icons. Covers admin and portal in dark themes, classic and violet.
 - **`chrome-devtools-mcp:a11y-debugging` skill** — use when reviewing UI work for semantic HTML, ARIA, focus, keyboard nav, tap targets, contrast.
 
 ### Manual checks per PR
