@@ -12,13 +12,13 @@ starting from the next release after 1.8.
 
 ### Changed
 
-- Uploads: a new upload is stored as `<name>-<16 random hex characters>.<ext>`. Downloads and emails still show the original name. Files uploaded before this version keep their names (#619).
+- Uploads: a new upload is stored as `<name>-<16 random hex characters>.<ext>`. Downloads and emails still show the original name, and files uploaded before this version keep their names (#619).
 - REST: `PATCH /swh/v1/tickets/{id}` with `expected_version` validates every field before it claims the version, so a patch that mixes valid and invalid fields is refused whole (`400`, nothing stored, version unchanged). Without `expected_version`, the valid fields are still stored (and raise the version) before the `400`, as before (#590).
 - REST: a database error while a ticket version is claimed returns `500` with the new error code `swh_rest_server_error` (never a `409` conflict). The inbox drawer reports it as `version_unavailable`, and a bulk ticket as `server_error` (#590).
 - Inbox drawer: a value it cannot accept (a bad status, priority or assignee, say) now answers `400` with a message, and nothing is stored (#590).
 - A valid request with `expected_version` that stores values the ticket already holds still raises the ticket version once. A merge raises the target ticket's version once (#590).
 - Webhooks: an event that was stored before a webhook was paused and enabled again is no longer sent after the resume. The delivery fails as `subscription_paused`. The state of a webhook gains `resumed_at` (#587, #623).
-- Dependabot now opens its pull requests against `dev`. Dev dependencies carry `overrides` for four patched transitives (`markdownlint-cli`, `katex`, `css-what`, `glob`), and `npm audit` reports 0 (#622).
+- Dependabot now opens its pull requests against `dev`. Dev dependencies carry `overrides` for four patched transitives (`markdownlint-cli`, `katex`, `css-what`, `glob`) (#622).
 
 ### Fixed
 
@@ -33,9 +33,9 @@ starting from the next release after 1.8.
 
 ### Security
 
-- Uploads: new file names carry a random suffix, so a name that retention deleted is never issued again and an old link can never open another ticket's file with the same name (#619).
+- Uploads: because a stored name is never issued twice, an old link to a file that retention deleted can no longer open another ticket's file that later took the same name (#619).
 - Uploads: a client link to a file on a merged reply is refused when the ticket the reply now belongs to is marked by retention, so a freed file name cannot open another ticket's file through the old link (#619).
-- Build tooling: the open Dependabot and code-scanning alerts are cleared with npm `overrides`, CodeQL fixes and GitHub Action bumps. None of it ships in the plugin (#622, #614).
+- Build tooling: the open code-scanning alerts are cleared with CodeQL fixes and GitHub Action bumps, and the Dependabot alerts with the `overrides` above. None of it ships in the plugin (#622, #614).
 
 ## [4.2.1] — 2026-12-18 — Correctness patch
 

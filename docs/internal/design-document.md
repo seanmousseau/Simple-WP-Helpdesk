@@ -65,7 +65,7 @@ Plugin-internal constants (defined in `simple-wp-helpdesk/simple-wp-helpdesk.php
 
 | Constant | Purpose |
 |---|---|
-| `SWH_VERSION` | Single source of truth for the version string (`4.2.1` at HEAD). |
+| `SWH_VERSION` | Single source of truth for the version string (`4.2.2` at HEAD). |
 | `SWH_PLUGIN_DIR` | `plugin_dir_path(__FILE__)` of the bootstrap. Module files use this, never `__FILE__`. |
 | `SWH_PLUGIN_URL` | `plugin_dir_url(__FILE__)`. |
 | `SWH_PLUGIN_FILE` | The bootstrap path. Passed to `register_*_hook()` and `plugin_basename()`. |
