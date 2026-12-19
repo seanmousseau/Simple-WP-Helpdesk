@@ -42,7 +42,7 @@ from contextlib import contextmanager, suppress
 from urllib.parse import urlparse
 
 import pytest
-from playwright.sync_api import sync_playwright, Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright, Page, expect, TimeoutError as PlaywrightTimeoutError
 
 # Semantic selector helpers — see _selectors.py for the policy.
 from _selectors import (
@@ -7591,19 +7591,27 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
         ch.must_exist(page, f"93 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2)
         rows = page.locator(".swh-inbox-row")
         if rows.count() >= 2:
-            bgs = [rows.nth(i).evaluate("el => getComputedStyle(el).backgroundColor") for i in (0, 1)]
+            bgs = [ch.effective_background(page, ".swh-inbox-row", nth=i) for i in (0, 1)]
             ch.report(f"93 {tag}: inbox rows are not white", "rgb(255, 255, 255)" not in bgs, f"row backgrounds {bgs}")
             ch.report(f"93 {tag}: odd and even inbox rows differ", bgs[0] != bgs[1], f"row backgrounds {bgs}")
             for i in (0, 1):
                 for part in ("title", "email", "age", "id"):
                     ch.assert_contrast(page, f"93 {tag}: inbox row {i} {part}",
                                        f".swh-inbox-row .swh-inbox-row-{part}", nth=i)
-            # Selected row: tick the first row's checkbox.
-            rows.nth(0).locator(".swh-inbox-row-check").click()
-            if ch.must_exist(page, f"93 {tag}: selected inbox row exists", ".swh-inbox-row.is-selected"):
-                for part in ("title", "email", "age", "id"):
-                    ch.assert_contrast(page, f"93 {tag}: selected inbox row {part}",
-                                       f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
+            # Selected row: tick the first row's checkbox, then wait for the class.
+            if ch.must_exist(page, f"93 {tag}: inbox row checkbox exists", ".swh-inbox-row .swh-inbox-row-check"):
+                rows.nth(0).locator(".swh-inbox-row-check").click()
+                selected_ok = True
+                try:
+                    expect(page.locator(".swh-inbox-row.is-selected").first).to_be_visible(timeout=5000)
+                except AssertionError:
+                    selected_ok = False
+                check(f"93 {tag}: selected inbox row exists after ticking the checkbox", selected_ok,
+                      "no .swh-inbox-row.is-selected within 5s")
+                if selected_ok:
+                    for part in ("title", "email", "age", "id"):
+                        ch.assert_contrast(page, f"93 {tag}: selected inbox row {part}",
+                                           f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
 
 
 @pytest.mark.slow

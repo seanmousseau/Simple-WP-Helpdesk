@@ -195,6 +195,11 @@ def canvas_background(page, selector: str) -> str:
     )
 
 
+def effective_background(page, selector: str, *, nth: int = 0) -> str:
+    """Effective (composited, ancestor-resolved) rgb() background of the nth match."""
+    return str(_measure(page, selector, nth, "color")["bg"])
+
+
 def selftest(page, check) -> None:
     """Unconditional helper self-test on known WCAG pairs (always a hard check)."""
     page.set_content(

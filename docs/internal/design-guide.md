@@ -82,6 +82,8 @@ See `js-architecture.md`. The short version: vanilla JS, `@wordpress/scripts` bu
 
 **Dark canvas rule (4.2.3).** The dark schemes flip tokens, so the WordPress canvas must go dark too. One rule under `body.swh-helpdesk-admin.swh-admin-theme-dark` sets `#wpcontent, #wpbody-content` to `--swh-color-bg` (violet: `--swh-surface-page`). `.wrap` text, headings, legends, labels, descriptions and `.nav-tab` states read tokens there. The scope is the plugin-screen body class, so `/wp-admin/index.php` and other screens keep the light canvas. Do not add token colours on text that sits on the canvas without this rule; do not add colours outside the existing dark palette.
 
+**Inbox rows (4.2.3).** `.swh-inbox`, `-list`, `-row` (odd `#0f172a`, even `#1e293b`, hover and selected `#1e3a5f`), `-id`, `-email`, `-age`, chips, empty, loading and error states have a `body.swh-admin-theme-dark:not(.swh-theme-violet)` branch in `admin-inbox/style.scss`. Violet dark reads its own tokens in `theme-violet/components.scss` (`.swh-inbox-list` on `--swh-surface-card`, even rows on `--swh-surface-elev`). Light rows keep `#fff` / `#f6f7f7`.
+
 ## Violet theme tokens (v4.0.0, opt-in)
 
 Activated when `body.swh-theme-violet` is present (toggled by `swh_settings_general.use_violet_theme`). Combined with `.swh-admin-theme-dark` for dark variant.

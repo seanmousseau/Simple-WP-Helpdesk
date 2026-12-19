@@ -526,6 +526,8 @@ risk needing a token rewrite.
 **Recommended base:** No `@wordpress/components` equivalent; closest is a custom slide-in panel. Likely needs to be built from scratch using token primitives — start from `--swh-shadow-lg`, `--swh-z-modal`, and reuse `.swh-panel-group` for sectioning.
 **Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
 
+**Inbox rows, dark (4.2.3).** `.swh-inbox-row` and its id, email and age cells change colour under `body.swh-admin-theme-dark` (classic and Midnight) and `.swh-theme-violet` tokens (violet dark). Contrast is checked by `test_93`.
+
 ### `.swh-virtual-list` (inbox virtualization)
 
 **Status:** Not yet built.

@@ -44,7 +44,12 @@
 .swh-theme-violet .swh-inbox-view-add { color: var(--swh-primary); }
 
 /* List rows */
+.swh-theme-violet .swh-inbox-list { background: var(--swh-surface-card); }
+.swh-theme-violet.swh-admin-theme-dark .swh-inbox-chip { background: var(--swh-surface-elev); color: var(--swh-text-body); }
+.swh-theme-violet .swh-inbox-empty,
+.swh-theme-violet .swh-inbox-loading { color: var(--swh-text-muted); }
 .swh-theme-violet .swh-inbox-row {
+    color: var(--swh-text-body);
     border-color: var(--swh-border);
     &:nth-child(even) { background: var(--swh-surface-elev); }
     &:hover { background: var(--swh-primary-soft-bg); }
