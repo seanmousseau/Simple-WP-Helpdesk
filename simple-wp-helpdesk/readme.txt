@@ -76,7 +76,7 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 
 = 4.2.2 =
 * Security: New uploads get a random suffix in their stored name, so a deleted file's name is never reused and an old link cannot open another ticket's file. Downloads and emails still show the original name. (#619)
-* Fixed: Two requests that hold the same ticket version can no longer both succeed; one gets 409 and writes nothing. A database error while checking the version now returns 500 (`swh_rest_server_error`). (#590)
+* Fixed: Two requests that hold the same ticket version can no longer both succeed; one gets 409 and writes nothing. A database error while claiming the version on a write now returns 500 (`swh_rest_server_error`); on the read-only paths (empty patch, mark-read) a database error while reading the version can still answer 409. (#590)
 * Fixed: Simultaneous webhook changes (saves, failures, pauses, results) no longer overwrite each other. (#587, #623)
 * Changed: A PATCH with `expected_version` that mixes valid and invalid fields is refused whole. The inbox drawer answers 400 with a message for a value it cannot accept.
 * Changed: Webhook events stored before a webhook was paused and enabled again are not sent after the resume.

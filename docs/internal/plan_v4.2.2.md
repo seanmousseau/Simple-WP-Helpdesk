@@ -251,7 +251,7 @@ Paths under `simple-wp-helpdesk/`. Every point below was read in the code and is
 - Docs: `docs/internal/contract-cron.md:162`
 
 - [ ] **Step 1: Failing tests**
-  - `test_a_reclaim_between_settle_and_its_meta_write_keeps_the_reclaim_result`: `SqliteWpdb::before_query` runs `reclaim_stale(now+301)` at settle's first meta write. Assert `_swh_webhook_error` = `interrupted` and `_code` = 0.
+  - `test_a_sweep_between_settle_and_its_meta_write_finds_a_fresh_claim_and_keeps_the_result`: `SqliteWpdb::before_query` runs `reclaim_stale(now+301)` at settle's first meta write. Assert `_swh_webhook_error` = `interrupted` and `_code` = 0.
   - `test_a_pause_and_resume_after_the_claim_is_not_sent`: inside the `is_active` read, pause then resume. Assert there is no HTTP call and the row fails with `subscription_paused`.
 - [ ] **Step 2: Run them and see them fail.**
 - [ ] **Step 3: Implement.**

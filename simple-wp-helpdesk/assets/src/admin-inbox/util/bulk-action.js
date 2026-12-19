@@ -58,7 +58,7 @@ export const describeSkipped = ( conflicts ) => {
 
 /**
  * Dispatch a bulk action across selected tickets. Server applies optimistic
- * concurrency per ticket via TicketVersion::check(); response separates
+ * concurrency per ticket via TicketVersion::claim(); response separates
  * succeeded ids from conflicts.
  *
  * @param {string}   action     One of: status, assign, priority, tag, close.
