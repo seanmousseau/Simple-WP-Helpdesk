@@ -407,7 +407,7 @@ function swh_handle_bulk_status( $redirect_to, $action, $post_ids ) {
 	$resolved_status = swh_get_option( 'general', 'resolved_status', $defs['swh_resolved_status'] );
 	$count           = 0;
 	foreach ( $post_ids as $post_id ) {
-		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+		if ( (int) $post_id < 1 || ! current_user_can( 'edit_post', $post_id ) ) {
 			continue;
 		}
 		$old_status = get_post_meta( (int) $post_id, '_ticket_status', true );

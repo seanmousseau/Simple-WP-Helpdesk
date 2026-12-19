@@ -72,12 +72,15 @@ class TechniciansController extends WP_REST_Controller {
 				'role__in' => array( 'administrator', 'technician' ),
 				'orderby'  => 'display_name',
 				'order'    => 'ASC',
-				'fields'   => array( 'ID', 'display_name' ),
+				'fields'   => 'all',
 			)
 		);
 
 		$out = array();
 		foreach ( $users as $u ) {
+			if ( ! $u instanceof \WP_User ) {
+				continue;
+			}
 			$out[] = array(
 				'id'   => (int) $u->ID,
 				'name' => (string) $u->display_name,

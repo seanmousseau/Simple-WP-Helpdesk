@@ -198,7 +198,7 @@ function swh_set_option( string $group, string $key, $value ): bool {
  *
  * @since 4.0.0
  * @param array<mixed> $deps Raw dependency list from the asset manifest.
- * @return array<int, string> Filtered to only registered handles.
+ * @return list<non-empty-string> Filtered to only registered handles.
  */
 function swh_filter_known_script_deps( array $deps ): array {
 	$out = array();
@@ -955,7 +955,7 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
  * @return bool True on success, false if either post is invalid or both are the same.
  */
 function swh_merge_tickets( int $source_id, int $target_id ): bool {
-	if ( $source_id === $target_id ) {
+	if ( $source_id < 1 || $target_id < 1 || $source_id === $target_id ) {
 		return false;
 	}
 	$source = get_post( $source_id );
@@ -1164,7 +1164,7 @@ function swh_get_unread_reply_count(): int {
 			'no_found_rows'  => true,
 		)
 	);
-	$count = count( $query->posts );
+	$count = is_array( $query->posts ) ? count( $query->posts ) : 0;
 	if ( ! $restricted ) {
 		set_transient( 'swh_unread_count', $count, 5 * MINUTE_IN_SECONDS );
 	}
@@ -1346,8 +1346,7 @@ if ( ! function_exists( 'swh_enqueue_toast_script' ) ) {
 			$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 			if ( is_array( $asset ) ) {
 				if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
-					// Keep only string dependency handles to satisfy wp_enqueue_script's signature.
-					$deps = array_values( array_filter( $asset['dependencies'], 'is_string' ) );
+					$deps = swh_filter_known_script_deps( $asset['dependencies'] );
 				}
 				if ( isset( $asset['version'] ) && is_string( $asset['version'] ) ) {
 					$version = $asset['version'];

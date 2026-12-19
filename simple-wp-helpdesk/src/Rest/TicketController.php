@@ -358,7 +358,7 @@ class TicketController extends WP_REST_Controller {
 				)
 			);
 		}
-		if ( ! empty( $patch['mark_read'] ) ) {
+		if ( $id > 0 && ! empty( $patch['mark_read'] ) ) {
 			// Drawer dispatches this after rendering the unread indicator so the
 			// operator gets a brief visual cue before the badge clears. No
 			// version bump — clearing the read-state is not a content change

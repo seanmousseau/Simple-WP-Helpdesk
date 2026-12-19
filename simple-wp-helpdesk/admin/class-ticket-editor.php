@@ -153,7 +153,7 @@ function swh_add_ticket_meta_boxes() {
 	$screen = get_current_screen();
 	if ( $screen && 'helpdesk_ticket' === $screen->post_type ) {
 		global $post;
-		if ( $post instanceof WP_Post && '1' === get_post_meta( $post->ID, '_swh_unread', true ) ) {
+		if ( $post instanceof WP_Post && $post->ID > 0 && '1' === get_post_meta( $post->ID, '_swh_unread', true ) ) {
 			delete_post_meta( $post->ID, '_swh_unread' );
 			delete_transient( 'swh_unread_count' );
 		}
@@ -625,7 +625,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	// When ticket is reassigned, clear the post lock and suppress lock reads for
 	// 3 minutes. A simple delete_post_meta is not enough because the previous
 	// editor's browser heartbeat can re-set the lock before the page reloads.
-	if ( $assigned_to !== $old_assigned_to ) {
+	if ( $post_id > 0 && $assigned_to !== $old_assigned_to ) {
 		delete_post_meta( $post_id, '_edit_lock' );
 		set_transient( 'swh_lock_clear_' . $post_id, 1, 3 * MINUTE_IN_SECONDS );
 		add_filter(
