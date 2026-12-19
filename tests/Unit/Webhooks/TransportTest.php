@@ -374,6 +374,18 @@ final class TransportTest extends TestCase {
 		$this->assertSame( array( 'X-Test' => 'yes', 'Referer' => '' ), $this->http->sent[0]['args']['headers'] );
 	}
 
+	public function test_a_lower_case_referer_header_from_a_filter_is_removed(): void {
+		$this->http->add( 'http_request_args', static function ( $args ) {
+			$args['headers']['referer'] = 'https://elsewhere.example/';
+			$args['headers']['REFERER'] = 'https://elsewhere.example/';
+			return $args;
+		}, 20 );
+
+		$this->send();
+
+		$this->assertSame( array( 'X-Test' => 'yes', 'Referer' => '' ), $this->http->sent[0]['args']['headers'] );
+	}
+
 	public function test_response_body_is_never_kept_or_decoded(): void {
 		// Requests decodes whatever it keeps, with no size limit (gzip, deflate and compress).
 		$this->http->wire_body = (string) gzencode( (string) gzencode( str_repeat( "\0", 100000 ) ) );

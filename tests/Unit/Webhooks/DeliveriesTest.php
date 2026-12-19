@@ -966,7 +966,6 @@ final class DeliveriesTest extends TestCase {
 		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
 
 		$this->assertSame( 'swh_sending', $this->status_of( $id ) );
-		$this->assertSame( '', $this->meta( $id, 'error' ) );
 	}
 
 	public function test_delete_for_subscription_removes_all_its_deliveries(): void {
@@ -1137,15 +1136,85 @@ final class DeliveriesTest extends TestCase {
 		$this->assertTrue( Deliveries::ticket_gone( 4242 ) );
 	}
 
-	public function test_fail_queued_reports_false_when_one_delivery_could_not_be_failed(): void {
+	public function test_fail_queued_reports_false_when_a_chunk_could_not_be_failed(): void {
 		$first           = $this->enqueue();
 		$second          = $this->enqueue();
-		$this->db->fails = fn( $sql ) => 1 === preg_match( '/^UPDATE wp_posts .* WHERE ID = ' . $first . ' /', $sql );
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'UPDATE wp_posts' );
 
 		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
 
 		$this->db->fails = null;
-		$this->assertSame( array( 'swh_queued', 'swh_failed' ), array( $this->status_of( $first ), $this->status_of( $second ) ), 'The others are still failed.' );
+		$this->assertSame( array( 'swh_queued', 'swh_queued' ), array( $this->status_of( $first ), $this->status_of( $second ) ) );
 		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+		$this->assertSame( array( 'swh_failed', 'swh_failed' ), array( $this->status_of( $first ), $this->status_of( $second ) ) );
+	}
+
+	public function test_fail_queued_leaves_the_status_alone_when_the_reason_could_not_be_written(): void {
+		$id              = $this->enqueue();
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'UPDATE wp_postmeta' );
+
+		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'Reason first, status after.' );
+	}
+
+	public function test_fail_queued_stores_the_reason_before_it_changes_the_status(): void {
+		$id    = $this->enqueue();
+		$order = array();
+		$this->db->before_query = function ( string $sql ) use ( &$order ): void {
+			if ( 0 === strpos( $sql, 'UPDATE wp_postmeta' ) ) {
+				$order[] = 'meta';
+			} elseif ( 0 === strpos( $sql, 'UPDATE wp_posts' ) ) {
+				$order[] = 'status';
+			}
+		};
+
+		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
+
+		$this->assertSame( array( 'meta', 'status' ), $order );
+		$this->assertSame( 'subscription_paused', $this->meta( $id, 'error' ) );
+	}
+
+	public function test_fail_queued_gives_a_delivery_without_a_reason_row_its_reason(): void {
+		$id = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_pausing_with_1000_queued_deliveries_uses_few_queries(): void {
+		for ( $i = 0; $i < 1000; $i++ ) {
+			$this->write_meta( $this->seed_delivery( 'swh_queued', $this->sub['id'] ), '_swh_webhook_error', '' );
+		}
+		$before = count( $this->db->queries );
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertLessThan( 15, count( $this->db->queries ) - $before );
+		$count = fn( string $sql ) => (int) $this->db->pdo->query( $sql )->fetchColumn();
+		$this->assertSame( 0, $count( "SELECT COUNT(*) FROM wp_posts WHERE post_status = 'swh_queued'" ) );
+		$this->assertSame( Deliveries::KEEP_FINISHED, $count( "SELECT COUNT(*) FROM wp_posts WHERE post_status = 'swh_failed'" ), 'Trimmed once, to the keep limit.' );
+		$this->assertSame( Deliveries::KEEP_FINISHED, $count( "SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = '_swh_webhook_error' AND meta_value = 'subscription_paused'" ) );
+	}
+
+	public function test_orphan_delivery_meta_is_swept(): void {
+		$id = $this->seed_delivery( 'swh_failed', $this->sub['id'] );
+		foreach ( array( '_swh_webhook_code', '_swh_webhook_duration_ms', '_swh_webhook_error' ) as $key ) {
+			$this->write_meta( $id, $key, '1' );
+		}
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'DELETE FROM wp_postmeta' );
+		Deliveries::delete_for_subscription( $this->sub['id'] );
+		$this->db->fails = null;
+		$this->assertSame( 8, count( $this->read_meta( $id ) ), 'The post is gone, its meta is left behind.' );
+		$this->assertNull( $this->status_of( $id ) );
+		$this->write_meta( $id, 'unrelated', 'keep' );
+
+		Deliveries::reclaim_stale( time() );
+
+		$this->assertSame( array( 'unrelated' ), array_keys( $this->read_meta( $id ) ) );
+		$runs = count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) );
+		Deliveries::reclaim_stale( time() );
+		$this->assertCount( $runs, $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ), 'Once a day.' );
 	}
 }

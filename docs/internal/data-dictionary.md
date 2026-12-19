@@ -210,6 +210,8 @@ Storage shape introduced by #356. Each group is a single top-level option holdin
 
 **`swh_rl_*` are NOT transients** — they are stored as options whose value is the expiry time. `swh_release_rate_limit()` deletes a lock early when the portal action saved nothing. The key `portal_<action>_<id>_unsaved` limits email to staff about messages that could not be saved. Uninstall deletes `swh_rl_*` and `_swh_rl_*`. This is intentional: transients are flushed by aggressive object-cache resets that some hosts run. See `swh_is_rate_limited()` at `helpers.php:777-794`.
 
+**Webhook orphan sweep (4.2.2, #587, #623).** Transient `swh_webhook_orphan_sweep` (value `1`, one day): keeps `Deliveries::sweep_orphans()` to one run a day. It only gates work; it is not a lock. Uninstall deletes `_transient_swh_*` options already.
+
 **Webhook resend limit (4.2.0, #375).** `RateLimiter` bucket `swh_rl_wh_redeliver_<user_id>`: a transient plus the option floor `_swh_rl_swh_rl_wh_redeliver_<user_id>`, both holding `{ count, window_start }`. 10 resends per 60 seconds per admin. Only a resend that could work uses the allowance. Removed by uninstall (it deletes `_swh_rl_*`) and expired by its TTL.
 
 ## Taxonomy
