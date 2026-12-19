@@ -367,10 +367,10 @@ Tick each tab below:
 
 ### 7.4 — Dark mode visual sanity (**partly scripted**)
 
-- **Do:** Run `python3 testing/extended/capture_screenshots.py`. The script logs in as admin, toggles `Settings → General → Admin theme` through each of `light` / `dark` / `auto`, and captures the inbox, settings, and reports pages at each setting. PNGs land in `testing/extended/screenshots/<timestamp>/`.
-- **Expect:** Three screenshots per page × three themes = 9 files, no failures reported.
-- **Verify:** Open the 9 PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
-- **Manual supplement:** Also open the portal in a private (non-admin) window. Confirm `Portal → Theme = Auto` respects your OS-level preference. (The capture script is admin-only.)
+- **Do:** Run `python3 testing/extended/capture_screenshots.py` (add `--self-check` to also assert the DOM hooks). The script signs in once, uses the host the login lands on for every request, and switches themes through the real controls on **Settings → Portal → Theme** (`swh_admin_theme` and `swh_portal_theme`, saved and reloaded to confirm). It captures the inbox, settings and reports pages and the portal lookup page (`WP_PORTAL_PAGE`) at `light`, `dark` and `auto`. `auto` is driven two ways: the admin pages run with the user's admin colour set to `midnight` (Profile → Admin Color Scheme), and the portal is captured with `prefers-color-scheme` emulated as `dark` and again as `light`. When it finishes it restores the original theme settings and admin colour. PNGs land in `testing/extended/screenshots/<timestamp>/`.
+- **Expect:** 13 files and no failures: 3 admin pages × 3 themes = 9, plus portal `light`, `dark`, `auto-dark` and `auto-light` = 4. Exit 1 means a capture, a DOM check or the restore failed; without `WP_PORTAL_PAGE` the 4 portal files are skipped.
+- **Verify:** Open the PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
+- **Manual supplement:** Also open the portal in a private (non-admin) window on a device set to a dark OS preference. Confirm `Portal → Theme = Auto` follows it.
 
 - [ ] Section 7 complete.
 
