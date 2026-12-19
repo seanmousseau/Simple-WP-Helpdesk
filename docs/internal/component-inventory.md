@@ -398,6 +398,8 @@ relying on colour alone.
 
 ---
 
+**Portal v2 ticket view, dark (4.2.3).** `.swh-portal-v2` reads `--swh-surface-card`, `--swh-surface-elev`, `--swh-text-*`, `--swh-border`, `--swh-primary`; in dark these come from the `--swh-color-*` set via `:where()` (violet overrides win). New local tokens: `--swh-border-strong` (staff bubble border, 3:1), `--swh-warn-bg`/`--swh-warn-fg` (`.swh-pill-priority`) and `--swh-notice-bg`/`--swh-notice-fg` (composer-error banner); in light they fall back to `--swh-color-warning-bg`/`-text` (4.96:1). No new colours. Checked by `test_94`.
+
 **Inbox rows, dark (4.2.3).** `.swh-inbox-row` and its id, email and age cells change colour under `body.swh-admin-theme-dark` (classic and Midnight) and `.swh-theme-violet` tokens (violet dark). Contrast is checked by `test_93`. The chips row, left rail (view links, add, default toggle) and focus rings follow the same palette; test_93 sweeps the whole `.swh-inbox`.
 
 ## v4.1 primitives

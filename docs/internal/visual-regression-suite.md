@@ -119,6 +119,7 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `admin/editor-open` (capture `editor-open-dark`), in classic dark, Midnight and violet dark (4.2.3): heading, metabox titles, client / technician / note bubbles with meta and timestamp readable
 - `portal/submit-form` (capture `submit-form-dark`)
 - `portal/portal-active` (capture `portal-active-dark`)
+- `portal/ticket-dark` (4.2.3): ticket view in Dark and Auto on a dark device, classic and violet: bubbles, header, composer, priority pill, composer-error banner and CSAT widget readable
 
 For frontend: toggle OS appearance to Dark (or set portal theme to `Dark`).
 For admin: switch the active WP user's Profile → Color Scheme to **Midnight**.

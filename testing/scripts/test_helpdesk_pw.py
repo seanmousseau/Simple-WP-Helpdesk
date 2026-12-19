@@ -7803,6 +7803,7 @@ def test_94_portal_dark_contrast(page: Page):
             wpcli(f"post meta update {ticket_id} _ticket_name 'CLAUDE-TEST Client'")
             wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
             wpcli(f"post meta update {ticket_id} _ticket_token contrast94token")
+            wpcli(f"post meta update {ticket_id} _ticket_priority High")
             php = (
                 "foreach ( array( array('Customer says hi','_is_user_reply'), array('Staff replies','') ) as $r ) { "
                 f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
@@ -7832,10 +7833,48 @@ def test_94_portal_dark_contrast(page: Page):
                         ch.assert_contrast(page, f"94 {v} ticket: {author} bubble text", sel)
                         ch.assert_contrast(page, f"94 {v} ticket: {author} bubble border (3:1)", sel,
                                            min_ratio=3.0, prop="borderTopColor")
+                ch.must_exist(page, f"94 {v} ticket: priority pill exists", ".swh-pill-priority")
+                ch.assert_contrast(page, f"94 {v} ticket: priority pill", ".swh-pill-priority")
                 ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
                                   ".swh-portal-v2",
-                                  "h1, h2, h3, label, textarea, .swh-pill, .swh-pill-status, .swh-pill-priority, "
-                                  "[class*=banner], [class*=csat] button, [class*=csat] p")
+                                  "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-pill-status, "
+                                  ".swh-pill-priority, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-portal-v2-composer-error, "
+                                  ".swh-portal-v2-attachment-chip, .swh-alert, [class*=banner], [class*=csat] button, "
+                                  "[class*=csat] p")
+                # Closed ticket: CSAT widget and the composer-error banner (hidden until it fires).
+                wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                if ch.must_exist(page, f"94 {v} ticket: CSAT widget exists", "#swh-csat"):
+                    ch.assert_contrast(page, f"94 {v} ticket: CSAT prompt", "#swh-csat p strong")
+                    ch.assert_contrast(page, f"94 {v} ticket: CSAT skip link", "#swh-csat-skip")
+                    ch.sweep_contrast(page, f"94 {v} ticket: CSAT widget", "#swh-csat", "p, a, button, strong, div")
+                wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                page.evaluate("""() => { const c = document.querySelector('.swh-portal-v2-composer');
+                    if (c && !c.querySelector('.swh-portal-v2-composer-error')) { const e = document.createElement('p');
+                    e.className = 'swh-portal-v2-composer-error'; e.textContent = 'CLAUDE-TEST error'; c.appendChild(e); } }""")
+                ch.assert_contrast(page, f"94 {v} ticket: composer error banner", ".swh-portal-v2-composer-error")
+            # Auto on a dark device: the ticket view follows the device (no data-swh-theme).
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                wpcli("option update swh_portal_theme auto")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                page.emulate_media(color_scheme="dark")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                ch.report(f"94 {v} ticket auto on dark device: wrapper dark", bg == ("rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"), f"got {bg}")
+                for author in ("customer", "staff"):
+                    ch.assert_contrast(page, f"94 {v} ticket auto+dark: {author} bubble text", f'[data-message-author="{author}"] .swh-msg-bubble')
+                ch.assert_contrast(page, f"94 {v} ticket auto+dark: staff bubble border (3:1)", '[data-message-author="staff"] .swh-msg-bubble',
+                                   min_ratio=3.0, prop="borderTopColor")
+                ch.assert_contrast(page, f"94 {v} ticket auto+dark: priority pill", ".swh-pill-priority")
+                ch.sweep_contrast(page, f"94 {v} ticket auto+dark: whole ticket view", ".swh-portal-v2",
+                                  "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach")
             # Pinned theme vs device scheme on the ticket view: wrapper surface only.
             for violet in (False, True):
                 v = "violet" if violet else "classic"
