@@ -22,8 +22,15 @@ final class TicketControllerTest extends TestCase {
 	protected function tearDown(): void { WP_Mock::tearDown(); }
 
 	public function test_register_routes_registers_3_routes(): void {
-		WP_Mock::userFunction( 'register_rest_route', [ 'times' => 3 ] );
+		$calls = array();
+		WP_Mock::userFunction( 'register_rest_route', [
+			'return' => function ( ...$args ) use ( &$calls ) {
+				$calls[] = $args;
+				return true;
+			},
+		] );
 		( new TicketController() )->register_routes();
+		$this->assertCount( 3, $calls );
 	}
 
 	public function test_get_item_returns_full_payload(): void {

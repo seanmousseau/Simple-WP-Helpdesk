@@ -199,7 +199,6 @@ trait ReplyPathHarness {
 					return false;
 				}
 				$this->comment_meta[ $id ][ $key ] = $value;
-				$this->events[]                    = array( 'comment_meta', $id, $key, $value );
 				return true;
 			},
 			'wp_insert_comment'     => function ( $args ) {
@@ -314,7 +313,6 @@ trait ReplyPathHarness {
 				$id                     = $this->next_post_id++;
 				$this->post_meta[ $id ] = array();
 				$this->inserted[ $id ]  = $args;
-				$this->events[]         = array( 'insert_post', $id, $args );
 				return $id;
 			},
 			// Like core, deleting a post removes its meta.

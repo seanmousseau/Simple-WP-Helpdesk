@@ -321,37 +321,27 @@ final class InsertHelpdeskReplyTest extends TestCase {
 	public function test_client_reply_sets_is_user_reply_meta(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5005 ) );
-		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
-		WP_Mock::userFunction( 'update_comment_meta', array(
-			'args'  => array( 5005, '_is_user_reply', '1' ),
-			'times' => 1,
-		) );
-		$this->permissive_meta_writes();
+		$rec = $this->record_writes();
 
 		swh_insert_helpdesk_reply( 42, array(
 			'body'           => 'Client here',
 			'author_email'   => 'client@example.com',
 			'dispatch_email' => false,
 		) );
-		$this->assertTrue( true ); // Expectation is the `times => 1` above.
+		$this->assertSame( 1, count( array_keys( $rec->comment, '_is_user_reply', true ) ), '_is_user_reply is written exactly once.' );
 	}
 
 	public function test_client_reply_clears_unread_count_transient(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 5006 ) );
-		WP_Mock::userFunction( 'delete_transient', array(
-			'args'   => array( 'swh_unread_count' ),
-			'times'  => 1,
-			'return' => true,
-		) );
-		$this->permissive_meta_writes();
+		$rec = $this->record_writes();
 
 		swh_insert_helpdesk_reply( 42, array(
 			'body'           => 'Client here',
 			'author_email'   => 'client@example.com',
 			'dispatch_email' => false,
 		) );
-		$this->assertTrue( true ); // Expectation is the `times => 1` above.
+		$this->assertSame( 1, count( array_keys( $rec->transients, 'swh_unread_count', true ) ), 'The unread-count transient is cleared exactly once.' );
 	}
 
 	public function test_system_note_does_not_bump_version_unread_or_activity(): void {

@@ -330,6 +330,7 @@ Rules for these sections:
 - Hardcoding ticket IDs across sections — use the shared `state` dict.
 - Raising on non-zero `wpcli()` return — it is a normal result for absent meta.
 - A unit test that uses a plugin function without loading its file. A test file must load every function it uses (`require_once` in `setUp()`, or stub it with `WP_Mock::userFunction()`); it must not depend on another file having run first. `make phpunit-isolated` runs each file alone to catch this.
+- WP_Mock `times` expectations are not assertions; end such a test with a real assertion or `addToAssertionCount()`. `phpunit.xml` sets `failOnRisky`, so a test with no assertion fails.
 - Restoring global state inline at the end of a test. Harness state (`$GLOBALS['wpdb']`, `error_log`, static caches such as `Events::$records`) is restored in `tearDown()`, not inline, so a failing assertion cannot leak it into the next test. `WebhookQueueHarness::reset_webhook_statics()` clears the webhook statics.
 
 ## CI configuration
