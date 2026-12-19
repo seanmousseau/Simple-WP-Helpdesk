@@ -176,7 +176,14 @@
     color: var(--swh-text-body);
     background: var(--swh-surface-page);
 }
-.swh-theme-violet .swh-helpdesk-wrapper a { color: var(--swh-link); }
+.swh-theme-violet .swh-helpdesk-wrapper a:not(:where(.swh-btn)) { color: var(--swh-link); }
+/* Anchor buttons ("My tickets" View) keep button colours; the link rule above
+   would otherwise paint violet text on the violet fill. */
+.swh-theme-violet .swh-helpdesk-wrapper .swh-btn {
+    background: var(--swh-primary);
+    color: var(--swh-primary-fg);
+    &:hover, &:focus { background: var(--swh-primary-hover); color: var(--swh-primary-fg); }
+}
 .swh-theme-violet .swh-helpdesk-wrapper input,
 .swh-theme-violet .swh-helpdesk-wrapper textarea,
 .swh-theme-violet .swh-helpdesk-wrapper select {

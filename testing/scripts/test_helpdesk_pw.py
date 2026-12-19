@@ -7465,9 +7465,8 @@ def test_90_reports_csat_tile(page: Page):
 
 
 # ── v4.2.3 PR 4: dark mode and contrast sweeps (#596, #593) ──────────────────
-# Named-element contrast sweeps. They are the red baseline for Tasks 4.2-4.8:
-# unless SWH_CONTRAST_STRICT=1, a failing assertion is reported as a skipped
-# "KNOWN-RED" line with its measured ratio. Task 4.8 removes the gate.
+# Named-element contrast sweeps: every assertion is a hard check() that names
+# the selector, both colours and the measured ratio.
 
 import contrast_helpers as ch  # noqa: E402
 
@@ -7635,8 +7634,7 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
 
-    The helper self-test runs unconditionally. Named-element sweeps are the red
-    baseline for Tasks 4.2-4.8 (KNOWN-RED unless SWH_CONTRAST_STRICT=1).
+    The helper self-test runs first; the named-element sweeps are hard checks.
     """
     print("\n[93] Admin dark contrast (#596, #593)")
 
@@ -7778,12 +7776,14 @@ def test_94_portal_dark_contrast(page: Page):
 
     Covers the submit form (Auto/Light/Dark x device colour scheme, classic and
     violet), the v2 ticket view in dark, and the "My tickets" View buttons.
-    KNOWN-RED unless SWH_CONTRAST_STRICT=1 (see test_93).
     """
     print("\n[94] Portal dark contrast (#596, #593)")
 
     saved_theme = _get_flat_option("swh_portal_theme")
     saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
+    csat_was = wpcli("eval \"echo var_export(swh_get_option('portal','csat_enabled',true),true);\"").strip()
+    # The CSAT widget only renders when enabled; earlier sections may have turned it off.
+    wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
     ticket_id = ""
     try:
         for violet in (False, True):
@@ -7831,8 +7831,9 @@ def test_94_portal_dark_contrast(page: Page):
                     sel = f'[data-message-author="{author}"] .swh-msg-bubble'
                     if ch.must_exist(page, f"94 {v} ticket: {author} bubble exists", sel):
                         ch.assert_contrast(page, f"94 {v} ticket: {author} bubble text", sel)
-                        ch.assert_contrast(page, f"94 {v} ticket: {author} bubble border (3:1)", sel,
-                                           min_ratio=3.0, prop="borderTopColor")
+                        if author == "staff":  # the customer bubble has no border
+                            ch.assert_contrast(page, f"94 {v} ticket: {author} bubble border (3:1)", sel,
+                                               min_ratio=3.0, prop="borderTopColor")
                 ch.must_exist(page, f"94 {v} ticket: priority pill exists", ".swh-pill-priority")
                 ch.assert_contrast(page, f"94 {v} ticket: priority pill", ".swh-pill-priority")
                 ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
@@ -7911,6 +7912,7 @@ def test_94_portal_dark_contrast(page: Page):
         page.emulate_media(color_scheme="no-preference")
         if ticket_id:
             wpcli(f"post delete {ticket_id} --force")
+        wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
         wpcli(f"option update swh_portal_theme {saved_theme or 'auto'}")
         _set_swh_option("general", "use_violet_theme", "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 

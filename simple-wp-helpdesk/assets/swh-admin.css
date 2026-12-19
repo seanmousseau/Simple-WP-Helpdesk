@@ -589,9 +589,11 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state {
 	border-color: var( --swh-color-border );
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-canned-item,
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-tmpl-item,
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-rule-row {
-	background-color: var( --swh-color-bg );
-	border-color: var( --swh-color-border );
+	/* !important: canned and template rows carry an inline light background. */
+	background-color: var( --swh-color-bg ) !important;
+	border-color: var( --swh-color-border ) !important;
 	color: var( --swh-color-text );
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark #swh-tabs [role="tab"] {

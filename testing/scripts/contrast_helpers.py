@@ -10,16 +10,10 @@ The foreground alpha is multiplied by the element's and its ancestors'
 `opacity`; opacity on a background-bearing ancestor is not applied to its
 background layer.
 
-Gating: the dark-mode sections 93/94 are the red baseline until Tasks 4.2-4.8
-land. Unless SWH_CONTRAST_STRICT=1 is set, a failing named-element assertion
-is recorded as a skipped "KNOWN-RED" line (with the measured ratio) instead of
-a failure. Task 4.8 (the last fix) removes the gate.
+Every named-element assertion is a hard check(): a failure names the selector,
+the two colours and the measured ratio.
 """
 from __future__ import annotations
-
-import os
-
-STRICT = os.environ.get("SWH_CONTRAST_STRICT", "") == "1"
 
 _check = None
 _skip = None
@@ -133,20 +127,17 @@ def contrast_ratio(page, selector: str, *, nth: int = 0, large: bool = False,
 
 
 def must_exist(page, label: str, selector: str, *, min_count: int = 1) -> bool:
-    """Hard check (never KNOWN-RED): a named element must be present."""
+    """Hard check : a named element must be present."""
     n = page.locator(selector).count()
     _check(label, n >= min_count, f"{selector!r} matched {n} element(s), expected >= {min_count}")
     return n >= min_count
 
 
 def report(label: str, ok: bool, detail: str) -> None:
-    """check() for a named-element assertion; downgraded to KNOWN-RED unless strict."""
+    """check() for a named-element assertion."""
     if _check is None:
         raise RuntimeError("contrast_helpers.configure(check, skip) not called")
-    if ok or STRICT:
-        _check(label, ok, detail)
-    else:
-        _skip(f"KNOWN-RED {label}", detail)
+    _check(label, ok, detail)
 
 
 def assert_contrast(page, label: str, selector: str, *, min_ratio: float | None = None,
@@ -154,7 +145,7 @@ def assert_contrast(page, label: str, selector: str, *, min_ratio: float | None 
     """check() that selector's text (or `prop`) meets min_ratio on its effective bg.
 
     min_ratio defaults to 4.5, or 3.0 for large text (`large=True` or measured
-    24px / 18.66px bold). A missing element is a hard failure, never KNOWN-RED.
+    24px / 18.66px bold). A missing element is a hard failure.
     """
     if _check is None:
         raise RuntimeError("contrast_helpers.configure(check, skip) not called")
