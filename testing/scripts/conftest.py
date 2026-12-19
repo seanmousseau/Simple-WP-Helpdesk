@@ -15,35 +15,21 @@ import pytest
 
 # ── .env loading ──────────────────────────────────────────────────────────────
 
-def _load_dotenv():
-    candidates = [
-        os.path.join(os.path.dirname(__file__), "..", ".env"),
-        "testing/.env",
-        ".env",
-    ]
-    for path in candidates:
-        path = os.path.normpath(path)
-        if not os.path.isfile(path):
-            continue
-        with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key = key.strip()
-                val = val.strip()
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-                    val = val[1:-1]
-                if key and key not in os.environ:
-                    os.environ[key] = val
-        return
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from env_loader import load_env  # noqa: E402
+
+# Modules that need neither a browser nor a WordPress target.
+_UNIT_ONLY = {"test_env_loader"}
+
+
+def _unit_only(request):
+    return all(i.module.__name__ in _UNIT_ONLY for i in request.session.items)
 
 
 def pytest_configure(config):
-    _load_dotenv()
+    load_env()
     config.addinivalue_line(
         "markers",
         "smoke: quick pre-push sanity check — auth, plugin verify, ticket submit, locate"
@@ -73,8 +59,12 @@ def page(browser):
 # ── Pre-suite setup ───────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="session", autouse=True)
-def _suite_init(page, request):
+def _suite_init(request):
     """Wire _page into the test module and reset dirty options before the suite."""
+    if _unit_only(request):
+        yield
+        return
+    page = request.getfixturevalue("page")
     import test_helpdesk_pw as t
     t._page = page
 
@@ -118,7 +108,10 @@ def _suite_init(page, request):
 # fixture fails the test if any new failures were recorded during that function.
 
 @pytest.fixture(autouse=True)
-def _section_fail_on_check():
+def _section_fail_on_check(request):
+    if _unit_only(request):
+        yield
+        return
     import test_helpdesk_pw as t
     before = len(t._results["failures"])
     yield
@@ -130,6 +123,8 @@ def _section_fail_on_check():
 # ── EMAIL CHECKS summary ──────────────────────────────────────────────────────
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    if "test_helpdesk_pw" not in sys.modules:
+        return
     try:
         import test_helpdesk_pw as t
     except ImportError:

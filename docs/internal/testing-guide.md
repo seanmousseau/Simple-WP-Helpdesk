@@ -308,7 +308,7 @@ Rules for these sections:
 
 ## Environment variables
 
-`testing/.env` is gitignored. Copy `testing/.env.example` and fill values. Required keys:
+Every Python test script loads its environment through `testing/scripts/env_loader.py`. Precedence, highest first (a name already set is never overwritten): the real environment (including what `bao-env` injects) > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`. `testing/.env` is gitignored: copy `testing/.env.example` and fill values, or run under `~/bin/bao-env secret/dev/wordpress-testing -- ...`. OpenBao field names (`USER`, `PASS`, `TECH1_USER`, ...) are aliased onto the `WP_TESTING_*` names (the `ALIASES` table in the loader), and an unset `WP_TESTING_<X>` is filled from `WPT_<X>`. Values are never printed. Run the loader's own tests with `testing/.venv/bin/python -m pytest testing/scripts/test_env_loader.py` (no browser or WordPress target needed). Required keys:
 
 | Variable | Purpose |
 |---|---|

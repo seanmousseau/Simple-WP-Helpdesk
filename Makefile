@@ -77,17 +77,9 @@ matrix-lint-diff: ## Compare matrix vs base ref (default origin/main); fail if a
 	 php bin/matrix-lint.php --diff
 
 visual: ## Visual regression — diff admin surfaces against committed baselines
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first: set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  exit 2; \
-	fi
 	@python3 testing/visual/visual_regression.py
 
 visual-update: ## Regenerate visual-regression baselines (run after intentional UI changes)
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first."; \
-	  exit 2; \
-	fi
 	@python3 testing/visual/visual_regression.py --mode update
 	@echo ""
 	@echo "Review testing/visual/baselines/, then: git add testing/visual/baselines/ && git commit"
@@ -120,7 +112,7 @@ test-docker: ## Full gate inside phptest container (no host PHP/semgrep needed)
 	@docker compose -f docker-compose.test.yml run --rm phptest
 	@echo "✅ Docker gate passed."
 
-e2e: ## Playwright E2E tests (requires WP environment — set WP_MODE=docker or configure SSH vars)
+e2e: ## Playwright E2E tests (needs a WP target: WP_MODE=docker, or testing/.env, or run under ~/bin/bao-env secret/dev/wordpress-testing --)
 	@echo "→ Playwright E2E..."
 	@cd testing && source .venv/bin/activate && pytest scripts/test_helpdesk_pw.py -v
 
@@ -150,18 +142,10 @@ bench: ## Run perf baseline against the Docker stack (override count with COUNT=
 	@bash testing/scripts/bench.sh $${COUNT:-100}
 
 test-extended-verify: ## Verify RC env (vars present, IMAP/SMTP login, SSH+wp-cli) — always run first
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first: set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  exit 2; \
-	fi
 	@python3 testing/extended/verify_env.py
 
 test-extended-cleanup: ## Pre/post-RC cleanup — delete CLAUDE-TEST-* tickets + test mailbox messages
 	@echo "→ Extended-test cleanup (dev WP + test mailbox)..."
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  ✗ Source ~/.claude/dev-secrets.env first: set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  exit 2; \
-	fi
 	@python3 testing/extended/cleanup.py $(if $(CONFIRM),--confirm,) $(if $(DRYRUN),--dry-run,)
 
 test-extended: ## RC sign-off runbook (manual, ~60-90 min) — see docs/internal/extended-test-plan.md
@@ -176,18 +160,10 @@ test-extended: ## RC sign-off runbook (manual, ~60-90 min) — see docs/internal
 	@echo "  Runbook:  docs/internal/extended-test-plan.md"
 	@echo "  Scripts:  testing/extended/   (README in same directory)"
 	@echo ""
-	@if [ -z "$${WP_TESTING_URL:-}" ]; then \
-	  echo "  Step 1 — source the secrets file:"; \
-	  echo "    set -a; source ~/.claude/dev-secrets.env; set +a"; \
-	  echo ""; \
-	  echo "  Step 2 — re-run this command: make test-extended"; \
-	  echo ""; \
-	  exit 2; \
-	fi
-	@echo "  Environment loaded ✓"
-	@echo "    WP target : $${WP_TESTING_URL}"
-	@echo "    Mail user : $${MAIL_USERNAME:-NOT SET}"
-	@echo "    Webhook to: $${WP_WEBHOOK_TIED_TO:-NOT SET}"
+	@echo "  Environment: the scripts load it themselves (testing/scripts/env_loader.py)."
+	@echo "  Real environment > testing/.env > .env > ~/.claude/dev-secrets.env; OpenBao"
+	@echo "  fields are aliased. Run them under the wrapper, for example:"
+	@echo "    ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- <command>"
 	@echo ""
 	@echo "  Step 1 — verify environment (always do this first):"
 	@echo "    make test-extended-verify"

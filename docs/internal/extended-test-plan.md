@@ -22,10 +22,10 @@ This is the **slow, human-paced sanity check** that runs once before promoting a
 ## How to use this document
 
 1. Open a real RC PR titled `release/vX.Y.Z` (target branch `main`).
-2. Source the secrets file and set the wp-cli bridge env vars:
+2. Set the wp-cli bridge env vars. The scripts load the rest themselves through `testing/scripts/env_loader.py` (real environment > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`, with OpenBao field names aliased); run them under the wrapper:
    ```bash
-   set -a; source ~/.claude/dev-secrets.env; set +a
    export SSH_TARGET=<user@host> WP_CONTAINER=<container> WP_PATH=<path>
+   ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- <command>
    ```
 3. **Run Section 0 first — `python3 testing/extended/verify_env.py`**. This catches dev-secrets.env issues (missing vars, password mangling, IMAP/SMTP login failures) before they derail later sections. Don't proceed until this is green.
 4. Run pre-flight cleanup: `make test-extended-cleanup CONFIRM=1` (deletes any leftover `CLAUDE-TEST-*` tickets and stale test-mailbox messages).
@@ -66,9 +66,9 @@ mangled by shell expansion, IMAP/SMTP not reachable).
 
 - **Do:**
   ```bash
-  set -a; source ~/.claude/dev-secrets.env; set +a
   export SSH_TARGET=root@... WP_CONTAINER=... WP_PATH=...
-  python3 testing/extended/verify_env.py
+  ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- \
+    python3 testing/extended/verify_env.py
   ```
 - **Expect:** `PASS — environment is ready for the runbook.` and a list of
   green ticks for each required check.
