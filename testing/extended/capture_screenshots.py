@@ -46,7 +46,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 try:
     from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
@@ -91,15 +91,26 @@ def _origin(url: str) -> str:
 def login(page, wp_url: str, user: str, password: str) -> str:
     """Sign in and return the base (scheme://netloc) of the post-login page.
 
-    The login can land on a different host than WP_TESTING_URL (a proxy or
-    canonical redirect). Using the landing host for every later request keeps
-    the auth cookie in play.
+    WordPress can post the login form to a different host than the one that
+    served it (the site URL differs from WP_TESTING_URL, for example behind a
+    proxy). The test cookie would then be set on the wrong host and the login
+    fails, so when #loginform's action points at another origin the script
+    loads wp-login.php there and signs in on that host. The post-login origin
+    is the base for every later request.
     """
-    page.goto(f"{wp_url}/wp-login.php")
-    page.fill("input[name=log]", user)
-    page.fill("input[name=pwd]", password)
-    page.click("input[name=wp-submit]")
-    page.wait_for_load_state("networkidle")
+    try:
+        page.goto(f"{wp_url}/wp-login.php")
+        action = page.locator("#loginform").first.get_attribute("action", timeout=NAV_TIMEOUT) or ""
+        form_origin = _origin(urljoin(page.url, action))
+        if form_origin != _origin(page.url):
+            print(f"Login form posts to {form_origin}; signing in there")
+            page.goto(f"{form_origin}{urlsplit(page.url).path}")
+        page.fill("input[name=log]", user, timeout=NAV_TIMEOUT)
+        page.fill("input[name=pwd]", password, timeout=NAV_TIMEOUT)
+        page.click("input[name=wp-submit]", timeout=NAV_TIMEOUT)
+        page.wait_for_load_state("networkidle")
+    except (PWTimeout, AttributeError) as e:
+        raise CaptureError(f"sign-in failed: {str(e).splitlines()[0]}") from e
     if "wp-login.php" in page.url:
         raise CaptureError("sign-in did not complete (still on wp-login.php)")
     return _origin(page.url)
@@ -168,9 +179,9 @@ def check_admin_hook(page, expected: str) -> None:
 def check_portal_hook(page, theme: str, scheme: str | None) -> None:
     """Explicit themes set data-swh-theme; auto leaves it off and the
     prefers-color-scheme media query picks the dark tokens."""
-    wrapper = page.locator(".swh-helpdesk-wrapper").first
     if page.locator(".swh-helpdesk-wrapper").count() == 0:
         raise CaptureError("DOM hook missing: .swh-helpdesk-wrapper")
+    wrapper = page.locator(".swh-helpdesk-wrapper").first
     attr = wrapper.get_attribute("data-swh-theme")
     want_attr = theme if theme in ("light", "dark") else None
     if attr != want_attr:
@@ -273,8 +284,12 @@ def main() -> int:
             site = base + urlsplit(wp_url).path.rstrip("/")
             print(f"Signed in; base {base}")
 
-            original_settings = read_theme_settings(page, site)
-            original_color = read_admin_color(page, site)
+            try:
+                original_settings = read_theme_settings(page, site)
+                original_color = read_admin_color(page, site)
+            except (PWTimeout, AttributeError) as e:
+                print(f"ERROR: could not read the start values: {str(e).splitlines()[0]}", file=sys.stderr)
+                return 1
             print(f"Start values: {original_settings}, admin_color={original_color}")
 
             visitor = None

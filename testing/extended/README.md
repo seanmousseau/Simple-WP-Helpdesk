@@ -157,7 +157,7 @@ python3 email_delivery_check.py --help
 
 ### `capture_screenshots.py`
 
-Signs in once and drives a headless Chromium through the admin inbox,
+Signs in once (on the host the login form posts to) and drives a headless Chromium through the admin inbox,
 settings and reports pages and the portal lookup page in light / dark / auto
 theme, switching themes via **Settings → Portal → Theme**. `auto` is captured
 with the admin colour set to `midnight` and the portal with a dark and a light
