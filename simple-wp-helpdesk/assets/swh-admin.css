@@ -574,6 +574,11 @@ a.swh-kpi-card:focus-visible {
  * ones the rows carried inline before; the dark block below swaps them for the
  * existing dark surfaces so the row headers stay readable.
  */
+.swh-canned-item,
+.swh-tmpl-item {
+	background: #f9f9f9;
+	border: 1px solid #ddd;
+}
 .swh-email-row--muted { background: #f9f9f9; }
 .swh-email-row--info { background: #e6f7ff; }
 .swh-email-row--warning { background: #fff3cd; }
@@ -591,9 +596,8 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state {
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-canned-item,
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-tmpl-item,
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-rule-row {
-	/* !important: canned and template rows carry an inline light background. */
-	background-color: var( --swh-color-bg ) !important;
-	border-color: var( --swh-color-border ) !important;
+	background-color: var( --swh-color-bg );
+	border-color: var( --swh-color-border );
 	color: var( --swh-color-text );
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark #swh-tabs [role="tab"] {

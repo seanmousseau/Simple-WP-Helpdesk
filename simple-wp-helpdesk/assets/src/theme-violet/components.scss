@@ -162,6 +162,7 @@
     --swh-link: #c4b5fd;
     --swh-primary: #a78bfa;
     --swh-primary-fg: #1e1b4b;
+    --swh-primary-hover: #c4b5fd; /* light fill keeps #1e1b4b text >= 4.5:1 on hover */
     --swh-focus-ring: 0 0 0 2px #a78bfa;
     --swh-border-strong: #a1a1aa; /* portal v2 UI borders, >= 3:1 */
     --swh-warn-bg: #0a0a0a;
@@ -183,6 +184,7 @@
     background: var(--swh-primary);
     color: var(--swh-primary-fg);
     &:hover, &:focus { background: var(--swh-primary-hover); color: var(--swh-primary-fg); }
+    &:focus { outline-color: var(--swh-primary); }
 }
 .swh-theme-violet .swh-helpdesk-wrapper input,
 .swh-theme-violet .swh-helpdesk-wrapper textarea,

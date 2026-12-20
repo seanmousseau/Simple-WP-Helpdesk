@@ -7781,7 +7781,8 @@ def test_94_portal_dark_contrast(page: Page):
 
     saved_theme = _get_flat_option("swh_portal_theme")
     saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
-    csat_was = wpcli("eval \"echo var_export(swh_get_option('portal','csat_enabled',true),true);\"").strip()
+    csat_was = wpcli("eval \"$o = get_option('swh_settings_portal', array()); "
+                     "echo ( is_array( $o ) && array_key_exists( 'csat_enabled', $o ) ) ? var_export( $o['csat_enabled'], true ) : 'unset';\"").strip()
     # The CSAT widget only renders when enabled; earlier sections may have turned it off.
     wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
     ticket_id = ""
@@ -7906,13 +7907,21 @@ def test_94_portal_dark_contrast(page: Page):
                         page.wait_for_load_state("load")
                         if ch.must_exist(page, f"94 my tickets {v} {device}: View button exists", "a.swh-btn"):
                             ch.assert_contrast(page, f"94 my tickets {v} {device}: View button", "a.swh-btn")
+                            page.locator("a.swh-btn").first.hover()
+                            ch.assert_contrast(page, f"94 my tickets {v} {device}: View button hover", "a.swh-btn")
+                            ratio, ring, around = ch.focus_ring_contrast(page, "a.swh-btn")
+                            ch.report(f"94 my tickets {v} {device}: View button focus ring (3:1)", ratio >= 3.0,
+                                      f"outline {ring} on {around} = {ratio:.2f}:1 (need 3.0:1)")
         else:
             skip("94 my tickets", "no WP_PORTAL_PAGE configured or no fixture ticket")
     finally:
         page.emulate_media(color_scheme="no-preference")
         if ticket_id:
             wpcli(f"post delete {ticket_id} --force")
-        wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
+        if csat_was == "unset":
+            wpcli("eval \"$o = get_option('swh_settings_portal', array()); unset( $o['csat_enabled'] ); update_option('swh_settings_portal', $o);\"")
+        else:
+            wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
         wpcli(f"option update swh_portal_theme {saved_theme or 'auto'}")
         _set_swh_option("general", "use_violet_theme", "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 

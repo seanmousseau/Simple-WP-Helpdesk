@@ -1174,7 +1174,7 @@ function swh_render_settings_page() {
 				endif;
 				foreach ( $canned_responses as $canned_item ) :
 					?>
-					<li class="swh-canned-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;">
+					<li class="swh-canned-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;">
 						<div style="flex:1;">
 							<input type="text" name="swh_canned_titles[]" value="<?php echo esc_attr( is_array( $canned_item ) && isset( $canned_item['title'] ) && is_string( $canned_item['title'] ) ? $canned_item['title'] : '' ); ?>" class="regular-text" placeholder="<?php esc_attr_e( 'Response title…', 'simple-wp-helpdesk' ); ?>" aria-label="<?php esc_attr_e( 'Canned response title', 'simple-wp-helpdesk' ); ?>" style="width:100%; margin-bottom:6px;">
 							<textarea name="swh_canned_bodies[]" rows="3" class="large-text" aria-label="<?php esc_attr_e( 'Canned response body', 'simple-wp-helpdesk' ); ?>" style="width:100%;"><?php echo esc_textarea( is_array( $canned_item ) && isset( $canned_item['body'] ) && is_string( $canned_item['body'] ) ? $canned_item['body'] : '' ); ?></textarea>
@@ -1198,7 +1198,7 @@ function swh_render_settings_page() {
 				}
 				foreach ( $ticket_templates as $tmpl_item ) :
 					?>
-					<li class="swh-tmpl-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;">
+					<li class="swh-tmpl-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;">
 						<div style="flex:1;">
 							<input type="text" name="swh_tmpl_labels[]" value="<?php echo esc_attr( is_array( $tmpl_item ) && isset( $tmpl_item['label'] ) && is_string( $tmpl_item['label'] ) ? $tmpl_item['label'] : '' ); ?>" class="regular-text" placeholder="<?php esc_attr_e( 'Request type label…', 'simple-wp-helpdesk' ); ?>" aria-label="<?php esc_attr_e( 'Template label', 'simple-wp-helpdesk' ); ?>" style="width:100%; margin-bottom:6px;">
 							<textarea name="swh_tmpl_bodies[]" rows="4" class="large-text" aria-label="<?php esc_attr_e( 'Template description', 'simple-wp-helpdesk' ); ?>" style="width:100%;" placeholder="<?php esc_attr_e( 'Description template text…', 'simple-wp-helpdesk' ); ?>"><?php echo esc_textarea( is_array( $tmpl_item ) && isset( $tmpl_item['body'] ) && is_string( $tmpl_item['body'] ) ? $tmpl_item['body'] : '' ); ?></textarea>
@@ -1223,7 +1223,7 @@ function swh_render_settings_page() {
 						var outer = document.createElement('li');
 						outer.className = 'swh-tmpl-item';
 						outer.setAttribute('role', 'listitem');
-						outer.style.cssText = 'display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;';
+						outer.style.cssText = 'display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;';
 						var inner = document.createElement('div');
 						inner.style.flex = '1';
 						var lbl = document.createElement('input');

@@ -67,6 +67,15 @@
 	outline: 2px solid var( --swh-color-primary-dark );
 	outline-offset: 2px;
 }
+/* Dark: the light-theme ring colour is under 3:1 on the dark surface (WCAG 1.4.11). */
+.swh-helpdesk-wrapper[data-swh-theme="dark"] .swh-btn:focus {
+	outline-color: var( --swh-color-primary );
+}
+@media ( prefers-color-scheme: dark ) {
+	.swh-helpdesk-wrapper:not([data-swh-theme="light"]) .swh-btn:focus {
+		outline-color: var( --swh-color-primary );
+	}
+}
 
 .swh-btn-danger {
 	background-color: var( --swh-color-danger );

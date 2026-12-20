@@ -127,7 +127,7 @@ def contrast_ratio(page, selector: str, *, nth: int = 0, large: bool = False,
 
 
 def must_exist(page, label: str, selector: str, *, min_count: int = 1) -> bool:
-    """Hard check : a named element must be present."""
+    """Hard check: a named element must be present."""
     n = page.locator(selector).count()
     _check(label, n >= min_count, f"{selector!r} matched {n} element(s), expected >= {min_count}")
     return n >= min_count
@@ -189,6 +189,25 @@ def canvas_background(page, selector: str) -> str:
 def effective_background(page, selector: str, *, nth: int = 0) -> str:
     """Effective (composited, ancestor-resolved) rgb() background of the nth match."""
     return str(_measure(page, selector, nth, "color")["bg"])
+
+
+def focus_ring_contrast(page, selector: str, *, nth: int = 0) -> tuple[float, str, str]:
+    """Focus the nth match and return (ratio, outline colour, surrounding bg).
+
+    The ring is drawn outside the element, so it is measured against the
+    parent's effective background, not the element's own fill.
+    """
+    page.locator(selector).nth(nth).focus()
+    res = page.evaluate(
+        "([sel, nth]) => { const L = " + _JS_LIB + "; const el = document.querySelectorAll(sel)[nth];"
+        " const bg = L.parse(L.measure(el.parentElement, 'color').bg);"
+        " const ring = L.over(L.parse(getComputedStyle(el).outlineColor), bg);"
+        " const w = parseFloat(getComputedStyle(el).outlineWidth) || 0;"
+        " const st = getComputedStyle(el).outlineStyle;"
+        " return { ratio: (w > 0 && st !== 'none') ? L.ratio(ring, bg) : 1, fg: L.fmt(ring), bg: L.fmt(bg) }; }",
+        [selector, nth],
+    )
+    return float(res["ratio"]), res["fg"], res["bg"]
 
 
 def selftest(page, check) -> None:
