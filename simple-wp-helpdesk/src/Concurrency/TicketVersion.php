@@ -115,12 +115,16 @@ final class TicketVersion {
 	 * the >= 1 test is kept so a ticket can never become unclaimable.
 	 * A caller that loses (false) answers 409 and writes nothing.
 	 *
-	 * @param int $ticket_id Ticket post ID.
-	 * @param int $expected  The version the caller read.
+	 * @param int      $ticket_id Ticket post ID.
+	 * @param int      $expected  The version the caller read.
+	 * @param int|null $meta_id The canonical row from prepare_row(), or null to prepare it here.
+	 * @param bool     $confirm  False skips the read after the UPDATE: a caller that reads the row itself after its own writes
+	 *                           ({@see TicketTransaction::run()}) confirms the claim there, and a loser's de-duplication
+	 *                           then runs after its ROLLBACK, never inside the transaction it would be rolled back with.
 	 * @return bool True when this call took the version.
 	 * @throws \RuntimeException When the database fails: that is not a conflict, so it is never false.
 	 */
-	public static function claim( int $ticket_id, int $expected, ?int $meta_id = null ): bool {
+	public static function claim( int $ticket_id, int $expected, ?int $meta_id = null, bool $confirm = true ): bool {
 		if ( null === $meta_id ) {
 			$meta_id = self::prepare_row( $ticket_id );
 		}
@@ -134,6 +138,10 @@ final class TicketVersion {
 		}
 		if ( $changed < 1 ) {
 			return false;
+		}
+		if ( ! $confirm ) {
+			self::$claimed[ $ticket_id ] = true;
+			return true;
 		}
 		// Two first seedings can leave two rows, and a lower id can commit after a higher one.
 		// If the row this claim raised is no longer the lowest, the claim landed on a duplicate: it loses.
@@ -160,6 +168,18 @@ final class TicketVersion {
 	public static function prepare_row( int $ticket_id ): int {
 		$row = self::ready_row( $ticket_id );
 		return null === $row ? 0 : $row['id'];
+	}
+
+	/**
+	 * Reduces the ticket's duplicate version rows to the lowest, never lowering the version (autocommit; call it outside a transaction).
+	 *
+	 * For a caller whose claim lost on a duplicate row after it had written: the rows are reconciled once its
+	 * transaction is rolled back, so the reduction is not rolled back with it.
+	 *
+	 * @throws \RuntimeException On a database error, or when the rows keep changing.
+	 */
+	public static function reconcile( int $ticket_id ): void {
+		self::reduce_duplicates( $ticket_id );
 	}
 
 	/**

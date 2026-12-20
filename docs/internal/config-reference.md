@@ -188,6 +188,14 @@ UI: Settings → Portal tab. Groups frontend portal appearance and CSAT widget c
 | `swh_rl_<hash>` | Rate-limit locks from `swh_is_rate_limited()`, stored as options. Deleted at uninstall. v4.1.0 Phase 7 (#367) adds two more transient families with the same prefix: `swh_rl_api_<key_id>` (per-API-key) and `swh_rl_ip_<hmac>` (per-IP) — all expire on a 60s TTL and need no explicit cleanup. |
 | `_swh_rl_<bucket>` | v4.1.0 Phase 7 (#367) `wp_options` floor for `SWH\Rest\RateLimiter` — written alongside the transient so the counter survives sites whose persistent cache evicts under memory pressure. No TTL on the option row, but the floor is window-validated on read (`now < window_start + 60`) so stale entries cannot block a fresh request. Operators on cache-less sites may see these rows accumulate slowly. Deleted at uninstall. |
 
+## Host tuning (filters)
+
+Filters that change how the plugin talks to the database or host, not settings. None has an admin screen.
+
+| Filter | Default | Effect |
+|---|---|---|
+| `swh_ticket_write_transactions` (4.2.3) | `true` | Ticket edits commit the version claim and the field writes together in one InnoDB transaction (`TicketTransaction::run()`). `false` is the 4.2.2 path: the claim first, then autocommitted writes. The transaction is also skipped, whatever the filter says, when one of `postmeta`, `posts`, `term_relationships`, `term_taxonomy` is not InnoDB, when autocommit is already off or a MariaDB transaction is open, and while WordPress installs or imports. The engine check is cached per site in the transient `swh_tx_innodb` for a day. |
+
 ## Override pattern (wp-config constants)
 
 `grep -nE "defined\(\s*'SWH_" simple-wp-helpdesk/` reveals only the bootstrap constants (`SWH_VERSION`, `SWH_PLUGIN_DIR`, `SWH_PLUGIN_URL`, `SWH_PLUGIN_FILE`, and the icon URL constants). **No setting can currently be overridden via `wp-config.php` constants.** All options are admin-UI only. If constant overrides are added (e.g. for the inbound secret), document them here and treat the change as MINOR.

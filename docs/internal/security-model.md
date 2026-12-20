@@ -302,6 +302,10 @@ Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for
 - **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, adds its own hook after ours, or sets a cURL option that is not listed above, is outside this boundary.
 - **DNS lookups** use PHP's resolver and are not covered by the 10-second limit.
 
+### Ticket write transactions (v4.2.3)
+
+No change in trust. `TicketTransaction::run()` only changes when a ticket edit becomes visible: the version claim and the field writes commit together, and a failed write rolls both back. It adds no input, no route and no capability. A failure is logged by ticket ID only. The engine probe reads `information_schema.TABLES` for the site's own four tables.
+
 ## No third-party runtime fetches
 
 The plugin's own assets request nothing from another host. The API reference page uses the vendored Redoc bundle with its Redocly logo replaced by an inline `data:` image (`bin/patch-redoc.sh`) and system font stacks, so no CDN, Google Font or logo request leaves the browser. `ApiReferencePageTest` checks the bundle; e2e section 82 records every request the page makes. WordPress core's own admin-bar avatar (Gravatar) is outside the plugin.

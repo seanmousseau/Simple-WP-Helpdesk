@@ -214,6 +214,7 @@ Storage shape introduced by #356. Each group is a single top-level option holdin
 | `swh_lock_retention_att` | cron-duration | Lock for the attachment-retention cron. | `class-cron.php:152`. | Cron handler on exit. |
 | `swh_lock_retention_tkt` | cron-duration | Lock for the ticket-retention cron. | `class-cron.php:286`. | Cron handler on exit. |
 | `swh_lock_sla` | cron-duration | Lock for the SLA-check cron. | `class-cron.php:338`. | Cron handler on exit. |
+| `swh_tx_innodb` | `DAY_IN_SECONDS` | Per site: `array( 'innodb' => bool, 'mariadb' => bool )`, whether the four tables a ticket write touches (`postmeta`, `posts`, `term_relationships`, `term_taxonomy`) are all InnoDB and whether the server is MariaDB. Never stored when the probe fails or returns fewer than four tables or a NULL engine. The session state (autocommit, open transaction) is checked on every write and never cached. | `TicketTransaction::run()` (4.2.3). | One-day expiry; `swh_delete_all_settings()` (factory reset and uninstall) and the uninstall sweep of `_transient_swh_*`. |
 
 **`swh_rl_*` are NOT transients** — they are stored as options whose value is the expiry time. `swh_release_rate_limit()` deletes a lock early when the portal action saved nothing. The key `portal_<action>_<id>_unsaved` limits email to staff about messages that could not be saved. Uninstall deletes `swh_rl_*` and `_swh_rl_*`. This is intentional: transients are flushed by aggressive object-cache resets that some hosts run. See `swh_is_rate_limited()` at `helpers.php:777-794`.
 

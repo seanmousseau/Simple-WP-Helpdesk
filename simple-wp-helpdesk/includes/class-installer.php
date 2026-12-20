@@ -488,6 +488,8 @@ function swh_delete_all_settings(): bool {
 	}
 	// The backfill event of the ticket versions goes with its flag.
 	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
+	// The cached engine answer of the ticket write transactions.
+	delete_transient( \SWH\Concurrency\TicketTransaction::TRANSIENT );
 	$sentinel = new stdClass();
 	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_csat_cleanup_failures', 'swh_version_seeded_v1', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything

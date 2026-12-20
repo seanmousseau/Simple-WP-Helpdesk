@@ -1,0 +1,539 @@
+<?php
+declare(strict_types=1);
+
+namespace SWH\Tests\Unit\Concurrency;
+
+use PHPUnit\Framework\TestCase;
+use SWH\Concurrency\TicketTransaction;
+use SWH\Concurrency\TicketVersion;
+use SWH\Tests\Support\TicketVersionFixtures;
+use WP_Mock;
+
+require_once dirname( __DIR__, 2 ) . '/Support/TicketVersionFixtures.php';
+
+/**
+ * The version claim and the ticket field write commit together in one database transaction (invariant #18).
+ * The SQLite stand-in proves the order of the statements and what a rollback undoes; the integration suite
+ * proves it on InnoDB.
+ */
+final class TicketTransactionTest extends TestCase {
+
+	use TicketVersionFixtures;
+
+	/** @var array<string,mixed> What the engine probe answers. */
+	private array $engines;
+
+	/** @var array<string,mixed> What the session probe answers. */
+	private array $session;
+
+	/** @var list<string> The probe calls, by kind. */
+	private array $probed = array();
+
+	/** @var array<string,mixed> The transients. */
+	private array $transients = array();
+
+	/** @var list<string> Cache clean-ups, by function name. */
+	private array $cleaned = array();
+
+	/** @var list<array{0:string, 1:array<int,mixed>}> Actions the deferred hooks ran. */
+	private array $actions = array();
+
+	/** @var list<array{committed:bool, claimed:bool, deferring:bool}> What was true when each action ran. */
+	private array $when = array();
+
+	private bool $installing = false;
+
+	protected function setUp(): void {
+		$this->boot_version_db();
+		TicketVersion::forget_claims();
+		$this->engines    = array(
+			'engines' => array( 'InnoDB', 'InnoDB', 'InnoDB', 'InnoDB' ),
+			'version' => '8.0.36',
+		);
+		$this->session    = array(
+			'autocommit'     => 1,
+			'in_transaction' => 0,
+		);
+		$this->probed     = array();
+		$this->transients = array();
+		$this->cleaned    = array();
+		$this->actions    = array();
+		$this->when       = array();
+		$this->installing = false;
+		TicketTransaction::use_probe(
+			function ( string $kind ): array {
+				$this->probed[] = $kind;
+				return 'engines' === $kind ? $this->engines : $this->session;
+			}
+		);
+		$userfunctions = array(
+			'wp_installing'           => fn() => $this->installing,
+			'get_transient'           => fn( $key ) => $this->transients[ $key ] ?? false,
+			'set_transient'           => function ( $key, $value ) {
+				$this->transients[ $key ] = $value;
+				return true;
+			},
+			'clean_post_cache'        => function () {
+				$this->cleaned[] = 'clean_post_cache';
+			},
+			'clean_object_term_cache' => function () {
+				$this->cleaned[] = 'clean_object_term_cache';
+			},
+			'do_action_ref_array'     => function ( $tag, $args ) {
+				$this->actions[] = array( $tag, $args );
+				$this->when[]    = array(
+					'committed' => in_array( 'COMMIT', $this->db->queries, true ),
+					'claimed'   => TicketVersion::claimed( 42 ),
+					'deferring' => TicketTransaction::deferring( 42 ),
+				);
+			},
+		);
+		foreach ( $userfunctions as $name => $return ) {
+			WP_Mock::userFunction( $name, array( 'return' => $return ) );
+		}
+		if ( ! defined( 'DAY_IN_SECONDS' ) ) {
+			define( 'DAY_IN_SECONDS', 86400 );
+		}
+	}
+
+	protected function tearDown(): void {
+		TicketTransaction::use_probe( null );
+		$this->shut_down_version_db();
+	}
+
+	/** The statements of the last run, with the version reads and the claim named. @return list<string> */
+	private function trace(): array {
+		return array_map(
+			static function ( string $sql ): string {
+				if ( str_starts_with( $sql, 'SELECT meta_id, meta_value' ) ) {
+					return str_contains( $sql, 'LIMIT 1' ) ? 'verify' : ( str_contains( $sql, 'LIMIT 2' ) ? 'read' : 'reduce-read' );
+				}
+				if ( str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value = meta_value + 1' ) ) {
+					return 'claim';
+				}
+				return str_starts_with( $sql, 'UPDATE wp_posts' ) ? 'write' : $sql;
+			},
+			$this->db->queries
+		);
+	}
+
+	/** A field write that touches only the posts table. */
+	private function write(): callable {
+		return function () {
+			$this->db->query( "UPDATE wp_posts SET post_title = 'w' WHERE ID = 42" );
+			return 'written';
+		};
+	}
+
+	private function row_with_version( string $value = '3' ): void {
+		$this->add_version_row( 42, $value );
+		$this->db->queries = array();
+	}
+
+	public function test_a_won_claim_runs_the_write_inside_one_transaction_and_commits(): void {
+		$this->row_with_version();
+
+		$outcome = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertSame(
+			array(
+				'won'    => true,
+				'result' => 'written',
+			),
+			$outcome
+		);
+		$this->assertSame(
+			array( 'read', 'SET autocommit = 0', 'claim', 'write', 'verify', 'COMMIT', 'SET autocommit = 1' ),
+			$this->trace()
+		);
+		$this->assertSame( '4', $this->stored_version() );
+		$this->assertFalse( TicketVersion::claimed( 42 ), 'The claim is released when run() ends.' );
+	}
+
+	public function test_a_lost_claim_rolls_back_and_runs_no_write(): void {
+		$this->row_with_version();
+		$ran = false;
+
+		$outcome = TicketTransaction::run(
+			42,
+			2,
+			function () use ( &$ran ) {
+				$ran = true;
+				return 'written';
+			}
+		);
+
+		$this->assertSame(
+			array(
+				'won'    => false,
+				'result' => null,
+			),
+			$outcome
+		);
+		$this->assertFalse( $ran );
+		$this->assertSame( array( 'read', 'SET autocommit = 0', 'claim', 'ROLLBACK', 'SET autocommit = 1' ), $this->trace() );
+		$this->assertSame( '3', $this->stored_version() );
+		$this->assertFalse( TicketVersion::claimed( 42 ) );
+	}
+
+	public function test_an_exception_in_the_write_rolls_back_and_releases_the_claim(): void {
+		$this->row_with_version();
+		$write = function () {
+			$this->db->query( "UPDATE wp_postmeta SET meta_value = '99' WHERE meta_key = '_swh_version'" );
+			throw new \LogicException( 'boom' );
+		};
+
+		try {
+			TicketTransaction::run( 42, 3, $write );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertInstanceOf( \LogicException::class, $e->getPrevious() );
+		}
+
+		$trace = $this->trace();
+		$this->assertContains( 'ROLLBACK', $trace );
+		$this->assertNotContains( 'COMMIT', $trace );
+		$this->assertSame( 'SET autocommit = 1', end( $trace ) );
+		$this->assertSame( '3', $this->stored_version(), 'The claim and the write are both undone.' );
+		$this->assertFalse( TicketVersion::claimed( 42 ) );
+		$this->assertSame( array( 'clean_post_cache', 'clean_object_term_cache' ), $this->cleaned );
+		$this->assertStringContainsString( 'ticket 42', $this->log() );
+		$this->assertStringNotContainsString( 'boom', $this->log(), 'The log carries the ticket ID only.' );
+	}
+
+	public function test_the_seed_runs_before_the_transaction_starts(): void {
+		$seeded_at_begin        = null;
+		$this->db->before_query = function ( string $sql ) use ( &$seeded_at_begin ): void {
+			if ( 'SET autocommit = 0' === $sql ) {
+				$seeded_at_begin = $this->version_rows( 42 );
+			}
+		};
+
+		$outcome = TicketTransaction::run( 42, 1, $this->write() );
+
+		$this->assertSame( array( '1' ), $seeded_at_begin, 'The seed row is committed before the transaction opens.' );
+		$this->assertTrue( $outcome['won'] );
+		$this->assertSame( '2', $this->stored_version() );
+	}
+
+	public function test_no_transaction_when_a_table_is_not_innodb(): void {
+		$this->engines['engines'] = array( 'InnoDB', 'MyISAM', 'InnoDB', 'InnoDB' );
+		$this->row_with_version();
+
+		$outcome = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertSame( array( 'read', 'claim', 'read', 'write' ), $this->trace(), 'The 4.2.2 path: the claim, its confirming read, then the writes.' );
+		$this->assertSame(
+			array(
+				'innodb'  => false,
+				'mariadb' => false,
+			),
+			$this->transients['swh_tx_innodb']
+		);
+	}
+
+	public function test_no_transaction_when_the_probe_fails_and_the_failure_is_not_cached(): void {
+		$this->engines['engines'] = null;
+		$this->row_with_version();
+
+		$first = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertTrue( $first['won'] );
+		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
+		$this->assertArrayNotHasKey( 'swh_tx_innodb', $this->transients, 'A failed probe is not cached.' );
+
+		// A short answer and a NULL engine are failures too.
+		foreach ( array( array( 'InnoDB', 'InnoDB', 'InnoDB' ), array( 'InnoDB', null, 'InnoDB', 'InnoDB' ) ) as $answer ) {
+			$this->engines['engines'] = $answer;
+			TicketTransaction::run( 42, (int) $this->stored_version(), $this->write() );
+			$this->assertArrayNotHasKey( 'swh_tx_innodb', $this->transients );
+		}
+
+		// The next request asks again.
+		$this->engines['engines'] = array( 'InnoDB', 'InnoDB', 'InnoDB', 'InnoDB' );
+		$this->db->queries        = array();
+		TicketTransaction::run( 42, (int) $this->stored_version(), $this->write() );
+		$this->assertContains( 'SET autocommit = 0', $this->trace() );
+	}
+
+	public function test_the_engine_probe_is_cached_in_the_transient(): void {
+		$this->row_with_version();
+
+		TicketTransaction::run( 42, 3, $this->write() );
+		TicketTransaction::run( 42, 4, $this->write() );
+		$this->assertSame( 1, count( array_keys( $this->probed, 'engines', true ) ), 'Asked once per request.' );
+		$this->assertSame(
+			array(
+				'innodb'  => true,
+				'mariadb' => false,
+			),
+			$this->transients['swh_tx_innodb']
+		);
+
+		// A new request (the static cache is gone) reads the transient and does not ask the database.
+		TicketTransaction::use_probe(
+			function ( string $kind ): array {
+				$this->probed[] = $kind;
+				return 'engines' === $kind ? array(
+					'engines' => null,
+					'version' => null,
+				) : $this->session;
+			}
+		);
+		$this->probed      = array();
+		$this->db->queries = array();
+		TicketTransaction::run( 42, 5, $this->write() );
+		$this->assertNotContains( 'engines', $this->probed );
+		$this->assertContains( 'SET autocommit = 0', $this->trace() );
+	}
+
+	public function test_the_probe_reports_mariadb(): void {
+		$this->engines['version'] = '10.11.6-MariaDB-log';
+		$this->row_with_version();
+		TicketTransaction::run( 42, 3, $this->write() );
+		$this->assertSame(
+			array(
+				'innodb'  => true,
+				'mariadb' => true,
+			),
+			$this->transients['swh_tx_innodb']
+		);
+	}
+
+	public function test_no_transaction_when_autocommit_is_off(): void {
+		$this->session['autocommit'] = 0;
+		$this->row_with_version();
+
+		$outcome = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
+		$this->assertNotContains( 'COMMIT', $this->trace() );
+	}
+
+	public function test_the_session_is_checked_on_every_run_and_never_cached(): void {
+		$this->row_with_version();
+		TicketTransaction::run( 42, 3, $this->write() );
+		TicketTransaction::run( 42, 4, $this->write() );
+		$this->assertSame( 2, count( array_keys( $this->probed, 'session', true ) ) );
+	}
+
+	public function test_no_transaction_inside_a_mariadb_transaction(): void {
+		$this->session['in_transaction'] = 1;
+		$this->row_with_version();
+
+		$outcome = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
+		$this->assertNotContains( 'COMMIT', $this->trace() );
+	}
+
+	public function test_no_transaction_while_wordpress_is_installing(): void {
+		$this->installing = true;
+		$this->row_with_version();
+		TicketTransaction::run( 42, 3, $this->write() );
+		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
+		$this->assertSame( array(), $this->probed, 'Nothing is probed when the answer is already no.' );
+	}
+
+	public function test_the_filter_false_restores_the_4_2_2_path(): void {
+		WP_Mock::onFilter( 'swh_ticket_write_transactions' )->with( true, 42 )->reply( false );
+		$this->row_with_version();
+
+		$outcome = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertSame( array( 'read', 'claim', 'read', 'write' ), $this->trace(), 'The claim first, then autocommitted writes, no transaction statement.' );
+		$this->assertSame( '4', $this->stored_version() );
+	}
+
+	public function test_a_nested_run_opens_no_second_transaction(): void {
+		$this->row_with_version();
+		$inner = null;
+
+		$outcome = TicketTransaction::run(
+			42,
+			3,
+			function () use ( &$inner ) {
+				$inner = TicketTransaction::run( 42, 4, $this->write() );
+				return 'outer';
+			}
+		);
+
+		$trace = $this->trace();
+		$this->assertSame( 1, count( array_keys( $trace, 'SET autocommit = 0', true ) ) );
+		$this->assertSame( 1, count( array_keys( $trace, 'COMMIT', true ) ) );
+		$this->assertSame(
+			array(
+				'won'    => true,
+				'result' => 'written',
+			),
+			$inner
+		);
+		$this->assertSame( 'outer', $outcome['result'] );
+		$this->assertSame( '4', $this->stored_version(), 'The nested run claimed nothing.' );
+	}
+
+	public function test_a_verify_mismatch_rolls_back_and_throws(): void {
+		$this->row_with_version();
+		$write = function () {
+			// The server rolled the claim back under us (deadlock): the row shows the old version again.
+			$this->db->query( "UPDATE wp_postmeta SET meta_value = '3' WHERE meta_key = '_swh_version'" );
+		};
+
+		$this->expectException( \RuntimeException::class );
+		try {
+			TicketTransaction::run( 42, 3, $write );
+		} finally {
+			$this->assertContains( 'verify', $this->trace() );
+			$this->assertContains( 'ROLLBACK', $this->trace() );
+			$this->assertNotContains( 'COMMIT', $this->trace() );
+			$this->assertSame( '3', $this->stored_version() );
+			$this->assertFalse( TicketVersion::claimed( 42 ) );
+		}
+	}
+
+	public function test_a_verify_on_another_row_is_a_lost_claim(): void {
+		$this->add_version_row( 42, '3', 50 );
+		$this->db->queries      = array();
+		$this->db->before_query = function ( string $sql ): void {
+			if ( 'SET autocommit = 0' === $sql ) {
+				$this->db->before_query = null;
+				$this->add_version_row( 42, '3', 40 ); // A lower row that committed late, as another process's seed would.
+			}
+		};
+		$wrote                  = false;
+
+		$outcome = TicketTransaction::run(
+			42,
+			3,
+			function () use ( &$wrote ) {
+				$wrote = true;
+				return 'written';
+			}
+		);
+
+		$this->assertSame(
+			array(
+				'won'    => false,
+				'result' => null,
+			),
+			$outcome,
+			'A claim that landed on a duplicate row loses.'
+		);
+		$this->assertTrue( $wrote );
+		$trace = $this->trace();
+		$this->assertNotContains( 'COMMIT', $trace );
+		$this->assertLessThan( array_search( 'ROLLBACK', $trace, true ), array_search( 'verify', $trace, true ) );
+		$this->assertSame( array( '3' ), $this->version_rows( 42 ), 'The claim is undone and the duplicate is reduced to the lowest row.' );
+		$this->assertSame( array( 'clean_post_cache', 'clean_object_term_cache' ), $this->cleaned );
+		$this->assertFalse( TicketVersion::claimed( 42 ) );
+	}
+
+	public function test_the_duplicates_are_reduced_after_the_rollback_not_inside_the_transaction(): void {
+		$this->add_version_row( 42, '3', 50 );
+		$this->db->queries      = array();
+		$this->db->before_query = function ( string $sql ): void {
+			if ( 'SET autocommit = 0' === $sql ) {
+				$this->db->before_query = null;
+				$this->add_version_row( 42, '3', 40 );
+			}
+		};
+
+		TicketTransaction::run( 42, 3, $this->write() );
+
+		$trace    = $this->trace();
+		$rollback = array_search( 'ROLLBACK', $trace, true );
+		$this->assertIsInt( $rollback );
+		$reads = array_keys( $trace, 'reduce-read', true );
+		$this->assertNotSame( array(), $reads, 'The rows were reduced.' );
+		$this->assertGreaterThan( $rollback, min( $reads ), 'The reduction runs after the ROLLBACK, so it is not rolled back with the claim.' );
+	}
+
+	public function test_hooks_deferred_in_the_write_run_after_the_commit_and_while_the_claim_is_held(): void {
+		$this->row_with_version();
+		$during = array();
+		$write  = function () use ( &$during ) {
+			$during[] = TicketTransaction::deferring( 42 );
+			TicketTransaction::defer( 'swh_ticket_status_changed', array( 42, 'open', 'closed' ) );
+			$during[] = $this->actions;
+		};
+		TicketTransaction::run( 42, 3, $write );
+
+		$this->assertTrue( $during[0] );
+		$this->assertSame( array(), $during[1], 'Nothing ran inside the transaction.' );
+		$this->assertSame( array( array( 'swh_ticket_status_changed', array( 42, 'open', 'closed' ) ) ), $this->actions );
+		$this->assertSame(
+			array(
+				array(
+					'committed' => true,
+					'claimed'   => true,
+					'deferring' => false,
+				),
+			),
+			$this->when,
+			'Listeners run after the COMMIT, still seeing the claim.'
+		);
+		$this->assertFalse( TicketTransaction::deferring( 42 ), 'Nothing is deferred once run() ended.' );
+	}
+
+	public function test_hooks_deferred_in_a_rolled_back_write_never_run(): void {
+		$this->row_with_version();
+		$write = function () {
+			TicketTransaction::defer( 'swh_ticket_status_changed', array( 42 ) );
+			throw new \LogicException( 'boom' );
+		};
+
+		try {
+			TicketTransaction::run( 42, 3, $write );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array(), $this->actions );
+			return;
+		}
+		$this->fail( 'A RuntimeException was expected.' );
+	}
+
+	public function test_without_a_transaction_hooks_run_after_the_write_also_when_it_throws(): void {
+		$this->engines['engines'] = array( 'MyISAM', 'MyISAM', 'MyISAM', 'MyISAM' );
+		$this->row_with_version();
+		$write = function () {
+			TicketTransaction::defer( 'swh_ticket_status_changed', array( 42 ) );
+			throw new \LogicException( 'boom' );
+		};
+
+		$this->expectException( \LogicException::class );
+		try {
+			TicketTransaction::run( 42, 3, $write );
+		} finally {
+			$this->assertSame( array( array( 'swh_ticket_status_changed', array( 42 ) ) ), $this->actions, 'The writes that happened cannot be undone, so their hooks run.' );
+			$this->assertFalse( TicketVersion::claimed( 42 ) );
+		}
+	}
+
+	public function test_defer_outside_a_run_acts_at_once(): void {
+		TicketTransaction::defer( 'swh_ticket_status_changed', array( 1 ) );
+		$this->assertSame( array( array( 'swh_ticket_status_changed', array( 1 ) ) ), $this->actions );
+	}
+
+	public function test_a_database_error_in_the_claim_rolls_back_and_throws(): void {
+		$this->row_with_version();
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_postmeta' );
+
+		try {
+			TicketTransaction::run( 42, 3, $this->write() );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->db->fails = null;
+			$this->assertSame( array( 'read', 'SET autocommit = 0', 'claim', 'ROLLBACK', 'SET autocommit = 1' ), $this->trace() );
+		}
+	}
+
+	public function test_a_claim_in_a_transaction_reads_the_row_once_and_the_verify_confirms_it(): void {
+		$this->row_with_version();
+		TicketTransaction::run( 42, 3, $this->write() );
+		$this->assertCount( 2, $this->db->queries_like( 'SELECT' ), 'prepare_row() and the verify read: the claim has no read of its own inside the transaction.' );
+		$this->assertCount( 1, array_keys( $this->trace(), 'claim', true ) );
+	}
+}

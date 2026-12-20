@@ -3,7 +3,8 @@
  * A $wpdb that runs the plugin's real SQL against an in-memory SQLite copy of
  * the posts and postmeta tables, and records every query.
  *
- * It proves what the statements select and change. It cannot prove MySQL
+ * It proves what the statements select and change. `SET autocommit = 0` opens a SQLite transaction that
+ * COMMIT and ROLLBACK end; `SET autocommit = 1` does nothing. It cannot prove MySQL
  * locking, strict modes or post status registration; those were checked once
  * against real WordPress. Queries on the options table go to {@see FakeWpdb}.
  *
@@ -19,6 +20,9 @@ final class SqliteWpdb {
 	public string $posts    = 'wp_posts';
 	public string $postmeta = 'wp_postmeta';
 	public string $options  = 'wp_options';
+
+	public string $term_relationships = 'wp_term_relationships';
+	public string $term_taxonomy      = 'wp_term_taxonomy';
 
 	public string $comments    = 'wp_comments';
 	public string $commentmeta = 'wp_commentmeta';
@@ -189,6 +193,33 @@ final class SqliteWpdb {
 				}
 			}
 		}
+		$control = self::transaction_control( $sql );
+		if ( null !== $control ) {
+			// Like the server: the statement is recorded above, ROLLBACK and COMMIT outside a transaction do nothing.
+			if ( 'BEGIN' === $control && ! $this->pdo->inTransaction() ) {
+				$this->pdo->beginTransaction();
+			} elseif ( 'COMMIT' === $control && $this->pdo->inTransaction() ) {
+				$this->pdo->commit();
+			} elseif ( 'ROLLBACK' === $control && $this->pdo->inTransaction() ) {
+				$this->pdo->rollBack();
+			}
+			return $this->pdo->query( 'SELECT 1' );
+		}
 		return $this->pdo->query( $sql );
+	}
+
+	/** BEGIN for `SET autocommit = 0`, COMMIT, ROLLBACK, and NOOP for `SET autocommit = 1`; null for any other statement. */
+	private static function transaction_control( string $sql ): ?string {
+		switch ( $sql ) {
+			case 'SET autocommit = 0':
+				return 'BEGIN';
+			case 'SET autocommit = 1':
+				return 'NOOP';
+			case 'COMMIT':
+			case 'ROLLBACK':
+				return $sql;
+			default:
+				return null;
+		}
 	}
 }

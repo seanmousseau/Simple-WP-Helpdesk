@@ -367,11 +367,22 @@ final class InstallerUpgradeTest extends TestCase {
 				},
 			)
 		);
+		$deleted_transients = array();
+		WP_Mock::userFunction(
+			'delete_transient',
+			array(
+				'return' => function ( $key ) use ( &$deleted_transients ) {
+					$deleted_transients[] = $key;
+					return true;
+				},
+			)
+		);
 		$this->options->seed( 'swh_version_seeded_v1', '1' );
 		// swh_delete_all_settings() is what a factory reset and the uninstall both call.
 		swh_delete_all_settings();
 		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
 		$this->assertContains( 'swh_seed_missing_versions', $cleared, 'A reset must not leave the backfill event behind.' );
+		$this->assertContains( 'swh_tx_innodb', $deleted_transients, 'The cached engine answer of the ticket transactions goes too.' );
 	}
 
 	public function test_up_to_date_site_does_not_schedule_in_the_routine(): void {
@@ -505,6 +516,7 @@ final class InstallerUpgradeTest extends TestCase {
 	public function test_factory_reset_removes_the_new_flags(): void {
 		$this->options->seed( 'swh_settings_version', '4.1.0' );
 		$this->options->seed( 'swh_assignee_merge_v1', '1' );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
 		swh_delete_all_settings();
 		$this->assertArrayNotHasKey( 'swh_settings_version', $this->options->options );
 		$this->assertArrayNotHasKey( 'swh_assignee_merge_v1', $this->options->options );

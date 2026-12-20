@@ -181,6 +181,18 @@ add_filter( 'swh_file_search_dirs', function( array $dirs ): array {
 
 **Parameters:** `$dirs` (array) — uploads folders, the current one first. Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that folder. A later folder is used only when the file does not exist in the earlier ones.
 
+### `swh_ticket_write_transactions`
+
+*Since 4.2.3.* Turn off the database transaction that saves a ticket edit and its new version together. It is on by default and only used when the ticket tables are InnoDB, so most sites never need this. Turn it off if your host's database cannot take the extra locking and you see edits fail with a database error.
+
+```php
+add_filter( 'swh_ticket_write_transactions', '__return_false' );
+```
+
+**Parameters:** `$use` (bool) — default `true`; `$ticket_id` (int) — the ticket being saved.
+
+With the filter off, a reader can briefly see the new version before the new field values, as in 4.2.2.
+
 ---
 
 ## Actions

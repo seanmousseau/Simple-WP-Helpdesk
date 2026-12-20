@@ -27,6 +27,9 @@ final class UninstallTest extends TestCase {
 	/** @var array<int, string> Cron hooks cleared. */
 	private array $cleared = array();
 
+	/** @var array<int, string> Transients deleted. */
+	private array $deleted_transients = array();
+
 	/** @var mixed */
 	private $previous_wpdb;
 
@@ -48,6 +51,10 @@ final class UninstallTest extends TestCase {
 		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => function ( $hook ) {
 			$this->cleared[] = $hook;
 			return 0;
+		} ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => function ( $key ) {
+			$this->deleted_transients[] = $key;
+			return true;
 		} ) );
 		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => fn() => array( 'basedir' => sys_get_temp_dir() ) ) );
 		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $p ) => rtrim( (string) $p, '/' ) . '/' ) );
@@ -88,6 +95,18 @@ final class UninstallTest extends TestCase {
 		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
 		$this->assertArrayNotHasKey( 'swh_webhook_pause_threshold', $this->store->options );
 		$this->assertSame( array(), array_keys( $this->store->options ) );
+	}
+
+	public function test_uninstall_deletes_the_cached_engine_answer_of_the_ticket_transactions(): void {
+		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
+
+		swh_uninstall();
+
+		$this->assertContains( 'swh_tx_innodb', $this->deleted_transients );
+		$this->assertNotEmpty(
+			array_filter( $this->wpdb->queries, fn( string $sql ): bool => str_contains( $sql, '_transient_swh\\_%' ) ),
+			'The sweep of every swh_ transient runs too.'
+		);
 	}
 
 	public function test_uninstall_removes_state_left_by_an_entry_that_no_longer_parses(): void {

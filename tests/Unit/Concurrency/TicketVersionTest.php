@@ -289,6 +289,17 @@ final class TicketVersionTest extends TestCase {
 		$this->assertStringContainsString( 'LIMIT 2', $this->db->queries_like( 'SELECT' )[0] );
 	}
 
+	public function test_a_claim_that_is_not_asked_to_confirm_reads_nothing_after_its_update(): void {
+		$this->add_version_row( 42, '3' );
+		$meta_id           = TicketVersion::prepare_row( 42 );
+		$this->db->queries = array();
+		$this->assertTrue( TicketVersion::claim( 42, 3, $meta_id, false ) );
+		$this->assertCount( 0, $this->db->queries_like( 'SELECT' ) );
+		$this->assertCount( 1, $this->db->queries_like( 'UPDATE' ) );
+		$this->assertTrue( TicketVersion::claimed( 42 ) );
+		$this->assertFalse( TicketVersion::claim( 42, 3, $meta_id, false ), 'The compare-and-set still decides.' );
+	}
+
 	public function test_a_missing_row_is_seeded_once_then_claimed(): void {
 		$this->add_version_row( 42, '3' );
 		$this->delete_version_row();

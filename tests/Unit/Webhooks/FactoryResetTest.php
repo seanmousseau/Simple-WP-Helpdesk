@@ -47,6 +47,7 @@ final class FactoryResetTest extends TestCase {
 		WP_Mock::userFunction( 'set_transient', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => 1 ) );
 		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => 0 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $v ) => trim( strip_tags( (string) $v ) ) ) );
 		WP_Mock::userFunction( 'wp_unslash', array( 'return' => fn( $v ) => $v ) );
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
