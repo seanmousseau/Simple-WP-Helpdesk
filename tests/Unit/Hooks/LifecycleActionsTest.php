@@ -124,26 +124,6 @@ class LifecycleActionsTest extends TestCase {
 		$this->assertConditionsMet();
 	}
 
-	/** Closing a ticket leaves the rating alone; once the ticket is closed again a new rating is accepted. */
-	public function test_closing_again_allows_a_new_rating(): void {
-		WP_Mock::userFunction( 'get_post_meta' )
-			->with( 42, '_ticket_status', true )
-			->andReturn( 'Open' );
-		WP_Mock::userFunction( 'update_post_meta' )->andReturn( true );
-		WP_Mock::userFunction( 'get_option' )
-			->with( 'swh_settings_general', [] )
-			->andReturn( [ 'closed_status' => 'Closed' ] );
-		WP_Mock::userFunction( 'delete_post_meta' )->never();
-
-		swh_set_ticket_status( 42, 'Closed' );
-
-		// The reopen cleared the old rating, so the unique add (stubbed in setUp) succeeds and the hook fires.
-		WP_Mock::expectAction( 'swh_csat_submitted', 42, 3 );
-		$this->assertSame( 0, swh_record_csat( 42, 3 ), 'The lock query is answered by the VersionWpdb fake.' );
-
-		$this->assertConditionsMet();
-	}
-
 	/** Status change between two non-closed statuses fires changed only. */
 	public function test_intermediate_status_fires_changed_only(): void {
 		WP_Mock::userFunction( 'get_post_meta' )

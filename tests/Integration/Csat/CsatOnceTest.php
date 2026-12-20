@@ -106,6 +106,40 @@ class CsatOnceTest extends DbTestCase {
 		$this->assertSame( array_fill( 0, 21, 1 ), array_merge( array( 1 ), array_slice( $counts, 1 ) ), 'Every iteration leaves exactly one _ticket_csat row.' );
 	}
 
+	public function test_the_rating_is_final_until_the_ticket_is_reopened(): void {
+		$ticket_id = $this->ticket( 'csat-reopen' );
+		update_post_meta( $ticket_id, '_ticket_status', 'Closed' );
+
+		$this->assertSame( 0, swh_record_csat( $ticket_id, 5 ), 'The first rating is stored.' );
+		$this->assertSame( 5, swh_record_csat( $ticket_id, 1 ), 'The second is refused and names the stored rating.' );
+		$this->assertSame( '5', (string) get_post_meta( $ticket_id, '_ticket_csat', true ) );
+
+		swh_set_ticket_status( $ticket_id, 'Open' );
+		$this->assertSame( '', (string) get_post_meta( $ticket_id, '_ticket_csat', true ), 'Reopening clears the rating.' );
+		swh_set_ticket_status( $ticket_id, 'Closed' );
+
+		$this->assertSame( 0, swh_record_csat( $ticket_id, 2 ), 'The next closure can be rated.' );
+		$this->assertSame( '2', (string) get_post_meta( $ticket_id, '_ticket_csat', true ) );
+		$this->assertSame( 1, $this->rows( $ticket_id ) );
+	}
+
+	public function test_a_held_lock_stores_nothing(): void {
+		global $wpdb;
+		$ticket_id = $this->ticket( 'csat-lock' );
+		$holder    = $this->connection( 'holder' );
+		$name      = $wpdb->prefix . 'swh_csat_' . $ticket_id;
+		$holder->query( "SELECT GET_LOCK('" . $holder->real_escape_string( $name ) . "', 0)" );
+
+		$log    = ini_set( 'error_log', '/dev/null' );
+		$start  = microtime( true );
+		$result = swh_record_csat( $ticket_id, 4 );
+		ini_set( 'error_log', (string) $log );
+
+		$this->assertSame( SWH_CSAT_BUSY, $result );
+		$this->assertSame( 0, $this->rows( $ticket_id ), 'No row without the lock.' );
+		$this->assertGreaterThan( 4.0, microtime( true ) - $start, 'It waited for the lock first.' );
+	}
+
 	public function test_a_merged_rated_ticket_is_counted_once(): void {
 		require_once SWH_PLUGIN_DIR . 'admin/class-reporting.php'; // Loaded only for admin requests.
 		$source = $this->ticket( 'csat-merge-source' );

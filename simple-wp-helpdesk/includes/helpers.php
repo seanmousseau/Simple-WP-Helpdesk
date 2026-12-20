@@ -324,7 +324,9 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 */
 		do_action( 'swh_ticket_closed', $ticket_id, $old_status );
 	} elseif ( $was_closed && ! $is_closed ) {
-		delete_post_meta( max( 1, $ticket_id ), '_ticket_csat' ); // The rating belongs to one closure.
+		if ( $ticket_id > 0 ) {
+			delete_post_meta( $ticket_id, '_ticket_csat' ); // The rating belongs to one closure.
+		}
 		/**
 		 * Fires when a ticket transitions from a closed status to a non-closed status.
 		 *

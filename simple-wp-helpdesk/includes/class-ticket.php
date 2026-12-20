@@ -1448,6 +1448,11 @@ function swh_exclude_helpdesk_comments( $clauses, $query ) {
 	return $clauses;
 }
 
+/** Result of swh_record_csat(): the per-ticket lock could not be taken, nothing was stored. */
+const SWH_CSAT_BUSY = -1;
+/** Result of swh_record_csat(): the write failed and no rating is on file. */
+const SWH_CSAT_FAILED = -2;
+
 /**
  * Stores a ticket's CSAT rating once per closure and fires `swh_csat_submitted`.
  *
@@ -1458,23 +1463,33 @@ function swh_exclude_helpdesk_comments( $clauses, $query ) {
  * @since 4.2.3
  * @param int $ticket_id Ticket post ID.
  * @param int $rating    Rating, 1 to 5.
- * @return int 0 when this call stored the rating; otherwise the rating already stored.
+ * @return int 0 when this call stored the rating; 1 to 5 when a rating was already stored (that rating);
+ *             SWH_CSAT_BUSY when the lock could not be taken (nothing stored); SWH_CSAT_FAILED when the
+ *             write failed with no rating on file.
  */
 function swh_record_csat( int $ticket_id, int $rating ): int {
 	global $wpdb;
 
 	// add_post_meta( ..., true ) checks and then inserts, so two first ratings sent together
-	// could both be stored. A database lock per ticket makes the pair take turns.
-	$lock   = 'swh_csat_' . $ticket_id;
+	// could both be stored. A database lock per ticket (and per site) makes them take turns.
+	$lock   = $wpdb->prefix . 'swh_csat_' . $ticket_id;
 	$locked = 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 5 )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-	$added  = add_post_meta( $ticket_id, '_ticket_csat', $rating, true ); // Still unique-checked if the lock timed out.
-	if ( $locked ) {
-		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	if ( ! $locked ) {
+		// Without the lock the one-rating rule cannot be kept, so nothing is stored.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; a rating was not stored.
+		error_log( sprintf( 'SWH CSAT: could not take the rating lock for ticket %d.', $ticket_id ) );
+		return SWH_CSAT_BUSY;
 	}
+	$added = add_post_meta( $ticket_id, '_ticket_csat', $rating, true );
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	if ( ! $added ) {
 		wp_cache_delete( $ticket_id, 'post_meta' );
 		$kept = get_post_meta( $ticket_id, '_ticket_csat', true );
-		return is_scalar( $kept ) && (int) $kept > 0 ? (int) $kept : 1;
+		if ( is_scalar( $kept ) && (int) $kept >= 1 && (int) $kept <= 5 ) {
+			return (int) $kept;
+		}
+		// No rating on file: the insert failed (database error or a filter), so this is not "already rated".
+		return SWH_CSAT_FAILED;
 	}
 	/**
 	 * Fires after a client submits a CSAT satisfaction rating for a closed ticket.
@@ -1526,6 +1541,12 @@ function swh_submit_csat_ajax() {
 	}
 
 	$stored = swh_record_csat( $ticket_id, $rating );
+	if ( SWH_CSAT_BUSY === $stored ) {
+		wp_send_json_error( array( 'message' => __( 'Please try again in a moment.', 'simple-wp-helpdesk' ) ), 503 );
+	}
+	if ( SWH_CSAT_FAILED === $stored ) {
+		wp_send_json_error( array( 'message' => __( 'Your rating could not be saved. Please try again.', 'simple-wp-helpdesk' ) ), 500 );
+	}
 	if ( 0 !== $stored ) {
 		wp_send_json_error(
 			array(

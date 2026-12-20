@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T09:16:16+00:00\n"
+"POT-Creation-Date: 2026-12-20T09:33:24+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -2817,15 +2817,23 @@ msgid_plural "%d files could not be uploaded. Allowed types: JPG, PNG, GIF, PDF,
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-ticket.php:1525
+#: includes/class-ticket.php:1540
 msgid "Ticket is not closed."
 msgstr ""
 
-#: includes/class-ticket.php:1532
+#: includes/class-ticket.php:1545
+msgid "Please try again in a moment."
+msgstr ""
+
+#: includes/class-ticket.php:1548
+msgid "Your rating could not be saved. Please try again."
+msgstr ""
+
+#: includes/class-ticket.php:1553
 msgid "This ticket has already been rated."
 msgstr ""
 
-#: includes/helpers.php:1256
+#: includes/helpers.php:1258
 msgid "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
 msgstr ""
 

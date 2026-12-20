@@ -51,6 +51,15 @@ final class CsatAjaxTest extends TestCase {
 	 */
 	private array $meta_writes = array();
 
+	/** @var string|null What GET_LOCK answers: '1' got it, '0' timed out, null on error. */
+	public $lock_result = '1';
+
+	/** @var bool When true add_post_meta() fails without storing anything (database error or filter). */
+	public bool $add_fails = false;
+
+	/** @var int Times swh_csat_submitted fired. */
+	public int $hook_count = 0;
+
 	/** @var mixed $wpdb as the test found it. */
 	private $saved_wpdb;
 
@@ -59,12 +68,22 @@ final class CsatAjaxTest extends TestCase {
 		$this->meta_writes = array();
 		// The once-per-closure lock asks the database for GET_LOCK / RELEASE_LOCK; both succeed here.
 		$this->saved_wpdb = $GLOBALS['wpdb'] ?? null;
-		$GLOBALS['wpdb']  = new class() {
+		$this->lock_result = '1';
+		$this->add_fails   = false;
+		$this->hook_count  = 0;
+		$test              = $this;
+		$GLOBALS['wpdb']   = new class( $test ) {
+			public string $prefix = 'wp_';
+			private CsatAjaxTest $test;
+			public function __construct( CsatAjaxTest $test ) {
+				$this->test = $test;
+			}
 			public function prepare( string $query, string ...$args ): string {
 				return $query;
 			}
-			public function get_var( string $query ): string {
-				return '1';
+			/** @return string|null */
+			public function get_var( string $query ) {
+				return str_contains( $query, 'GET_LOCK' ) ? $this->test->lock_result : '1';
 			}
 		};
 
@@ -121,6 +140,9 @@ final class CsatAjaxTest extends TestCase {
 			'add_post_meta',
 			array(
 				'return' => function ( $post_id, $key, $value, $unique = false ) {
+					if ( $this->add_fails ) {
+						return false;
+					}
 					if ( $unique && isset( $this->meta_writes[ $post_id . ':' . $key ] ) ) {
 						return false;
 					}
@@ -313,6 +335,15 @@ final class CsatAjaxTest extends TestCase {
 		);
 	}
 
+	/** Counts swh_csat_submitted in $this->hook_count. */
+	private function count_hook(): void {
+		WP_Mock::onAction( 'swh_csat_submitted' )->with( 42, WP_Mock\Functions::type( 'int' ) )->perform(
+			function (): void {
+				++$this->hook_count;
+			}
+		);
+	}
+
 	/**
 	 * Stubs a valid request for a closed ticket 42.
 	 */
@@ -350,8 +381,9 @@ final class CsatAjaxTest extends TestCase {
 		$this->stub_closed_ticket( '2' );
 		$this->meta_writes['42:_ticket_csat'] = 5;
 
-		// No expectAction: WP_Mock fails the test if swh_csat_submitted fires.
+		$this->count_hook();
 		$stop = $this->invoke();
+		$this->assertSame( 0, $this->hook_count, 'A refused rating must not fire swh_csat_submitted.' );
 
 		$this->assertFalse( $stop->is_success );
 		$this->assertSame( 409, $stop->status );
@@ -367,5 +399,38 @@ final class CsatAjaxTest extends TestCase {
 
 		$this->assertSame( 409, $stop->status );
 		$this->assertSame( 4, $this->meta_writes['42:_ticket_csat'] );
+	}
+
+	public function test_no_lock_stores_nothing_and_answers_503(): void {
+		$log = ini_set( 'error_log', '/dev/null' ); // The handler logs the ticket id once.
+		foreach ( array( '0', null ) as $answer ) {
+			$this->meta_writes = array();
+			$this->hook_count  = 0;
+			$this->lock_result = $answer;
+			$this->stub_closed_ticket( '3' );
+			$this->count_hook();
+
+			$stop = $this->invoke();
+
+			$this->assertFalse( $stop->is_success );
+			$this->assertSame( 503, $stop->status, 'GET_LOCK answered ' . var_export( $answer, true ) );
+			$this->assertSame( 'Please try again in a moment.', $stop->payload['message'] );
+			$this->assertSame( array(), $this->meta_writes, 'Nothing is stored without the lock.' );
+			$this->assertSame( 0, $this->hook_count );
+		}
+		ini_set( 'error_log', (string) $log );
+	}
+
+	public function test_a_failed_write_with_no_rating_on_file_is_a_500_not_already_rated(): void {
+		$this->add_fails = true;
+		$this->stub_closed_ticket( '3' );
+		$this->count_hook();
+
+		$stop = $this->invoke();
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 500, $stop->status );
+		$this->assertArrayNotHasKey( 'rating', $stop->payload );
+		$this->assertSame( 0, $this->hook_count );
 	}
 }
