@@ -530,7 +530,7 @@ risk needing a token rewrite.
 **Status:** Shipped in v4.0 ([#350](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)); focus handling added in v4.2.3.
 **Source:** `assets/src/admin-inbox/components/TicketDrawer.jsx` and its children (`DrawerHeader`, `MetaRow`, `Thread`, `Composer`, `ConflictBanner`).
 **Shape:** `<aside class="swh-drawer" role="dialog" aria-modal="true" tabindex="-1">` inside a `.swh-drawer-backdrop`. No `@wordpress/components` base; it is a custom slide-in panel.
-**Focus:** `useConstrainedTabbing()` and `useFocusReturn()` from `@wordpress/compose` (merged with `useMergeRefs`). The dialog takes focus once on open, traps Tab, and gives focus back on close. See the "Inbox drawer" checklist in `accessibility.md`.
+**Focus:** `useConstrainedTabbing()` from `@wordpress/compose` (merged with `useMergeRefs`). The dialog takes focus once on open and traps Tab. On every close (Esc, backdrop, the x button, store `CLOSE`) one effect returns focus: to the opener if it is still attached and is not another ticket's row, else to the current ticket's row, the first row, or `#swh-inbox-root`. `useFocusReturn()` is not used: it skips the return when focus has already left the dialog, as it has after a backdrop click. See the "Inbox drawer" checklist in `accessibility.md`.
 
 ### `.swh-virtual-list` (inbox virtualization)
 
