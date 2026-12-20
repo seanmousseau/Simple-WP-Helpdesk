@@ -814,9 +814,11 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// pre-uploaded URL set so the admin path remains the one place that
 		// owns the $_FILES pipeline.
 		$tech_skipped = 0;
+		// Measured as the helper stores it; refused before any file is uploaded.
+		$reply_too_long = swh_reply_too_long( wp_kses_post( $reply_text ) );
 		// $_FILES array is validated and sanitized inside swh_handle_multiple_uploads(); cannot apply sanitize_text_field() to a file array.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$attach_urls = ! empty( $files_raw ) ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
+		$attach_urls = ! empty( $files_raw ) && ! $reply_too_long ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
 
 		// v4.1.0 Phase 4: route through the canonical reply-insert helper
 		// (invariant #20). dispatch_email=false because the admin path emits
@@ -824,7 +826,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// Only mark $just_replied true when the canonical insert helper
 		// confirms success — otherwise email branching below would fire
 		// "user reply" messages without an actual reply persisted.
-		$reply_result = swh_insert_helpdesk_reply(
+		$reply_result = $reply_too_long ? false : swh_insert_helpdesk_reply(
 			$post_id,
 			array(
 				'body'             => $reply_text,
@@ -850,7 +852,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 			swh_discard_uploads( $attach_urls );
 			$attach_urls = array();
 			// Tell the staff member after the redirect; the reply text is gone with the request.
-			add_filter( 'redirect_post_location', swh_last_reply_error_is_too_long() ? 'swh_add_reply_too_long_arg' : 'swh_add_reply_failed_arg', 20 );
+			add_filter( 'redirect_post_location', $reply_too_long || swh_last_reply_error_is_too_long() ? 'swh_add_reply_too_long_arg' : 'swh_add_reply_failed_arg', 20 );
 		}
 	}
 

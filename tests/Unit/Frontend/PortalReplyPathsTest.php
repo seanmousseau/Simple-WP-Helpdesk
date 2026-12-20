@@ -365,6 +365,24 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertCount( 1, $this->events_of( 'insert' ) );
 	}
 
+	/** The stored line starts with "TICKET RE-OPENED:", so the check counts it: 65 520 bytes of text are already too many. */
+	public function test_classic_reopen_over_the_limit_keeps_the_ticket_closed_and_releases_the_lock(): void {
+		$_FILES = array( 'swh_reopen_attachments' => $this->one_file() );
+		$html   = $this->classic( array( 'swh_user_reopen_submit' => '1', 'swh_reopen_nonce' => 'n', 'ticket_reopen_text' => str_repeat( 'a', 65520 ) ) );
+
+		$this->assertStringContainsString( 'Your reply is too long. The limit is 64 KB.', $html );
+		$this->assertStringNotContainsString( 're-opened, but', $html );
+		$this->assertSame( array(), $this->events_of( 'upload' ), 'The files must not be stored.' );
+		$this->assert_nothing_happened();
+		$this->assertArrayHasKey( '_resolved_timestamp', $this->post_meta[ self::TICKET ] );
+
+		// The lock was released, so a shorter message reopens the ticket at once.
+		$_FILES = array();
+		$this->classic( array( 'swh_user_reopen_submit' => '1', 'swh_reopen_nonce' => 'n', 'ticket_reopen_text' => 'Still broken' ) );
+		$this->assertCount( 1, $this->events_of( 'insert' ) );
+		$this->assertNotSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+	}
+
 	public function test_v2_file_without_text_is_saved(): void {
 		$_SERVER['HTTP_ACCEPT'] = 'application/json';
 		$_FILES                 = array( 'attachments' => $this->one_file() );

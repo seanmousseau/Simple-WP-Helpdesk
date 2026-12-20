@@ -8582,6 +8582,24 @@ def test_99_reply_length_limit(page: Page):
         check("99 limit: portal keeps the text in the reply box", len(portal_reply_box(page).input_value()) == 70000)
         check("99 limit: portal stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
         screenshot(page, "99_reply_limit_portal")
+
+        # Classic reopen form with an over-long message: the ticket stays Closed and the reason shows.
+        wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+        _clear_rate_limits()
+        nonce = wpcli("eval 'echo wp_create_nonce( \"swh_user_reopen\" );'").strip()
+        guest = page.context.browser.new_context()
+        try:
+            r = guest.request.post(portal_url, form={
+                "swh_user_reopen_submit": "1", "swh_reopen_nonce": nonce, "ticket_reopen_text": too_long,
+            })
+            body = r.text()
+            check("99 limit: classic reopen over 64 KB shows the length message",
+                  "Your reply is too long. The limit is 64 KB." in body and "re-opened, but" not in body)
+        finally:
+            guest.close()
+        status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+        check("99 limit: classic reopen over 64 KB leaves the ticket Closed", status == "Closed", status)
+        check("99 limit: classic reopen over 64 KB stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
     finally:
         if ticket_id.isdigit():
             wpcli(f"post delete {ticket_id} --force")

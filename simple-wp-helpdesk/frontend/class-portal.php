@@ -232,6 +232,11 @@ function swh_render_client_portal() {
 		if ( swh_check_antispam( false ) ) {
 			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
+		} elseif ( swh_reply_too_long( __( 'TICKET RE-OPENED:', 'simple-wp-helpdesk' ) . " \n" . ( isset( $_POST['ticket_reopen_text'] ) && is_string( $_POST['ticket_reopen_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reopen_text'] ) ) : '' ) ) ) {
+			// Measured with the prefix the stored line gets. Refused before the ticket is
+			// re-opened or any file is stored, so the ticket stays closed and the lock is released.
+			swh_release_rate_limit( $rl_key );
+			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply is too long. The limit is 64 KB.', 'simple-wp-helpdesk' ) . '</div>';
 		} else {
 			$reply_text = isset( $_POST['ticket_reopen_text'] ) && is_string( $_POST['ticket_reopen_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reopen_text'] ) ) : '';
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized

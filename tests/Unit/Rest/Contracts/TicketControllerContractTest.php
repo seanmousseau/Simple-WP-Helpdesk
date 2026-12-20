@@ -205,6 +205,7 @@ final class TicketControllerContractTest extends TestCase {
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => '' ) );
 		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
+		WP_Mock::userFunction( 'wp_kses_post', array( 'return' => fn( $v ) => $v ) );
 
 		$req = new WP_REST_Request( 'POST', '/swh/v1/tickets/42/reply' );
 		$req->set_param( 'id', 42 );

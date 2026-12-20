@@ -415,7 +415,8 @@ class TicketController extends WP_REST_Controller {
 		}
 
 		// Refused before anything is uploaded or the version is claimed.
-		if ( swh_reply_too_long( $body ) ) {
+		// Measured as the helper stores it (wp_kses_post can lengthen the text).
+		if ( swh_reply_too_long( wp_kses_post( $body ) ) ) {
 			return new WP_REST_Response(
 				array(
 					'error'   => 'reply_too_long',
