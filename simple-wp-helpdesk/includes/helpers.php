@@ -431,7 +431,7 @@ function swh_get_all_option_keys() {
  *
  * Lower case (multibyte aware, so `Открыт`, `Élevée` and `Überfällig` work), and every
  * run of spaces, hyphens and underscores becomes one underscore. The inbox JavaScript
- * builds the same key (`toLowerCase()` and `/[\s_-]+/g`). Text that is not valid UTF-8
+ * builds the same key (`toLowerCase()`, `ς` to `σ`, and `/[\s_-]+/g`). Text that is not valid UTF-8
  * gives an empty string, which matches nothing.
  *
  * @since 4.2.0
@@ -443,7 +443,9 @@ function swh_normalize_label( string $label ): string {
 		return '';
 	}
 	// Without mbstring only ASCII capitals are lowered; the rest must then match exactly.
-	$lower      = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	$lower = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	// Greek final sigma: PHP versions and cases differ on ς against σ, so fold it (not MB_CASE_FOLD: that maps ß to ss).
+	$lower      = str_replace( 'ς', 'σ', $lower );
 	$normalized = preg_replace( '/[\s_-]+/u', '_', $lower );
 	return is_string( $normalized ) ? $normalized : '';
 }

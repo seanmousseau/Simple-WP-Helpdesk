@@ -6208,6 +6208,24 @@ def test_77_rest_tickets_crud(page: Page):
         check("77 rest crud: PATCH without expected_version → 200",
               r.status == 200, f"got {r.status}: {r.text()[:200]}")
 
+        # ── Greek capitals ending in sigma (#593) ───────────────────────
+        original_priorities = wpcli("option get swh_ticket_priorities").strip()
+        try:
+            wpcli("option update swh_ticket_priorities 'Low, Medium, High, κλειστος'")
+            r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                            body={"priority": "ΚΛΕΙΣΤΟΣ"})
+            check("77 rest crud: PATCH priority given in Greek capitals ending in sigma → 200",
+                  r.status == 200, f"got {r.status}: {r.text()[:200]}")
+            r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+            check("77 rest crud: the stored priority is the configured lower-case label",
+                  (r.json() if r.status == 200 else {}).get("priority") == "κλειστος",
+                  f"got {(r.json() if r.status == 200 else {}).get('priority')!r}")
+        finally:
+            if original_priorities:
+                wpcli(f"option update swh_ticket_priorities '{original_priorities}'")
+            api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Medium"})
+
         # ── One winner (#590): two PATCHes holding the same version, sent at once ──
         # Plain HTTP in two threads (the Playwright page is not thread-safe).
         import threading

@@ -24,7 +24,7 @@ const readLocalizedLabels = ( key, fallback ) => {
 };
 
 const tokenize = ( label ) =>
-	String( label || '' ).toLowerCase().replace( /[\s_-]+/g, '_' );
+	String( label || '' ).toLowerCase().replace( /ς/g, 'σ' ).replace( /[\s_-]+/g, '_' );
 
 // Two labels that tokenize alike would give two options with one value; keep
 // the first (#599). Settings refuse such lists, so this only guards stored ones.

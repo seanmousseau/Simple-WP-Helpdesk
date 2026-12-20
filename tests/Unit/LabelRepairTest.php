@@ -366,6 +366,13 @@ final class LabelRepairTest extends TestCase {
 		$this->assertSame( 'В работе', $this->value( 4 ), 'Runs of separators count as one.' );
 	}
 
+	public function test_a_stored_capital_greek_label_is_repaired_to_the_configured_lower_case_one(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Ανοιχτό, κλειστος' );
+		$this->ticket( 1, 'ΚΛΕΙΣΤΟΣ' );
+		swh_run_upgrade_routine();
+		$this->assertSame( 'κλειστος', $this->value( 1 ) );
+	}
+
 	public function test_two_labels_that_normalise_alike_leave_the_value_alone(): void {
 		$this->options->seed( 'swh_ticket_statuses', 'Open, On Hold, On-Hold' );
 		$this->ticket( 1, 'on_hold' );
