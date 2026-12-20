@@ -126,6 +126,7 @@ if ( is_admin() ) {
 	require_once SWH_PLUGIN_DIR . 'admin/class-reporting.php';
 	require_once SWH_PLUGIN_DIR . 'admin/class-reporting-ui.php';
 	require_once SWH_PLUGIN_DIR . 'admin/class-plugin-action-links.php';
+	require_once SWH_PLUGIN_DIR . 'admin/class-site-health.php'; // v4.2.3 — damaged attachment lists in Site Health.
 }
 
 // Frontend includes.

@@ -497,6 +497,11 @@ Unit tests fake the database. This step checks a real update from an old release
 - **Do:** Run `wp cron event list`. Open Reports and Settings.
 - **Expect:** The four hourly events `swh_autoclose_event`, `swh_retention_tickets_event`, `swh_retention_attachments_event` and `swh_sla_check_event` are listed. Both screens load without a notice.
 
+### 8.7.3 — Damaged attachment list in Site Health (v4.2.3)
+
+- **Do:** On a disposable site, set `swh_retention_attachments_days` to 30. Give a ticket older than that a cut-off `_ticket_attachments` value, run `wp eval 'swh_process_retention_attachments();'`, then open Tools > Site Health.
+- **Expect:** The Status tab shows "Helpdesk attachment lists" under recommended improvements, with an edit link for the ticket and the text about the `uploads/swh-helpdesk` folder.
+
 - [ ] Section 8.7 complete.
 
 ## Section 9 — Post-run cleanup (≈2 min)

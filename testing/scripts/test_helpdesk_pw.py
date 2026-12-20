@@ -8887,10 +8887,63 @@ def test_99_reply_length_limit(page: Page):
         status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
         check("99 limit: classic reopen over 64 KB leaves the ticket Closed", status == "Closed", status)
         check("99 limit: classic reopen over 64 KB stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+        _site_health_damaged_list_99(page)
     finally:
         if ticket_id.isdigit():
             wpcli(f"post delete {ticket_id} --force")
         _clear_rate_limits()
+
+
+def _site_health_damaged_list_99(page: Page):
+    """Task 6.10: a damaged attachment list found by the retention job shows in Site Health."""
+    damaged_id = ""
+    old_days = wpcli("option get swh_retention_attachments_days").strip()
+    try:
+        damaged_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-site-health-99 damaged list' --post_author=1 --porcelain"
+        ).strip()
+        check("99 health: fixture ticket created", damaged_id.isdigit(), f"wp post create returned {damaged_id!r}")
+        if not damaged_id.isdigit():
+            return
+        wpcli(f"post meta update {damaged_id} _ticket_status 'Open'")
+        # A list that was cut off (its length is wrong), and a ticket older than the retention period.
+        wpcli(f"post meta add {damaged_id} _ticket_attachments 'a:1:{{i:0;s:99:\"https://example.com/swh-helpdesk/claude-test-99-torn.txt\";}}'")
+        # Retention selects by the modified date, which a post update would reset, so it is written directly.
+        wpcli(
+            "eval 'global $wpdb; $wpdb->update( $wpdb->posts, array( \"post_modified\" => \"2020-01-01 00:00:00\", "
+            f"\"post_modified_gmt\" => \"2020-01-01 00:00:00\" ), array( \"ID\" => {damaged_id} ) ); clean_post_cache( {damaged_id} );'"
+        )
+        stored = wpcli(f"post meta get {damaged_id} _ticket_attachments")
+        check("99 health: the damaged list is stored as seeded", "claude-test-99-torn" in stored, stored[:120])
+        wpcli("option delete swh_damaged_attachment_lists")
+        wpcli("option update swh_retention_attachments_days 30")
+        for _ in range(3):
+            wpcli("eval 'swh_process_retention_attachments();'")
+        recorded = wpcli("eval 'echo wp_json_encode( array_column( (array) get_option( \"swh_damaged_attachment_lists\", array() ), \"ticket_id\" ) );'")
+        check("99 health: the retention job recorded the damaged list", f"{damaged_id}" in recorded, recorded)
+
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(WP_URL.rstrip("/") + "/wp-admin/site-health.php")
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_selector("#health-check-issues-recommended .issue-container", timeout=20000)
+            link = page.locator(f'#health-check-issues-recommended a[href*="post={damaged_id}"]')
+            check("99 health: Site Health lists the ticket with its edit link", link.count() > 0,
+                  page.locator("#health-check-issues-recommended").inner_text()[:300] if page.locator("#health-check-issues-recommended").count() else "no recommended list")
+            # The panels of the list are collapsed, so inner_text() would skip their text.
+            body = page.locator("#health-check-issues-recommended").text_content() if page.locator("#health-check-issues-recommended").count() else ""
+            body = " ".join((body or "").split())
+            check("99 health: the text names the folder to check",
+                  "Check the uploads/swh-helpdesk folder for files that belong to these tickets." in body, body[:300])
+            screenshot(page, "99_site_health_damaged_list")
+    finally:
+        if damaged_id.isdigit():
+            wpcli(f"post delete {damaged_id} --force")
+        wpcli("option delete swh_damaged_attachment_lists")
+        if old_days:
+            wpcli(f"option update swh_retention_attachments_days {old_days}")
+        else:
+            wpcli("option delete swh_retention_attachments_days")
 
 
 def test_98_ticket_files_lifecycle(page: Page):
@@ -8961,6 +9014,8 @@ def _ticket_files_permanent_delete_98():
     folder = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
     own, reply, shared, other = (f"claude-test-98-{n}-0123456789abcdef.txt" for n in ("own", "reply", "shared", "other"))
     first = second = ""
+    mode_file = "/tmp/claude-test-98-folder-mode"
+    mode_recorded = False
 
     def on_disk(n):
         return _upload_dir_exec(f"test -f {folder}/{n}")
@@ -8985,6 +9040,9 @@ def _ticket_files_permanent_delete_98():
 
         # WP-CLI runs as another user than the web server (the files belong to the web server's user):
         # let it unlink the test files, as the web server itself could.
+        # The folder mode is recorded first and put back in `finally`, so the section leaves no mark.
+        check("98 delete: the folder mode is recorded", _upload_dir_exec(f"stat -c %a {folder} > {mode_file}"))
+        mode_recorded = True
         check("98 delete: test files can be removed by WP-CLI", _upload_dir_exec(f"chmod 777 {folder} && chmod 666 {folder}/claude-test-98-*"))
 
         # Trash and restore keep every file.
@@ -9009,13 +9067,15 @@ def _ticket_files_permanent_delete_98():
             if t.isdigit():
                 wpcli(f"post delete {t} --force")
         _remove_test_files(own, reply, shared, other)
+        if mode_recorded:
+            restored = _upload_dir_exec(f'chmod "$(cat {mode_file})" {folder} && rm -f {mode_file}')
+            check("98 delete: the folder mode is restored", restored)
+            check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
 
 
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
-    mode_file = "/tmp/claude-test-98-folder-mode"
-    mode_recorded = False
     test_03_ticket_submission,        # 3  — submits ticket1 + ticket2
     test_04_admin_locate_ticket,      # 4  — locates both tickets
     test_05_portal_url,               # 5
@@ -9040,9 +9100,6 @@ SECTIONS = [
     test_24_portal_token_security,    # 24 — #200
     test_25_xss_escaping,             # 25 — #203
     test_26_subscriber_access_control,# 26 — #202
-        # The folder mode is recorded first and put back in `finally`, so the section leaves no mark.
-        check("98 delete: the folder mode is recorded", _upload_dir_exec(f"stat -c %a {folder} > {mode_file}"))
-        mode_recorded = True
     test_27_rate_limiting,            # 27 — rate limiting
     test_29_humanized_timestamps,     # 29 — #117
     test_34_my_tickets_dashboard,     # 34 — #111 (must run before test_33 closes the ticket)
@@ -9067,10 +9124,6 @@ SECTIONS = [
     test_51_unread_row_highlight,     # 51 — #102 row highlight
     test_52_email_test_button,        # 52 — #103 test email button
     test_53_ux_a11y,                  # 53 — v3.2.0 UX/a11y (#258–#275)
-        if mode_recorded:
-            restored = _upload_dir_exec(f'chmod "$(cat {mode_file})" {folder} && rm -f {mode_file}')
-            check("98 delete: the folder mode is restored", restored)
-            check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
     test_54_responsive,               # 54 — v3.3.0 responsive layout (#251)
     test_55_email_branding,           # 55 — v3.4.0 email branding (#317)
     test_56_dark_mode,                # 56 — v3.4.0 dark mode (#321)
@@ -9113,7 +9166,7 @@ SECTIONS = [
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
     test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
-    test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593); Task 6.10 adds the Site Health checks
+    test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_28_cleanup,                  # 28 — always last
 ]
 

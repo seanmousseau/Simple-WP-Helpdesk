@@ -1751,4 +1751,92 @@ final class DataDeletionTest extends TestCase {
 		}
 		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ) );
 	}
+
+	private const TORN = 'a:1:{i:0;s:9:"https://example.com/up/swh-helpdesk/private-name.txt";}';
+
+	/** @return array<int, array{ticket_id:int, at:int, deleted:bool}> */
+	private function damaged_record(): array {
+		$value = get_option( 'swh_damaged_attachment_lists', array() );
+		return is_array( $value ) ? $value : array();
+	}
+
+	public function test_a_damaged_attachment_list_is_recorded_for_site_health(): void {
+		$this->add_post(
+			7,
+			self::OLD,
+			array(
+				'_ticket_email'       => 'client@example.com',
+				'_ticket_attachments' => self::TORN,
+			)
+		);
+		$this->add_post( 8, self::OLD, array( '_ticket_email' => 'client@example.com' ) );
+		$reply = $this->add_reply( 8 );
+		$this->set_meta( 'comment', $reply, '_attachments', self::TORN );
+		$this->run_retention( 'attachments' );
+		$record = $this->damaged_record();
+		$this->assertSame( array( 7, 8 ), array_column( $record, 'ticket_id' ) );
+		$this->assertSame( array( false, false ), array_column( $record, 'deleted' ) );
+		$this->assertEqualsWithDelta( time(), $record[0]['at'], 5 );
+		$this->assertStringNotContainsString( 'private-name', (string) json_encode( $record ) );
+	}
+
+	public function test_a_readable_list_records_nothing(): void {
+		$this->add( 1, 'publish' );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array(), $this->damaged_record() );
+	}
+
+	public function test_the_record_is_capped_at_50(): void {
+		for ( $i = 1; $i <= 55; $i++ ) {
+			swh_record_damaged_attachment_list( $i, false );
+		}
+		swh_record_damaged_attachment_list( 54, true ); // The same ticket twice is one entry, and the newest.
+		$record = $this->damaged_record();
+		$this->assertCount( 50, $record );
+		$ids = array_column( $record, 'ticket_id' );
+		$this->assertSame( 6, $ids[0], 'The oldest are dropped.' );
+		$this->assertSame( 54, $ids[49] );
+		$this->assertTrue( $record[49]['deleted'] );
+		$this->assertCount( 50, array_unique( $ids ) );
+	}
+
+	public function test_emptying_the_trash_records_a_damaged_list(): void {
+		$this->add_post( 7, self::OLD, array( '_ticket_attachments' => self::TORN ), '', 'helpdesk_ticket', 'trash' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 7, true );
+		$record = $this->damaged_record();
+		$this->assertSame( array( 7 ), array_column( $record, 'ticket_id' ) );
+		$this->assertSame( array( true ), array_column( $record, 'deleted' ) );
+	}
+
+	public function test_a_readable_ticket_deleted_for_good_records_nothing(): void {
+		$this->add( 1, 'trash' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array(), $this->damaged_record() );
+	}
+
+	public function test_uninstall_still_logs_and_keeps_guards_for_a_damaged_list(): void {
+		$this->seed_settings();
+		$guards = $this->protect_folder();
+		$this->add_post( 7, self::OLD, array( '_ticket_attachments' => self::TORN ) );
+		$this->file( 'swh-helpdesk/private-name.txt' );
+		swh_uninstall();
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'ticket 7', $log );
+		$this->assertStringNotContainsString( 'private-name', $log );
+		$this->assertFileExists( $guards[0] );
+		$this->assertFileExists( $guards[1] );
+		$this->assertNotContains( 'swh_damaged_attachment_lists', $this->option_names(), 'Nothing is left behind to show.' );
+	}
+
+	public function test_factory_reset_and_uninstall_remove_the_option(): void {
+		$this->seed_settings();
+		swh_record_damaged_attachment_list( 3, false );
+		$this->press( 'swh_factory_reset' );
+		$this->assertNotContains( 'swh_damaged_attachment_lists', $this->option_names() );
+		swh_record_damaged_attachment_list( 3, false );
+		$this->assertTrue( swh_delete_all_settings() );
+		$this->assertNotContains( 'swh_damaged_attachment_lists', $this->option_names() );
+	}
 }

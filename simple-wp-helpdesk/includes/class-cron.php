@@ -262,6 +262,7 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		return true;
 	}
 	if ( $damaged ) {
+		swh_record_damaged_attachment_list( $ticket_id, false );
 		swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 	} elseif ( $urls || $legacy_id ) {
 		/* translators: %d: number of days for retention */
@@ -412,6 +413,7 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 			continue;
 		}
 		if ( $damaged ) {
+			swh_record_damaged_attachment_list( $ticket_id, false );
 			swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 		} elseif ( $urls ) {
 			/* translators: 1: date and time of the reply, 2: number of days for retention */

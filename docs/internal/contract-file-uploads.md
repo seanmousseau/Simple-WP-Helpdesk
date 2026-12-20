@@ -127,7 +127,7 @@ Retention, the per-email delete, the purge, factory reset and uninstall all deci
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
-The same rules apply when a ticket is deleted for good outside the plugin's tools: *Delete permanently*, *Empty trash* and `wp post delete --force` (any `wp_delete_post()` with force). See "Delete permanently and Empty trash" below.
+The same rules apply when a ticket is deleted for good outside the plugin's tools: *Delete permanently*, *Empty trash* and `wp post delete --force` (any permanent `wp_delete_post()` of a ticket; custom post types are never sent to the trash by it). See "Delete permanently and Empty trash" below.
 
 `swh_delete_ticket_and_files()` plans every file and pre-1.0 item of the ticket and its replies before it deletes any. If a check fails with a database error, the tool stops and nothing of that ticket has been deleted. When a file cannot be deleted, the ticket is still deleted, the ticket ID (never the file name) is written to the PHP error log, and the function returns false; the settings page shows "Some files may remain". If `wp_delete_post()` does not return the post, the function throws. If `wp_delete_post()` fails after the files were deleted, the ticket stays listed with references to files that are gone; a retry finishes it. The cron jobs that delete only files keep the reference of a file that stayed and park the row for a day (see `contract-cron.md`).
 
@@ -142,6 +142,8 @@ The same rules apply when a ticket is deleted for good outside the plugin's tool
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 
 An attachment list that cannot be read (for example after a plain search and replace in the database) is logged with the ticket number only. The settings page then warns that files may remain, and attachment retention says so in its internal note. Such a list on another ticket still protects the files it names.
+
+**Site Health (4.2.3).** The log line alone is easy to miss, so the ticket is also recorded in the option `swh_damaged_attachment_lists` (see `data-dictionary.md`). `swh_record_damaged_attachment_list()` is called from the two attachment-retention branches and from `swh_delete_ticket_files()`, which covers Delete permanently, Empty trash and `wp post delete`; the delete path records `deleted: true`. It is never called from a read path, because `swh_query_file_urls()` also runs on every download. The Site Health test "Helpdesk attachment lists" (`admin/class-site-health.php`) shows the tickets with their edit links and says to check the `uploads/swh-helpdesk` folder. Uninstall stays log-only: no code remains afterwards to show anything, and the option is deleted with the other settings.
 
 ---
 

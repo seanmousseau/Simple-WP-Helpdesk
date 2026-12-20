@@ -1103,6 +1103,36 @@ function swh_read_file_urls( string $value ): ?array {
 }
 
 /**
+ * Remembers that the attachment list of a ticket was damaged, so Site Health can show it.
+ *
+ * Called only where files are deleted (the retention jobs and the ticket delete helper), never
+ * from a read path. The option keeps the 50 newest tickets, one entry each; it holds IDs and
+ * times only, never a file name.
+ *
+ * @since 4.2.3
+ * @param int  $ticket_id Ticket post ID.
+ * @param bool $deleted   True when the ticket is deleted, so that it has no edit screen.
+ */
+function swh_record_damaged_attachment_list( int $ticket_id, bool $deleted ): void {
+	if ( $ticket_id < 1 ) {
+		return;
+	}
+	$stored = get_option( 'swh_damaged_attachment_lists', array() );
+	$record = array();
+	foreach ( is_array( $stored ) ? $stored : array() as $entry ) {
+		if ( is_array( $entry ) && isset( $entry['ticket_id'] ) && is_numeric( $entry['ticket_id'] ) && (int) $entry['ticket_id'] !== $ticket_id ) {
+			$record[] = $entry;
+		}
+	}
+	$record[] = array(
+		'ticket_id' => $ticket_id,
+		'at'        => time(),
+		'deleted'   => $deleted,
+	);
+	update_option( 'swh_damaged_attachment_lists', array_slice( $record, -50 ), false );
+}
+
+/**
  * Runs a query that selects the attachment values of one ticket or reply, and returns
  * the URLs in them. Logs a damaged value without its content.
  *
@@ -1481,6 +1511,9 @@ function swh_delete_ticket_files( int $ticket_id, ?callable $proceed = null ): ?
 	if ( null !== $proceed && false === $proceed() ) {
 		return null;
 	}
+	if ( $damaged ) {
+		swh_record_damaged_attachment_list( $ticket_id, true );
+	}
 	$left = $damaged;
 	foreach ( array_keys( $paths ) as $path ) {
 		wp_delete_file( $path );
@@ -1555,7 +1588,8 @@ function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): b
 
 /**
  * Deletes the files of a ticket that is being deleted for good (Delete permanently, Empty trash,
- * `wp post delete --force`, any other call of `wp_delete_post()` with force).
+ * `wp post delete --force`, any permanent `wp_delete_post()` of a ticket; custom post types are
+ * never sent to the trash by it).
  *
  * Runs before core removes the post, so the attachment lists of the ticket and of every reply
  * (internal notes too) can still be read. Trashing does not run this hook: the files stay until

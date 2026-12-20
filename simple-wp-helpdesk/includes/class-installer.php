@@ -379,7 +379,7 @@ function swh_delete_all_settings(): bool {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
 	$sentinel = new stdClass();
-	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) );
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
 	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
 	// copy goes before the group, and the group stays if the flat copy does.
