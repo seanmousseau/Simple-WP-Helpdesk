@@ -85,6 +85,24 @@ final class DataDeletionTest extends TestCase {
 	/** When true, the `wp_delete_post()` stub runs the hook that core runs before it deletes a post. */
 	private bool $fire_delete_hook = false;
 
+	/** @var array<int, array<int, mixed>> Calls to `delete_metadata()`. */
+	private array $metadata_deleted = array();
+
+	/** @var int[] Category term IDs that exist. */
+	private array $category_terms = array();
+
+	/** @var int[] Term IDs `wp_delete_term()` was asked to delete. */
+	private array $terms_deleted = array();
+
+	/** @var int[] Term IDs `wp_delete_term()` fails for. */
+	private array $undeletable_terms = array();
+
+	/** Whether the category taxonomy is registered. */
+	private bool $taxonomy_registered = true;
+
+	/** Whether the taxonomy was registered by the uninstall. */
+	private bool $taxonomy_registered_by_uninstall = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket', 'class-cron', 'class-installer' ) as $file ) {
@@ -224,6 +242,20 @@ final class DataDeletionTest extends TestCase {
 				return 1;
 			},
 			'wp_next_scheduled'       => fn() => 1,
+			'delete_metadata'         => function ( ...$args ) {
+				$this->metadata_deleted[] = $args;
+				return true;
+			},
+			'taxonomy_exists'         => fn() => $this->taxonomy_registered,
+			'register_taxonomy'       => function () {
+				$this->taxonomy_registered           = true;
+				$this->taxonomy_registered_by_uninstall = true;
+			},
+			'get_terms'               => fn() => $this->taxonomy_registered ? $this->category_terms : new \WP_Error( 'invalid_taxonomy' ),
+			'wp_delete_term'          => function ( $id ) {
+				$this->terms_deleted[] = $id;
+				return in_array( $id, $this->undeletable_terms, true ) ? new \WP_Error( 'x', 'secret message' ) : true;
+			},
 			'get_users'               => fn() => array(),
 			'remove_role'             => fn() => null,
 			'trailingslashit'         => fn( $path ) => rtrim( (string) $path, '/' ) . '/',
@@ -526,6 +558,61 @@ final class DataDeletionTest extends TestCase {
 		$this->assert_only_files_left( array( 50, 51 ) );
 		$this->assertSame( array( 'my_swh_settings_copy', 'swhXsettings_other', 'xswh_rl_abc' ), $this->option_names() );
 		$this->assertContains( 'swh_sla_check_event', $this->cleared_hooks );
+	}
+
+	public function test_uninstall_removes_personal_view_user_meta_for_every_user(): void {
+		$this->seed_settings();
+		swh_uninstall();
+
+		$this->assertSame(
+			array(
+				array( 'user', 0, 'swh_personal_views', '', true ),
+				array( 'user', 0, 'swh_hidden_global_views', '', true ),
+				array( 'user', 0, 'swh_default_view', '', true ),
+			),
+			$this->metadata_deleted
+		);
+	}
+
+	public function test_uninstall_leaves_user_views_when_the_opt_in_is_off(): void {
+		$this->taxonomy_registered = true;
+		$this->category_terms      = array( 7 );
+		update_option( 'swh_settings_tools', array( 'delete_on_uninstall' => 'no' ) );
+		swh_uninstall();
+
+		$this->assertSame( array(), $this->metadata_deleted );
+		$this->assertSame( array(), $this->terms_deleted );
+	}
+
+	public function test_uninstall_removes_helpdesk_category_terms(): void {
+		$this->seed_settings();
+		$this->category_terms = array( 7, 9, 12 );
+		swh_uninstall();
+
+		$this->assertSame( array( 7, 9, 12 ), $this->terms_deleted );
+	}
+
+	public function test_uninstall_registers_the_taxonomy_when_it_is_not_registered(): void {
+		$this->seed_settings();
+		$this->taxonomy_registered = false;
+		$this->category_terms      = array( 7 );
+		swh_uninstall();
+
+		$this->assertTrue( $this->taxonomy_registered_by_uninstall );
+		$this->assertSame( array( 7 ), $this->terms_deleted );
+	}
+
+	public function test_a_failed_term_delete_does_not_stop_the_uninstall(): void {
+		$this->seed_settings();
+		$this->category_terms    = array( 7, 9 );
+		$this->undeletable_terms = array( 7 );
+		swh_uninstall();
+
+		$this->assertSame( array( 7, 9 ), $this->terms_deleted, 'The next term is still tried.' );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'category 7', $log, 'The log names the term ID.' );
+		$this->assertStringNotContainsString( 'secret message', $log );
+		$this->assertNotContains( 'swh_settings_tools', $this->option_names(), 'The settings are still deleted at the end.' );
 	}
 
 	/** Puts the two folder-protection files in place and returns their paths. */

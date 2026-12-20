@@ -464,6 +464,29 @@ function swh_uninstall() {
 		// has already forgotten the uninstall hook; activating the plugin restores it.
 		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
 	}
+	// Personal views live in user meta. The keys carry no site prefix, so one call covers every
+	// user on the network; on multisite no other site's helpdesk keeps its own copy.
+	foreach ( array( \SWH\Views\ViewsRepository::META_PERSONAL, \SWH\Views\ViewsRepository::META_HIDDEN_GLOBALS, \SWH\Views\ViewsRepository::META_DEFAULT_VIEW ) as $view_meta_key ) {
+		delete_metadata( 'user', 0, $view_meta_key, '', true );
+	}
+	// Ticket categories. The taxonomy is not registered this late in an uninstall request.
+	if ( ! taxonomy_exists( 'helpdesk_category' ) ) {
+		swh_register_ticket_taxonomy();
+	}
+	$category_ids = get_terms(
+		array(
+			'taxonomy'   => 'helpdesk_category',
+			'hide_empty' => false,
+			'fields'     => 'ids',
+		)
+	);
+	foreach ( is_array( $category_ids ) ? $category_ids : array() as $category_id ) {
+		$deleted = wp_delete_term( (int) $category_id, 'helpdesk_category' );
+		if ( true !== $deleted && ! is_int( $deleted ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the uninstall goes on.
+			error_log( 'Simple WP Helpdesk: uninstall could not delete category ' . (int) $category_id . '.' );
+		}
+	}
 	// Clear cron hooks (defensive; deactivation may have been skipped).
 	wp_clear_scheduled_hook( 'swh_autoclose_event' );
 	wp_clear_scheduled_hook( 'swh_retention_tickets_event' );

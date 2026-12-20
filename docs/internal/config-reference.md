@@ -93,7 +93,7 @@ These belong to the **Tools** form (separate nonce — see `design-document.md` 
 |---|---|---|---|---|
 | `swh_retention_attachments_days` | `0` | int | Tools | Attachment retention window. `0` disables. |
 | `swh_retention_tickets_days` | `0` | int | Tools | Ticket retention window. `0` disables. |
-| `swh_delete_on_uninstall` | `no` | `yes`/`no` | Tools | When `yes`, uninstall wipes all options, posts, files, and the Technician role. |
+| `swh_delete_on_uninstall` | `no` | `yes`/`no` | Tools | When `yes`, uninstall wipes all options, posts, files, personal views (user meta), ticket categories, and the Technician role (4.2.3 adds the views and categories). The factory reset keeps views and categories. |
 
 ### Email Templates
 
