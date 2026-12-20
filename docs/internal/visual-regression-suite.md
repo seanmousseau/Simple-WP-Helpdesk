@@ -48,6 +48,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 |---|---|---|
 | `01-general` | Settings → General | Defaults, no in-progress edits |
 | `02-routing` | Settings → Assignment & Routing | At least one auto-assignment rule visible |
+| `02-routing-empty` | Settings → Assignment & Routing (v4.2.3) | No rules saved: "No rules configured" shows. Then click **+ Add Rule**: the empty state is gone and one new unsaved row shows. Light and classic dark |
 | `03-portal` | Settings → Portal | CSAT enabled, Auto theme |
 | `04-emails` | Settings → Email Templates | First template expanded |
 | `05-messages` | Settings → Messages | All keys visible |

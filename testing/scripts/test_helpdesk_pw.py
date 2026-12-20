@@ -3060,6 +3060,39 @@ def test_45_assignment_rules(page: Page):
 
     term_id = state['test_category_term_id']
 
+    # ── Empty state follows the rows (v4.2.3) ─────────────────────────────────
+    # With no rules saved the empty state shows. Adding a row hides it, removing
+    # the row brings it back. With a saved rule it is hidden on load.
+
+    wpcli("eval \"swh_set_option( 'routing', 'assignment_rules', array() );\"")
+    _navigate_settings(page)
+    page.locator('#swh-tab-routing').click()
+    page.wait_for_selector('#swh-add-rule')
+    empty_row = page.locator('#swh-rules-empty')
+    check("assignment rules: empty state shows with no rules",
+          empty_row.is_visible(), "#swh-rules-empty not visible with no rules")
+    page.locator('#swh-add-rule').click()
+    check("assignment rules: empty state is hidden beside a new unsaved rule",
+          not empty_row.is_visible()
+          and page.locator('#swh-rules-body > tr.swh-rule-item').count() == 1,
+          "empty state still visible or rule row count != 1 after Add Rule")
+    page.locator('#swh-rules-body .swh-remove-rule').first.click()
+    check("assignment rules: empty state returns when the new rule is removed",
+          empty_row.is_visible()
+          and page.locator('#swh-rules-body > tr.swh-rule-item').count() == 0,
+          "empty state not visible after removing the only rule")
+    wpcli(
+        "eval \"swh_set_option( 'routing', 'assignment_rules', "
+        f"array( array( 'category_term_id' => {term_id}, 'assignee_user_id' => {admin_id} ) ) );\"")
+    _navigate_settings(page)
+    page.locator('#swh-tab-routing').click()
+    page.wait_for_selector('#swh-add-rule')
+    check("assignment rules: empty state is hidden on load with a saved rule",
+          page.locator('#swh-rules-empty').count() == 1
+          and not page.locator('#swh-rules-empty').is_visible(),
+          "#swh-rules-empty missing or visible with a saved rule")
+    wpcli("eval \"swh_set_option( 'routing', 'assignment_rules', array() );\"")
+
     # ── Save an assignment rule in Settings → Routing tab ─────────────────────
 
     _navigate_settings(page)

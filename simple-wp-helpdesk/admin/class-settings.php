@@ -727,15 +727,13 @@ function swh_render_settings_page() {
 						<th scope="col"><span class="screen-reader-text"><?php esc_html_e( 'Actions', 'simple-wp-helpdesk' ); ?></span></th>
 					</tr></thead>
 					<tbody id="swh-rules-body">
-					<?php if ( empty( $assignment_rules ) ) : ?>
-						<tr id="swh-rules-empty"><td colspan="3">
+						<tr id="swh-rules-empty"<?php echo empty( $assignment_rules ) ? '' : ' hidden'; ?>><td colspan="3">
 							<div class="swh-empty-state">
 								<svg class="swh-empty-state-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
 								<p class="swh-empty-state-title"><?php esc_html_e( 'No rules configured', 'simple-wp-helpdesk' ); ?></p>
 								<p class="swh-empty-state-desc"><?php esc_html_e( 'Tickets will use the default assignee.', 'simple-wp-helpdesk' ); ?></p>
 							</div>
 						</td></tr>
-					<?php endif; ?>
 					<?php foreach ( $assignment_rules as $rule_index => $rule ) : ?>
 						<?php
 						$rule      = is_array( $rule ) ? $rule : array();
@@ -847,11 +845,15 @@ function swh_render_settings_page() {
 						tr.appendChild( tdCat );
 						tr.appendChild( tdUser );
 						tr.appendChild( tdBtn );
+						document.getElementById( 'swh-rules-empty' ).hidden = true;
 						tbody.appendChild( tr );
 					} );
 					document.getElementById( 'swh-rules-body' ).addEventListener( 'click', function( e ) {
 						if ( e.target && e.target.classList.contains( 'swh-remove-rule' ) ) {
 							e.target.closest( 'tr' ).remove();
+							if ( ! document.querySelector( '#swh-rules-body tr.swh-rule-item' ) ) {
+								document.getElementById( 'swh-rules-empty' ).hidden = false;
+							}
 						}
 					} );
 				}());
