@@ -7631,6 +7631,168 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
 
 
 @pytest.mark.slow
+def test_91_palette_keyboard(page: Page):
+    """v4.2.3 #596 — the inbox command palette is a combobox driven from the keyboard.
+
+    Typing then Enter (no Tab) runs the first result; ArrowDown/ArrowUp move
+    aria-activedescendant and wrap; Enter on a ticket opens the drawer; Enter
+    with no result does nothing and logs no console error; options are not tab
+    stops; the selected option's inset outline is >= 3:1 on its background in
+    the light and dark admin themes.
+    """
+    print("\n[91] Palette keyboard (#596)")
+
+    def _lum(rgb):
+        def ch_(v):
+            v /= 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        r, g, b = (ch_(x) for x in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    def _rgb(css):
+        import re as _re
+        return [float(x) for x in _re.findall(r"[\d.]+", css)[:3]]
+
+    def _ratio(a, b):
+        la, lb = _lum(_rgb(a)), _lum(_rgb(b))
+        hi, lo = max(la, lb), min(la, lb)
+        return (hi + 0.05) / (lo + 0.05)
+
+    subject = "CLAUDE-TEST-palette-91 high priority"
+    raw = ""
+    saved_theme = _get_flat_option("swh_admin_theme")
+    errors: list[str] = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+
+    def open_palette():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+        page.keyboard.press("Control+k")
+        page.locator(".swh-palette-modal").wait_for(timeout=5000)
+        return page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            box = open_palette()
+            check("91 palette: input has role combobox with aria-expanded true and aria-controls",
+                  box.get_attribute("aria-expanded") == "true"
+                  and box.get_attribute("aria-controls") == "swh-palette-listbox"
+                  and page.locator("#swh-palette-listbox[role=listbox]").count() == 1)
+
+            # Type then Enter, no Tab.
+            box.fill("high")
+            page.wait_for_timeout(700)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(500)
+            check("91 palette: Enter on 'high' closes the palette",
+                  page.locator(".swh-palette-modal").count() == 0)
+            active = page.locator(".swh-inbox-view-link.is-active")
+            label = active.first.inner_text() if active.count() else ""
+            check("91 palette: Enter on 'high' switches to the High priority view",
+                  "High priority" in label, f"active view {label!r}")
+
+            # Seed a ticket that matches the same query as the High priority view.
+            raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                        f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+            check("91 palette: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+            if raw.isdigit():
+                wpcli(f"post meta update {raw} _ticket_status 'Open'")
+                wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+
+            # Arrow keys on tickets.
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            first = box.get_attribute("aria-activedescendant")
+            n_opts = page.locator("#swh-palette-listbox [role=option]").count()
+            check("91 palette: first option is active on open", bool(first)
+                  and page.locator(f"#{first}").get_attribute("aria-selected") == "true", f"{first!r}")
+            if n_opts >= 2:
+                page.keyboard.press("ArrowDown")
+                second = box.get_attribute("aria-activedescendant")
+                check("91 palette: ArrowDown moves aria-activedescendant to a selected option",
+                      second != first
+                      and page.locator(f"#{second}").get_attribute("aria-selected") == "true"
+                      and page.locator("#swh-palette-listbox [aria-selected=true]").count() == 1,
+                      f"{first!r} -> {second!r}")
+                page.keyboard.press("ArrowUp")
+                page.keyboard.press("ArrowUp")
+                wrapped = box.get_attribute("aria-activedescendant")
+                last_id = page.locator("#swh-palette-listbox [role=option]").nth(n_opts - 1).get_attribute("id")
+                check("91 palette: ArrowUp from the first option wraps to the last",
+                      wrapped == last_id, f"{wrapped!r} vs {last_id!r}")
+                page.keyboard.press("Home")
+                check("91 palette: Home returns to the first option",
+                      box.get_attribute("aria-activedescendant") == first)
+            else:
+                check("91 palette: at least two options to arrow through", False, f"{n_opts} option(s)")
+
+            # Contrast of the selected option's outline (light).
+            def outline_ratio():
+                m = page.evaluate(
+                    "() => { const e = document.querySelector('.swh-palette-item[aria-selected=\"true\"]');"
+                    " const c = getComputedStyle(e); return { o: c.outlineColor, w: c.outlineWidth,"
+                    " st: c.outlineStyle, bg: c.backgroundColor }; }")
+                return m, _ratio(m["o"], m["bg"])
+            m, r = outline_ratio()
+            check("91 palette light: selected option has a 2px outline >= 3:1 on its background",
+                  m["w"] == "2px" and m["st"] != "none" and r >= 3.0, f"{m} ratio {r:.2f}")
+
+            # Tab leaves the results: options are not tab stops.
+            page.keyboard.press("Tab")
+            focus_in_opts = page.evaluate(
+                "() => !!document.activeElement && !!document.activeElement.closest('#swh-palette-listbox')")
+            check("91 palette: Tab from the input does not land on a result option", not focus_in_opts)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+
+            # Enter on the ticket opens the drawer.
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            drawer_shown = False
+            with suppress(PlaywrightTimeoutError):
+                page.get_by_role("dialog", name=re.compile("ticket", re.I)).or_(
+                    page.locator(".swh-drawer")).first.wait_for(timeout=5000)
+                drawer_shown = True
+            check("91 palette: Enter on a ticket opens the drawer and closes the palette",
+                  drawer_shown and page.locator(".swh-palette-modal").count() == 0)
+
+            # No match: Enter does nothing, no console error.
+            box = open_palette()
+            del errors[:]
+            box.fill("zzzzqqqq-no-such-thing")
+            page.wait_for_timeout(800)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            check("91 palette: Enter with no match leaves the palette open",
+                  page.locator(".swh-palette-modal").count() == 1)
+            check("91 palette: Enter with no match logs no console error", not errors, f"{errors[:3]}")
+            page.keyboard.press("Escape")
+
+        # Dark admin theme: selected-outline contrast.
+        wpcli("option update swh_admin_theme dark")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            m, r = outline_ratio()
+            check("91 palette dark: selected option outline >= 3:1 on its background",
+                  m["w"] == "2px" and r >= 3.0, f"{m} ratio {r:.2f}")
+    finally:
+        wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
+        if raw.isdigit():
+            wpcli(f"post delete {raw} --force")
+        left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-palette-91 --format=count").strip()
+        check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
+
+
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
 
@@ -8149,6 +8311,7 @@ SECTIONS = [
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
+    test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)

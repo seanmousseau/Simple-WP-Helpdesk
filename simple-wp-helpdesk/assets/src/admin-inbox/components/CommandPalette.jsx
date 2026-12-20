@@ -1,5 +1,5 @@
 // components/CommandPalette.jsx
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { useSelect, useDispatch } from '@wordpress/data';
 import { __, sprintf } from '@wordpress/i18n';
 import { Modal, TextControl } from '@wordpress/components';
@@ -62,6 +62,23 @@ export const CommandPalette = () => {
 	// Prevent double-clicks from triggering duplicate bulk submissions.
 	const [ bulkRunning, setBulkRunning ] = useState( false );
 
+	// Keyboard cursor over the flat list of results (aria-activedescendant).
+	const [ active, setActive ] = useState( 0 );
+	const resultsRef = useRef( null );
+	useEffect( () => {
+		setActive( 0 );
+	}, [ query, tickets ] );
+
+	// Keep the active option visible while arrowing through a long list.
+	useEffect( () => {
+		const el = resultsRef.current?.querySelector(
+			'[aria-selected="true"]'
+		);
+		if ( el && typeof el.scrollIntoView === 'function' ) {
+			el.scrollIntoView( { block: 'nearest' } );
+		}
+	}, [ active, isOpen ] );
+
 	if ( ! isOpen ) {
 		return null;
 	}
@@ -103,6 +120,81 @@ export const CommandPalette = () => {
 		}
 	};
 
+	// One ordered list, in visual order, shared by mouse and keyboard.
+	const statuses = markableStatuses();
+	const items = [];
+	if ( selectedIds.length > 0 ) {
+		items.push( {
+			id: 'bulk-close',
+			run: () => runBulk( 'close', {} ),
+		} );
+		statuses.forEach( ( label, i ) =>
+			items.push( {
+				id: `bulk-status-${ i }`,
+				run: () => runBulk( 'status', { status: label } ),
+			} )
+		);
+	}
+	tickets.forEach( ( t ) =>
+		items.push( {
+			id: `ticket-${ t.id }`,
+			run: () => {
+				openDrawer( t.id );
+				close();
+			},
+		} )
+	);
+	matchedViews.forEach( ( v ) =>
+		items.push( {
+			id: `view-${ String( v.key ).replace( /[^A-Za-z0-9_-]/g, '-' ) }`,
+			run: () => {
+				setView( v.key );
+				close();
+			},
+		} )
+	);
+	const current = Math.min( active, items.length - 1 );
+	const optionProps = ( id ) => {
+		const idx = items.findIndex( ( it ) => it.id === id );
+		const item = items[ idx ];
+		return {
+			id: `swh-palette-opt-${ id }`,
+			role: 'option',
+			'aria-selected': idx === current,
+			tabIndex: -1,
+			onClick: item.run,
+			onMouseMove: () => idx !== active && setActive( idx ),
+		};
+	};
+
+	const onKeyDown = ( e ) => {
+		if ( e.key === 'Enter' ) {
+			e.preventDefault();
+			if ( ! bulkRunning ) {
+				items[ current ]?.run();
+			}
+			return;
+		}
+		if ( items.length === 0 ) {
+			return;
+		}
+		const last = items.length - 1;
+		let next = null;
+		if ( e.key === 'ArrowDown' ) {
+			next = current >= last ? 0 : current + 1;
+		} else if ( e.key === 'ArrowUp' ) {
+			next = current <= 0 ? last : current - 1;
+		} else if ( e.key === 'Home' ) {
+			next = 0;
+		} else if ( e.key === 'End' ) {
+			next = last;
+		}
+		if ( next !== null ) {
+			e.preventDefault();
+			setActive( next );
+		}
+	};
+
 	return (
 		<Modal
 			title={ __( 'Command palette', 'simple-wp-helpdesk' ) }
@@ -122,9 +214,25 @@ export const CommandPalette = () => {
 				// eslint-disable-next-line jsx-a11y/no-autofocus
 				autoFocus
 				__nextHasNoMarginBottom
+				onKeyDown={ onKeyDown }
+				role="combobox"
+				aria-expanded="true"
+				aria-controls="swh-palette-listbox"
+				aria-autocomplete="list"
+				aria-activedescendant={
+					items.length > 0
+						? `swh-palette-opt-${ items[ current ].id }`
+						: undefined
+				}
 			/>
 
-			<div className="swh-palette-results">
+			<div
+				className="swh-palette-results"
+				id="swh-palette-listbox"
+				role="listbox"
+				aria-label={ __( 'Results', 'simple-wp-helpdesk' ) }
+				ref={ resultsRef }
+			>
 				{ selectedIds.length > 0 && (
 					<div className="swh-palette-group">
 						<div className="swh-palette-group-label">
@@ -134,7 +242,7 @@ export const CommandPalette = () => {
 						<button
 							type="button"
 							className="swh-palette-item swh-palette-item-primary"
-							onClick={ () => runBulk( 'close', {} ) }
+							{ ...optionProps( 'bulk-close' ) }
 							disabled={ bulkRunning }
 						>
 							<span>&#9889;</span>{ ' ' }
@@ -143,14 +251,12 @@ export const CommandPalette = () => {
 							</strong>{ ' ' }
 							{ __( 'selected tickets', 'simple-wp-helpdesk' ) }
 						</button>
-						{ markableStatuses().map( ( label ) => (
+						{ statuses.map( ( label, i ) => (
 							<button
 								key={ label }
 								type="button"
 								className="swh-palette-item"
-								onClick={ () =>
-									runBulk( 'status', { status: label } )
-								}
+								{ ...optionProps( `bulk-status-${ i }` ) }
 								disabled={ bulkRunning }
 							>
 								<span>&#9889;</span>{ ' ' }
@@ -181,10 +287,7 @@ export const CommandPalette = () => {
 							key={ t.id }
 							type="button"
 							className="swh-palette-item"
-							onClick={ () => {
-								openDrawer( t.id );
-								close();
-							} }
+							{ ...optionProps( `ticket-${ t.id }` ) }
 						>
 							<span>&#128233;</span>
 							<span className="swh-palette-id">#{ t.id }</span>
@@ -208,10 +311,12 @@ export const CommandPalette = () => {
 								key={ v.key }
 								type="button"
 								className="swh-palette-item"
-								onClick={ () => {
-									setView( v.key );
-									close();
-								} }
+								{ ...optionProps(
+									`view-${ String( v.key ).replace(
+										/[^A-Za-z0-9_-]/g,
+										'-'
+									) }`
+								) }
 							>
 								<span>&#128193;</span>{ ' ' }
 								{ __(

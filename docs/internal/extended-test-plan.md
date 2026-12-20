@@ -285,6 +285,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Do:** Press `Cmd+K` (or `Ctrl+K` on Linux). Type a ticket UID's numeric suffix (e.g. `42`).
 - **Expect:** Palette suggests matching tickets within 200ms. Hitting Enter opens that ticket's drawer.
 - **Verify:** Drawer opens with correct ticket subject.
+- **Keyboard (v4.2.3):** With no mouse, type `high` and press `Enter`: the palette closes and the High priority view is active. Reopen, type a ticket subject, press `ArrowDown` / `ArrowUp` (selection moves and wraps, outline visible), then `Enter` to open the drawer. `Tab` from the input must not land on a result.
 
 ### 5.6 — Drawer field edits + optimistic version
 

@@ -539,12 +539,13 @@ risk needing a token rewrite.
 **Recommended base:** Consider `@tanstack/react-virtual` or a small bespoke virtualizer; `@wordpress/components` does not ship virtualization. Token surface will reuse `.swh-ticket-card-list` styling.
 **Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)) and the v4.0 settings-schema migration ([#356](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/356)) for saved-view persistence.
 
-### `.swh-command-bar` (Ctrl/Cmd+K palette)
+### Command palette (`.swh-palette-modal`, Ctrl/Cmd+K)
 
-**Status:** Not yet built.
-**Tracking issue:** [#351 — Command palette (Ctrl/Cmd+K)](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/351)
-**Recommended base:** `@wordpress/components` `ComboboxControl` + `Modal` handle most of the UX; only the action-runner layer and keybinding capture need custom code.
-**Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
+**Status:** Shipped in v4.0 ([#351](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/351)); keyboard model added in v4.2.3.
+**Source:** `assets/src/admin-inbox/components/CommandPalette.jsx`, `palette.scss`.
+**Built on:** `@wordpress/components` `Modal` and `TextControl`. The input is the combobox, the results are a `role="listbox"` of `.swh-palette-item` buttons (`role="option"`, `tabIndex={-1}`). One ordered `items` list (bulk commands, tickets, views) drives both click and keyboard, so they cannot drift apart.
+**State:** the selected option is `aria-selected="true"` and gets a hover-coloured background plus a 2 px inset outline (a non-colour cue). Violet recolours both.
+**Keys and ARIA:** see the "Command palette" checklist in `accessibility.md`.
 
 ### `.swh-tabs` (saved views)
 

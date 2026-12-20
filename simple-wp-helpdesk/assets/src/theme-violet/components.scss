@@ -110,7 +110,9 @@
     border-radius: var(--swh-radius-lg);
     box-shadow: var(--swh-shadow-lg);
 }
-.swh-theme-violet .swh-palette-item:hover { background: var(--swh-primary-soft-bg); }
+.swh-theme-violet .swh-palette-item:hover,
+.swh-theme-violet .swh-palette-item[aria-selected="true"] { background: var(--swh-primary-soft-bg); }
+.swh-theme-violet .swh-palette-item[aria-selected="true"] { outline-color: var(--swh-primary); }
 .swh-theme-violet .swh-palette-item-primary {
     background: var(--swh-primary-soft-bg);
     border-left-color: var(--swh-primary);

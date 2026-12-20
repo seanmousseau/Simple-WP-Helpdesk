@@ -149,7 +149,7 @@ def palette(page: Page) -> Locator:
 
 
 def palette_input(page: Page) -> Locator:
-    return palette(page).get_by_role("searchbox")
+    return palette(page).get_by_role("combobox")
 
 
 def palette_result(page: Page, text: str) -> Locator:
