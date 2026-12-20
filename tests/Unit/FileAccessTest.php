@@ -100,7 +100,7 @@ final class FileAccessTest extends TestCase {
 			),
 			'trailingslashit'     => fn( $s ) => rtrim( $s, '/' ) . '/',
 			'is_multisite'        => fn() => $this->multisite,
-			'get_main_site_id'    => fn() => 1,
+			'is_main_site'        => fn() => ! $this->multisite,
 			'get_current_blog_id' => fn() => 2,
 			'switch_to_blog'      => function ( $id ) {
 				$this->uploads_in_use = $this->main_uploads;
@@ -174,14 +174,62 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( $real, $r['path'] );
 	}
 
-	public function test_a_file_in_the_main_site_folder_is_found_for_a_subsite(): void {
-		$real = $this->put( $this->main_uploads, 'old.txt', 'x' );
+	public function test_a_file_in_the_main_site_folder_is_not_found_for_a_subsite(): void {
+		$this->put( $this->main_uploads, 'old.txt', 'x' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'y' );
 		$this->allowed_ticket();
 		$this->multisite = true;
 		swh_file_search_dirs( true );
 		$r = swh_resolve_file_request( 5, 'old.txt', 'tok' );
-		$this->assertSame( 200, $r['status'] );
-		$this->assertSame( $real, $r['path'] );
+		$this->assertSame( 404, $r['status'], 'another site\'s folder is never searched' );
+		$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/swh-helpdesk/old.txt' ), 'and nothing there can be deleted' );
+		$this->assertSame( '', swh_file_fingerprint( 'old.txt' ) );
+		$this->assertFileExists( $this->main_uploads . '/swh-helpdesk/old.txt' );
+	}
+
+	public function test_a_subsite_still_finds_its_files_in_blogs_dir(): void {
+		$real = $this->put( WP_CONTENT_DIR . '/blogs.dir/2/files', 'old.txt', 'x' );
+		$this->multisite = true;
+		swh_file_search_dirs( true );
+		$this->assertSame( $real, swh_locate_plugin_file( 'old.txt' ) );
+		$this->assertSame( array( (string) realpath( $this->uploads ), (string) realpath( WP_CONTENT_DIR . '/blogs.dir/2/files' ) ), swh_file_search_dirs() );
+	}
+
+	public function test_the_search_list_drops_duplicates_and_missing_folders(): void {
+		\WP_Mock::onFilter( 'swh_file_search_dirs' )->with( array( $this->uploads ) )->reply(
+			array( $this->uploads, $this->uploads . '/../' . basename( $this->uploads ), $this->uploads . '/swh-helpdesk/..', $this->uploads . '-nowhere', '', 7 )
+		);
+		$this->assertSame( array( (string) realpath( $this->uploads ) ), swh_file_search_dirs( true ) );
+	}
+
+	public function test_a_path_with_dot_dot_is_never_resolved_to_a_file(): void {
+		$this->put( $this->uploads, 'a.txt', 'x' );
+		file_put_contents( $this->uploads . '/media.jpg', 'm' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'b.txt', 'x' );
+		file_put_contents( WP_CONTENT_DIR . '/uploads/media.jpg', 'm' );
+		swh_file_search_dirs( true );
+		foreach ( array( 'swh-helpdesk/../media.jpg', 'swh-helpdesk/..\\media.jpg', '../up/media.jpg', 'x/../media.jpg' ) as $rel ) {
+			$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/' . $rel ), $rel );
+		}
+		$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/swh-helpdesk/../media.jpg' ) );
+		// A plugin file is found in a fallback folder; a Media Library file only in the current one.
+		$this->assertSame( 'swh-helpdesk/b.txt', swh_resolve_upload_url( 'https://example.com/up/swh-helpdesk/b.txt' )['name'] ?? null );
+		$this->assertSame( 'media.jpg', swh_resolve_upload_url( 'https://example.com/up/media.jpg' )['name'] ?? null );
+		unlink( $this->uploads . '/media.jpg' );
+		$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/media.jpg' ), 'a fallback folder is not searched for a Media Library file' );
+	}
+
+	public function test_a_swh_helpdesk_folder_that_is_a_link_serves_its_own_files_but_not_a_link_out_of_it(): void {
+		$target = $this->uploads . '-outside/store';
+		mkdir( $target, 0755, true );
+		file_put_contents( $target . '/in.txt', 'in' );
+		file_put_contents( $this->uploads . '-outside/secret.txt', 'secret' );
+		symlink( $target . '/../secret.txt', $target . '/leak.txt' );
+		mkdir( WP_CONTENT_DIR . '/uploads', 0755, true );
+		symlink( $target, WP_CONTENT_DIR . '/uploads/swh-helpdesk' );
+		swh_file_search_dirs( true );
+		$this->assertSame( (string) realpath( $target . '/in.txt' ), swh_locate_plugin_file( 'in.txt' ) );
+		$this->assertSame( '', swh_locate_plugin_file( 'leak.txt' ), 'a link out of the linked folder is refused' );
 	}
 
 	public function test_the_current_folder_wins_when_the_name_exists_in_both(): void {
@@ -191,7 +239,7 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( $current, swh_locate_plugin_file( 'old.txt' ) );
 	}
 
-	public function test_a_candidate_folder_that_is_a_symlink_out_of_the_tree_is_refused(): void {
+	public function test_a_file_that_is_a_symlink_out_of_the_tree_is_refused_and_the_fallback_is_not_used(): void {
 		$outside = $this->uploads . '-outside';
 		mkdir( $outside, 0755, true );
 		file_put_contents( $outside . '/secret.txt', 'secret' );

@@ -476,7 +476,12 @@ function swh_uninstall() {
 	// Paths are derived entirely from wp_get_upload_dir() + hardcoded suffixes — not user input.
 	// Every folder a ticket file can be in (see swh_file_search_dirs()), so none is left half-open.
 	foreach ( swh_file_search_dirs() as $uploads_base ) {
-		$real_swh_dir = realpath( trailingslashit( $uploads_base ) . 'swh-helpdesk' );
+		$swh_dir = trailingslashit( $uploads_base ) . 'swh-helpdesk';
+		// A link could lead anywhere: the guard files and the folder are removed only inside the tree.
+		if ( is_link( $swh_dir ) ) {
+			continue;
+		}
+		$real_swh_dir = realpath( $swh_dir );
 		if ( ! $real_swh_dir ) {
 			continue;
 		}
@@ -489,7 +494,7 @@ function swh_uninstall() {
 		if ( $folder_has_files || $files_left ) {
 			// A file could not be deleted. Without these two files the folder would be open to the web.
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
-			error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
+			error_log( 'Simple WP Helpdesk: files are left in ' . $real_swh_dir . '; folder protection kept.' );
 			continue;
 		}
 		$htaccess = $real_swh_dir . DIRECTORY_SEPARATOR . '.htaccess';

@@ -242,6 +242,13 @@ final class DataDeletionTest extends TestCase {
 		if ( is_dir( $this->uploads ) ) {
 			rmdir( $this->uploads );
 		}
+		if ( is_dir( WP_CONTENT_DIR ) ) {
+			$left = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( WP_CONTENT_DIR, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $left as $file ) {
+				$file->isLink() || ! $file->isDir() ? unlink( (string) $file ) : rmdir( (string) $file );
+			}
+			rmdir( WP_CONTENT_DIR );
+		}
 		WP_Mock::tearDown();
 	}
 
@@ -542,7 +549,8 @@ final class DataDeletionTest extends TestCase {
 		$log = (string) file_get_contents( $this->log );
 		$this->assertStringContainsString( 'folder protection kept', $log );
 		$line = array_values( array_filter( explode( "\n", $log ), fn( $l ) => str_contains( $l, 'folder protection kept' ) ) )[0];
-		$this->assertDoesNotMatchRegularExpression( '/\d|\.txt/', substr( $line, (int) strpos( $line, 'Simple WP Helpdesk' ) ), 'No ticket ID or file name.' );
+		$this->assertStringContainsString( $this->uploads, $line, 'The log names the folder.' );
+		$this->assertDoesNotMatchRegularExpression( '/\d|\.txt/', str_replace( realpath( $this->uploads ) ?: $this->uploads, '', substr( $line, (int) strpos( $line, 'Simple WP Helpdesk' ) ) ), 'No ticket ID or file name.' );
 	}
 
 	public function test_an_uninstall_retry_keeps_the_folder_protection_while_a_file_is_still_there(): void {
@@ -633,17 +641,38 @@ final class DataDeletionTest extends TestCase {
 		$fallback = WP_CONTENT_DIR . '/uploads/swh-helpdesk';
 		mkdir( $fallback, 0755, true );
 		touch( $fallback . '/moved.txt' );
+		// A decoy next to the tree, and one a `..` URL points to: neither may go.
+		touch( WP_CONTENT_DIR . '/uploads/decoy.txt' );
 		swh_file_search_dirs( true );
-		$this->add_post( 1, self::OLD, array( '_ticket_email' => 'a@example.com', '_ticket_attachments' => array( self::URL . 'swh-helpdesk/moved.txt' ) ), '', 'helpdesk_ticket', 'publish' );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_email'       => 'a@example.com',
+				'_ticket_attachments' => array( self::URL . 'swh-helpdesk/moved.txt', self::URL . 'swh-helpdesk/../decoy.txt' ),
+			),
+			'',
+			'helpdesk_ticket',
+			'publish'
+		);
 		$this->run_retention( 'attachments' );
 		$this->assertFileDoesNotExist( $fallback . '/moved.txt', 'The file in the fallback folder is deleted with its ticket.' );
-		// Nothing outside the tree is touched by the same list.
-		foreach ( swh_file_search_dirs() as $dir ) {
-			$this->assertDirectoryExists( $dir );
-		}
-		rmdir( $fallback );
-		rmdir( WP_CONTENT_DIR . '/uploads' );
-		rmdir( WP_CONTENT_DIR );
+		$this->assertFileExists( WP_CONTENT_DIR . '/uploads/decoy.txt', 'Nothing outside the swh-helpdesk tree is deleted.' );
+	}
+
+	public function test_uninstall_does_not_touch_a_swh_helpdesk_folder_that_is_a_link(): void {
+		$this->add( 1, 'publish' );
+		$this->seed_settings();
+		$elsewhere = $this->uploads . '-linked';
+		mkdir( $elsewhere, 0755, true );
+		touch( $elsewhere . '/index.php' );
+		mkdir( WP_CONTENT_DIR . '/uploads', 0755, true );
+		symlink( $elsewhere, WP_CONTENT_DIR . '/uploads/swh-helpdesk' );
+		swh_file_search_dirs( true );
+		swh_uninstall();
+		$this->assertFileExists( $elsewhere . '/index.php', 'A linked folder is left alone.' );
+		unlink( $elsewhere . '/index.php' );
+		rmdir( $elsewhere );
 	}
 
 	/** Tickets merged by an earlier version both list the file. */

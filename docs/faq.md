@@ -142,7 +142,7 @@ The ticket editor in the admin is currently the classic post editor, not Gutenbe
 
 ### I moved my uploads folder or turned the site into a multisite. Are old ticket files lost?
 
-No. The plugin also looks in the default `wp-content/uploads` folder and, on multisite, in the main site's uploads folder and `wp-content/blogs.dir`. For any other place, add the folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. Access rules do not change: a link still needs a valid token.
+No. The plugin also looks in the default `wp-content/uploads` folder and, on multisite, in `wp-content/blogs.dir/<id>/files`. A subsite never looks in another site's folder. For any other place, add the folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. Access rules do not change: a link still needs a valid token.
 
 ### Can I integrate with Slack / Teams / Discord / Zapier?
 

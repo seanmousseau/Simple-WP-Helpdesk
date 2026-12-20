@@ -137,7 +137,7 @@ An attachment list that cannot be read (for example after a plain search and rep
 
 ## Where files are looked up
 
-*Since 4.2.3.* After the uploads folder was renamed or moved, or a site became multisite, older files can still sit in another uploads folder. `swh_file_search_dirs()` lists the folders, once per request: (1) the current `wp_get_upload_dir()['basedir']`; (2) on multisite, the main site's uploads folder and `wp-content/blogs.dir/<blog id>/files`; (3) `wp-content/uploads`; (4) anything added through the `swh_file_search_dirs` filter. Folders that do not exist and duplicates (by `realpath()`) are dropped.
+*Since 4.2.3.* After the uploads folder was renamed or moved, or a site became multisite, older files can still sit in another uploads folder. `swh_file_search_dirs()` lists the folders, once per request: (1) the current `wp_get_upload_dir()['basedir']`; (2) on multisite, `wp-content/blogs.dir/<blog id>/files`; (3) `wp-content/uploads`, except on a subsite (a subsite never searches another site's folder, for reading or deleting, because the access check only knows this site's tickets and a bare name could otherwise reach the main site's file); (4) anything added through the `swh_file_search_dirs` filter. Folders that do not exist and duplicates (by `realpath()`) are dropped.
 
 `swh_locate_plugin_file( $name )` decides where an already authorised name lives. It runs after the access decision (`swh_ticket_has_file()` by name, token, expiry, internal-note and parked rules), which is unchanged.
 
@@ -145,7 +145,7 @@ An attachment list that cannot be read (for example after a plain search and rep
 2. Folders are tried in list order. A later folder is consulted only when the path does not exist in the earlier ones. A path that exists but resolves outside its `swh-helpdesk/` folder (a link out of the tree) is refused and the search stops.
 3. The `realpath()` of the file must be inside the `realpath()` of that folder's `swh-helpdesk/` (`swh_file_is_inside()`).
 
-The same list is used by the file fingerprint, by `swh_resolve_upload_url()` (so retention, permanent delete and the REST reply delete find a file in a fallback folder) and by the uninstall clean-up of the folder guard files. Fallback folders are searched only for the plugin's own `swh-helpdesk/` files, never for a Media Library file.
+The same list is used by the file fingerprint, by `swh_resolve_upload_url()` (so retention, permanent delete and the REST reply delete find a file in a fallback folder) and by the uninstall clean-up of the folder guard files. Fallback folders are searched only for the plugin's own files, which are exactly `swh-helpdesk/<bare name>`; a stored URL with a `..` segment, a backslash or a NUL is refused before any filesystem call, and a Media Library file is looked for in the current uploads folder alone. Uninstall skips a folder whose `swh-helpdesk` is a link.
 
 ---
 

@@ -72,18 +72,15 @@ function swh_file_search_dirs( bool $refresh = false ): array {
 	}
 	$dirs    = array( $base );
 	$content = defined( 'WP_CONTENT_DIR' ) ? rtrim( (string) WP_CONTENT_DIR, '/\\' ) : '';
-	if ( is_multisite() ) {
-		$main = (int) get_main_site_id();
-		if ( get_current_blog_id() !== $main ) {
-			switch_to_blog( $main );
-			$dirs[] = (string) wp_get_upload_dir()['basedir'];
-			restore_current_blog();
-		}
-		if ( '' !== $content ) {
-			$dirs[] = $content . '/blogs.dir/' . get_current_blog_id() . '/files';
-		}
+	$multi   = is_multisite();
+	$subsite = $multi && ! is_main_site();
+	if ( $multi && '' !== $content ) {
+		$dirs[] = $content . '/blogs.dir/' . get_current_blog_id() . '/files';
 	}
-	if ( '' !== $content ) {
+	// A subsite never looks in another site's folder: the access check only knows this site's
+	// tickets, so a bare name such as `screenshot.png` could otherwise open or delete a file of
+	// the main site. The main site's own folder is wp-content/uploads already.
+	if ( ! $subsite && '' !== $content ) {
 		$dirs[] = $content . '/uploads';
 	}
 	/**
@@ -269,10 +266,7 @@ function swh_proxy_attachments( array $urls, int $ticket_id, array $names ): arr
  * @return string Hex digest, or '' when there is no such readable file.
  */
 function swh_file_fingerprint( string $name ): string {
-	if ( '' === $name || basename( $name ) !== $name || str_contains( $name, '\\' ) || '..' === $name ) {
-		return '';
-	}
-	$path = swh_locate_plugin_file( $name );
+	$path = swh_locate_plugin_file( $name ); // Also refuses a name that is not a bare file name.
 	if ( '' === $path ) {
 		return '';
 	}
@@ -1008,31 +1002,31 @@ function swh_upload_url_to_relative_path( string $url, string $base_url ): strin
 function swh_resolve_upload_url( string $url ): ?array {
 	$upload_dir = wp_get_upload_dir();
 	$relative   = swh_upload_url_to_relative_path( $url, $upload_dir['baseurl'] );
-	if ( '' === $relative ) {
+	// No `..` segment, backslash or NUL, before any filesystem call.
+	if ( '' === $relative || str_contains( $relative, '\\' ) || str_contains( $relative, chr( 0 ) ) || in_array( '..', explode( '/', $relative ), true ) ) {
 		return null;
 	}
-	// Only the plugin's own folder is searched in the other uploads folders; anything else
-	// (a Media Library file) is looked for in the current one alone.
-	$dirs = str_starts_with( $relative, 'swh-helpdesk/' ) ? swh_file_search_dirs() : array( (string) $upload_dir['basedir'] );
-	foreach ( $dirs as $dir ) {
-		$path = realpath( $dir . '/' . $relative );
-		if ( false === $path || ! is_file( $path ) ) {
-			continue; // Not in this folder: try the next.
-		}
-		// The plugin's folder first: it may be a link to a place outside the uploads folder.
-		foreach ( array( 'swh-helpdesk/', '' ) as $folder ) {
-			$real = realpath( $dir . '/' . $folder );
-			if ( false !== $real && swh_file_is_inside( $path, $real ) ) {
-				return array(
-					'path'   => $path,
-					'name'   => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
-					'stored' => $relative,
-				);
-			}
-		}
-		return null; // Found, but outside the allowed folders.
+	// A plugin file is exactly `swh-helpdesk/<bare name>`. It is looked for in every folder of
+	// swh_file_search_dirs(), always inside that folder's `swh-helpdesk/`.
+	if ( 1 === preg_match( '#^swh-helpdesk/([^/]+)$#', $relative, $match ) ) {
+		$path = swh_locate_plugin_file( $match[1] );
+		return '' === $path ? null : array(
+			'path'   => $path,
+			'name'   => 'swh-helpdesk/' . $match[1],
+			'stored' => $relative,
+		);
 	}
-	return null;
+	// Anything else (a Media Library file) is looked for in the current uploads folder alone.
+	$base = realpath( $upload_dir['basedir'] );
+	$path = false === $base ? false : realpath( $base . '/' . $relative );
+	if ( false === $path || ! swh_file_is_inside( $path, $base ) ) {
+		return null;
+	}
+	return array(
+		'path'   => $path,
+		'name'   => str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $base ) + 1 ) ),
+		'stored' => $relative,
+	);
 }
 
 /**

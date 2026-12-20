@@ -146,7 +146,7 @@ If you write the receiving service, read [Receiving webhooks](developer/webhooks
 
 ## Old attachments say "File not found" after I moved the uploads folder or went multisite
 
-The plugin looks for ticket files in the current uploads folder, then in `wp-content/uploads` and, on multisite, in the main site's uploads folder and `wp-content/blogs.dir/<id>/files`. If the files are somewhere else, add that folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. The folder must contain a `swh-helpdesk/` folder with the files. Files are served only from inside it.
+The plugin looks for ticket files in the current uploads folder, then in `wp-content/uploads` and, on multisite, in `wp-content/blogs.dir/<id>/files`. A subsite never looks in another site's folder. If the files are somewhere else, add that folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. The folder must contain a `swh-helpdesk/` folder with the files. Files are served only from inside it.
 
 ---
 
