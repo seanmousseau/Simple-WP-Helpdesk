@@ -179,4 +179,64 @@ class StaleCsatCleanupTest extends DbTestCase {
 		swh_run_upgrade_routine();
 		$this->assertSame( 1, $this->rows( $open ), 'The flag stops a second run.' );
 	}
+
+	public function test_repeated_failed_deletes_give_up_after_five_passes_and_set_the_flag(): void {
+		delete_option( 'swh_csat_cleanup_v1' );
+		delete_option( 'swh_csat_cleanup_failures' );
+		update_option( 'swh_labels_repaired_v1', '1' );
+		$open = $this->ticket( 'Open' );
+		$stop = static fn( $check, $object_id, $meta_key ) => '_ticket_csat' === $meta_key ? false : $check;
+		add_filter( 'delete_post_metadata', $stop, 10, 3 );
+		$log = tempnam( sys_get_temp_dir(), 'swh' );
+		$old = ini_set( 'error_log', (string) $log ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- Keeps the expected log lines out of the test output.
+		try {
+			for ( $run = 1; $run <= 4; $run++ ) {
+				swh_run_upgrade_routine();
+				$this->assertFalse( get_option( 'swh_csat_cleanup_v1' ), "Run $run still retries." );
+				$this->assertSame( $run, (int) get_option( 'swh_csat_cleanup_failures' ) );
+			}
+			swh_run_upgrade_routine();
+		} finally {
+			remove_filter( 'delete_post_metadata', $stop, 10 );
+			ini_set( 'error_log', (string) $old ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+		$logged = (string) file_get_contents( (string) $log );
+		unlink( (string) $log );
+		$this->assertSame( '1', get_option( 'swh_csat_cleanup_v1' ) );
+		$this->assertFalse( get_option( 'swh_csat_cleanup_failures' ) );
+		$this->assertSame( 1, substr_count( $logged, 'gave up, 1 ratings left' ) );
+		$this->assertSame( 1, $this->rows( $open ) );
+	}
+
+	public function test_a_database_error_does_not_count_toward_giving_up(): void {
+		delete_option( 'swh_csat_cleanup_failures' );
+		delete_option( 'swh_csat_cleanup_v1' );
+		$this->ticket( 'Open' );
+		global $wpdb;
+		$fail  = static fn( $query ) => str_contains( (string) $query, "c.meta_key = '_ticket_csat'" ) ? 'SELECT nope FROM swh_missing_table' : $query;
+		$quiet = $wpdb->suppress_errors( true );
+		add_filter( 'query', $fail, PHP_INT_MAX );
+		$log = tempnam( sys_get_temp_dir(), 'swh' );
+		$old = ini_set( 'error_log', (string) $log ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- Keeps the expected log line out of the test output.
+		try {
+			for ( $run = 0; $run < 6; $run++ ) {
+				$this->assertFalse( swh_cleanup_stale_csat() );
+			}
+		} finally {
+			remove_filter( 'query', $fail, PHP_INT_MAX );
+			$wpdb->suppress_errors( $quiet );
+			ini_set( 'error_log', (string) $old ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+			unlink( (string) $log );
+		}
+		$this->assertFalse( get_option( 'swh_csat_cleanup_failures' ) );
+		$this->assertFalse( get_option( 'swh_csat_cleanup_v1' ) );
+	}
+
+	public function test_a_status_list_entry_that_differs_from_the_closed_label_only_in_case_is_closed(): void {
+		swh_set_option( 'general', 'ticket_statuses', 'Open,Resolved,Closed,DONE' );
+		swh_set_option( 'general', 'closed_status', 'Done' );
+		$done = $this->ticket( 'DONE', 5 );
+		$this->assertTrue( swh_cleanup_stale_csat() );
+		$this->assertSame( 1, $this->rows( $done ) );
+	}
 }

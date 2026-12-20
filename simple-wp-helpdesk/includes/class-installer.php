@@ -229,10 +229,11 @@ function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	if ( array() === $closed ) {
 		return false; // No closed status to compare with: delete nothing.
 	}
-	$closed[] = 'Closed';
-	$labels   = array();
+	$closed[]    = 'Closed';
+	$closed_norm = array_map( 'swh_normalize_label', $closed ); // Case and separators ignored: excluding more is the safe direction.
+	$labels      = array();
 	foreach ( swh_get_statuses() as $label ) {
-		if ( is_string( $label ) && '' !== $label && ! in_array( $label, $closed, true ) ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( swh_normalize_label( $label ), $closed_norm, true ) ) {
 			$labels[ $label ] = $label;
 		}
 	}
@@ -264,11 +265,28 @@ function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	}
 	if ( $failed > 0 ) {
 		// One batch per call, so a batch that cannot delete stops for this request.
+		// After five failing passes the clean-up gives up and sets the flag, so a
+		// permanent failure does not retry on every admin request forever. A database
+		// error on the SELECT above is transient and is not counted.
+		$seen   = get_option( 'swh_csat_cleanup_failures', 0 );
+		$passes = ( is_numeric( $seen ) ? (int) $seen : 0 ) + 1;
+		if ( $passes >= 5 ) {
+			delete_option( 'swh_csat_cleanup_failures' );
+			update_option( 'swh_csat_cleanup_v1', '1' );
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+			error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings gave up, %d ratings left.', $failed ) );
+			return true;
+		}
+		update_option( 'swh_csat_cleanup_failures', $passes );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
 		error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings could not remove %d rating(s) and will be tried again.', $failed ) );
 		return false;
 	}
-	return count( $ids ) < $batch;
+	if ( count( $ids ) < $batch ) {
+		delete_option( 'swh_csat_cleanup_failures' );
+		return true;
+	}
+	return false;
 }
 
 /**
@@ -461,7 +479,7 @@ function swh_delete_all_settings(): bool {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
 	$sentinel = new stdClass();
-	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_damaged_attachment_lists' ) );
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_csat_cleanup_failures', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
 	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
 	// copy goes before the group, and the group stays if the flat copy does.
