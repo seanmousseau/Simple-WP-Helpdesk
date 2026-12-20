@@ -125,6 +125,8 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | SLA breach (first time; found at the breach time even when the warn hours are larger) | `swh_sla_breached( $ticket_id, $minutes_over )` |
 | CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )`, once per closure (a second rating is refused with 409 and does not fire it) |
 
+**Hook timing (4.2.3).** In a versioned write these fire after the whole change is stored, and see every field of it. The four status and assignee actions go through `swh_do_ticket_action()`: inside `TicketTransaction::run()` they are queued and replayed in order after COMMIT (and after the cache clean), with the claim still held; a rolled-back or lost write fires none. Without a transaction (MyISAM, filter off) they replay after the write returns or throws, because what was written stays written. A listener's exception stops the replay and propagates; the data is already committed. A listener that starts its own `run()` for the same ticket does not release the outer claim. An unversioned write fires them at once.
+
 Signatures are public API; see `api-contract.md`.
 
 ### Created event

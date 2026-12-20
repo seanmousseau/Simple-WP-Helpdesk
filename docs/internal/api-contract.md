@@ -64,6 +64,8 @@ Listed in `docs/hooks.md`. Enumerated for reference:
 | `swh_sla_breached` | `(int $ticket_id, int $minutes_over)` | 3.7.0 |
 | `swh_webhook_failed` | `(string $delivery_id, string $subscription_id, string $event, string $reason)` | 4.2.0 |
 
+`swh_ticket_status_changed`, `swh_ticket_closed`, `swh_ticket_reopened` and `swh_ticket_assigned` (from `swh_update_ticket_fields()`) are raised through `swh_do_ticket_action( $tag, $ticket_id, ...$args )`. In a versioned write these fire after the whole change is stored, and see every field of it. The helper queues the action while `TicketTransaction::deferring( $ticket_id )` is true; the queue replays in order after COMMIT, while `TicketVersion::claimed()` is still true, and is dropped on a rollback or a lost claim. A listener that throws stops the replay and its exception propagates (the data is committed). A run for another ticket inside an open run hands its hooks to the outer run. Without a versioned write they fire at once, as before.
+
 See `docs/hooks.md` for usage examples and full documentation.
 
 ## Filter hooks

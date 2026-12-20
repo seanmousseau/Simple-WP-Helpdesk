@@ -67,7 +67,7 @@ class PublicHookContractInvariantTest extends SourceScanTestCase {
 	public function test_every_documented_action_is_emitted_somewhere(): void {
 		$missing = array();
 		foreach ( $this->documented_actions() as $hook ) {
-			$pattern = '/do_action\s*\(\s*[\'"]' . preg_quote( $hook, '/' ) . '[\'"]/';
+			$pattern = '/(?:do_action|swh_do_ticket_action)\s*\(\s*[\'"]' . preg_quote( $hook, '/' ) . '[\'"]/';
 			$matches = $this->grep_plugin_source( $pattern );
 			if ( empty( $matches ) ) {
 				$missing[] = $hook;

@@ -73,7 +73,9 @@ final class TicketTransaction {
 	/**
 	 * The runs in progress, innermost last: the ticket and the hooks waiting for its commit.
 	 *
-	 * @var list<array{id:int, queue:list<array{0:non-empty-string, 1:list<mixed>}>}>
+	 * `done` is true once the run's own hooks are replaying: a run that starts then no longer hands its hooks to this one.
+	 *
+	 * @var list<array{id:int, done:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>}>
 	 */
 	private static array $stack = array();
 
@@ -140,8 +142,10 @@ final class TicketTransaction {
 		$meta_id       = TicketVersion::prepare_row( $ticket_id );
 		$tx            = self::use_transaction( $ticket_id );
 		$depth         = count( self::$stack );
+		$owned         = ! TicketVersion::claimed( $ticket_id ); // A claim that was already held (a listener re-entering during a replay) belongs to the run that made it.
 		self::$stack[] = array(
 			'id'    => $ticket_id,
+			'done'  => false,
 			'queue' => array(),
 		);
 		try {
@@ -149,7 +153,9 @@ final class TicketTransaction {
 				? self::run_in_transaction( $ticket_id, $expected, $meta_id, $write, $depth )
 				: self::run_plain( $ticket_id, $expected, $meta_id, $write, $depth );
 		} finally {
-			TicketVersion::release( $ticket_id );
+			if ( $owned ) {
+				TicketVersion::release( $ticket_id );
+			}
 			array_splice( self::$stack, $depth );
 		}
 	}
@@ -342,12 +348,25 @@ final class TicketTransaction {
 		clean_object_term_cache( $ticket_id, 'helpdesk_ticket' );
 	}
 
-	/** Runs the hooks the finished run held. The queue is taken first, so a listener that calls defer() does not add to it. */
+	/**
+	 * Runs the hooks the finished run held. The queue is taken first, so a listener that calls defer() does not add to it.
+	 *
+	 * A run for another ticket inside this one (the session is in the outer transaction, so it took the plain path) hands
+	 * its hooks to the outer run instead: they run after the outer COMMIT and are dropped if the outer rolls back.
+	 * A listener's exception stops the replay and propagates as it is: the data is already committed.
+	 */
 	private static function replay( int $depth ): void {
 		$queue = self::$stack[ $depth ]['queue'] ?? array();
 		if ( isset( self::$stack[ $depth ] ) ) {
 			self::$stack[ $depth ]['queue'] = array();
-			self::$stack[ $depth ]['id']    = 0; // deferring() is false while the listeners run: they act after the commit.
+			if ( $depth > 0 && ! self::$stack[ $depth - 1 ]['done'] ) {
+				foreach ( $queue as $hook ) {
+					self::$stack[ $depth - 1 ]['queue'][] = $hook;
+				}
+				return;
+			}
+			self::$stack[ $depth ]['id']   = 0; // deferring() is false while the listeners run: they act after the commit.
+			self::$stack[ $depth ]['done'] = true;
 		}
 		foreach ( $queue as $hook ) {
 			do_action_ref_array( $hook[0], $hook[1] );

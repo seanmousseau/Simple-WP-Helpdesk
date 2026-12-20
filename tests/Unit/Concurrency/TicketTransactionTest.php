@@ -40,10 +40,19 @@ final class TicketTransactionTest extends TestCase {
 	/** @var list<array{0:string, 1:array<int,mixed>}> Actions the deferred hooks ran. */
 	private array $actions = array();
 
-	/** @var list<array{committed:bool, claimed:bool, deferring:bool}> What was true when each action ran. */
+	/** @var list<array{committed:bool, claimed:bool, deferring:bool, at:int, priority:string}> What was true when each action ran. */
 	private array $when = array();
 
 	private bool $installing = false;
+
+	/** The priority a write stores after it raised its hooks, as a listener would read it. */
+	private string $priority = 'Low';
+
+	/** @var callable|null Runs inside every replayed action (a listener's own work). */
+	private $listener = null;
+
+	/** @var string|null A replayed action with this name throws. */
+	private ?string $throw_on = null;
 
 	/** @var list<bool> Whether the COMMIT had run when each cache clean-up happened. */
 	private array $cleaned_after_commit = array();
@@ -71,6 +80,9 @@ final class TicketTransactionTest extends TestCase {
 		$this->actions    = array();
 		$this->when       = array();
 		$this->installing = false;
+		$this->priority   = 'Low';
+		$this->listener   = null;
+		$this->throw_on   = null;
 		TicketTransaction::use_probe(
 			function ( string $kind ): array {
 				$this->probed[] = $kind;
@@ -97,7 +109,15 @@ final class TicketTransactionTest extends TestCase {
 					'committed' => in_array( 'COMMIT', $this->db->queries, true ),
 					'claimed'   => TicketVersion::claimed( 42 ),
 					'deferring' => TicketTransaction::deferring( 42 ),
+					'at'        => count( $this->db->queries ),
+					'priority'  => $this->priority,
 				);
+				if ( null !== $this->listener ) {
+					( $this->listener )( $tag );
+				}
+				if ( $tag === $this->throw_on ) {
+					throw new \LogicException( 'listener failed' );
+				}
 			},
 		);
 		foreach ( $userfunctions as $name => $return ) {
@@ -489,7 +509,14 @@ final class TicketTransactionTest extends TestCase {
 					'deferring' => false,
 				),
 			),
-			$this->when,
+			array_map(
+				static fn( array $w ): array => array(
+					'committed' => $w['committed'],
+					'claimed'   => $w['claimed'],
+					'deferring' => $w['deferring'],
+				),
+				$this->when
+			),
 			'Listeners run after the COMMIT, still seeing the claim.'
 		);
 		$this->assertFalse( TicketTransaction::deferring( 42 ), 'Nothing is deferred once run() ended.' );
@@ -525,6 +552,236 @@ final class TicketTransactionTest extends TestCase {
 		} finally {
 			$this->assertSame( array( array( 'swh_ticket_status_changed', array( 42 ) ) ), $this->actions, 'The writes that happened cannot be undone, so their hooks run.' );
 			$this->assertFalse( TicketVersion::claimed( 42 ) );
+		}
+	}
+
+	/** Loads the helpers a hook-raising write calls. */
+	private function load_helpers(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+	}
+
+	public function test_deferred_hooks_run_after_commit_in_order(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		TicketTransaction::run(
+			42,
+			3,
+			function () {
+				swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+				$this->db->query( "UPDATE wp_posts SET post_title = 'later' WHERE ID = 42" );
+				swh_do_ticket_action( 'swh_ticket_closed', 42, 'Open' );
+				swh_do_ticket_action( 'swh_ticket_assigned', 42, 0, 7 );
+			}
+		);
+
+		$this->assertSame(
+			array(
+				array( 'swh_ticket_status_changed', array( 42, 'Open', 'Closed' ) ),
+				array( 'swh_ticket_closed', array( 42, 'Open' ) ),
+				array( 'swh_ticket_assigned', array( 42, 0, 7 ) ),
+			),
+			$this->actions,
+			'Replayed in the order they were raised.'
+		);
+		$commit = array_search( 'COMMIT', $this->db->queries, true );
+		$this->assertIsInt( $commit );
+		$write = array_search( "UPDATE wp_posts SET post_title = 'later' WHERE ID = 42", $this->db->queries, true );
+		$this->assertIsInt( $write );
+		foreach ( $this->when as $when ) {
+			$this->assertGreaterThan( $commit, $when['at'] - 1, 'Every hook ran after the COMMIT statement.' );
+			$this->assertGreaterThan( $write, $when['at'] - 1, 'And after the later write.' );
+		}
+	}
+
+	public function test_status_hooks_see_the_priority_written_later_in_the_same_patch(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		TicketTransaction::run(
+			42,
+			3,
+			function () {
+				swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+				$this->priority = 'High'; // swh_update_ticket_fields() writes the priority after the status.
+			}
+		);
+
+		$this->assertSame( 'High', $this->when[0]['priority'], 'The listener sees every field of the patch.' );
+	}
+
+	public function test_a_rolled_back_write_fires_no_hook(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		try {
+			TicketTransaction::run(
+				42,
+				3,
+				function () {
+					swh_do_ticket_action( 'swh_ticket_closed', 42, 'Open' );
+					throw new \LogicException( 'boom' );
+				}
+			);
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array(), $this->actions );
+		}
+	}
+
+	public function test_a_lost_claim_fires_no_hook(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		$outcome = TicketTransaction::run(
+			42,
+			1, // Stale: the row holds 3.
+			function () {
+				swh_do_ticket_action( 'swh_ticket_closed', 42, 'Open' );
+			}
+		);
+		$this->assertFalse( $outcome['won'] );
+		$this->assertSame( array(), $this->actions );
+	}
+
+	public function test_hooks_are_not_deferred_without_a_claim(): void {
+		$this->load_helpers();
+		WP_Mock::expectAction( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+		swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+		$this->assertSame( array(), $this->actions, 'Nothing was queued.' );
+		$this->assertTrue( true ); // The expectation above is verified at tear-down.
+	}
+
+	public function test_hooks_of_another_ticket_are_not_deferred(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		WP_Mock::expectAction( 'swh_ticket_closed', 99, 'Open' );
+		TicketTransaction::run(
+			42,
+			3,
+			function () {
+				swh_do_ticket_action( 'swh_ticket_closed', 99, 'Open' );
+			}
+		);
+		$this->assertSame( array(), $this->actions );
+	}
+
+	public function test_a_myisam_write_that_throws_still_fires_the_hooks_of_what_it_stored(): void {
+		$this->load_helpers();
+		$this->engines['engines'] = array( 'MyISAM', 'MyISAM', 'MyISAM', 'MyISAM' );
+		$this->row_with_version();
+		try {
+			TicketTransaction::run(
+				42,
+				3,
+				function () {
+					swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+					throw new \LogicException( 'boom' );
+				}
+			);
+			$this->fail( 'The write threw.' );
+		} catch ( \LogicException $e ) {
+			$this->assertSame( array( array( 'swh_ticket_status_changed', array( 42, 'Open', 'Closed' ) ) ), $this->actions );
+		}
+	}
+
+	public function test_a_listener_that_throws_stops_the_replay_and_the_error_is_not_a_rollback(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		$this->throw_on = 'swh_ticket_status_changed';
+		try {
+			TicketTransaction::run(
+				42,
+				3,
+				function () {
+					swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+					swh_do_ticket_action( 'swh_ticket_closed', 42, 'Open' );
+				}
+			);
+			$this->fail( 'The listener failure must propagate.' );
+		} catch ( \LogicException $e ) {
+			$this->assertSame( 'listener failed', $e->getMessage(), 'The listener error itself, not a transaction-failed message.' );
+		}
+		$this->assertSame( array( 'swh_ticket_status_changed' ), array_column( $this->actions, 0 ), 'The later hook did not run.' );
+		$this->assertContains( 'COMMIT', $this->db->queries, 'The data is committed.' );
+		$this->assertNotContains( 'ROLLBACK', $this->db->queries );
+		$this->assertSame( '4', $this->stored_version() );
+		$this->assertFalse( TicketVersion::claimed( 42 ), 'The claim is released even though a listener threw.' );
+	}
+
+	public function test_a_listener_that_runs_the_same_ticket_again_keeps_the_claim_for_the_listeners_after_it(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		$seen           = array();
+		$this->listener = function ( string $tag ) use ( &$seen ) {
+			if ( 'swh_ticket_status_changed' === $tag ) {
+				TicketTransaction::run( 42, (int) $this->stored_version(), $this->write() ); // A listener's own versioned write.
+			}
+			$seen[ $tag ] = TicketVersion::claimed( 42 );
+		};
+		TicketTransaction::run(
+			42,
+			3,
+			function () {
+				swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+				swh_do_ticket_action( 'swh_ticket_closed', 42, 'Open' );
+			}
+		);
+
+		$this->assertSame(
+			array(
+				'swh_ticket_status_changed' => true,
+				'swh_ticket_closed'         => true,
+			),
+			$seen,
+			'The inner run did not release the outer run claim.'
+		);
+		$this->assertFalse( TicketVersion::claimed( 42 ), 'The outer run releases it when the replay is over.' );
+	}
+
+	public function test_a_run_for_another_ticket_inside_an_open_run_hands_its_hooks_to_the_outer_commit(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		$this->add_version_row( 43, '5' );
+		TicketTransaction::run(
+			42,
+			3,
+			function () {
+				$this->session['autocommit'] = 0; // The outer transaction is open: the inner run takes the plain path.
+				TicketTransaction::run(
+					43,
+					5,
+					function () {
+						swh_do_ticket_action( 'swh_ticket_closed', 43, 'Open' );
+					}
+				);
+				$this->assertSame( array(), $this->actions, 'The inner hooks did not run before the outer COMMIT.' );
+			}
+		);
+
+		$this->assertSame( array( array( 'swh_ticket_closed', array( 43, 'Open' ) ) ), $this->actions );
+		$this->assertTrue( $this->when[0]['committed'], 'They ran after the outer COMMIT.' );
+	}
+
+	public function test_a_run_for_another_ticket_inside_a_rolled_back_run_fires_no_hook(): void {
+		$this->load_helpers();
+		$this->row_with_version();
+		$this->add_version_row( 43, '5' );
+		try {
+			TicketTransaction::run(
+				42,
+				3,
+				function () {
+					$this->session['autocommit'] = 0;
+					TicketTransaction::run(
+						43,
+						5,
+						function () {
+							swh_do_ticket_action( 'swh_ticket_closed', 43, 'Open' );
+						}
+					);
+					throw new \LogicException( 'boom' );
+				}
+			);
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array(), $this->actions, 'The inner hooks are dropped with the outer rollback.' );
 		}
 	}
 

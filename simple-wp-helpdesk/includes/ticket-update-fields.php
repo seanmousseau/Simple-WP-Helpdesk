@@ -153,7 +153,7 @@ if ( ! function_exists( 'swh_update_ticket_fields' ) ) {
 				if ( ! isset( $errors['assignee'] ) ) {
 					update_post_meta( $ticket_id, '_ticket_assigned_to', $resolved > 0 ? $resolved : '' );
 					if ( $resolved !== $old_assigned_to ) {
-						do_action( 'swh_ticket_assigned', $ticket_id, (int) $old_assigned_to, (int) $resolved );
+						swh_do_ticket_action( 'swh_ticket_assigned', $ticket_id, (int) $old_assigned_to, (int) $resolved );
 					}
 					$applied[] = 'assignee';
 				}
