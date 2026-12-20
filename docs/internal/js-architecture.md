@@ -55,7 +55,7 @@ Adding a new entrypoint: extend the `<name>=<path>` list in both `build` and `st
 
 ## Bundle-size budget
 
-**≤ 40 KB gzip per entrypoint**, excluding WP-shipped externals (`wp-element`, `wp-components`, `wp-i18n`, `wp-data`).
+**≤ 40 KB gzip per entrypoint**, excluding WP-shipped externals (`wp-element`, `wp-components`, `wp-compose`, `wp-i18n`, `wp-data`).
 
 Current measurements (v4.0.6 build, gzipped):
 

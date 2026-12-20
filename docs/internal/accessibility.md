@@ -118,10 +118,18 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A reply with no answer after 120 seconds ends the wait. The same `role="alert"` box says the reply may already be sent and asks the client to check the conversation first. The text and files stay, and nothing is sent again by the page.
 - [x] The text and the chosen files stay after a failure.
 
+#### Inbox rows (`.swh-inbox-row`, 4.2.3)
+
+- [x] A row and its checkbox show a 2px solid focus ring when reached with the keyboard (`:focus-visible`), in light, classic dark, Midnight and violet light and dark. The ring is inset (`outline-offset: -2px`), so the list's `overflow` cannot clip it. It is `#005fcc` in light (the rule reads `--swh-color-focus`, which is not defined on the inbox page, so the fallback applies), `#93c5fd` in classic dark and `--swh-primary` in violet, each at least 3:1 against the row, including the hovered and selected rows. Section 62 checks it.
+
 #### Inbox drawer (`.swh-drawer`)
 
 - [x] The reply box has the accessible name "Reply", not only a placeholder.
 - [x] Errors use `role="alert"` and are cleared by the next successful action.
+- [x] (4.2.3) Initial focus: opening the drawer moves focus to the dialog itself (`tabIndex=-1`) once, while "Loading ticket…" shows. Focus is not moved again when the ticket finishes loading.
+- [x] (4.2.3) Trap: Tab and Shift+Tab stay inside the dialog (`useConstrainedTabbing`). The page behind is not made `inert` (older Safari lacks it); the trap is the mechanism.
+- [x] (4.2.3) Return: Esc, the backdrop, the x button and the store `CLOSE` action give focus back to the opener if it is still attached, else to the row for that ticket (`[data-ticket-id]`, looked up at close time), else the first row, else `#swh-inbox-root`. A palette-opened drawer takes the row path.
+- [x] (4.2.3) Esc order: Esc does not close the drawer while the command palette is open (the palette closes first). After a cancelled "Discard draft?" prompt, focus returns to the drawer. Section 92 checks all of it.
 
 #### Outbound webhooks section (Integrations tab, 4.2.0)
 
@@ -155,6 +163,17 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] Confirmation modal for revoke uses the same dialog/aria-modal pattern; default focus is **Cancel** so accidental Enter presses don't destroy a working key.
 
 - [x] At 375 px the seven-column table sits in `<div class="swh-table-scroll" role="region" tabindex="0" aria-label="API keys">` (`overflow-x: auto`, visible focus ring), so the region scrolls and the page does not (WCAG 1.4.10 Reflow). The Auto-assignment rules table gets the same wrapper (label "Assignment rules"). `.swh-settings-group` has `min-width: 0`; a fieldset otherwise stretches to its widest child and pushed the page sideways (#593). Section 95 asserts `scrollWidth <= clientWidth` on all ten tabs in light and classic dark with long API key labels, rules, webhooks, canned replies and templates seeded, and that the seeded rows are gone afterwards.
+
+#### Command palette (`.swh-palette-modal`, 4.2.3)
+
+ARIA 1.2 combobox with a listbox popup. Focus stays in the input; the selected option is announced through `aria-activedescendant`.
+
+- [x] Input: `role="combobox"`, `aria-expanded="true"`, `aria-controls="swh-palette-listbox"`, `aria-autocomplete="list"`, `aria-activedescendant="swh-palette-opt-<id>"` (omitted when there are no results).
+- [x] Results container: `role="listbox"`, `id="swh-palette-listbox"`. Each result: `role="option"`, `id="swh-palette-opt-<id>"`, `aria-selected`, `tabIndex={-1}` (options are not tab stops; Tab leaves the palette's results).
+- [x] Keys in the input: `ArrowDown` / `ArrowUp` move the selection and wrap; `Home` / `End` jump to the first / last; `Enter` runs the selected result (ignored with no results or while a bulk command is running); `Esc` closes (handled by `Modal`).
+- [x] The selection resets to the first result when the query or the ticket list changes, and scrolls into view (`block: 'nearest'`).
+- [x] The selected option has a 2 px inset outline as well as a background change, so it does not rely on colour. Section 91 asserts the outline is at least 3:1 against the option background in the light and dark admin themes.
+- [x] Mouse behaviour is unchanged: clicking an option runs it; moving the pointer over one moves the selection there.
 
 #### Admin dark canvas (4.2.3)
 

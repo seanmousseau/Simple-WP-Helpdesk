@@ -28,9 +28,13 @@
 	display: flex; gap: 10px; align-items: center;
 	font-size: 13px;
 	color: #1d2327;
-	&:hover { background: #f0f0f1; }
+	&:hover,
+	&[aria-selected="true"] { background: #f0f0f1; }
+	// Non-colour cue for the keyboard cursor.
+	&[aria-selected="true"] { outline: 2px solid #2271b1; outline-offset: -2px; }
 	&:focus { outline: 2px solid #2271b1; outline-offset: -2px; }
 }
+.swh-palette-item-stale { opacity: 0.55; pointer-events: none; }
 .swh-palette-item-primary {
 	background: #e9f1fb; border-left: 3px solid #2271b1;
 }

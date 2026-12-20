@@ -206,6 +206,13 @@
 		background: #e9f1fb;
 	}
 
+	// Keyboard focus (v4.2.3 #596). Inset, so the ring stays inside the row and neighbouring rows cannot cover it.
+	&:focus-visible,
+	&-check:focus-visible {
+		outline: 2px solid var( --swh-color-focus, #005fcc );
+		outline-offset: -2px;
+	}
+
 	&-check {
 		width: 24px;
 	}

@@ -4097,6 +4097,95 @@ def test_61_skip_to_content(page: Page):
                   f"activeElement.id={focused_id!r}")
 
 
+def _tab_to(page: Page, selector: str, limit: int = 80) -> bool:
+    """Press Tab until the focused element matches selector (real keyboard focus, so :focus-visible applies)."""
+    page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        if page.evaluate("(s) => !!document.activeElement && document.activeElement.matches(s)", selector):
+            return True
+    return False
+
+
+def _assert_inbox_ring(page: Page, label: str, selector: str, own_background: bool) -> None:
+    """The focused element draws a >= 2px solid outline, >= 3:1 against the background it sits on.
+
+    The row ring is inset (negative offset), so it is measured on the row's own background;
+    the checkbox ring is measured on its parent (the row).
+    """
+    st = page.evaluate(
+        "(s) => { const cs = getComputedStyle(document.querySelector(s)); "
+        "return { w: parseFloat(cs.outlineWidth), s: cs.outlineStyle }; }", selector)
+    check(f"{label}: >= 2px solid outline", st["s"] == "solid" and st["w"] >= 2, str(st))
+    if own_background:
+        ring = page.evaluate("(s) => getComputedStyle(document.querySelector(s)).outlineColor", selector)
+        bg = ch.effective_background(page, selector)
+        ratio = _rgb_ratio(ring, bg)
+    else:
+        ratio, ring, bg = ch.focus_ring_contrast(page, selector)
+    ch.report(f"{label}: ring >= 3:1", ratio >= 3.0, f"{ring} on {bg} = {ratio:.2f}:1")
+
+
+def _inbox_row_focus_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool) -> None:
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        if not ch.must_exist(page, f"62 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2):
+            return
+        if tag == "light":
+            # A mouse click focuses the row but must not draw the ring (:focus-visible, not :focus).
+            # The drawer takes focus on open, so press the mouse down on the row and move the
+            # pointer off it before releasing (no click, so no drawer): focus lands on the row
+            # and must draw no ring.
+            first_row = page.locator(".swh-inbox-row").first
+            box = first_row.bounding_box()
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+            held = page.evaluate("() => document.activeElement === document.querySelector('.swh-inbox-row')")
+            clicked = page.evaluate("() => getComputedStyle(document.querySelector('.swh-inbox-row')).outlineStyle")
+            page.mouse.move(0, 0)
+            page.mouse.up()
+            check(f"62 {tag}: the row holds focus after a mouse press", held, "row is not document.activeElement")
+            check(f"62 {tag}: a mouse press on a row draws no outline", clicked == "none", f"outlineStyle {clicked!r}")
+            page.reload()
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        row = ".swh-inbox-row:focus-visible"
+        chk = ".swh-inbox-row-check:focus-visible"
+        # At rest, reached with Tab: the row, then its checkbox.
+        got = _tab_to(page, ".swh-inbox-row")
+        check(f"62 {tag}: Tab reaches an inbox row", got, "no .swh-inbox-row focused within the Tab limit")
+        if got:
+            _assert_inbox_ring(page, f"62 {tag}: row ring", row, True)
+            page.keyboard.press("Tab")
+            got_chk = page.evaluate("document.activeElement.matches('.swh-inbox-row-check')")
+            check(f"62 {tag}: Tab moves from the row to its checkbox", got_chk, "checkbox not focused")
+            if got_chk:
+                _assert_inbox_ring(page, f"62 {tag}: checkbox ring", chk, False)
+        # Hover state (second, even row).
+        rows = page.locator(".swh-inbox-row")
+        rows.nth(1).hover()
+        page.keyboard.press("Shift")
+        rows.nth(1).focus()
+        _assert_inbox_ring(page, f"62 {tag}: hovered row ring", row, True)
+        # Selected state.
+        rows.nth(0).locator(".swh-inbox-row-check").click()
+        selected = True
+        try:
+            expect(page.locator(".swh-inbox-row.is-selected").first).to_be_visible(timeout=5000)
+        except AssertionError:
+            selected = False
+        check(f"62 {tag}: a row is selected after ticking its checkbox", selected, "no .is-selected within 5s")
+        if selected:
+            page.mouse.move(0, 0)
+            page.keyboard.press("Shift")
+            page.locator(".swh-inbox-row.is-selected").first.focus()
+            _assert_inbox_ring(page, f"62 {tag}: selected row ring", ".swh-inbox-row.is-selected:focus-visible", True)
+
+
 def test_62_focus_visible_rings(page: Page):
     """v3.6.0 (#345) Mouse click suppresses focus ring; keyboard Tab shows it."""
     print("\n[62] Focus-Visible Rings — :focus-visible behaviour (#345)")
@@ -4147,6 +4236,33 @@ def test_62_focus_visible_rings(page: Page):
           rule_found,
           "no [role=\"tab\"]:focus rule found in stylesheets — focus ring may not render")
     wp_logout(page)
+
+    # v4.2.3 #596 (Task 5.2): inbox rows and their checkboxes show a >= 2px ring, >= 3:1, in every scheme.
+    saved_theme = _get_flat_option("swh_admin_theme")
+    saved_color = wpcli(f"user meta get {ADMIN_USER} admin_color").strip()
+    saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
+    ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                 f"--post_title='CLAUDE-TEST-focus-62-{n}' --post_author=1 --porcelain").strip() for n in (1, 2)]
+    for tid in ids:
+        if tid.isdigit():
+            wpcli(f"post meta update {tid} _ticket_status 'Open'")
+    try:
+        for tag, admin_theme, admin_color, violet in (
+            ("light", "light", "fresh", False),
+            ("classic-dark", "dark", "fresh", False),
+            ("midnight", "auto", "midnight", False),
+            ("violet-light", "light", "fresh", True),
+            ("violet-dark", "dark", "fresh", True),
+        ):
+            _inbox_row_focus_combo(page, tag, admin_theme, admin_color, violet)
+    finally:
+        for tid in ids:
+            if tid.isdigit():
+                wpcli(f"post delete {tid} --force")
+        wpcli(f"option update swh_admin_theme {saved_theme or 'auto'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved_color or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme",
+                        "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 
 
 def test_63_csat_focus_management(page: Page):
@@ -7630,6 +7746,343 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                                            f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
 
 
+def test_91_palette_keyboard(page: Page):
+    """v4.2.3 #596 — the inbox command palette is a combobox driven from the keyboard.
+
+    Typing then Enter (no Tab) runs the first result; ArrowDown/ArrowUp move
+    aria-activedescendant and wrap; Enter on a ticket opens the drawer; Enter
+    with no result does nothing and logs no console error; options are not tab
+    stops; the selected option's inset outline is >= 3:1 on its background in
+    the light and dark admin themes.
+    """
+    print("\n[91] Palette keyboard (#596)")
+
+    def _lum(rgb):
+        def ch_(v):
+            v /= 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        r, g, b = (ch_(x) for x in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    def _rgb(css):
+        import re as _re
+        return [float(x) for x in _re.findall(r"[\d.]+", css)[:3]]
+
+    def _ratio(a, b):
+        la, lb = _lum(_rgb(a)), _lum(_rgb(b))
+        hi, lo = max(la, lb), min(la, lb)
+        return (hi + 0.05) / (lo + 0.05)
+
+    subject = "CLAUDE-TEST-palette-91 high priority"
+    raw = ""
+    saved_theme = _get_flat_option("swh_admin_theme")
+    errors: list[str] = []
+
+    def _on_console(m):
+        if m.type == "error":
+            errors.append(m.text)
+
+    page.on("console", _on_console)
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+
+    def open_palette():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+        page.keyboard.press("Control+k")
+        page.locator(".swh-palette-modal").wait_for(timeout=5000)
+        return page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            box = open_palette()
+            check("91 palette: input has role combobox with aria-expanded true and aria-controls",
+                  box.get_attribute("aria-expanded") == "true"
+                  and box.get_attribute("aria-controls") == "swh-palette-listbox"
+                  and page.locator("#swh-palette-listbox[role=listbox]").count() == 1)
+
+            # Type then Enter, no Tab.
+            box.fill("high")
+            page.wait_for_timeout(700)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(500)
+            check("91 palette: Enter on 'high' closes the palette",
+                  page.locator(".swh-palette-modal").count() == 0)
+            active = page.locator(".swh-inbox-view-link.is-active")
+            label = active.first.inner_text() if active.count() else ""
+            check("91 palette: Enter on 'high' switches to the High priority view",
+                  "High priority" in label, f"active view {label!r}")
+
+            # Seed a ticket that matches the same query as the High priority view.
+            raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                        f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+            check("91 palette: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+            if raw.isdigit():
+                wpcli(f"post meta update {raw} _ticket_status 'Open'")
+                wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+
+            # Arrow keys on tickets.
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            first = box.get_attribute("aria-activedescendant")
+            n_opts = page.locator("#swh-palette-listbox [role=option]").count()
+            check("91 palette: first option is active on open", bool(first)
+                  and page.locator(f"#{first}").get_attribute("aria-selected") == "true", f"{first!r}")
+            if n_opts >= 2:
+                page.keyboard.press("ArrowDown")
+                second = box.get_attribute("aria-activedescendant")
+                check("91 palette: ArrowDown moves aria-activedescendant to a selected option",
+                      second != first
+                      and page.locator(f"#{second}").get_attribute("aria-selected") == "true"
+                      and page.locator("#swh-palette-listbox [aria-selected=true]").count() == 1,
+                      f"{first!r} -> {second!r}")
+                page.keyboard.press("ArrowUp")
+                page.keyboard.press("ArrowUp")
+                wrapped = box.get_attribute("aria-activedescendant")
+                last_id = page.locator("#swh-palette-listbox [role=option]").nth(n_opts - 1).get_attribute("id")
+                check("91 palette: ArrowUp from the first option wraps to the last",
+                      wrapped == last_id, f"{wrapped!r} vs {last_id!r}")
+                page.keyboard.press("Home")
+                check("91 palette: Home returns to the first option",
+                      box.get_attribute("aria-activedescendant") == first)
+            else:
+                check("91 palette: at least two options to arrow through", False, f"{n_opts} option(s)")
+
+            # Contrast of the selected option's outline (light).
+            def outline_ratio():
+                m = page.evaluate(
+                    "() => { const e = document.querySelector('.swh-palette-item[aria-selected=\"true\"]');"
+                    " const c = getComputedStyle(e); return { o: c.outlineColor, w: c.outlineWidth,"
+                    " st: c.outlineStyle, bg: c.backgroundColor }; }")
+                return m, _ratio(m["o"], m["bg"])
+            m, r = outline_ratio()
+            check("91 palette light: selected option has a 2px outline >= 3:1 on its background",
+                  m["w"] == "2px" and m["st"] != "none" and r >= 3.0, f"{m} ratio {r:.2f}")
+
+            # Tab leaves the results: options are not tab stops.
+            page.keyboard.press("Tab")
+            focus_in_opts = page.evaluate(
+                "() => !!document.activeElement && !!document.activeElement.closest('#swh-palette-listbox')")
+            check("91 palette: Tab from the input does not land on a result option", not focus_in_opts)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+
+            # Enter on the ticket opens the drawer.
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            drawer_shown = False
+            with suppress(PlaywrightTimeoutError):
+                page.locator(".swh-drawer").first.wait_for(timeout=5000)
+                drawer_shown = True
+            check("91 palette: Enter on a ticket opens the drawer and closes the palette",
+                  drawer_shown and page.locator(".swh-palette-modal").count() == 0)
+
+            # Stale list: replace a ticket query with a view name and press Enter at once.
+            box = open_palette()
+            box.fill("palette-91")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            box.fill("high priority")
+            # Stale window: the old ticket rows stay visible but are inert (no option role).
+            stale_rows = page.locator(".swh-palette-item", has_text=subject)
+            stale_ok = stale_rows.count() == 1 and stale_rows.first.get_attribute("role") != "option"
+            stale_busy = page.locator("#swh-palette-listbox").get_attribute("aria-busy") == "true"
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(600)
+            check("91 palette: while searching, earlier ticket rows stay visible but are not options (listbox aria-busy)",
+                  stale_ok and stale_busy, f"rows {stale_rows.count()}, busy {stale_busy}")
+            active = page.locator(".swh-inbox-view-link.is-active")
+            label = active.first.inner_text() if active.count() else ""
+            check("91 palette: Enter straight after changing the query acts on the new query",
+                  page.locator(".swh-palette-modal").count() == 0 and "High priority" in label
+                  and page.locator(".swh-drawer").count() == 0,
+                  f"active view {label!r}")
+
+            # No match: Enter does nothing, no console error.
+            box = open_palette()
+            del errors[:]
+            box.fill("zzzzqqqq-no-such-thing")
+            page.wait_for_timeout(800)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            check("91 palette: Enter with no match leaves the palette open",
+                  page.locator(".swh-palette-modal").count() == 1)
+            check("91 palette: Enter with no match logs no console error", not errors, f"{errors[:3]}")
+            page.keyboard.press("Escape")
+
+        # Dark admin theme: selected-outline contrast.
+        wpcli("option update swh_admin_theme dark")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            m, r = outline_ratio()
+            check("91 palette outline, dark admin theme (modal itself stays light): >= 3:1 on its background",
+                  m["w"] == "2px" and r >= 3.0, f"{m} ratio {r:.2f}")
+    finally:
+        page.remove_listener("console", _on_console)
+        wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
+        if raw.isdigit():
+            wpcli(f"post delete {raw} --force")
+        left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-palette-91 --format=count").strip()
+        check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
+
+
+def test_92_drawer_focus(page: Page):
+    """v4.2.3 #596 — the ticket drawer takes focus, traps Tab and returns focus on close."""
+    print("\n[92] Drawer focus (#596)")
+    subject = "CLAUDE-TEST-drawer-focus-92 fixture"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("92 drawer: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+
+    def load_inbox():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        ticket_row(page, raw).wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+
+    def row_focused():
+        return ticket_row(page, raw).evaluate("el => el === document.activeElement")
+
+    def open_from_row():
+        ticket_row(page, raw).focus()
+        page.keyboard.press("Enter")
+        drawer(page).wait_for(timeout=5000)
+
+    def in_drawer():
+        return page.evaluate("() => !!document.activeElement && !!document.activeElement.closest('.swh-drawer')")
+
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            load_inbox()
+            open_from_row()
+            took = True
+            try:
+                page.wait_for_function("() => !!document.activeElement && !!document.activeElement.closest('.swh-drawer')",
+                                       timeout=5000)
+            except PlaywrightTimeoutError:
+                took = False
+            check("92 drawer: focus moves into the drawer on open", took)
+            drawer_heading = drawer(page).get_by_role("heading", level=2).filter(has_text=f"#{raw}")
+            drawer_heading.wait_for(timeout=8000)
+            check("92 drawer: focus stays in the drawer after the ticket loads", in_drawer())
+
+            # Tab trap: 30 forward presses never leave the dialog.
+            stayed = True
+            for _ in range(30):
+                page.keyboard.press("Tab")
+                if not in_drawer():
+                    stayed = False
+                    break
+            check("92 drawer: 30 Tab presses keep focus inside the dialog", stayed)
+            page.keyboard.press("Shift+Tab")
+            stayed = in_drawer()
+            for _ in range(30):
+                page.keyboard.press("Shift+Tab")
+                if not in_drawer():
+                    stayed = False
+                    break
+            check("92 drawer: Shift+Tab keeps focus inside the dialog", stayed)
+            # From the first control, Shift+Tab wraps to the last.
+            page.evaluate("""() => {
+                const d = document.querySelector('.swh-drawer');
+                const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+                [...d.querySelectorAll(sel)].filter(e => e.offsetParent !== null)[0].focus(); }""")
+            page.keyboard.press("Shift+Tab")
+            on_last = page.evaluate("""() => {
+                const d = document.querySelector('.swh-drawer');
+                const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+                const els = [...d.querySelectorAll(sel)].filter(e => e.offsetParent !== null);
+                return document.activeElement === els[els.length - 1]; }""")
+            check("92 drawer: Shift+Tab from the first control lands on the last", on_last)
+
+            # Esc returns focus to the opening row.
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: Esc returns focus to the ticket row", row_focused())
+
+            # The x button does the same.
+            open_from_row()
+            drawer(page).get_by_role("button", name="Close drawer").click()
+            page.wait_for_timeout(400)
+            check("92 drawer: x button closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: x button returns focus to the ticket row", row_focused())
+
+            # Palette-opened: opener is gone, so the row lookup applies.
+            page.keyboard.press("Control+k")
+            page.locator(".swh-palette-modal").wait_for(timeout=5000)
+            box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+            box.fill("drawer-focus-92")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            drawer(page).wait_for(timeout=5000)
+            page.wait_for_timeout(500)
+            check("92 drawer: Enter on a palette ticket leaves focus in the drawer, not the body", in_drawer())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc after a palette open returns focus to that ticket's row", row_focused())
+
+            # Esc with the palette open closes only the palette.
+            open_from_row()
+            page.keyboard.press("Control+k")
+            page.locator(".swh-palette-modal").wait_for(timeout=5000)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc with the palette open closes only the palette",
+                  page.locator(".swh-palette-modal").count() == 0 and drawer(page).count() == 1)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: a second Esc then closes the drawer", drawer(page).count() == 0)
+
+            # Backdrop click closes and returns focus to the row (the click moves focus to <body> first).
+            open_from_row()
+            vp = page.viewport_size or {"width": 1280, "height": 720}
+            page.mouse.click(5, vp["height"] / 2)
+            page.wait_for_timeout(400)
+            check("92 drawer: a backdrop click closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: a backdrop click returns focus to the ticket row", row_focused())
+
+            # Store CLOSE while focus is outside the drawer returns focus to the row.
+            open_from_row()
+            page.evaluate("() => { document.activeElement.blur(); }")
+            page.evaluate("() => wp.data.dispatch('swh/drawer').close()")
+            page.wait_for_timeout(400)
+            check("92 drawer: a store CLOSE closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: a store CLOSE returns focus to the ticket row", row_focused())
+
+            # Cancelled discard prompt refocuses the drawer.
+            open_from_row()
+            drawer_reply_box(page).wait_for(timeout=8000)
+            drawer_reply_box(page).fill("CLAUDE-TEST-draft-92")
+            page.once("dialog", lambda d: d.dismiss())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: a cancelled discard prompt keeps the drawer open with focus inside",
+                  drawer(page).count() == 1 and in_drawer())
+            page.once("dialog", lambda d: d.accept())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: accepting the discard prompt closes the drawer and returns focus to the row",
+                  drawer(page).count() == 0 and row_focused())
+    finally:
+        wpcli(f"post delete {raw} --force")
+        left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-drawer-focus-92 --format=count").strip()
+        check("92 cleanup: no CLAUDE-TEST-drawer-focus-92 tickets remain", left == "0", f"left {left!r}")
+
+
 @pytest.mark.slow
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
@@ -8149,6 +8602,8 @@ SECTIONS = [
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
+    test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
+    test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)

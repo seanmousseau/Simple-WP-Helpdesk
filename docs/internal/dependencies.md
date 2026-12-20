@@ -67,6 +67,8 @@ Repo-root `package.json` (`devDependencies`):
 |---|---|
 | `@wordpress/scripts` ^37.3.0 | Build tooling for `simple-wp-helpdesk/assets/src/` → `dist/`. Wraps webpack, eslint, prettier. Needs Node 22.22.2+, 24.15+ or 26+. |
 
+`@wordpress/compose` (used by the inbox drawer, 4.2.3) is a WP-core script handle (`wp-compose`, already loaded through `wp-components`). The build maps the import to the external, so it adds one handle to `admin-inbox.asset.php` and no npm package.
+
 Entry points: `toast`, `admin-inbox`, `views-settings`, `theme-violet`, `portal-v2`, `reports-v2`.
 
 Build: `npm run build` (or `make js-build`). Output is **committed** under `simple-wp-helpdesk/assets/dist/`.

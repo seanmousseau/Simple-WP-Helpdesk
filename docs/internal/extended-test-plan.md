@@ -285,6 +285,8 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Do:** Press `Cmd+K` (or `Ctrl+K` on Linux). Type a ticket UID's numeric suffix (e.g. `42`).
 - **Expect:** Palette suggests matching tickets within 200ms. Hitting Enter opens that ticket's drawer.
 - **Verify:** Drawer opens with correct ticket subject.
+- **Keyboard (v4.2.3):** With no mouse, type `high` and press `Enter`: the palette closes and the High priority view is active. Reopen, type a ticket subject, press `ArrowDown` / `ArrowUp` (selection moves and wraps, outline visible), then `Enter` to open the drawer. `Tab` from the input must not land on a result.
+- **Drawer keyboard (v4.2.3):** Open a ticket drawer from a row with `Enter`. Focus must be inside the drawer; `Tab` and `Shift+Tab` cycle inside it and never reach the page behind. `Esc` (or the x button) closes it and the row has focus again. Open a ticket from the palette: `Esc` lands on that ticket's row. With the palette open over the drawer, `Esc` closes only the palette.
 
 ### 5.6 — Drawer field edits + optimistic version
 
@@ -388,7 +390,7 @@ Tick each tab below:
 
 - **Do:** Tab through the inbox from the URL bar focus. Use only the keyboard.
 - **Expect:** Visible focus ring on every interactive element. Skip-to-content link works if present. Drawer opens via Enter on a row.
-- **Verify:** No focus traps. No "invisible" focus states.
+- **Verify:** No "invisible" focus states. The only focus trap is the open drawer (by design): `Tab` stays inside it, `Esc` releases it and returns focus to the row.
 
 ### 8.2 — Screen-reader landmark sanity
 

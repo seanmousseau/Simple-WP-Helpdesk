@@ -51,6 +51,11 @@
 }
 
 .swh-theme-violet.swh-admin-theme-dark .swh-inbox-palette-hint kbd { color: #f1f5f9; }
+.swh-theme-violet .swh-inbox-row:focus-visible,
+.swh-theme-violet .swh-inbox-row-check:focus-visible {
+    outline: 2px solid var(--swh-primary);
+    outline-offset: -2px;
+}
 .swh-theme-violet.swh-admin-theme-dark .swh-inbox-row-check:focus-visible,
 .swh-theme-violet.swh-admin-theme-dark .swh-inbox-view-link:focus-visible,
 .swh-theme-violet.swh-admin-theme-dark .swh-inbox-view-add:focus-visible,
@@ -110,7 +115,9 @@
     border-radius: var(--swh-radius-lg);
     box-shadow: var(--swh-shadow-lg);
 }
-.swh-theme-violet .swh-palette-item:hover { background: var(--swh-primary-soft-bg); }
+.swh-theme-violet .swh-palette-item:hover,
+.swh-theme-violet .swh-palette-item[aria-selected="true"] { background: var(--swh-primary-soft-bg); }
+.swh-theme-violet .swh-palette-item[aria-selected="true"] { outline-color: var(--swh-primary); }
 .swh-theme-violet .swh-palette-item-primary {
     background: var(--swh-primary-soft-bg);
     border-left-color: var(--swh-primary);

@@ -527,10 +527,10 @@ risk needing a token rewrite.
 
 ### `.swh-drawer` (quick-reply)
 
-**Status:** Not yet built.
-**Tracking issue:** [#350 — Quick-reply drawer from inbox preview](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)
-**Recommended base:** No `@wordpress/components` equivalent; closest is a custom slide-in panel. Likely needs to be built from scratch using token primitives — start from `--swh-shadow-lg`, `--swh-z-modal`, and reuse `.swh-panel-group` for sectioning.
-**Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
+**Status:** Shipped in v4.0 ([#350](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)); focus handling added in v4.2.3.
+**Source:** `assets/src/admin-inbox/components/TicketDrawer.jsx` and its children (`DrawerHeader`, `MetaRow`, `Thread`, `Composer`, `ConflictBanner`).
+**Shape:** `<aside class="swh-drawer" role="dialog" aria-modal="true" tabindex="-1">` inside a `.swh-drawer-backdrop`. No `@wordpress/components` base; it is a custom slide-in panel.
+**Focus:** `useConstrainedTabbing()` from `@wordpress/compose` (merged with `useMergeRefs`). The dialog takes focus once on open and traps Tab. On every close (Esc, backdrop, the x button, store `CLOSE`) one effect returns focus: to the opener if it is still attached and is not another ticket's row, else to the current ticket's row, the first row, or `#swh-inbox-root`. `useFocusReturn()` is not used: it skips the return when focus has already left the dialog, as it has after a backdrop click. See the "Inbox drawer" checklist in `accessibility.md`.
 
 ### `.swh-virtual-list` (inbox virtualization)
 
@@ -539,12 +539,13 @@ risk needing a token rewrite.
 **Recommended base:** Consider `@tanstack/react-virtual` or a small bespoke virtualizer; `@wordpress/components` does not ship virtualization. Token surface will reuse `.swh-ticket-card-list` styling.
 **Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)) and the v4.0 settings-schema migration ([#356](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/356)) for saved-view persistence.
 
-### `.swh-command-bar` (Ctrl/Cmd+K palette)
+### Command palette (`.swh-palette-modal`, Ctrl/Cmd+K)
 
-**Status:** Not yet built.
-**Tracking issue:** [#351 — Command palette (Ctrl/Cmd+K)](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/351)
-**Recommended base:** `@wordpress/components` `ComboboxControl` + `Modal` handle most of the UX; only the action-runner layer and keybinding capture need custom code.
-**Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
+**Status:** Shipped in v4.0 ([#351](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/351)); keyboard model added in v4.2.3.
+**Source:** `assets/src/admin-inbox/components/CommandPalette.jsx`, `palette.scss`.
+**Built on:** `@wordpress/components` `Modal` and `TextControl`. The input is the combobox, the results are a `role="listbox"` of `.swh-palette-item` buttons (`role="option"`, `tabIndex={-1}`). One ordered `items` list (bulk commands, tickets, views) drives both click and keyboard, so they cannot drift apart.
+**State:** the selected option is `aria-selected="true"` and gets a hover-coloured background plus a 2 px inset outline (a non-colour cue). Violet recolours both.
+**Keys and ARIA:** see the "Command palette" checklist in `accessibility.md`.
 
 ### `.swh-tabs` (saved views)
 
