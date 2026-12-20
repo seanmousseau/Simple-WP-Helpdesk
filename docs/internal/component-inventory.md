@@ -420,7 +420,7 @@ A pill with an arrow (`↑`, `↓`, `→`), a percentage and a hidden `.screen-r
 **Used by:** Portal v2 thread (`.swh-msg-files` list under a message bubble), server-rendered by `_message.php` and built by `createBubble()` for a reply just sent.
 **Files:** `simple-wp-helpdesk/frontend/templates/portal-v2/_message.php`, `simple-wp-helpdesk/assets/src/portal-v2/index.js`, `simple-wp-helpdesk/assets/src/portal-v2/style.scss`.
 
-A pill link with the file's original name. It uses existing tokens only (`--swh-surface-card`, `--swh-border-strong`, `--swh-text-body`, `--swh-primary` for the focus ring), so the dark and violet schemes need no override. Test hook: `a.swh-msg-file`.
+A pill link with the file's original name. It uses existing tokens only (`--swh-surface-card`, `--swh-border-strong`, `--swh-text-body`, `--swh-primary` for the focus ring), so the dark and violet schemes need no colour override. The focus ring uses `--swh-primary` in light and dark (a rule at the specificity of the shared `.swh-helpdesk-wrapper a:focus` ring in `swh-shared.css`), because the shared `--swh-color-focus` (#005fcc) is 2.98:1 on the dark surface; in light it changed from #005fcc to the primary token. Test hook: `a.swh-msg-file`.
 
 ### Webhook table and status badge (`.swh-webhooks-table`, `.swh-webhook-status`)
 

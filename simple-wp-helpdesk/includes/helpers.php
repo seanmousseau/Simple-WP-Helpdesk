@@ -336,6 +336,23 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 }
 
 /**
+ * Tells whether a stored `_is_internal_note` value marks a note as staff-only.
+ *
+ * One rule for every client-facing reader, the same as swh_client_visible_reply_sql(): only
+ * '', '0' (and 0, false, null) mean public; any other value, a list included, is internal.
+ *
+ * @since 4.2.3
+ * @param mixed $value Value of the `_is_internal_note` comment meta.
+ * @return bool True when the note must not be shown to a client.
+ */
+function swh_is_internal_note_flag( $value ): bool {
+	if ( null === $value || is_scalar( $value ) ) {
+		return ! in_array( (string) $value, array( '', '0' ), true );
+	}
+	return true;
+}
+
+/**
  * Stores the staff-only flag on a freshly inserted internal note.
  *
  * Every consumer treats a comment without `_is_internal_note` as public, so a note

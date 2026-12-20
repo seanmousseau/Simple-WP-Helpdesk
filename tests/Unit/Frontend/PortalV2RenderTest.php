@@ -180,6 +180,34 @@ final class PortalV2RenderTest extends TestCase {
 		$this->assertSame( 1, substr_count( $html, 'class="swh-msg-file"' ) );
 	}
 
+	/** @dataProvider odd_internal_flags */
+	public function test_render_thread_hides_the_body_of_a_note_with_any_internal_flag( $flag ): void {
+		$this->fake_thread(
+			array( '_ticket_token' => 'tok' ),
+			array( 101 => array( '_is_internal_note' => $flag ), 102 => array() ),
+			array( 101, 102 )
+		);
+
+		$html = swh_portal_render_thread( 42 );
+
+		$this->assertStringNotContainsString( 'Reply 101', $html, 'A staff note is never shown to the client.' );
+		$this->assertStringContainsString( 'Reply 102', $html );
+	}
+
+	/** @return array<string,array{mixed}> */
+	public static function odd_internal_flags(): array {
+		return array( 'true' => array( 'true' ), 'yes' => array( 'yes' ), 'one' => array( '1' ), 'two' => array( '2' ), 'list' => array( array( 'x' ) ) );
+	}
+
+	public function test_a_chip_is_dropped_when_the_link_has_no_token(): void {
+		$this->fake_thread( array(), array( 101 => array( '_attachments' => array( self::BASE . '/swh-helpdesk/a-ab12.pdf' ) ) ) );
+
+		$html = swh_portal_render_thread( 42 );
+
+		$this->assertStringNotContainsString( 'swh-msg-file', $html );
+		$this->assertStringNotContainsString( 'wp-content/uploads', $html, 'A raw uploads URL is never emitted.' );
+	}
+
 	public function test_only_files_directly_in_the_plugin_folder_are_chips(): void {
 		$this->fake_thread( array( '_ticket_token' => 'tok' ), array() );
 

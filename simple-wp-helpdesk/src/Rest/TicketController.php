@@ -623,7 +623,7 @@ class TicketController extends WP_REST_Controller {
 			$author      = $author_id > 0 ? get_userdata( $author_id ) : null;
 			$comment_id  = (int) $c->comment_ID;
 			$meta_raw    = get_comment_meta( $comment_id, '_is_internal_note', true );
-			$is_internal = is_string( $meta_raw ) && '1' === $meta_raw;
+			$is_internal = \swh_is_internal_note_flag( $meta_raw );
 
 			$attach_raw   = get_comment_meta( $comment_id, '_attachments', true );
 			$attach_orig  = get_comment_meta( $comment_id, '_swh_reply_orignames', true );

@@ -121,7 +121,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 #### Portal v2 download chips (`.swh-msg-file`, 4.2.3)
 
 - [x] A chip is a real link in a list (`ul.swh-msg-files`), reachable by Tab, with the accessible name `Download <file name>` (`aria-label`, translated).
-- [x] The text meets 4.5:1 on the chip and the focus ring (`:focus-visible`, 2px, `--swh-primary`) meets 3:1 against the thread, in light and dark, classic and violet (section 94).
+- [x] The text meets 4.5:1 on the chip and the focus ring (`:focus-visible`, 2px, `--swh-primary`) meets 3:1 against the thread, in light and dark, classic and violet (section 94). The ring colour is `--swh-primary` in light too, not the shared #005fcc, which fails 3:1 on the dark surface.
 - [x] A long name wraps (`overflow-wrap: anywhere`) so a chip never overflows the 375 px layout.
 
 #### Inbox rows (`.swh-inbox-row`, 4.2.3)

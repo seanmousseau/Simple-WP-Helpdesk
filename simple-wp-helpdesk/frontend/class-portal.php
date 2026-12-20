@@ -85,11 +85,15 @@ function swh_portal_message_files( int $ticket_id, array $urls, $names ): array 
 		if ( '' === $stored || isset( $seen[ $stored ] ) ) {
 			continue;
 		}
+		$proxy = swh_get_file_proxy_url( $url, $ticket_id );
+		if ( ! str_contains( (string) $proxy, 'swh_file=' ) ) {
+			continue; // No ticket token: the helper returned the raw uploads URL, which is never shown.
+		}
 		$seen[ $stored ] = true;
 		$label           = is_array( $names ) && isset( $names[ $url ] ) && is_string( $names[ $url ] ) && '' !== $names[ $url ] ? $names[ $url ] : $stored;
 		$files[]         = array(
 			'name' => $label,
-			'url'  => swh_get_file_proxy_url( $url, $ticket_id ),
+			'url'  => (string) $proxy,
 		);
 	}
 	return $files;
@@ -152,15 +156,15 @@ function swh_portal_render_thread( int $ticket_id ): string {
 				continue;
 			}
 			$internal_meta = get_comment_meta( (int) $c->comment_ID, '_is_internal_note', true );
-			$is_internal   = is_string( $internal_meta ) && '1' === $internal_meta;
+			// Same rule as the file gate: any value but '' and '0' is a staff-only note.
+			$is_internal = swh_is_internal_note_flag( $internal_meta );
 			if ( $is_internal ) {
 				continue;
 			}
 			$comment_id = (int) $c->comment_ID;
-			// Files follow the file gate (swh_client_visible_reply_sql()), which is stricter than the
-			// check above: any internal flag but '' and '0' hides them, and so does a parked reply.
+			// Files follow the file gate too: a parked reply shows none.
 			$files = array();
-			if ( ! $parked && is_scalar( $internal_meta ) && in_array( (string) $internal_meta, array( '', '0' ), true ) && ! metadata_exists( 'comment', $comment_id, '_swh_retention_retry_after' ) ) {
+			if ( ! $parked && ! metadata_exists( 'comment', $comment_id, '_swh_retention_retry_after' ) ) {
 				$files = swh_portal_message_files(
 					$ticket_id,
 					array_merge(
