@@ -1509,6 +1509,7 @@ function swh_render_api_keys_section(): void {
 		</div>
 
 		<h4 class="swh-api-keys-subheading"><?php esc_html_e( 'Existing keys', 'simple-wp-helpdesk' ); ?></h4>
+		<div class="swh-table-scroll" role="region" tabindex="0" aria-label="<?php esc_attr_e( 'API keys', 'simple-wp-helpdesk' ); ?>">
 		<table id="swh-api-keys-table" class="widefat striped swh-api-keys-table" aria-label="<?php esc_attr_e( 'Existing API keys', 'simple-wp-helpdesk' ); ?>">
 			<thead>
 				<tr>
@@ -1549,6 +1550,7 @@ function swh_render_api_keys_section(): void {
 				<?php endif; ?>
 			</tbody>
 		</table>
+		</div>
 	</fieldset>
 
 	<?php /* Shown-once secret modal (issue #365 UI half). Hidden by default. */ ?>

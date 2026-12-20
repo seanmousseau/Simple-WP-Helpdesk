@@ -64,6 +64,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `08-canned` | Settings → Canned Responses | At least one entry |
 | `09-templates` | Settings → Templates | At least one entry |
 | `10-tools` | Settings → Tools | Retention values + danger zone visible |
+| `07-integrations-375` | Settings → Integrations at 375 px wide (v4.2.3) | Several API keys saved. The page does not scroll sideways; the API keys table scrolls inside its own region. Capture light and classic dark |
 
 ### Admin chrome
 

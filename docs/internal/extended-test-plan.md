@@ -372,6 +372,12 @@ Tick each tab below:
 - **Verify:** Open the PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
 - **Manual supplement:** Also open the portal in a private (non-admin) window on a device set to a dark OS preference. Confirm `Portal → Theme = Auto` follows it.
 
+### 7.5 — Dark sweep (4.2.3)
+
+- **Do:** Walk the ten settings tabs, the inbox, the ticket editor, the portal submit form and the portal ticket view, in classic dark and violet dark. Then open Settings at 375 px wide with several API keys, rules, webhooks, canned replies and templates saved.
+- **Expect:** dark sweep: ten settings tabs, inbox, editor, portal form and ticket view, classic and violet. Everything is readable, and the settings page never scrolls sideways; the API keys table scrolls inside its own labelled region.
+- **Verify:** Playwright sections 93, 94 and 95 cover the computed contrast and the reflow; this step is the eye check.
+
 - [ ] Section 7 complete.
 
 ---

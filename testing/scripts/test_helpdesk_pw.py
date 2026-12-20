@@ -7717,16 +7717,6 @@ def test_93_admin_dark_contrast(page: Page):
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
         else:
             check("93 editor: fixture ticket created", False, f"ticket create returned {raw!r}")
-
-        # Settings must not scroll sideways at 375 px (#593, Task 4.9).
-        wpcli("option update swh_admin_theme dark")
-        with as_user(page, ADMIN_USER, ADMIN_PASS):
-            page.set_viewport_size({"width": 375, "height": 800})
-            _navigate_settings(page)
-            over = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-            ch.report("93 mobile: settings page does not scroll sideways at 375 px", over <= 0,
-                      f"overflows by {over}px")
-            page.set_viewport_size({"width": 1280, "height": 800})
     finally:
         page.set_viewport_size({"width": 1280, "height": 800})
         for tid in [ticket_id, *inbox_ids]:
@@ -7926,6 +7916,99 @@ def test_94_portal_dark_contrast(page: Page):
         _set_swh_option("general", "use_violet_theme", "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 
 
+def _php_eval(php: str) -> str:
+    """Run PHP through `wp eval`, escaping for the shell the way wpcli() passes it."""
+    return wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+
+
+_REFLOW_SNAPSHOT = (
+    "array( swh_get_option('integrations','api_keys',array()), swh_get_option('routing','assignment_rules',array()), "
+    "swh_get_option('tools','canned_responses',array()), swh_get_option('tools','ticket_templates',array()), "
+    "get_option('swh_webhook_subscriptions',array()) )"
+)
+
+
+def _seed_reflow_content() -> str:
+    """Seed long, realistic settings content so the tables have rows. Returns a snapshot for restore."""
+    snap = _php_eval("echo base64_encode(serialize(" + _REFLOW_SNAPSHOT + "));").strip()
+    long = "CLAUDE-TEST-" + "very-long-unbroken-label-" * 3
+    url = "https://hooks.example.com/" + "a-very-long-path-segment/" * 6 + "receive?token=" + "x" * 40
+    _php_eval(
+        "for ( $i = 0; $i < 4; $i++ ) { \\SWH\\Rest\\ApiKeys::generate( '" + long + "' . $i, $i % 2 ? 'write' : 'read', 120 + $i ); } "
+        "$cats = array(); for ( $i = 0; $i < 3; $i++ ) { $t = wp_insert_term( 'CLAUDE-TEST-reflow-cat-' . $i . '-' . str_repeat( 'long', 12 ), 'helpdesk_category' ); "
+        "if ( ! is_wp_error( $t ) ) { $cats[] = array( 'category_term_id' => $t['term_id'], 'assignee_user_id' => 1 ); } } "
+        "swh_set_option( 'routing', 'assignment_rules', $cats ); "
+        "$c = array(); $tm = array(); for ( $i = 0; $i < 4; $i++ ) { "
+        "$c[] = array( 'title' => 'CLAUDE-TEST-canned-' . str_repeat( 'long-title-', 8 ) . $i, 'body' => str_repeat( 'Body text with a verylongunbrokenwordthatkeepsgoing ', 12 ) ); "
+        "$tm[] = array( 'label' => 'CLAUDE-TEST-template-' . str_repeat( 'long-label-', 8 ) . $i, 'body' => str_repeat( 'https://example.com/' . str_repeat( 'segment/', 20 ) . ' ', 4 ) ); } "
+        "swh_set_option( 'tools', 'canned_responses', $c ); swh_set_option( 'tools', 'ticket_templates', $tm ); "
+        "for ( $i = 0; $i < 3; $i++ ) { try { \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-hook-' . $i . str_repeat( '-long', 8 ), '" + url + "', array( 'ticket.created' ), true ); } catch ( \\Throwable $e ) {} }"
+    )
+    return snap
+
+
+def _restore_reflow_content(snap: str) -> None:
+    if not snap:
+        return
+    _php_eval(
+        "$s = unserialize( base64_decode( '" + snap + "' ) ); "
+        "swh_set_option( 'integrations', 'api_keys', $s[0] ); swh_set_option( 'routing', 'assignment_rules', $s[1] ); "
+        "swh_set_option( 'tools', 'canned_responses', $s[2] ); swh_set_option( 'tools', 'ticket_templates', $s[3] ); "
+        "update_option( 'swh_webhook_subscriptions', $s[4] ); "
+        "foreach ( get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat' ) ) as $t ) { wp_delete_term( $t->term_id, 'helpdesk_category' ); }"
+    )
+
+
+_OVERFLOW_JS = """() => {
+  const vw = document.documentElement.clientWidth, out = [];
+  document.querySelectorAll('#wpbody-content *').forEach(e => {
+    const r = e.getBoundingClientRect();
+    if (r.width && r.right > vw + 0.5) out.push({tag: e.tagName.toLowerCase(), id: e.id, cls: String(e.className).slice(0, 60), over: Math.round(r.right - vw)});
+  });
+  out.sort((a, b) => b.over - a.over);
+  return {sw: document.documentElement.scrollWidth - vw, widest: out.slice(0, 3)};
+}"""
+
+
+@pytest.mark.slow
+def test_95_settings_reflow_375(page: Page):
+    """v4.2.3 #593 — settings page does not scroll sideways at 375 px on any tab, light and classic-dark."""
+    print("\n[95] Settings reflow at 375 px (#593)")
+
+    def _on(v: str) -> bool:
+        return v.strip().strip('"').lower() in ("1", "true", "yes", "on")
+
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+    snap = ""
+    try:
+        snap = _seed_reflow_content()
+        for tag, admin_theme in (("light", "light"), ("classic-dark", "dark")):
+            wpcli(f"option update swh_admin_theme {admin_theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+            _set_swh_option("general", "use_violet_theme", "false")
+            with as_user(page, ADMIN_USER, ADMIN_PASS):
+                page.set_viewport_size({"width": 375, "height": 800})
+                _navigate_settings(page)
+                for tab in _SETTINGS_TABS:
+                    page.locator(f"#swh-tab-{tab}").click(force=True)
+                    page.wait_for_timeout(150)
+                    m = page.evaluate(_OVERFLOW_JS)
+                    print(f"      95 {tag} {tab}: scrollWidth overflow {m['sw']}px, widest {m['widest'][:1]}")
+                    ch.report(f"95 {tag}: {tab} tab does not scroll sideways at 375 px", m["sw"] <= 0,
+                              f"overflows by {m['sw']}px; widest {m['widest']}")
+                page.set_viewport_size({"width": 1280, "height": 800})
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _restore_reflow_content(snap)
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -8014,6 +8097,7 @@ SECTIONS = [
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
+    test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
     test_28_cleanup,                  # 28 — always last
 ]
 

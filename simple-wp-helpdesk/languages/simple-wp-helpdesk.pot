@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-19T18:56:09+00:00\n"
+"POT-Creation-Date: 2026-12-20T00:04:59+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -266,7 +266,7 @@ msgid "Failed to send test email."
 msgstr ""
 
 #: admin/class-settings.php:92
-#: admin/class-settings.php:1779
+#: admin/class-settings.php:1781
 #: admin/class-ticket-editor.php:337
 #: admin/class-webhooks-ui.php:116
 msgid "Network error. Please try again."
@@ -609,7 +609,7 @@ msgid "Assign To"
 msgstr ""
 
 #: admin/class-settings.php:726
-#: admin/class-settings.php:1521
+#: admin/class-settings.php:1522
 #: admin/class-webhooks-ui.php:264
 #: assets/dist/views-settings.js:1
 #: assets/src/views-settings/ViewsSettingsPage.jsx:114
@@ -1261,7 +1261,7 @@ msgid "Generate a new API key"
 msgstr ""
 
 #: admin/class-settings.php:1437
-#: admin/class-settings.php:1515
+#: admin/class-settings.php:1516
 #: admin/class-webhooks-ui.php:57
 #: admin/class-webhooks-ui.php:203
 #: admin/class-webhooks-ui.php:259
@@ -1277,13 +1277,13 @@ msgid "Display name only — operators see this in the table below. Max 60 chara
 msgstr ""
 
 #: admin/class-settings.php:1473
-#: admin/class-settings.php:1516
+#: admin/class-settings.php:1517
 msgid "Scope"
 msgstr ""
 
 #: admin/class-settings.php:1477
-#: admin/class-settings.php:1661
-#: admin/class-settings.php:1777
+#: admin/class-settings.php:1663
+#: admin/class-settings.php:1779
 msgid "Read"
 msgstr ""
 
@@ -1292,8 +1292,8 @@ msgid "list and view tickets"
 msgstr ""
 
 #: admin/class-settings.php:1481
-#: admin/class-settings.php:1660
-#: admin/class-settings.php:1778
+#: admin/class-settings.php:1662
+#: admin/class-settings.php:1780
 msgid "Read + Write"
 msgstr ""
 
@@ -1314,7 +1314,7 @@ msgid "Leave blank to use the default (60 / min). Accepts 1 to 10000."
 msgstr ""
 
 #: admin/class-settings.php:1506
-#: admin/class-settings.php:1767
+#: admin/class-settings.php:1769
 msgid "Generate API key"
 msgstr ""
 
@@ -1323,65 +1323,69 @@ msgid "Existing keys"
 msgstr ""
 
 #: admin/class-settings.php:1512
+msgid "API keys"
+msgstr ""
+
+#: admin/class-settings.php:1513
 msgid "Existing API keys"
 msgstr ""
 
-#: admin/class-settings.php:1517
+#: admin/class-settings.php:1518
 msgid "Prefix"
 msgstr ""
 
-#: admin/class-settings.php:1518
+#: admin/class-settings.php:1519
 msgid "Last used"
 msgstr ""
 
-#: admin/class-settings.php:1519
+#: admin/class-settings.php:1520
 msgid "Rate limit"
 msgstr ""
 
-#: admin/class-settings.php:1520
+#: admin/class-settings.php:1521
 msgid "Created"
 msgstr ""
 
-#: admin/class-settings.php:1530
-#: admin/class-settings.php:1783
+#: admin/class-settings.php:1531
+#: admin/class-settings.php:1785
 msgid "No API keys yet"
 msgstr ""
 
-#: admin/class-settings.php:1531
-#: admin/class-settings.php:1784
+#: admin/class-settings.php:1532
+#: admin/class-settings.php:1786
 msgid "Generate your first key above to start using the /swh/v1 REST API."
 msgstr ""
 
-#: admin/class-settings.php:1567
+#: admin/class-settings.php:1569
 msgid "This is the only time you will see this key. Copy it now — it cannot be recovered later."
 msgstr ""
 
-#: admin/class-settings.php:1570
+#: admin/class-settings.php:1572
 msgid "API key generated"
 msgstr ""
 
-#: admin/class-settings.php:1573
+#: admin/class-settings.php:1575
 msgid "Store this key in your password manager or secrets vault before closing this dialog. Once closed, only the hashed form is retained — there is no way to view it again."
 msgstr ""
 
-#: admin/class-settings.php:1577
-#: admin/class-settings.php:1584
+#: admin/class-settings.php:1579
+#: admin/class-settings.php:1586
 msgid "Generated API key (copy now — you will not see this again)"
 msgstr ""
 
-#: admin/class-settings.php:1590
-#: admin/class-settings.php:1762
+#: admin/class-settings.php:1592
+#: admin/class-settings.php:1764
 #: admin/class-webhooks-ui.php:101
 #: admin/class-webhooks-ui.php:321
 msgid "Copy"
 msgstr ""
 
-#: admin/class-settings.php:1597
+#: admin/class-settings.php:1599
 msgid "You haven't copied the key yet. Close anyway?"
 msgstr ""
 
-#: admin/class-settings.php:1599
-#: admin/class-settings.php:1632
+#: admin/class-settings.php:1601
+#: admin/class-settings.php:1634
 #: admin/class-webhooks-ui.php:252
 #: admin/class-webhooks-ui.php:328
 #: admin/class-webhooks-ui.php:345
@@ -1389,12 +1393,12 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-#: admin/class-settings.php:1600
+#: admin/class-settings.php:1602
 #: admin/class-webhooks-ui.php:329
 msgid "Close anyway"
 msgstr ""
 
-#: admin/class-settings.php:1605
+#: admin/class-settings.php:1607
 #: admin/class-webhooks-ui.php:333
 #: assets/dist/admin-inbox.js:5
 #: assets/dist/admin-inbox.js:9
@@ -1403,92 +1407,92 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: admin/class-settings.php:1621
+#: admin/class-settings.php:1623
 msgid "Revoke API key?"
 msgstr ""
 
 #. translators: %s: API key label, wrapped in <strong>.
-#: admin/class-settings.php:1626
+#: admin/class-settings.php:1628
 #, php-format
 msgid "Revoking %s will immediately disable any integration using it. This cannot be undone."
 msgstr ""
 
-#: admin/class-settings.php:1633
-#: admin/class-settings.php:1770
+#: admin/class-settings.php:1635
+#: admin/class-settings.php:1772
 msgid "Revoke key"
 msgstr ""
 
-#: admin/class-settings.php:1663
-#: admin/class-settings.php:1774
+#: admin/class-settings.php:1665
+#: admin/class-settings.php:1776
 msgid "default (60/min)"
 msgstr ""
 
 #. translators: %d: requests per minute.
 #. translators: %d is the rate-limit override.
-#: admin/class-settings.php:1666
-#: admin/class-settings.php:1776
+#: admin/class-settings.php:1668
+#: admin/class-settings.php:1778
 #, php-format
 msgid "%d / min"
 msgstr ""
 
-#: admin/class-settings.php:1675
-#: admin/class-settings.php:1773
+#: admin/class-settings.php:1677
+#: admin/class-settings.php:1775
 #: admin/class-webhooks-ui.php:63
 msgid "Never"
 msgstr ""
 
 #. translators: %s: revoked-at date string.
 #. translators: %s is the revoked-at date string.
-#: admin/class-settings.php:1691
-#: admin/class-settings.php:1772
+#: admin/class-settings.php:1693
+#: admin/class-settings.php:1774
 #, php-format
 msgid "Revoked %s"
 msgstr ""
 
 #. translators: %s: API key label.
 #. translators: %s is the API key label.
-#: admin/class-settings.php:1706
-#: admin/class-settings.php:1782
+#: admin/class-settings.php:1708
+#: admin/class-settings.php:1784
 #, php-format
 msgid "Revoke key %s"
 msgstr ""
 
-#: admin/class-settings.php:1711
-#: admin/class-settings.php:1769
+#: admin/class-settings.php:1713
+#: admin/class-settings.php:1771
 msgid "Revoke"
 msgstr ""
 
-#: admin/class-settings.php:1763
+#: admin/class-settings.php:1765
 #: admin/class-webhooks-ui.php:102
 msgid "Copied!"
 msgstr ""
 
-#: admin/class-settings.php:1764
+#: admin/class-settings.php:1766
 msgid "Copy failed — select the field and copy manually."
 msgstr ""
 
-#: admin/class-settings.php:1765
+#: admin/class-settings.php:1767
 msgid "API key copied to clipboard."
 msgstr ""
 
-#: admin/class-settings.php:1766
+#: admin/class-settings.php:1768
 msgid "Generating…"
 msgstr ""
 
-#: admin/class-settings.php:1768
+#: admin/class-settings.php:1770
 msgid "Revoking…"
 msgstr ""
 
-#: admin/class-settings.php:1780
+#: admin/class-settings.php:1782
 #: admin/class-webhooks-ui.php:117
 msgid "Something went wrong."
 msgstr ""
 
-#: admin/class-settings.php:1785
+#: admin/class-settings.php:1787
 msgid "API key generated successfully."
 msgstr ""
 
-#: admin/class-settings.php:1786
+#: admin/class-settings.php:1788
 msgid "API key revoked."
 msgstr ""
 
