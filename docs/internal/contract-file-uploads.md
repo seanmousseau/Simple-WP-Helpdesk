@@ -180,6 +180,7 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 3. **Anonymous access requires a valid portal token** (constant-time compared).
 4. **Staff access requires `edit_posts` on the parent ticket** — not just `read_post`.
 5. **A token opens only that ticket's files** (4.2.0, `swh_resolve_file_request()`): files in its own list, in the list of a reply a client can see (approved or pending, not trashed, spam or internal notes — the portal thread's rule), or moved by a merge into a ticket in an intact chain (grant in `_swh_merged_files`). Anything damaged or unreadable is refused.
+   The name offered in `Content-Disposition` is found after that decision and never changes it: `swh_original_file_name()` reads the maps of the ticket, and, for a file the source holds a `_swh_merged_files` grant for, those of the tickets it was merged into (the chain, at most 25), so a merged source's old link keeps the original name (4.2.3). Internal-note labels are skipped for a client on the target too. Names are written with `wp_slash()` because meta writes unslash, so a backslash in a name survives.
 5. **Files of tickets and replies are deleted only through `swh_delete_ticket_file()`.** `swh_delete_file_by_url()` is only for a file that the same request uploaded.
 6. **Retention runs in micro-batches** (no whole-table scans inside a single cron tick).
 

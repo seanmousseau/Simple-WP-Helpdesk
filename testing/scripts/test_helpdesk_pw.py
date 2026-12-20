@@ -232,6 +232,15 @@ def _anon_status(page, url):
         ctx.close()
 
 
+def _anon_content_disposition(page, url):
+    """Content-Disposition header of a GET with no cookies ('' when none is sent)."""
+    ctx = page.context.browser.new_context()
+    try:
+        return ctx.request.get(url).headers.get("content-disposition", "")
+    finally:
+        ctx.close()
+
+
 def _remove_test_files(*names):
     for n in names:
         _upload_dir_exec(f"rm -f {WP_PATH}/wp-content/uploads/swh-helpdesk/{n}")
@@ -2770,6 +2779,7 @@ def test_43_ticket_merge(page: Page):
         '$u = wp_get_upload_dir();'
         f' update_post_meta( {source_id}, "_ticket_token", wp_generate_password( 20, false ) );'
         f' update_post_meta( {source_id}, "_ticket_attachments", array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" ) );'
+        f' update_post_meta( {source_id}, "_swh_attachment_orignames", wp_slash( array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" => "\\u{{00DC}}nique report.txt" ) ) );'
         "'"
     )
     old_link = _file_link(source_id, merge_file)
@@ -2838,6 +2848,14 @@ def test_43_ticket_merge(page: Page):
                   after_merge == 200, f"got HTTP {after_merge}")
         else:
             skip("ticket merge: the merged ticket's old link opens the moved file", "needs to write files into the uploads folder (Docker mode only)")
+
+        # 4.2.3: the old link keeps the original name, which now lives on the target ticket.
+        if files_checked:
+            disposition = _anon_content_disposition(page, old_link)
+            check("ticket merge: the merged ticket's old link offers the original file name",
+                  "filename*=UTF-8''%C3%9Cnique%20report.txt" in disposition, disposition)
+        else:
+            skip("ticket merge: the old link offers the original file name", "needs to write files into the uploads folder (Docker mode only)")
 
         # Verify target ticket has the merged reply
         target_comments = wpcli(

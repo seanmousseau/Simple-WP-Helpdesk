@@ -36,6 +36,9 @@ final class FileAccessTest extends TestCase {
 	/** @var array<int, array<string, mixed>> Comment ID => comment meta, for the original-name lookup. */
 	private array $comment_meta = array();
 
+	/** @var array<int,int> Comment ID => the ticket it belongs to, for the comments made by reply(). */
+	private array $comment_ticket = array();
+
 	/** @var mixed The $wpdb global before the test; null when there was none. */
 	private $saved_wpdb;
 
@@ -67,7 +70,8 @@ final class FileAccessTest extends TestCase {
 		$this->restricted = false;
 		$this->assignees  = array();
 		$this->meta         = array();
-		$this->comment_meta = array();
+		$this->comment_meta   = array();
+		$this->comment_ticket = array();
 
 		$stubs = array(
 			'get_post'            => function ( $id ) {
@@ -111,7 +115,13 @@ final class FileAccessTest extends TestCase {
 				return true;
 			},
 			'__'                  => fn( $s ) => $s,
-			'get_comments'        => fn( $args = array() ) => array_keys( array_filter( $this->comment_meta, fn( $m ) => isset( $m['_swh_reply_orignames'] ) ) ),
+			'get_comments'        => fn( $args = array() ) => array_keys(
+				array_filter(
+					$this->comment_meta,
+					fn( $m, $id ) => isset( $m['_swh_reply_orignames'] ) && ( $this->comment_ticket[ $id ] ?? ( $args['post_id'] ?? 0 ) ) === ( $args['post_id'] ?? 0 ),
+					ARRAY_FILTER_USE_BOTH
+				)
+			),
 			'get_comment_meta'    => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 		);
 		foreach ( $stubs as $name => $fn ) {
@@ -279,6 +289,7 @@ final class FileAccessTest extends TestCase {
 
 	/** @param mixed $files Stored value of the reply's attachment key. */
 	private function reply( int $ticket, int $comment, $files, bool $internal = false, string $key = '_attachments', string $type = 'helpdesk_reply' ): void {
+		$this->comment_ticket[ $comment ] = $ticket;
 		$this->db->run( 'INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_type, comment_approved) VALUES (?, ?, ?, ?)', array( $comment, $ticket, $type, '1' ) );
 		$this->db->run( 'INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (?, ?, ?)', array( $comment, $key, is_array( $files ) ? serialize( $files ) : $files ) );
 		if ( $internal ) {
@@ -572,6 +583,38 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 200, $this->request( 1, 'r.pdf', 'src' )['status'] );
 		$this->assertSame( 200, $this->request( 22, 'r.pdf', 'tgt' )['status'] );
 		$this->assertSame( 404, $this->request( 1, 'other.pdf', 'src' )['status'] );
+	}
+
+	public function test_a_merged_source_link_offers_the_original_name_from_the_target_ticket_map(): void {
+		$this->merged_pair();
+		$this->meta[22]['_swh_attachment_orignames'] = array( $this->url( 'a.pdf' ) => 'Ünique report.txt' );
+		$this->assertSame( 'Ünique report.txt', swh_original_file_name( 1, 'a.pdf' ) );
+		$this->assertSame( 'Ünique report.txt', swh_original_file_name( 22, 'a.pdf' ) );
+		$this->assertSame( '', swh_original_file_name( 1, 'other.pdf' ), 'Only a file the source has a grant for.' );
+	}
+
+	public function test_a_merged_source_link_offers_the_original_name_of_a_moved_reply_file(): void {
+		$this->merged_pair();
+		$this->comment_meta[30] = array( '_swh_reply_orignames' => array( $this->url( 'r.pdf' ) => 'Moved reply.pdf' ) );
+		$this->assertSame( 'Moved reply.pdf', swh_original_file_name( 1, 'r.pdf' ) );
+	}
+
+	public function test_a_merged_source_link_never_offers_the_label_of_an_internal_note_of_the_target(): void {
+		$this->merged_pair();
+		$this->comment_meta[31] = array(
+			'_swh_reply_orignames' => array( $this->url( 'r.pdf' ) => 'Secret note name.pdf' ),
+			'_is_internal_note'    => '1',
+		);
+		$this->assertSame( '', swh_original_file_name( 1, 'r.pdf' ), 'A client gets no label from an internal note of the target.' );
+		$this->assertSame( 'Secret note name.pdf', swh_original_file_name( 1, 'r.pdf', true ), 'Staff keep it.' );
+	}
+
+	public function test_a_ticket_without_a_grant_does_not_search_the_chain(): void {
+		$this->file( 'a.pdf' );
+		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ) ) );
+		$this->ticket( 22, 'tgt', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		$this->meta[22]['_swh_attachment_orignames'] = array( $this->url( 'a.pdf' ) => 'Target name.pdf' );
+		$this->assertSame( '', swh_original_file_name( 1, 'a.pdf' ) );
 	}
 
 	public function test_internal_note_on_the_target_with_the_same_file_name_grants_nothing(): void {

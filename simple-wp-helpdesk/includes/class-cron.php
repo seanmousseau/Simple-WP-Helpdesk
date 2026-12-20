@@ -455,7 +455,8 @@ function swh_keep_only_failed_files( string $type, int $id, array $failed, bool 
 		);
 	$ok   = true;
 	$get  = static fn( string $key ) => $post ? get_post_meta( $id, $key, true ) : get_comment_meta( $id, $key, true );
-	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
+	// Meta values are unslashed on write: slash first so a backslash in a kept name survives.
+	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, wp_slash( $value ) ) : false !== update_comment_meta( $id, $key, wp_slash( $value ) );
 	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
 
 	$failed = array_values( array_unique( $failed ) );

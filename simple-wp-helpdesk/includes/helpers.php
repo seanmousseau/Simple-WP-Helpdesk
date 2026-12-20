@@ -1123,7 +1123,7 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$target_names = get_post_meta( $target_id, '_swh_attachment_orignames', true );
 	if ( is_array( $source_names ) && ! empty( $source_names ) ) {
 		$merged = is_array( $target_names ) ? array_merge( $target_names, $source_names ) : $source_names;
-		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', $merged ) && $moved ) {
+		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', wp_slash( $merged ) ) && $moved ) {
 			delete_post_meta( $source_id, '_swh_attachment_orignames' );
 		}
 	}

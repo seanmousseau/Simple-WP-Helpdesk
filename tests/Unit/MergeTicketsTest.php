@@ -602,6 +602,27 @@ final class MergeTicketsTest extends TestCase {
 		$this->assertSame( array(), $this->meta_deletes );
 	}
 
+	public function test_a_merged_name_with_a_backslash_survives_the_unslash_of_post_meta(): void {
+		WP_Mock::userFunction(
+			'get_post',
+			array( 'return' => fn( $id ) => (object) array( 'ID' => $id, 'post_type' => 'helpdesk_ticket' ) )
+		);
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
+		$this->stub_meta(
+			1,
+			22,
+			array(
+				'_ticket_attachments'       => array( 'https://example.com/a.pdf' ),
+				'_swh_attachment_orignames' => array( 'https://example.com/a.pdf' => 'C:\\temp\\a.pdf' ),
+			),
+			array()
+		);
+		swh_merge_tickets( 1, 22 );
+		// Core unslashes the value of every meta write: what is written must still hold the backslashes after that.
+		$written = wp_unslash( $this->meta_writes['22:_swh_attachment_orignames'] ?? array() );
+		$this->assertSame( 'C:\\temp\\a.pdf', $written['https://example.com/a.pdf'] ?? null );
+	}
+
 	public function test_empty_source_attachments_do_not_overwrite_target(): void {
 		WP_Mock::userFunction(
 			'get_post',

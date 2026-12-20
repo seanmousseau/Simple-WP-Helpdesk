@@ -772,6 +772,30 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$this->assertSame( 6006, $id );
 	}
 
+	public function test_a_file_name_with_a_backslash_survives_the_unslash_of_comment_meta(): void {
+		$this->stub_ticket( 42 );
+		$valid_url = 'https://example.com/wp-content/uploads/2026/01/y.png';
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 6007 ) );
+		$stored = array();
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => function ( $cid, $key, $value ) use ( &$stored ) {
+				// Core unslashes the value of every meta write.
+				$stored[ $key ] = wp_unslash( $value );
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'             => 'with file',
+			'author_user_id'   => 7,
+			'attachment_urls'  => array( $valid_url ),
+			'attachment_names' => array( $valid_url => 'C:\\temp\\y.png' ),
+			'dispatch_email'   => false,
+		) );
+		$this->assertSame( array( $valid_url => 'C:\\temp\\y.png' ), $stored['_swh_reply_orignames'] ?? null );
+	}
+
 	/**
 	 * Security regression: pre-uploaded URLs that don't live under the site's
 	 * uploads baseurl must be rejected outright. A caller could otherwise

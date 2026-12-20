@@ -190,7 +190,7 @@ function swh_content_disposition( string $disposition, string $stored, string $o
 }
 
 /**
- * Finds the original name of a stored file from the ticket's and its replies' name maps.
+ * Finds the original name of a stored file in one ticket's own name maps (its list and its replies').
  *
  * A key matches only when it is the same file in the plugin's folder (swh_plugin_file_name()),
  * not just a file with the same last part: the served file always lives in `swh-helpdesk/`, so a
@@ -203,7 +203,7 @@ function swh_content_disposition( string $disposition, string $stored, string $o
  * @param bool   $include_internal True for staff; false skips internal notes.
  * @return string The original name, or an empty string when none is recorded.
  */
-function swh_original_file_name( int $ticket_id, string $stored, bool $include_internal = false ): string {
+function swh_original_file_name_in( int $ticket_id, string $stored, bool $include_internal ): string {
 	$maps     = array( get_post_meta( $ticket_id, '_swh_attachment_orignames', true ) );
 	$comments = get_comments(
 		array(
@@ -216,9 +216,7 @@ function swh_original_file_name( int $ticket_id, string $stored, bool $include_i
 	);
 	foreach ( is_array( $comments ) ? $comments : array() as $comment_id ) {
 		$comment_id = $comment_id instanceof WP_Comment ? (int) $comment_id->comment_ID : absint( $comment_id );
-		// Same rule as swh_client_visible_reply_sql(): any value except '' and '0' is internal.
-		$internal = get_comment_meta( $comment_id, '_is_internal_note', true );
-		if ( ! $include_internal && ! in_array( is_scalar( $internal ) ? (string) $internal : '', array( '', '0' ), true ) ) {
+		if ( ! $include_internal && swh_is_internal_note_flag( get_comment_meta( $comment_id, '_is_internal_note', true ) ) ) {
 			continue;
 		}
 		$maps[] = get_comment_meta( $comment_id, '_swh_reply_orignames', true );
@@ -231,6 +229,47 @@ function swh_original_file_name( int $ticket_id, string $stored, bool $include_i
 			if ( is_string( $url ) && is_string( $name ) && '' !== $name && swh_plugin_file_name( $url ) === $stored ) {
 				return $name;
 			}
+		}
+	}
+	return '';
+}
+
+/**
+ * Finds the original name of a stored file for a ticket.
+ *
+ * Looks in the ticket's own name maps first. A merged source ticket no longer holds the maps (the
+ * merge moved them), so when nothing is found and the ticket has a merge grant for this very file,
+ * the tickets it was merged into (the chain, at most 25) are searched the same way, with the same
+ * internal-note rule. This only chooses the label: access was decided before, by swh_serve_file(),
+ * and nothing here grants or widens it.
+ *
+ * @since 4.2.2
+ * @param int    $ticket_id        Ticket post ID.
+ * @param string $stored           Stored file name (the file in `swh-helpdesk/`).
+ * @param bool   $include_internal True for staff; false skips internal notes.
+ * @return string The original name, or an empty string when none is recorded.
+ */
+function swh_original_file_name( int $ticket_id, string $stored, bool $include_internal = false ): string {
+	$name = swh_original_file_name_in( $ticket_id, $stored, $include_internal );
+	if ( '' !== $name ) {
+		return $name;
+	}
+	// Only the grant list is read, not swh_merged_grant_holds(): access is already decided.
+	$grants = get_post_meta( $ticket_id, '_swh_merged_files', true );
+	$named  = false;
+	foreach ( is_array( $grants ) ? $grants : array() as $grant ) {
+		if ( is_array( $grant ) && ( $grant['name'] ?? null ) === $stored ) {
+			$named = true;
+			break;
+		}
+	}
+	if ( ! $named ) {
+		return '';
+	}
+	foreach ( swh_merge_chain( $ticket_id ) ?? array() as $target_id ) {
+		$name = swh_original_file_name_in( $target_id, $stored, $include_internal );
+		if ( '' !== $name ) {
+			return $name;
 		}
 	}
 	return '';

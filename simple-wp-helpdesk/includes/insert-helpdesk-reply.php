@@ -317,7 +317,8 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 				return false;
 			}
 			if ( ! empty( $attachment_names ) ) {
-				update_comment_meta( $comment_id, '_swh_reply_orignames', $attachment_names );
+				// Meta values are unslashed on write: slash first so a backslash in a name survives.
+				update_comment_meta( $comment_id, '_swh_reply_orignames', wp_slash( $attachment_names ) );
 			}
 		}
 

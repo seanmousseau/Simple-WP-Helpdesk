@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T11:47:07+00:00\n"
+"POT-Creation-Date: 2026-12-20T12:30:54+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -604,7 +604,7 @@ msgstr ""
 
 #: admin/class-settings.php:725
 #: admin/class-ticket-list.php:110
-#: includes/class-installer.php:624
+#: includes/class-installer.php:647
 msgid "Category"
 msgstr ""
 
@@ -1572,7 +1572,7 @@ msgid "Conversation & Reply"
 msgstr ""
 
 #: admin/class-ticket-editor.php:274
-#: includes/class-installer.php:586
+#: includes/class-installer.php:609
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/TicketDrawer.jsx:150
 msgid "Ticket"
@@ -1595,7 +1595,7 @@ msgstr ""
 
 #. translators: followed by a list of priority values
 #: admin/class-ticket-editor.php:284
-#: frontend/class-shortcode.php:360
+#: frontend/class-shortcode.php:361
 #: assets/dist/admin-inbox.js:3
 #: assets/src/admin-inbox/components/FilterChips.jsx:25
 msgid "Priority:"
@@ -1612,7 +1612,7 @@ msgstr ""
 #: admin/class-ticket-editor.php:300
 #: admin/class-ticket-list.php:109
 #: includes/insert-helpdesk-reply.php:159
-#: includes/insert-helpdesk-reply.php:420
+#: includes/insert-helpdesk-reply.php:421
 #: src/Rest/TicketController.php:515
 msgid "Client"
 msgstr ""
@@ -1851,7 +1851,7 @@ msgid "All Statuses"
 msgstr ""
 
 #: admin/class-ticket-list.php:496
-#: includes/class-installer.php:625
+#: includes/class-installer.php:648
 msgid "All Categories"
 msgstr ""
 
@@ -2350,7 +2350,7 @@ msgstr ""
 #: frontend/class-portal.php:1029
 #: frontend/class-portal.php:1127
 #: frontend/class-shortcode.php:163
-#: frontend/class-shortcode.php:296
+#: frontend/class-shortcode.php:297
 msgid "Please wait a moment before submitting again."
 msgstr ""
 
@@ -2374,7 +2374,7 @@ msgstr ""
 
 #: frontend/class-portal.php:295
 #: frontend/class-portal.php:476
-#: includes/class-ticket.php:1755
+#: includes/class-ticket.php:1794
 msgid "Your rating could not be saved. Please try again."
 msgstr ""
 
@@ -2464,7 +2464,7 @@ msgstr ""
 #: frontend/class-portal.php:1013
 #: frontend/class-portal.php:1103
 #: frontend/class-portal.php:1110
-#: includes/class-ticket.php:580
+#: includes/class-ticket.php:619
 msgid "Invalid request."
 msgstr ""
 
@@ -2505,45 +2505,45 @@ msgid "Enter your email address to receive links to your open tickets."
 msgstr ""
 
 #: frontend/class-portal.php:1193
-#: frontend/class-shortcode.php:468
+#: frontend/class-shortcode.php:469
 msgid "Your Email Address:"
 msgstr ""
 
 #: frontend/class-portal.php:1197
-#: frontend/class-shortcode.php:423
-#: frontend/class-shortcode.php:472
+#: frontend/class-shortcode.php:424
+#: frontend/class-shortcode.php:473
 msgid "Leave this empty"
 msgstr ""
 
 #: frontend/class-portal.php:1200
-#: frontend/class-shortcode.php:475
+#: frontend/class-shortcode.php:476
 msgid "Send My Ticket Links"
 msgstr ""
 
 #. translators: %d: maximum number of files allowed
 #: frontend/class-shortcode.php:85
-#: frontend/class-shortcode.php:542
+#: frontend/class-shortcode.php:543
 #, php-format
 msgid "You may only attach up to %d file(s) per upload."
 msgstr ""
 
 #. translators: %s: file name
 #: frontend/class-shortcode.php:87
-#: frontend/class-shortcode.php:544
+#: frontend/class-shortcode.php:545
 #, php-format
 msgid "File \"%s\" has an invalid type."
 msgstr ""
 
 #. translators: 1: file name, 2: max file size in MB
 #: frontend/class-shortcode.php:89
-#: frontend/class-shortcode.php:546
+#: frontend/class-shortcode.php:547
 #, php-format
 msgid "File \"%1$s\" exceeds the %2$dMB size limit."
 msgstr ""
 
 #. translators: shown as first option in the Request Type dropdown
 #: frontend/class-shortcode.php:91
-#: frontend/class-shortcode.php:372
+#: frontend/class-shortcode.php:373
 msgid "— Select a request type —"
 msgstr ""
 
@@ -2556,66 +2556,66 @@ msgid "Upload failed. Please try again."
 msgstr ""
 
 #: frontend/class-shortcode.php:94
-#: frontend/class-shortcode.php:458
+#: frontend/class-shortcode.php:459
 msgid "Submit Ticket"
 msgstr ""
 
 #. translators: 1: number of skipped files, 2: upload size limit in MB
-#: frontend/class-shortcode.php:273
-#: includes/class-ticket.php:929
+#: frontend/class-shortcode.php:274
+#: includes/class-ticket.php:968
 #, php-format
 msgid "%1$d file was not uploaded because it exceeds the %2$dMB size limit."
 msgid_plural "%1$d files were not uploaded because they exceed the %2$dMB size limit."
 msgstr[0] ""
 msgstr[1] ""
 
-#: frontend/class-shortcode.php:279
+#: frontend/class-shortcode.php:280
 msgid "Sorry, there was a problem saving your ticket. Please try again."
 msgstr ""
 
-#: frontend/class-shortcode.php:347
+#: frontend/class-shortcode.php:348
 msgid "Submit a Support Ticket"
 msgstr ""
 
-#: frontend/class-shortcode.php:351
+#: frontend/class-shortcode.php:352
 msgid "Your Name:"
 msgstr ""
 
-#: frontend/class-shortcode.php:355
+#: frontend/class-shortcode.php:356
 msgid "Your Email:"
 msgstr ""
 
-#: frontend/class-shortcode.php:370
+#: frontend/class-shortcode.php:371
 msgid "Request Type (Optional):"
 msgstr ""
 
-#: frontend/class-shortcode.php:390
+#: frontend/class-shortcode.php:391
 msgid "Category:"
 msgstr ""
 
-#: frontend/class-shortcode.php:392
+#: frontend/class-shortcode.php:393
 msgid "— Select a category —"
 msgstr ""
 
-#: frontend/class-shortcode.php:403
+#: frontend/class-shortcode.php:404
 msgid "Problem Summary (Title):"
 msgstr ""
 
-#: frontend/class-shortcode.php:407
+#: frontend/class-shortcode.php:408
 msgid "Problem Description:"
 msgstr ""
 
-#: frontend/class-shortcode.php:411
+#: frontend/class-shortcode.php:412
 msgid "Attachments (Optional):"
 msgstr ""
 
 #. translators: 1: max upload size in MB, 2: max file count
-#: frontend/class-shortcode.php:416
+#: frontend/class-shortcode.php:417
 #, php-format
 msgid "Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT. Max size: %1$sMB. Max files: %2$s."
 msgstr ""
 
-#: frontend/class-shortcode.php:463
+#: frontend/class-shortcode.php:464
 msgid "Already submitted a ticket? Resend my ticket links"
 msgstr ""
 
@@ -2708,7 +2708,7 @@ msgstr ""
 msgid "Attachments of the reply from %1$s automatically purged (older than %2$d days)."
 msgstr ""
 
-#: includes/class-cron.php:582
+#: includes/class-cron.php:583
 msgid "System Maintenance"
 msgstr ""
 
@@ -2736,25 +2736,25 @@ msgstr ""
 msgid "A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:528
+#: includes/class-installer.php:551
 msgid "A database error stopped the deletion of the webhook data. The tickets are deleted, but some files are left in the uploads folder, and some webhook settings or delivery records are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:529
+#: includes/class-installer.php:552
 msgid "A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:548
+#: includes/class-installer.php:571
 msgid "A database error stopped the deletion of the helpdesk settings. The tickets are deleted, but some files are left in the uploads folder, and some settings are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:549
+#: includes/class-installer.php:572
 msgid "A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:585
-#: includes/class-installer.php:589
-#: includes/class-installer.php:594
+#: includes/class-installer.php:608
+#: includes/class-installer.php:612
+#: includes/class-installer.php:617
 #: assets/dist/admin-inbox.js:1
 #: assets/dist/admin-inbox.js:10
 #: assets/src/admin-inbox/components/CommandPalette.jsx:302
@@ -2762,84 +2762,84 @@ msgstr ""
 msgid "Tickets"
 msgstr ""
 
-#: includes/class-installer.php:587
+#: includes/class-installer.php:610
 msgid "Add New Ticket"
 msgstr ""
 
-#: includes/class-installer.php:588
+#: includes/class-installer.php:611
 msgid "Edit Ticket"
 msgstr ""
 
-#: includes/class-installer.php:590
+#: includes/class-installer.php:613
 msgid "View Ticket"
 msgstr ""
 
-#: includes/class-installer.php:591
+#: includes/class-installer.php:614
 msgid "Search Tickets"
 msgstr ""
 
-#: includes/class-installer.php:592
+#: includes/class-installer.php:615
 msgid "No tickets found."
 msgstr ""
 
-#: includes/class-installer.php:593
+#: includes/class-installer.php:616
 msgid "No tickets found in Trash."
 msgstr ""
 
-#: includes/class-installer.php:623
-#: includes/class-installer.php:633
+#: includes/class-installer.php:646
+#: includes/class-installer.php:656
 msgid "Categories"
 msgstr ""
 
-#: includes/class-installer.php:626
+#: includes/class-installer.php:649
 msgid "Edit Category"
 msgstr ""
 
-#: includes/class-installer.php:627
+#: includes/class-installer.php:650
 msgid "View Category"
 msgstr ""
 
-#: includes/class-installer.php:628
+#: includes/class-installer.php:651
 msgid "Update Category"
 msgstr ""
 
-#: includes/class-installer.php:629
+#: includes/class-installer.php:652
 msgid "Add New Category"
 msgstr ""
 
-#: includes/class-installer.php:630
+#: includes/class-installer.php:653
 msgid "New Category Name"
 msgstr ""
 
-#: includes/class-installer.php:631
+#: includes/class-installer.php:654
 msgid "Search Categories"
 msgstr ""
 
-#: includes/class-installer.php:632
+#: includes/class-installer.php:655
 msgid "No categories found."
 msgstr ""
 
-#: includes/class-ticket.php:519
+#: includes/class-ticket.php:558
 msgid "Invalid ticket."
 msgstr ""
 
-#: includes/class-ticket.php:527
-#: includes/class-ticket.php:538
-#: includes/class-ticket.php:546
-#: includes/class-ticket.php:600
+#: includes/class-ticket.php:566
+#: includes/class-ticket.php:577
+#: includes/class-ticket.php:585
+#: includes/class-ticket.php:639
 msgid "File not found."
 msgstr ""
 
-#: includes/class-ticket.php:532
+#: includes/class-ticket.php:571
 msgid "Access denied."
 msgstr ""
 
-#: includes/class-ticket.php:535
+#: includes/class-ticket.php:574
 msgid "This link has expired."
 msgstr ""
 
 #. translators: 1: number of skipped files, 2: maximum number of files per message
-#: includes/class-ticket.php:937
+#: includes/class-ticket.php:976
 #, php-format
 msgid "%1$d file was not uploaded because the limit is %2$d files per message."
 msgid_plural "%1$d files were not uploaded because the limit is %2$d files per message."
@@ -2847,26 +2847,26 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of refused files
-#: includes/class-ticket.php:945
+#: includes/class-ticket.php:984
 #, php-format
 msgid "%d file could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgid_plural "%d files could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-ticket.php:1747
+#: includes/class-ticket.php:1786
 msgid "Ticket is not closed."
 msgstr ""
 
-#: includes/class-ticket.php:1752
+#: includes/class-ticket.php:1791
 msgid "Please try again in a moment."
 msgstr ""
 
-#: includes/class-ticket.php:1760
+#: includes/class-ticket.php:1799
 msgid "This ticket has already been rated."
 msgstr ""
 
-#: includes/helpers.php:1258
+#: includes/helpers.php:1309
 msgid "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
 msgstr ""
 
@@ -3118,7 +3118,7 @@ msgid "Invalid ticket IDs."
 msgstr ""
 
 #: simple-wp-helpdesk.php:287
-msgid "Merge failed. Nothing was moved. Check that both tickets exist, then try again."
+msgid "Merge failed. Check that both tickets exist, then try again. Running the merge again finishes any part that was left."
 msgstr ""
 
 #: simple-wp-helpdesk.php:289
