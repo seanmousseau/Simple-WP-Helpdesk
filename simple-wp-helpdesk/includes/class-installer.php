@@ -205,15 +205,19 @@ add_action( 'admin_init', 'swh_run_upgrade_routine' );
  * refused a new one, and Reports kept counting it. The maintainer approved deleting
  * those ratings once. The deletion is permanent.
  *
- * Only `_ticket_csat` of `helpdesk_ticket` posts whose stored `_ticket_status` is not
- * a configured closed status is touched. Closed tickets, including merged-away sources,
- * keep their rating. A ticket with no stored status is left alone. At most `$batch`
- * tickets are handled per call; each is cleared with `delete_post_meta()` so the meta
+ * Only `_ticket_csat` of `helpdesk_ticket` posts whose stored `_ticket_status` is
+ * positively one of the configured statuses and not a closed status is touched. A
+ * status that is not in the configured list (an old label from before a rename, an
+ * unknown value) and the default "Closed" keep their rating, as do all closed
+ * tickets, merged-away sources included. Labels are compared with BINARY, exactly,
+ * not by column collation; the stored form was repaired in 4.2.0. Only rows the rule
+ * deletes are selected, so kept tickets never refill a batch. At most `$batch`
+ * tickets are handled per call, each cleared with `delete_post_meta()` so the meta
  * cache stays right.
  *
  * @since 4.2.3
  * @param int $batch Most tickets to clear in one call.
- * @return bool True when no matching ticket is left; false when more remain or after a database error (try again on the next request).
+ * @return bool True when no matching ticket is left; false when more remain, a delete failed or after a database error (try again on the next request).
  */
 function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	global $wpdb;
@@ -225,12 +229,23 @@ function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	if ( array() === $closed ) {
 		return false; // No closed status to compare with: delete nothing.
 	}
-	$marks  = implode( ', ', array_fill( 0, count( $closed ), '%s' ) );
-	$not_in = $wpdb->prepare( "s.meta_value NOT IN ( {$marks} )", ...$closed ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
+	$closed[] = 'Closed';
+	$labels   = array();
+	foreach ( swh_get_statuses() as $label ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( $label, $closed, true ) ) {
+			$labels[ $label ] = $label;
+		}
+	}
+	$labels = array_values( $labels );
+	if ( array() === $labels ) {
+		return true; // No configured open status: nothing to delete.
+	}
+	$marks = implode( ', ', array_fill( 0, count( $labels ), 'BINARY %s' ) );
+	$in    = $wpdb->prepare( "BINARY s.meta_value IN ( {$marks} )", ...$labels ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
 	try {
 		$ids = swh_deletion_query(
 			(string) $wpdb->prepare(
-				"SELECT DISTINCT c.post_id FROM {$wpdb->postmeta} c INNER JOIN {$wpdb->posts} p ON p.ID = c.post_id INNER JOIN {$wpdb->postmeta} s ON s.post_id = c.post_id WHERE p.post_type = 'helpdesk_ticket' AND c.meta_key = %s AND s.meta_key = %s AND " . $not_in . ' ORDER BY c.post_id LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $not_in is itself prepared.
+				"SELECT DISTINCT c.post_id FROM {$wpdb->postmeta} c INNER JOIN {$wpdb->posts} p ON p.ID = c.post_id INNER JOIN {$wpdb->postmeta} s ON s.post_id = c.post_id WHERE p.post_type = 'helpdesk_ticket' AND c.meta_key = %s AND s.meta_key = %s AND " . $in . ' ORDER BY c.post_id LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $in is itself prepared.
 				'_ticket_csat',
 				'_ticket_status',
 				$batch
@@ -241,10 +256,17 @@ function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 		error_log( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings failed and will be tried again.' );
 		return false;
 	}
+	$failed = 0;
 	foreach ( $ids as $id ) {
-		if ( (int) $id > 0 ) {
-			delete_post_meta( (int) $id, '_ticket_csat' );
+		if ( (int) $id <= 0 || ! delete_post_meta( (int) $id, '_ticket_csat' ) ) {
+			++$failed;
 		}
+	}
+	if ( $failed > 0 ) {
+		// One batch per call, so a batch that cannot delete stops for this request.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+		error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings could not remove %d rating(s) and will be tried again.', $failed ) );
+		return false;
 	}
 	return count( $ids ) < $batch;
 }
@@ -268,8 +290,9 @@ function swh_run_upgrade_routine() {
 	// One-time removal of old ratings from tickets that are not closed (4.2.3).
 	// Before the version gate for the same reason: a clean-up that failed or has
 	// more tickets left than one batch is continued on the next admin request.
-	if ( ! get_option( 'swh_csat_cleanup_v1' ) && swh_cleanup_stale_csat() ) {
-		update_option( 'swh_csat_cleanup_v1', '1', false );
+	// Only after the label repair above finished: it compares exact stored labels.
+	if ( get_option( 'swh_labels_repaired_v1' ) && ! get_option( 'swh_csat_cleanup_v1' ) && swh_cleanup_stale_csat() ) {
+		update_option( 'swh_csat_cleanup_v1', '1' );
 	}
 
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.

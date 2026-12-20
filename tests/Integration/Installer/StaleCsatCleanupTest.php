@@ -59,12 +59,73 @@ class StaleCsatCleanupTest extends DbTestCase {
 	}
 
 	public function test_cleanup_respects_a_renamed_closed_status(): void {
+		swh_set_option( 'general', 'ticket_statuses', 'Open,In Progress,Resolved,Done' );
 		swh_set_option( 'general', 'closed_status', 'Done' );
 		$done   = $this->ticket( 'Done', 5 );
 		$legacy = $this->ticket( 'Closed', 2 );
+		$open   = $this->ticket( 'In Progress', 3 );
 		$this->assertTrue( swh_cleanup_stale_csat() );
 		$this->assertSame( 1, $this->rows( $done ), 'The renamed closed status keeps its rating.' );
-		$this->assertSame( 0, $this->rows( $legacy ), 'The old label is no longer closed.' );
+		$this->assertSame( 1, $this->rows( $legacy ), 'An old label that was closed before the rename keeps its rating.' );
+		$this->assertSame( 0, $this->rows( $open ), 'A current non-closed status loses it.' );
+	}
+
+	public function test_cleanup_keeps_a_rating_on_an_unknown_status_label(): void {
+		$odd   = $this->ticket( 'CLAUDE-TEST-Unknown', 4 );
+		$lower = $this->ticket( 'open', 4 );
+		$this->assertTrue( swh_cleanup_stale_csat() );
+		$this->assertSame( 1, $this->rows( $odd ) );
+		$this->assertSame( 1, $this->rows( $lower ), 'Matching is exact, not by collation.' );
+	}
+
+	public function test_kept_rows_are_not_selected_again_and_the_run_finishes(): void {
+		for ( $i = 0; $i < 4; $i++ ) {
+			$this->ticket( 'Closed' );
+		}
+		$this->ticket( 'Open' );
+		$this->assertTrue( swh_cleanup_stale_csat( 2 ), 'Four kept tickets must not fill the batch.' );
+	}
+
+	public function test_the_cleanup_waits_for_the_label_repair(): void {
+		delete_option( 'swh_csat_cleanup_v1' );
+		delete_option( 'swh_labels_repaired_v1' );
+		$open = $this->ticket( 'Open' );
+		$fail = static fn( $query ) => str_contains( (string) $query, 'DISTINCT BINARY m.meta_value' ) ? 'SELECT nope FROM swh_missing_table' : $query;
+		global $wpdb;
+		$quiet = $wpdb->suppress_errors( true );
+		add_filter( 'query', $fail, PHP_INT_MAX );
+		$log = tempnam( sys_get_temp_dir(), 'swh' );
+		$old = ini_set( 'error_log', (string) $log ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- Keeps the expected log line out of the test output.
+		try {
+			swh_run_upgrade_routine();
+		} finally {
+			remove_filter( 'query', $fail, PHP_INT_MAX );
+			$wpdb->suppress_errors( $quiet );
+			ini_set( 'error_log', (string) $old ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+			unlink( (string) $log );
+		}
+		$this->assertFalse( get_option( 'swh_labels_repaired_v1' ) );
+		$this->assertSame( 1, $this->rows( $open ), 'A failed repair defers the clean-up.' );
+		$this->assertFalse( get_option( 'swh_csat_cleanup_v1' ) );
+	}
+
+	public function test_a_failed_delete_leaves_the_flag_unset(): void {
+		$open = $this->ticket( 'Open' );
+		$stop = static fn( $check, $object_id, $meta_key ) => '_ticket_csat' === $meta_key ? false : $check;
+		add_filter( 'delete_post_metadata', $stop, 10, 3 );
+		$log = tempnam( sys_get_temp_dir(), 'swh' );
+		$old = ini_set( 'error_log', (string) $log ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- Keeps the expected log line out of the test output.
+		try {
+			$this->assertFalse( swh_cleanup_stale_csat() );
+		} finally {
+			remove_filter( 'delete_post_metadata', $stop, 10 );
+			ini_set( 'error_log', (string) $old ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+		$logged = (string) file_get_contents( (string) $log );
+		unlink( (string) $log );
+		$this->assertSame( 1, $this->rows( $open ) );
+		$this->assertStringContainsString( '1 ', $logged );
+		$this->assertStringNotContainsString( (string) $open, $logged );
 	}
 
 	public function test_cleanup_runs_in_batches_and_sets_the_flag_only_when_done(): void {
@@ -80,6 +141,7 @@ class StaleCsatCleanupTest extends DbTestCase {
 
 		// Through the upgrade routine: the flag appears only after a finished run.
 		delete_option( 'swh_csat_cleanup_v1' );
+		update_option( 'swh_labels_repaired_v1', '1' );
 		$this->ticket( 'Open' );
 		swh_run_upgrade_routine();
 		$this->assertSame( '1', get_option( 'swh_csat_cleanup_v1' ) );

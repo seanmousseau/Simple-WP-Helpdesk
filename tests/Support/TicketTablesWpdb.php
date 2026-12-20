@@ -120,7 +120,7 @@ final class TicketTablesWpdb {
 	/** MySQL uses the backslash as the LIKE escape character by default. */
 	private function translate( string $sql ): string {
 		// SQLite compares text exactly already; MySQL needs BINARY for that (see swh_repair_stored_ticket_labels()).
-		$sql = str_replace( 'DISTINCT BINARY ', 'DISTINCT ', $sql );
+		$sql = str_replace( array( 'DISTINCT BINARY ', 'AND BINARY s.meta_value IN ( BINARY ', ', BINARY ' ), array( 'DISTINCT ', 'AND s.meta_value IN ( ', ', ' ), $sql );
 		return (string) preg_replace( "/LIKE ('(?:[^']|'')*')/", "LIKE $1 ESCAPE '\\'", $sql );
 	}
 }
