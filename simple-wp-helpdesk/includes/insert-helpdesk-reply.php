@@ -263,6 +263,12 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		$is_api_key_reply = 'rest_v1' === ( $context['source'] ?? '' ) && ! empty( $context['api_key_id'] );
 		$comment_content  = '' !== trim( $body ) ? $body : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 
+		// A longer body cannot be stored whole, so it is refused before anything is written.
+		if ( swh_reply_too_long( $comment_content ) ) {
+			$GLOBALS['_swh_insert_reply_last_error'] = array( 'body' => swh_reply_too_long_message() );
+			return false;
+		}
+
 		$comment_args = array(
 			'comment_post_ID'      => $ticket_id,
 			'comment_author'       => $author_name,

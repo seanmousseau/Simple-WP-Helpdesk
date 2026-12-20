@@ -414,6 +414,17 @@ class TicketController extends WP_REST_Controller {
 			return new WP_REST_Response( array( 'error' => 'not_found' ), 404 );
 		}
 
+		// Refused before anything is uploaded or the version is claimed.
+		if ( swh_reply_too_long( $body ) ) {
+			return new WP_REST_Response(
+				array(
+					'error'   => 'reply_too_long',
+					'message' => swh_reply_too_long_message(),
+				),
+				400
+			);
+		}
+
 		// Upload first so the reply helper stores the files before it fires
 		// `swh_ticket_replied`. If the insert fails, this request's uploads
 		// are deleted again below, so a failed reply leaves no stray file.

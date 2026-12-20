@@ -253,6 +253,18 @@ final class TicketControllerTest extends TestCase {
 		$this->assertSame( array(), $this->events, 'Nothing may be written or sent.' );
 	}
 
+	public function test_send_reply_over_the_limit_is_400_reply_too_long_and_does_not_claim_a_version(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => str_repeat( 'a', 65536 ) ), array( 'attachments' => $this->one_file() ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'reply_too_long', $response->get_data()['error'] );
+		$this->assertStringContainsString( '64 KB', $response->get_data()['message'] );
+		$this->assertSame( 0, $this->version_bumps( 42 ), 'A refused reply must not claim the version (invariant #18).' );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+		$this->assertSame( array(), $this->events, 'Nothing may be uploaded, written or sent.' );
+	}
+
 	public function test_drawer_file_without_text_is_accepted(): void {
 		$this->fake_ticket();
 		$response = $this->send_reply( array(), array( 'attachments' => $this->one_file() ) );

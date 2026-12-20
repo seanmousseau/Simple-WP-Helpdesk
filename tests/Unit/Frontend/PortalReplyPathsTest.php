@@ -347,6 +347,24 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'], 'A refused reply must not re-open the ticket.' );
 	}
 
+	/** Over the limit: nothing is uploaded, saved or emailed, and the client can send a shorter reply at once. */
+	public function test_v2_reply_over_the_limit_is_400_and_emails_nothing(): void {
+		$_SERVER['HTTP_ACCEPT'] = 'application/json';
+		$_FILES                 = array( 'attachments' => $this->one_file() );
+		$end                    = $this->v2( 'reply', str_repeat( 'a', 65536 ) );
+
+		$this->assertSame( 'json_error', $end->how );
+		$this->assertSame( 400, $end->status );
+		$this->assertSame( 'Your reply is too long. The limit is 64 KB.', $end->payload['message'] );
+		$this->assertSame( array(), $this->events_of( 'upload' ), 'The files must not be stored.' );
+		$this->assert_nothing_happened();
+
+		// The rate-limit key was released, so a shorter reply goes through.
+		$_FILES = array();
+		$this->v2( 'reply', 'Short' );
+		$this->assertCount( 1, $this->events_of( 'insert' ) );
+	}
+
 	public function test_v2_file_without_text_is_saved(): void {
 		$_SERVER['HTTP_ACCEPT'] = 'application/json';
 		$_FILES                 = array( 'attachments' => $this->one_file() );
@@ -370,6 +388,7 @@ final class PortalReplyPathsTest extends TestCase {
 			'file too large'   => array( '', array( array( 'a.txt', 6 * $mb ) ), false, 400, 'exceeds the 5MB size limit' ),
 			'over PHP limit'   => array( '', array( array( 'a.txt', 0, UPLOAD_ERR_INI_SIZE ) ), false, 400, 'MB size limit' ),
 			'file type'        => array( '', array( array( 'a.exe' ) ), false, 400, 'Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT.' ),
+			'over 64 KB'       => array( str_repeat( 'a', 65536 ), array(), false, 400, 'Your reply is too long. The limit is 64 KB.' ),
 		);
 	}
 

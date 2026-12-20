@@ -1215,6 +1215,30 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 }
 
 /**
+ * Tells whether a reply or note body is longer than a comment can hold.
+ *
+ * Counts bytes, not characters: the limit is the size of a MySQL `TEXT` column, and
+ * non-Latin text uses more than one byte per character.
+ *
+ * @since 4.2.3
+ * @param string $content Reply or note body, as it would be stored.
+ * @return bool True when the body is over `SWH_REPLY_MAX_BYTES`.
+ */
+function swh_reply_too_long( string $content ): bool {
+	return strlen( $content ) > SWH_REPLY_MAX_BYTES;
+}
+
+/**
+ * Message shown for a reply or note that is over the length limit.
+ *
+ * @since 4.2.3
+ * @return string
+ */
+function swh_reply_too_long_message(): string {
+	return __( 'This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character.', 'simple-wp-helpdesk' );
+}
+
+/**
  * Releases a rate-limit lock that this request took with swh_is_rate_limited().
  *
  * Call it when the action did not happen, so the client can try again at once.

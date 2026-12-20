@@ -100,7 +100,7 @@ The script sends `Accept: application/json`. A saved reply returns `{ success: t
 
 | Status | Cause |
 |---|---|
-| 400 | No text and no files, or every file was refused and there is no text |
+| 400 | No text and no files, every file was refused and there is no text, or the text is over 64 KB (`Your reply is too long. The limit is 64 KB.`) |
 | 403 | Invalid or expired link, invalid nonce, or rejected by the honeypot check |
 | 429 | Within 30 seconds of the last reply |
 | 500 | The reply could not be saved |
@@ -185,6 +185,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Token missing/wrong/expired | Lookup form rendered; focus jumps to email field |
 | Reply during rate-limit window | Error (HTTP 429 in v2); no DB write |
 | Empty reply, or every file refused and no text | Error (HTTP 400 in v2); no DB write; can be sent again at once |
+| Reply over 64 KB (65,535 bytes) | Error (HTTP 400 in v2); refused before any file is stored; no DB write, no staff email; can be sent again at once |
 | Reply rejected by the honeypot check | Error (HTTP 403 in v2); no DB write; can be sent again at once |
 | Close or reopen during rate-limit window (v2) | HTTP 429 message page. If the ticket already has the requested status, as after a double click, the client is redirected to the portal |
 | Classic form with a missing or expired nonce | Error asking the client to reload; nothing is done |

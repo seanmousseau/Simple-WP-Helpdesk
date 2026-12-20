@@ -8516,6 +8516,78 @@ def test_95_settings_reflow_375(page: Page):
               left == [0, 0, 0, 0, 0, 0] and snap_left == "gone", f"counts {left}, snapshot {snap_left}")
 
 
+def _reply_count_99(ticket_id: str) -> str:
+    return wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) );'").strip()
+
+
+@pytest.mark.slow
+def test_99_reply_length_limit(page: Page):
+    """v4.2.3 #593 — a reply over 64 KB is refused with a reason on REST v1, the admin editor and the portal."""
+    print("\n[99] Reply length limit (#593)")
+    from rest_helpers import api_request, create_api_key, revoke_all_test_keys
+
+    ticket_id = ""
+    try:
+        ticket_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-reply-limit-99 fixture' --post_author=1 --porcelain"
+        ).strip()
+        check("99 limit: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        for key, val in (("_ticket_status", "Open"), ("_ticket_priority", "Medium"),
+                         ("_ticket_email", CLIENT1_EMAIL), ("_ticket_name", CLIENT1_NAME),
+                         ("_ticket_token", f"CLAUDE-TEST-tok99-{_ts}"), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        too_long = "a" * 70000
+
+        # REST v1: 400 with the reason under data.errors.body, nothing stored.
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            write_key = create_api_key(page, scope="write", label="test_99_limit_write")
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": too_long})
+            check("99 limit: REST v1 reply of 70 000 bytes -> 400", r.status == 400, f"got {r.status}: {r.text()[:200]}")
+            errors = (r.json().get("data") or {}).get("errors") or {} if r.status == 400 else {}
+            check("99 limit: REST v1 error is data.errors.body and names the 64 KB limit",
+                  "64 KB" in str(errors.get("body", "")), str(errors))
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": "a" * 65535})
+            check("99 limit: REST v1 reply of exactly 65 535 bytes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
+            revoke_all_test_keys(page)
+        check("99 limit: only the reply within the limit was stored", _reply_count_99(ticket_id) == "1", _reply_count_99(ticket_id))
+        wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
+
+        # Admin editor: the notices say why, and no reply or note was stored.
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            admin_update_ticket(page, ticket_id, tech_reply=too_long, internal_note=too_long)
+            notices = " ".join(page.locator(".notice-error").all_inner_texts())
+            check("99 limit: admin editor says the reply is too long",
+                  "The reply is too long (limit 64 KB)" in notices, notices[:200])
+            check("99 limit: admin editor says the note is too long",
+                  "The note is too long (limit 64 KB)" in notices, notices[:200])
+            check("99 limit: admin redirect carries too_long", "swh_reply_failed=too_long" in page.url, page.url)
+        check("99 limit: the editor stored no reply or note", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+
+        # Portal composer: the message shows and the text stays for editing.
+        _clear_rate_limits()
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+        page.goto(portal_url)
+        portal_reply_box(page).fill(too_long)
+        portal_send_button(page).click()
+        err = page.locator(".swh-portal-v2-composer-error")
+        with suppress(PlaywrightTimeoutError):
+            err.wait_for(state="visible", timeout=10000)
+        check("99 limit: portal composer shows the too-long message",
+              err.count() > 0 and "too long" in err.first.inner_text(), err.first.inner_text() if err.count() else "no error element")
+        check("99 limit: portal keeps the text in the reply box", len(portal_reply_box(page).input_value()) == 70000)
+        check("99 limit: portal stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+        screenshot(page, "99_reply_limit_portal")
+    finally:
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -8607,6 +8679,7 @@ SECTIONS = [
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
+    test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593); Task 6.10 adds the Site Health checks
     test_28_cleanup,                  # 28 — always last
 ]
 

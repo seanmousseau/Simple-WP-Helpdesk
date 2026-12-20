@@ -21,6 +21,9 @@ define( 'SWH_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SWH_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'SWH_PLUGIN_FILE', __FILE__ );
 
+// Longest reply or note body, in bytes: the size of the MySQL TEXT column that holds a comment. Not filterable.
+define( 'SWH_REPLY_MAX_BYTES', 65535 );
+
 // Bundled brand assets (served locally — no CDN dependency).
 define( 'SWH_ICON_1X', SWH_PLUGIN_URL . 'assets/icon-128x128.png' );
 define( 'SWH_ICON_2X', SWH_PLUGIN_URL . 'assets/icon-256x256.png' );

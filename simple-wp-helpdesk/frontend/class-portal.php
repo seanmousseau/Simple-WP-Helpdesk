@@ -288,11 +288,15 @@ function swh_render_client_portal() {
 			$data['status'] = $reopened_status;
 		} // end anti-spam else
 	} elseif ( $is_post_action && isset( $_POST['swh_user_reply_submit'], $_POST['swh_reply_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_reply_nonce'] ) ? $_POST['swh_reply_nonce'] : '' ) ), 'swh_user_reply' ) ) {
+		$reply_text = isset( $_POST['ticket_reply_text'] ) && is_string( $_POST['ticket_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reply_text'] ) ) : '';
 		if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
+		} elseif ( swh_reply_too_long( $reply_text ) ) {
+			// Refused before any file is stored; nothing was saved, so the lock is released.
+			swh_release_rate_limit( $rl_key );
+			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply is too long. The limit is 64 KB.', 'simple-wp-helpdesk' ) . '</div>';
 		} else {
-			$reply_text = isset( $_POST['ticket_reply_text'] ) && is_string( $_POST['ticket_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reply_text'] ) ) : '';
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			$reply_files     = isset( $_FILES['swh_user_reply_attachments'] ) && is_array( $_FILES['swh_user_reply_attachments'] ) ? $_FILES['swh_user_reply_attachments'] : array();
 			$reply_orignames = null;
@@ -689,6 +693,12 @@ function swh_handle_portal_v2_reply() {
 	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 		swh_release_rate_limit( $rl_key );
 		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// Refused before any file is stored; nothing was saved, so the lock is released.
+	if ( swh_reply_too_long( $reply_text ) ) {
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( __( 'Your reply is too long. The limit is 64 KB.', 'simple-wp-helpdesk' ), 400, $portal_url );
 	}
 
 	// Upload first so the helper stores the files before it fires the event.
