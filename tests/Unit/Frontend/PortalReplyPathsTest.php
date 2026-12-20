@@ -347,6 +347,66 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'], 'A refused reply must not re-open the ticket.' );
 	}
 
+	/** Decision 9: a Closed ticket takes no reply. The box is hidden, and a posted reply is refused, not turned into a reopen. */
+	public function test_v2_reply_to_a_closed_ticket_is_refused_with_409_and_saves_nothing(): void {
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Closed';
+		$_SERVER['HTTP_ACCEPT']                            = 'application/json';
+		$_FILES                                            = array( 'attachments' => $this->one_file() );
+		$end                                               = $this->v2( 'reply', 'Hello' );
+
+		$this->assertSame( 'json_error', $end->how );
+		$this->assertSame( 409, $end->status );
+		$this->assertSame( 'This ticket is closed. Reopen it to send a reply.', $end->payload['message'] );
+		$this->assertSame( array(), $this->events_of( 'upload' ), 'The files must not be stored.' );
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
+		$this->assertSame( array(), $this->mails() );
+		$this->assertSame( 'Closed', $this->post_meta[ self::TICKET ]['_ticket_status'], 'A reply does not reopen a Closed ticket.' );
+
+		// The lock was released: reopening works at once (reopen has its own key, so check the reply key through a Resolved reply).
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Resolved';
+		$_FILES                                            = array();
+		$this->v2( 'reply', 'Now it is open' );
+		$this->assertCount( 1, $this->events_of( 'insert' ) );
+	}
+
+	public function test_v2_reply_to_a_resolved_ticket_still_reopens(): void {
+		$this->v2( 'reply', 'Still broken' );
+		$this->assertCount( 1, $this->events_of( 'insert' ) );
+		$this->assertNotSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+	}
+
+	public function test_classic_reply_to_a_closed_ticket_is_refused(): void {
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'closed';
+		$_FILES                                            = array( 'swh_user_reply_attachments' => $this->one_file() );
+		$html                                              = $this->classic( array( 'swh_user_reply_submit' => '1', 'swh_reply_nonce' => 'n', 'ticket_reply_text' => 'Hello' ) );
+
+		$this->assertStringContainsString( 'This ticket is closed. Reopen it to send a reply.', $html );
+		$this->assertSame( array(), $this->events_of( 'upload' ) );
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
+		$this->assertSame( array(), $this->mails() );
+		$this->assertSame( 'closed', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+	}
+
+	public function test_closed_ticket_renders_reopen_notice_not_composer(): void {
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Closed';
+		$html                                              = $this->classic( array() );
+
+		$this->assertStringContainsString( 'swh-portal-v2-closed', $html );
+		$this->assertStringContainsString( 'This ticket is closed.', $html );
+		$this->assertStringContainsString( 'value="swh_portal_reopen"', $html );
+		$this->assertStringContainsString( 'name="ticket_id"', $html );
+		$this->assertStringContainsString( 'name="token"', $html );
+		$this->assertStringNotContainsString( 'swh-portal-v2-composer"', $html );
+		$this->assertStringNotContainsString( 'name="reply_body"', $html );
+	}
+
+	public function test_open_ticket_renders_composer_not_closed_notice(): void {
+		$html = $this->classic( array() );
+
+		$this->assertStringContainsString( 'swh-portal-v2-composer', $html );
+		$this->assertStringNotContainsString( 'swh-portal-v2-closed', $html );
+	}
+
 	/** Over the limit: nothing is uploaded, saved or emailed, and the client can send a shorter reply at once. */
 	public function test_v2_reply_over_the_limit_is_400_and_emails_nothing(): void {
 		$_SERVER['HTTP_ACCEPT'] = 'application/json';

@@ -819,6 +819,12 @@ def test_10_portal_close_reopen(page: Page):
         page.wait_for_load_state("load", timeout=8000)
     page.wait_for_timeout(500)
     screenshot(page, "14_ticket_closed_portal")
+    # Decision 9 (v4.2.3): a Closed ticket shows a Reopen notice, not the reply box.
+    check("portal closed: reply box is gone", page.locator(".swh-portal-v2-composer").count() == 0)
+    check("portal closed: Reopen notice is shown",
+          page.locator(".swh-portal-v2-closed").count() == 1
+          and "This ticket is closed." in page.locator(".swh-portal-v2-closed").inner_text()
+          and page.locator(".swh-portal-v2-closed button[type=submit]").is_visible())
     # After close the ⋮ menu should show "Reopen ticket" instead of "Close ticket".
     trigger_after = portal_menu_trigger(page)
     if trigger_after.count() > 0:
@@ -867,6 +873,27 @@ def test_10_portal_close_reopen(page: Page):
     check("portal: immediate reopen stores Open status",
           reopened_status == "Open", f"got {reopened_status!r}")
     check("portal: reopen marks the ticket unread", _post_meta(pid, "_swh_unread") == "1")
+    check("portal reopened: the reply box is back and the notice is gone",
+          page.locator(".swh-portal-v2-composer").count() == 1
+          and page.locator(".swh-portal-v2-closed").count() == 0)
+
+    # Reopen from the notice button (not the header menu); the composer returns.
+    _clear_rate_limits()
+    wpcli(f"post meta update {pid} _ticket_status 'Closed'")
+    page.goto(state['portal_url'])
+    page.wait_for_load_state("load")
+    notice_btn = page.locator(".swh-portal-v2-closed button[type=submit]")
+    check("portal closed: notice Reopen button present", notice_btn.count() == 1)
+    if notice_btn.count() == 1:
+        notice_btn.click()
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_load_state("load", timeout=8000)
+        page.wait_for_timeout(500)
+        notice_status = _wait_post_meta(pid, "_ticket_status", "Open")
+        check("portal: notice button reopens the ticket", notice_status == "Open", f"got {notice_status!r}")
+        check("portal: composer returns after the notice reopen",
+              page.locator(".swh-portal-v2-composer").count() == 1
+              and page.locator(".swh-portal-v2-closed").count() == 0)
 
 
 def _get_restrict_setting() -> str:
@@ -8331,6 +8358,16 @@ def test_94_portal_dark_contrast(page: Page):
                     ch.assert_contrast(page, f"94 {v} ticket: CSAT prompt", "#swh-csat p strong")
                     ch.assert_contrast(page, f"94 {v} ticket: CSAT skip link", "#swh-csat-skip")
                     ch.sweep_contrast(page, f"94 {v} ticket: CSAT widget", "#swh-csat", "p, a, button, strong, div")
+                # v4.2.3 decision 9: the Reopen notice replaces the reply box (light and dark).
+                if ch.must_exist(page, f"94 {v} ticket: closed notice exists", ".swh-portal-v2-closed"):
+                    for pinned in ("dark", "light"):
+                        wpcli(f"option update swh_portal_theme {pinned}")
+                        page.goto(link)
+                        portal_root(page).wait_for(timeout=10000)
+                        ch.assert_contrast(page, f"94 {v} {pinned}: closed notice text", ".swh-portal-v2-closed-text")
+                        ch.assert_contrast(page, f"94 {v} {pinned}: closed notice Reopen button", ".swh-portal-v2-closed-reopen")
+                        ch.sweep_contrast(page, f"94 {v} {pinned}: closed notice", ".swh-portal-v2-closed", "p, button")
+                    wpcli("option update swh_portal_theme dark")
                 wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
                 page.goto(link)
                 portal_root(page).wait_for(timeout=10000)
@@ -8557,6 +8594,85 @@ def _reply_count_99(ticket_id: str) -> str:
 
 
 @pytest.mark.slow
+def test_97_portal_v2_guards(page: Page):
+    """v4.2.3 PR 6 — portal v2: a reply to a Closed ticket is refused (409), and a chip fits and downloads at 375 px.
+
+    Tasks 6.6 and 6.7 add the close/reopen guards and the rating checks here.
+    """
+    print("\n[97] Portal v2 guards (decision 9, #596)")
+
+    ticket_id = ""
+    stored = "claude-test-97-0123456789abcdef.txt"
+    try:
+        ticket_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-portal-guards-97 fixture' --post_author=1 --porcelain"
+        ).strip()
+        check("97 guards: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        for key, val in (("_ticket_status", "Open"), ("_ticket_priority", "Medium"),
+                         ("_ticket_email", CLIENT1_EMAIL), ("_ticket_name", CLIENT1_NAME),
+                         ("_ticket_token", f"CLAUDE-TEST-tok97-{_ts}"), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        # A real file on disk, linked as a ticket-level attachment with an original name.
+        check("97 guards: fixture file written", _write_upload_file(stored, "claude test 97"))
+        _php_eval(
+            f"$u = wp_get_upload_dir()['baseurl'] . '/swh-helpdesk/{stored}'; "
+            f"update_post_meta( {ticket_id}, '_ticket_attachments', array( $u ) ); "
+            f"update_post_meta( {ticket_id}, '_swh_attachment_orignames', array( $u => 'CLAUDE-TEST chip 97.txt' ) );"
+        )
+        wp_logout(page)
+        _clear_rate_limits()
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        # Carried from Task 6.4: at 375 px the chip shows, fits and downloads with the original name.
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        chip = page.locator("a.swh-msg-file", has_text="CLAUDE-TEST chip 97.txt")
+        check("97 guards: 375 px thread shows the attachment chip", chip.count() == 1, f"{chip.count()} chip(s)")
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("97 guards: 375 px thread does not scroll sideways", overflow <= 0, f"{overflow}px too wide")
+        if chip.count() == 1:
+            box = chip.bounding_box() or {"x": 0, "width": 9999}
+            check("97 guards: 375 px chip fits inside the viewport", box["x"] >= 0 and box["x"] + box["width"] <= 375.5, str(box))
+            dl = page.request.get(chip.get_attribute("href") or "")
+            check("97 guards: 375 px chip downloads (200)", dl.status == 200, f"HTTP {dl.status}")
+            check("97 guards: 375 px download carries the original name",
+                  "CLAUDE-TEST chip 97.txt" in dl.headers.get("content-disposition", ""),
+                  dl.headers.get("content-disposition", ""))
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+        # Decision 9: a reply to a Closed ticket is refused with 409, and nothing is stored.
+        wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+        _clear_rate_limits()
+        nonce = wpcli("eval 'echo wp_create_nonce( \"swh_portal_reply\" );'").strip()
+        token = f"CLAUDE-TEST-tok97-{_ts}"
+        guest = page.context.browser.new_context()
+        try:
+            r = guest.request.post(f"{WP_URL}/wp-admin/admin-post.php",
+                                   headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+                                   form={"action": "swh_portal_reply", "ticket_id": ticket_id, "token": token,
+                                         "swh_portal_reply_nonce": nonce, "reply_body": "CLAUDE-TEST reply to closed"})
+            check("97 guards: reply to a Closed ticket -> 409", r.status == 409, f"HTTP {r.status}: {r.text()[:200]}")
+            check("97 guards: the refusal says to reopen first",
+                  "This ticket is closed. Reopen it to send a reply." in r.text(), r.text()[:200])
+        finally:
+            guest.close()
+        status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+        check("97 guards: the refused reply leaves the ticket Closed", status == "Closed", status)
+        replies = wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
+        check("97 guards: the refused reply stored nothing", replies == "0", replies)
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _remove_test_files(stored)
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
+@pytest.mark.slow
 def test_99_reply_length_limit(page: Page):
     """v4.2.3 #593 — a reply over 64 KB is refused with a reason on REST v1, the admin editor and the portal."""
     print("\n[99] Reply length limit (#593)")
@@ -8750,6 +8866,7 @@ SECTIONS = [
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
+    test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593); Task 6.10 adds the Site Health checks
     test_28_cleanup,                  # 28 — always last
 ]

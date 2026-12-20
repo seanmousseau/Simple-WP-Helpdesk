@@ -65,8 +65,12 @@ Once authenticated by token, the portal exposes three actions:
 | Action | When permitted | Nonce | Rate-limit key |
 |---|---|---|---|
 | Reply | Status is not the configured closed status | `swh_portal_reply` | `portal_reply_<ticket_id>` |
-| Close | Status equals the configured resolved status | `swh_portal_close` | `portal_close_<ticket_id>` |
-| Reopen | Status equals the configured closed status | `swh_portal_reopen` | `portal_reopen_<ticket_id>` |
+| Close | Status equals the configured resolved status | `swh_portal_reply` (v2); `swh_user_close` (classic) | `portal_close_<ticket_id>` |
+| Reopen | Status equals the configured closed status | `swh_portal_reply` (v2); `swh_user_reopen` (classic) | `portal_reopen_<ticket_id>` |
+
+Portal v2 uses the one nonce `swh_portal_reply` (field `swh_portal_reply_nonce`) for reply, close and reopen; the classic forms keep one nonce per action.
+
+**Closed tickets take no reply (decision 9, 4.2.3).** A reply does not reopen a Closed ticket: the reply box is not rendered. `frontend/templates/portal-v2/closed.php` renders a `.swh-portal-v2-closed` form in its place, with the text `This ticket is closed.` and a visible `Reopen ticket` button (action `swh_portal_reopen`). Reopening brings the composer back. The header menu's Reopen action works the same way; `runMenuAction()` reads the form fields from either form. A reply posted to a Closed ticket anyway is refused before any file is stored (v2: HTTP 409 `This ticket is closed. Reopen it to send a reply.`; classic: the same message in an error alert). Nothing is saved, no email is sent and the rate-limit key is released. Only a Resolved ticket is reopened by a reply.
 
 Each successful action locks its key for 30 seconds per client IP. The lock is taken first and held while the request is processed. `swh_release_rate_limit()` releases it last, and only when nothing was saved:
 
@@ -106,6 +110,7 @@ The script sends `Accept: application/json`. A saved reply returns `{ success: t
 |---|---|
 | 400 | No text and no files, every file was refused and there is no text, or the text is over 64 KB (`Your reply is too long. The limit is 64 KB.`) |
 | 403 | Invalid or expired link, invalid nonce, or rejected by the honeypot check |
+| 409 | The ticket is Closed (`This ticket is closed. Reopen it to send a reply.`) |
 | 429 | Within 30 seconds of the last reply |
 | 500 | The reply could not be saved |
 
@@ -193,7 +198,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Reply rejected by the honeypot check | Error (HTTP 403 in v2); no DB write; can be sent again at once |
 | Close or reopen during rate-limit window (v2) | HTTP 429 message page. If the ticket already has the requested status, as after a double click, the client is redirected to the portal |
 | Classic form with a missing or expired nonce | Error asking the client to reload; nothing is done |
-| Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
+| Reply on closed ticket | Reply form is replaced with the `.swh-portal-v2-closed` reopen notice; a reply posted anyway is refused (HTTP 409 in v2) before any file is stored, with no DB write, no email, and the key released |
 | Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
 | Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
 | Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); while that limit is active no email is sent. The email carries the text and no file links. The uploaded files are always deleted, in the classic reply, the classic reopen and the v2 reply, whatever the email's result. A reply whose file links cannot be stored counts as not saved: the comment is deleted too |

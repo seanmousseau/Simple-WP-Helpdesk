@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T07:14:52+00:00\n"
+"POT-Creation-Date: 2026-12-20T07:28:24+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -1746,9 +1746,9 @@ msgstr ""
 #: admin/class-ticket-editor.php:849
 #: frontend/class-portal.php:333
 #: frontend/class-portal.php:350
-#: frontend/class-portal.php:392
-#: frontend/class-portal.php:410
-#: frontend/class-portal.php:797
+#: frontend/class-portal.php:396
+#: frontend/class-portal.php:414
+#: frontend/class-portal.php:814
 #: includes/insert-helpdesk-reply.php:264
 msgid "Attached file(s)"
 msgstr ""
@@ -2314,28 +2314,28 @@ msgid "You have not copied the secret yet. Close anyway?"
 msgstr ""
 
 #: frontend/class-portal.php:263
-#: frontend/class-portal.php:768
-#: frontend/class-portal.php:911
-#: frontend/class-portal.php:997
-#: frontend/class-portal.php:1084
+#: frontend/class-portal.php:778
+#: frontend/class-portal.php:928
+#: frontend/class-portal.php:1014
+#: frontend/class-portal.php:1101
 #: frontend/class-shortcode.php:163
 #: frontend/class-shortcode.php:296
 msgid "Please wait a moment before submitting again."
 msgstr ""
 
 #: frontend/class-portal.php:276
-#: frontend/class-portal.php:926
+#: frontend/class-portal.php:943
 msgid "TICKET CLOSED BY CLIENT"
 msgstr ""
 
 #: frontend/class-portal.php:293
-#: frontend/class-portal.php:468
+#: frontend/class-portal.php:472
 msgid "Customer satisfaction rating"
 msgstr ""
 
 #. translators: %d: star rating value
 #: frontend/class-portal.php:298
-#: frontend/class-portal.php:473
+#: frontend/class-portal.php:477
 #, php-format
 msgid "%d star"
 msgstr ""
@@ -2347,13 +2347,13 @@ msgid "TICKET RE-OPENED:"
 msgstr ""
 
 #: frontend/class-portal.php:317
-#: frontend/class-portal.php:381
-#: frontend/class-portal.php:784
+#: frontend/class-portal.php:385
+#: frontend/class-portal.php:801
 msgid "Your reply is too long. The limit is 64 KB."
 msgstr ""
 
 #: frontend/class-portal.php:335
-#: frontend/class-portal.php:1013
+#: frontend/class-portal.php:1030
 msgid "TICKET RE-OPENED BY CLIENT"
 msgstr ""
 
@@ -2361,103 +2361,108 @@ msgstr ""
 msgid "Your ticket was re-opened, but your message could not be saved. Please send it again as a reply."
 msgstr ""
 
-#: frontend/class-portal.php:423
-#: frontend/class-portal.php:836
+#: frontend/class-portal.php:378
+#: frontend/class-portal.php:785
+msgid "This ticket is closed. Reopen it to send a reply."
+msgstr ""
+
+#: frontend/class-portal.php:427
+#: frontend/class-portal.php:853
 msgid "Your reply could not be saved. Please try again."
 msgstr ""
 
-#: frontend/class-portal.php:432
-#: frontend/class-portal.php:773
+#: frontend/class-portal.php:436
+#: frontend/class-portal.php:790
 msgid "Please type a message or attach a file."
 msgstr ""
 
-#: frontend/class-portal.php:438
+#: frontend/class-portal.php:442
 msgid "This page is out of date, so nothing was sent. Please reload it and try again."
 msgstr ""
 
-#: frontend/class-portal.php:530
+#: frontend/class-portal.php:540
 msgid "My Open Tickets"
 msgstr ""
 
-#: frontend/class-portal.php:537
+#: frontend/class-portal.php:547
 msgid "No open tickets"
 msgstr ""
 
-#: frontend/class-portal.php:538
+#: frontend/class-portal.php:548
 msgid "Submit a ticket to get started."
 msgstr ""
 
-#: frontend/class-portal.php:541
+#: frontend/class-portal.php:551
 msgid "My open tickets"
 msgstr ""
 
 #. translators: %s: ticket subject
-#: frontend/class-portal.php:567
+#: frontend/class-portal.php:577
 #, php-format
 msgid "View ticket: %s"
 msgstr ""
 
-#: frontend/class-portal.php:567
+#: frontend/class-portal.php:577
 msgid "View"
 msgstr ""
 
-#: frontend/class-portal.php:569
+#: frontend/class-portal.php:579
 msgid "Link unavailable"
 msgstr ""
 
-#: frontend/class-portal.php:705
+#: frontend/class-portal.php:715
 msgid "Back to your ticket"
 msgstr ""
 
-#: frontend/class-portal.php:746
-#: frontend/class-portal.php:895
-#: frontend/class-portal.php:981
-#: frontend/class-portal.php:1060
-#: frontend/class-portal.php:1067
+#: frontend/class-portal.php:756
+#: frontend/class-portal.php:912
+#: frontend/class-portal.php:998
+#: frontend/class-portal.php:1077
+#: frontend/class-portal.php:1084
 #: includes/class-ticket.php:502
 msgid "Invalid request."
 msgstr ""
 
-#: frontend/class-portal.php:750
-#: frontend/class-portal.php:900
-#: frontend/class-portal.php:986
+#: frontend/class-portal.php:760
+#: frontend/class-portal.php:917
+#: frontend/class-portal.php:1003
 msgid "This link has expired. Please request a new link."
 msgstr ""
 
 #. translators: %s: which files were refused and why
-#: frontend/class-portal.php:843
+#: frontend/class-portal.php:860
 #, php-format
 msgid "Your reply was sent. %s"
 msgstr ""
 
-#: frontend/class-portal.php:865
+#: frontend/class-portal.php:882
 msgid "Reply sent."
 msgstr ""
 
-#: frontend/class-portal.php:951
+#: frontend/class-portal.php:968
 msgid "Ticket closed."
 msgstr ""
 
-#: frontend/class-portal.php:1037
+#: frontend/class-portal.php:1054
 msgid "Ticket re-opened."
 msgstr ""
 
-#: frontend/class-portal.php:1146
+#: frontend/class-portal.php:1163
 msgid "Enter your email address to receive links to your open tickets."
 msgstr ""
 
-#: frontend/class-portal.php:1150
+#: frontend/class-portal.php:1167
 #: frontend/class-shortcode.php:468
 msgid "Your Email Address:"
 msgstr ""
 
-#: frontend/class-portal.php:1154
+#: frontend/class-portal.php:1171
 #: frontend/class-shortcode.php:423
 #: frontend/class-shortcode.php:472
 msgid "Leave this empty"
 msgstr ""
 
-#: frontend/class-portal.php:1157
+#: frontend/class-portal.php:1174
 #: frontend/class-shortcode.php:475
 msgid "Send My Ticket Links"
 msgstr ""
@@ -2561,6 +2566,15 @@ msgstr ""
 msgid "Already submitted a ticket? Resend my ticket links"
 msgstr ""
 
+#: frontend/templates/portal-v2/closed.php:20
+msgid "This ticket is closed."
+msgstr ""
+
+#: frontend/templates/portal-v2/closed.php:21
+#: frontend/templates/portal-v2/header.php:35
+msgid "Reopen ticket"
+msgstr ""
+
 #. translators: %s: file name
 #: frontend/templates/portal-v2/composer.php:14
 #: frontend/templates/portal-v2/_message.php:28
@@ -2605,10 +2619,6 @@ msgstr ""
 
 #: frontend/templates/portal-v2/header.php:33
 msgid "Close ticket"
-msgstr ""
-
-#: frontend/templates/portal-v2/header.php:35
-msgid "Reopen ticket"
 msgstr ""
 
 #: frontend/templates/portal-v2/thread.php:14

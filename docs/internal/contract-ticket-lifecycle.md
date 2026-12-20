@@ -38,7 +38,7 @@ Statuses are operator-configurable but always include four logical states (whose
 | Open | `Open` | Default for new tickets and for reopened tickets |
 | In Progress | `In Progress` | Operator-driven |
 | Resolved | `Resolved` | Triggers auto-close countdown (if enabled); shows the close block in the portal |
-| Closed | `Closed` | Disables reply form; shows the reopen block in the portal |
+| Closed | `Closed` | Takes no reply (4.2.3): the portal shows the Reopen notice instead of the reply box, and a posted reply is refused (HTTP 409 in v2); reopening restores the reply box |
 
 The "Resolved" and "Closed" labels are tracked in `swh_resolved_status` and `swh_closed_status` options so the plugin can match against operator-renamed labels.
 

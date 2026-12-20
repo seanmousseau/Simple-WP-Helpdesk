@@ -37,7 +37,7 @@ After closing, you may be shown a 1–5 star satisfaction prompt. Rating is opti
 
 ### Re-Opening a Ticket
 
-If a ticket is **Closed** but your issue is unresolved, the standard reply form is replaced with a **Re-Open Ticket** form. You can optionally explain why you need it re-opened, but submitting without a message is also accepted. The ticket status is updated and the support team is notified.
+If a ticket is **Closed** but your issue is unresolved, the reply box is replaced with the notice **This ticket is closed.** and a **Reopen ticket** button (the ⋮ menu has the same action). You cannot reply to a Closed ticket until you reopen it; reopening brings the reply box back. In the older classic layout the reply form is replaced with a **Re-Open Ticket** form. You can optionally explain why you need it re-opened, but submitting without a message is also accepted. The ticket status is updated and the support team is notified.
 
 ---
 

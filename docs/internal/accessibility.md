@@ -118,6 +118,11 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A reply with no answer after 120 seconds ends the wait. The same `role="alert"` box says the reply may already be sent and asks the client to check the conversation first. The text and files stay, and nothing is sent again by the page.
 - [x] The text and the chosen files stay after a failure.
 
+#### Portal v2 closed notice (`.swh-portal-v2-closed`, 4.2.3)
+
+- [x] On a Closed ticket the notice replaces the reply box: the text `This ticket is closed.` and a real `<button type="submit">` named `Reopen ticket`, reachable by Tab and usable with Enter or Space. No hidden or disabled reply field is left behind.
+- [x] The text and the button meet the contrast rules in light and dark, classic and violet (section 94), with no new colours; the focus ring is the 2px `--swh-primary` outline.
+
 #### Portal v2 download chips (`.swh-msg-file`, 4.2.3)
 
 - [x] A chip is a real link in a list (`ul.swh-msg-files`), reachable by Tab, with the accessible name `Download <file name>` (`aria-label`, translated).

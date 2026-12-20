@@ -372,7 +372,11 @@ function swh_render_client_portal() {
 		} // end anti-spam else
 	} elseif ( $is_post_action && isset( $_POST['swh_user_reply_submit'], $_POST['swh_reply_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_reply_nonce'] ) ? $_POST['swh_reply_nonce'] : '' ) ), 'swh_user_reply' ) ) {
 		$reply_text = isset( $_POST['ticket_reply_text'] ) && is_string( $_POST['ticket_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reply_text'] ) ) : '';
-		if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		if ( 0 === strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
+			// A Closed ticket takes no reply; the client reopens it first. Nothing is stored.
+			swh_release_rate_limit( $rl_key );
+			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'This ticket is closed. Reopen it to send a reply.', 'simple-wp-helpdesk' ) . '</div>';
+		} elseif ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
 		} elseif ( swh_reply_too_long( $reply_text ) ) {
@@ -481,8 +485,14 @@ function swh_render_client_portal() {
 	include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/header.php';
 	// @phpstan-ignore-next-line include.fileNotFound
 	include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/thread.php';
-	// @phpstan-ignore-next-line include.fileNotFound
-	include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/composer.php';
+	// A Closed ticket takes no reply: the client reopens it first (decision 9).
+	if ( $is_closed ) {
+		// @phpstan-ignore-next-line include.fileNotFound
+		include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/closed.php';
+	} else {
+		// @phpstan-ignore-next-line include.fileNotFound
+		include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/composer.php';
+	}
 	echo '</div>';
 }
 
@@ -766,6 +776,13 @@ function swh_handle_portal_v2_reply() {
 	$rl_key = 'portal_reply_' . $ticket_id;
 	if ( swh_is_rate_limited( 'portal_reply_' . $ticket_id, 30 ) ) {
 		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
+	}
+
+	// A Closed ticket takes no reply; the client reopens it first. Refused before any file is stored.
+	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
+	if ( 0 === strcasecmp( $meta_status, $closed_status ) ) {
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( __( 'This ticket is closed. Reopen it to send a reply.', 'simple-wp-helpdesk' ), 409, $portal_url );
 	}
 
 	if ( '' === $reply_text && array() === swh_normalize_files_array( $attach_files ) ) {

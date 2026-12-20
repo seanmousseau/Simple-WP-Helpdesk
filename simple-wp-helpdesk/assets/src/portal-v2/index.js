@@ -86,7 +86,10 @@ const appendHiddenField = ( form, name, value ) => {
 const runMenuAction = ( root, action ) => {
 	const ticketId = root.querySelector( 'input[name="ticket_id"]' )?.value;
 	const token = root.querySelector( 'input[name="token"]' )?.value;
-	const composer = root.querySelector( '.swh-portal-v2-composer' );
+	// A Closed ticket has the notice form and no composer; both carry the same fields.
+	const composer = root.querySelector(
+		'.swh-portal-v2-composer, .swh-portal-v2-closed'
+	);
 	// getAttribute() — composer.action is shadowed by <input name="action">.
 	const actionURL = composer?.getAttribute( 'action' );
 	const nonceField = composer?.querySelector(
