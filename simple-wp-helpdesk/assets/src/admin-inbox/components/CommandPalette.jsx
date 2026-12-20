@@ -22,12 +22,20 @@ const markableStatuses = () => {
 	);
 };
 
+const NO_TICKETS = [];
+
 export const CommandPalette = () => {
 	const { isOpen, query, tickets, loading } = useSelect(
 		( s ) => ( {
 			isOpen: s( SWH_PALETTE_STORE ).isOpen(),
 			query: s( SWH_PALETTE_STORE ).getQuery(),
-			tickets: s( SWH_PALETTE_STORE ).getTickets(),
+			// Tickets answer the query they were fetched for; while the user has
+			// typed on, they are left out so Enter acts only on what matches.
+			tickets:
+				s( SWH_PALETTE_STORE ).getTicketsQuery() ===
+				s( SWH_PALETTE_STORE ).getQuery()
+					? s( SWH_PALETTE_STORE ).getTickets()
+					: NO_TICKETS,
 			loading: s( SWH_PALETTE_STORE ).getLoading(),
 		} ),
 		[]
@@ -168,6 +176,9 @@ export const CommandPalette = () => {
 	};
 
 	const onKeyDown = ( e ) => {
+		if ( e.nativeEvent?.isComposing ) {
+			return;
+		}
 		if ( e.key === 'Enter' ) {
 			e.preventDefault();
 			if ( ! bulkRunning ) {
@@ -234,8 +245,15 @@ export const CommandPalette = () => {
 				ref={ resultsRef }
 			>
 				{ selectedIds.length > 0 && (
-					<div className="swh-palette-group">
-						<div className="swh-palette-group-label">
+					<div
+						className="swh-palette-group"
+						role="group"
+						aria-labelledby="swh-palette-grp-bulk"
+					>
+						<div
+							className="swh-palette-group-label"
+							id="swh-palette-grp-bulk"
+						>
 							{ __( 'Bulk commands', 'simple-wp-helpdesk' ) } (
 							{ selectedIds.length })
 						</div>
@@ -273,12 +291,19 @@ export const CommandPalette = () => {
 					</div>
 				) }
 
-				<div className="swh-palette-group">
-					<div className="swh-palette-group-label">
+				<div
+					className="swh-palette-group"
+					role="group"
+					aria-labelledby="swh-palette-grp-tickets"
+				>
+					<div
+						className="swh-palette-group-label"
+						id="swh-palette-grp-tickets"
+					>
 						{ __( 'Tickets', 'simple-wp-helpdesk' ) }
 					</div>
 					{ loading && (
-						<div className="swh-palette-loading">
+						<div className="swh-palette-loading" role="status">
 							{ __( 'Loading…', 'simple-wp-helpdesk' ) }
 						</div>
 					) }
@@ -302,8 +327,15 @@ export const CommandPalette = () => {
 				</div>
 
 				{ matchedViews.length > 0 && (
-					<div className="swh-palette-group">
-						<div className="swh-palette-group-label">
+					<div
+						className="swh-palette-group"
+						role="group"
+						aria-labelledby="swh-palette-grp-views"
+					>
+						<div
+							className="swh-palette-group-label"
+							id="swh-palette-grp-views"
+						>
 							{ __( 'Saved views', 'simple-wp-helpdesk' ) }
 						</div>
 						{ matchedViews.map( ( v ) => (

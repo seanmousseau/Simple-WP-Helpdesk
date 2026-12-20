@@ -7630,7 +7630,6 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                                            f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
 
 
-@pytest.mark.slow
 def test_91_palette_keyboard(page: Page):
     """v4.2.3 #596 — the inbox command palette is a combobox driven from the keyboard.
 
@@ -7662,7 +7661,12 @@ def test_91_palette_keyboard(page: Page):
     raw = ""
     saved_theme = _get_flat_option("swh_admin_theme")
     errors: list[str] = []
-    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+
+    def _on_console(m):
+        if m.type == "error":
+            errors.append(m.text)
+
+    page.on("console", _on_console)
     inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
 
     def open_palette():
@@ -7757,11 +7761,24 @@ def test_91_palette_keyboard(page: Page):
             page.keyboard.press("Enter")
             drawer_shown = False
             with suppress(PlaywrightTimeoutError):
-                page.get_by_role("dialog", name=re.compile("ticket", re.I)).or_(
-                    page.locator(".swh-drawer")).first.wait_for(timeout=5000)
+                page.locator(".swh-drawer").first.wait_for(timeout=5000)
                 drawer_shown = True
             check("91 palette: Enter on a ticket opens the drawer and closes the palette",
                   drawer_shown and page.locator(".swh-palette-modal").count() == 0)
+
+            # Stale list: replace a ticket query with a view name and press Enter at once.
+            box = open_palette()
+            box.fill("palette-91")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            box.fill("high priority")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(600)
+            active = page.locator(".swh-inbox-view-link.is-active")
+            label = active.first.inner_text() if active.count() else ""
+            check("91 palette: Enter straight after changing the query acts on the new query",
+                  page.locator(".swh-palette-modal").count() == 0 and "High priority" in label
+                  and page.locator(".swh-drawer").count() == 0,
+                  f"active view {label!r}")
 
             # No match: Enter does nothing, no console error.
             box = open_palette()
@@ -7783,9 +7800,10 @@ def test_91_palette_keyboard(page: Page):
             page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
             page.wait_for_timeout(300)
             m, r = outline_ratio()
-            check("91 palette dark: selected option outline >= 3:1 on its background",
+            check("91 palette outline, dark admin theme (modal itself stays light): >= 3:1 on its background",
                   m["w"] == "2px" and r >= 3.0, f"{m} ratio {r:.2f}")
     finally:
+        page.remove_listener("console", _on_console)
         wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
         if raw.isdigit():
             wpcli(f"post delete {raw} --force")
@@ -7793,6 +7811,7 @@ def test_91_palette_keyboard(page: Page):
         check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
 
 
+@pytest.mark.slow
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
 
