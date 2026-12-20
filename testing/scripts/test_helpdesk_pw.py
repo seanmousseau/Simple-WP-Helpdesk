@@ -4138,14 +4138,16 @@ def _inbox_row_focus_combo(page: Page, tag: str, admin_theme: str, admin_color: 
             return
         if tag == "light":
             # A mouse click focuses the row but must not draw the ring (:focus-visible, not :focus).
-            # The drawer takes focus on open, so press the mouse down on the row without
-            # releasing it (no click, no drawer): focus lands on the row and must draw no ring.
+            # The drawer takes focus on open, so press the mouse down on the row and move the
+            # pointer off it before releasing (no click, so no drawer): focus lands on the row
+            # and must draw no ring.
             first_row = page.locator(".swh-inbox-row").first
             box = first_row.bounding_box()
             page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
             page.mouse.down()
             held = page.evaluate("() => document.activeElement === document.querySelector('.swh-inbox-row')")
             clicked = page.evaluate("() => getComputedStyle(document.querySelector('.swh-inbox-row')).outlineStyle")
+            page.mouse.move(0, 0)
             page.mouse.up()
             check(f"62 {tag}: the row holds focus after a mouse press", held, "row is not document.activeElement")
             check(f"62 {tag}: a mouse press on a row draws no outline", clicked == "none", f"outlineStyle {clicked!r}")
@@ -8044,6 +8046,37 @@ def test_92_drawer_focus(page: Page):
             page.keyboard.press("Escape")
             page.wait_for_timeout(400)
             check("92 drawer: a second Esc then closes the drawer", drawer(page).count() == 0)
+
+            # Backdrop click closes and returns focus to the row (the click moves focus to <body> first).
+            open_from_row()
+            vp = page.viewport_size or {"width": 1280, "height": 720}
+            page.mouse.click(5, vp["height"] / 2)
+            page.wait_for_timeout(400)
+            check("92 drawer: a backdrop click closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: a backdrop click returns focus to the ticket row", row_focused())
+
+            # Store CLOSE while focus is outside the drawer returns focus to the row.
+            open_from_row()
+            page.evaluate("() => { document.activeElement.blur(); }")
+            page.evaluate("() => wp.data.dispatch('swh/drawer').close()")
+            page.wait_for_timeout(400)
+            check("92 drawer: a store CLOSE closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: a store CLOSE returns focus to the ticket row", row_focused())
+
+            # Cancelled discard prompt refocuses the drawer.
+            open_from_row()
+            drawer_reply_box(page).wait_for(timeout=8000)
+            drawer_reply_box(page).fill("CLAUDE-TEST-draft-92")
+            page.once("dialog", lambda d: d.dismiss())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: a cancelled discard prompt keeps the drawer open with focus inside",
+                  drawer(page).count() == 1 and in_drawer())
+            page.once("dialog", lambda d: d.accept())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: accepting the discard prompt closes the drawer and returns focus to the row",
+                  drawer(page).count() == 0 and row_focused())
     finally:
         wpcli(f"post delete {raw} --force")
         left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-drawer-focus-92 --format=count").strip()

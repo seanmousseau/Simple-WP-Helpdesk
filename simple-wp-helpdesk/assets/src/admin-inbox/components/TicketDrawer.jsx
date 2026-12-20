@@ -1,10 +1,6 @@
 // components/TicketDrawer.jsx
 import { useEffect, useRef } from '@wordpress/element';
-import {
-	useConstrainedTabbing,
-	useFocusReturn,
-	useMergeRefs,
-} from '@wordpress/compose';
+import { useConstrainedTabbing, useMergeRefs } from '@wordpress/compose';
 import { useSelect, useDispatch } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 import { SWH_DRAWER_STORE } from '../store/drawer';
@@ -32,16 +28,20 @@ export const TicketDrawer = () => {
 	const openerRef = useRef( null );
 	const lastTicketIdRef = useRef( null );
 
-	// Runs when the drawer unmounts: opener if still attached, else the row
-	// for this ticket, else the first row, else the inbox root.
+	// Runs after every close path (Esc, backdrop, x button, store CLOSE):
+	// the opener if it is still attached and is not another ticket's row,
+	// else the row for the current ticket, else the first row, else the root.
 	const returnFocus = () => {
 		const opener = openerRef.current;
 		const id = lastTicketIdRef.current;
+		const openerRow = opener?.closest?.( '.swh-inbox-row' );
+		const openerOk =
+			opener &&
+			opener !== document.body &&
+			opener.isConnected &&
+			( ! openerRow || String( openerRow.dataset.ticketId ) === String( id ) );
 		const target =
-			( opener &&
-				opener !== document.body &&
-				opener.isConnected &&
-				opener ) ||
+			( openerOk && opener ) ||
 			( id &&
 				document.querySelector(
 					`.swh-inbox-row[data-ticket-id="${ id }"]`
@@ -50,9 +50,8 @@ export const TicketDrawer = () => {
 			document.getElementById( 'swh-inbox-root' );
 		target?.focus();
 	};
-	const focusReturnRef = useFocusReturn( returnFocus );
 	const trapRef = useConstrainedTabbing();
-	const drawerRef = useMergeRefs( [ asideRef, focusReturnRef, trapRef ] );
+	const drawerRef = useMergeRefs( [ asideRef, trapRef ] );
 
 	useEffect( () => {
 		// OPEN reducer presets loading:true, so a `!loading` guard would
@@ -112,6 +111,15 @@ export const TicketDrawer = () => {
 			asideRef.current?.focus();
 		}
 	}, [ isOpen ] );
+
+	// One place gives focus back, whichever way the drawer closed.
+	const wasOpenRef = useRef( false );
+	useEffect( () => {
+		if ( wasOpenRef.current && ! isOpen ) {
+			returnFocus();
+		}
+		wasOpenRef.current = isOpen;
+	}, [ isOpen ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
 	if ( isOpen ) {
 		lastTicketIdRef.current = ticketId;
