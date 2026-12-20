@@ -20,6 +20,17 @@ if ( ! class_exists( 'WP_UnitTestCase' ) ) {
  */
 class StaleCsatCleanupTest extends DbTestCase {
 
+	/**
+	 * Every test starts from the same state, whatever ran before it: the label repair
+	 * is done, the clean-up has not run and has no failures on record.
+	 */
+	public function set_up(): void {
+		parent::set_up();
+		update_option( 'swh_labels_repaired_v1', '1' );
+		delete_option( 'swh_csat_cleanup_v1' );
+		delete_option( 'swh_csat_cleanup_failures' );
+	}
+
 	private function ticket( string $status, ?int $rating = 4, string $type = 'helpdesk_ticket' ): int {
 		$id = $this->track_post(
 			(int) wp_insert_post(
@@ -124,8 +135,8 @@ class StaleCsatCleanupTest extends DbTestCase {
 		$logged = (string) file_get_contents( (string) $log );
 		unlink( (string) $log );
 		$this->assertSame( 1, $this->rows( $open ) );
-		$this->assertStringContainsString( '1 ', $logged );
-		$this->assertStringNotContainsString( (string) $open, $logged );
+		// The whole line, timestamp aside: a count, and no ticket data.
+		$this->assertSame( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings could not remove 1 rating(s) and will be tried again.', trim( (string) preg_replace( '/^\[[^\]]*\]\s*/', '', $logged ) ) );
 	}
 
 	public function test_cleanup_runs_in_batches_and_sets_the_flag_only_when_done(): void {
@@ -167,8 +178,7 @@ class StaleCsatCleanupTest extends DbTestCase {
 		unlink( (string) $log );
 		$this->assertFalse( get_option( 'swh_csat_cleanup_v1' ) );
 		$this->assertSame( 1, $this->rows( $open ), 'Nothing was deleted.' );
-		$this->assertStringContainsString( 'satisfaction ratings failed', $logged );
-		$this->assertStringNotContainsString( (string) $open, $logged );
+		$this->assertSame( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings failed and will be tried again.', trim( (string) preg_replace( '/^\[[^\]]*\]\s*/', '', $logged ) ) );
 	}
 
 	public function test_the_flag_stops_a_second_run(): void {
