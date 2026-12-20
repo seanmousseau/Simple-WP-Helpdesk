@@ -6,10 +6,12 @@ namespace SWH\Tests\Unit\Concurrency;
 use PHPUnit\Framework\TestCase;
 use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
+use SWH\Tests\Support\QueryFilterSpy;
 use SWH\Tests\Support\TicketVersionFixtures;
 use WP_Mock;
 
 require_once dirname( __DIR__, 2 ) . '/Support/TicketVersionFixtures.php';
+require_once dirname( __DIR__, 2 ) . '/Support/QueryFilterSpy.php';
 
 /**
  * The version claim and the ticket field write commit together in one database transaction (invariant #18).
@@ -43,6 +45,9 @@ final class TicketTransactionTest extends TestCase {
 
 	private bool $installing = false;
 
+	/** @var list<bool> Whether the COMMIT had run when each cache clean-up happened. */
+	private array $cleaned_after_commit = array();
+
 	protected function setUp(): void {
 		$this->boot_version_db();
 		TicketVersion::forget_claims();
@@ -53,7 +58,13 @@ final class TicketTransactionTest extends TestCase {
 		$this->session    = array(
 			'autocommit'     => 1,
 			'in_transaction' => 0,
+			'settable'       => true,
 		);
+		QueryFilterSpy::reset();
+		$this->cleaned_after_commit = array();
+		$this->db->before_query     = function ( string $sql ): void {
+			QueryFilterSpy::apply( $sql ); // Core applies the filter before it clears the last error.
+		};
 		$this->probed     = array();
 		$this->transients = array();
 		$this->cleaned    = array();
@@ -74,7 +85,8 @@ final class TicketTransactionTest extends TestCase {
 				return true;
 			},
 			'clean_post_cache'        => function () {
-				$this->cleaned[] = 'clean_post_cache';
+				$this->cleaned[]              = 'clean_post_cache';
+				$this->cleaned_after_commit[] = in_array( 'COMMIT', $this->db->queries, true );
 			},
 			'clean_object_term_cache' => function () {
 				$this->cleaned[] = 'clean_object_term_cache';
@@ -97,6 +109,7 @@ final class TicketTransactionTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		QueryFilterSpy::reset();
 		TicketTransaction::use_probe( null );
 		$this->shut_down_version_db();
 	}
@@ -148,6 +161,7 @@ final class TicketTransactionTest extends TestCase {
 		);
 		$this->assertSame( '4', $this->stored_version() );
 		$this->assertFalse( TicketVersion::claimed( 42 ), 'The claim is released when run() ends.' );
+		$this->assertSame( array( true ), $this->cleaned_after_commit, 'The caches are cleaned after the COMMIT, once.' );
 	}
 
 	public function test_a_lost_claim_rolls_back_and_runs_no_write(): void {
@@ -197,6 +211,7 @@ final class TicketTransactionTest extends TestCase {
 		$this->assertSame( '3', $this->stored_version(), 'The claim and the write are both undone.' );
 		$this->assertFalse( TicketVersion::claimed( 42 ) );
 		$this->assertSame( array( 'clean_post_cache', 'clean_object_term_cache' ), $this->cleaned );
+		$this->assertContains( array( 'wp_cache_delete', 42, 'post_meta' ), $this->store->calls_to( 'wp_cache_delete' ) );
 		$this->assertStringContainsString( 'ticket 42', $this->log() );
 		$this->assertStringNotContainsString( 'boom', $this->log(), 'The log carries the ticket ID only.' );
 	}
@@ -320,6 +335,7 @@ final class TicketTransactionTest extends TestCase {
 	}
 
 	public function test_no_transaction_inside_a_mariadb_transaction(): void {
+		$this->engines['version']        = '10.6.0-MariaDB';
 		$this->session['in_transaction'] = 1;
 		$this->row_with_version();
 
@@ -535,5 +551,93 @@ final class TicketTransactionTest extends TestCase {
 		TicketTransaction::run( 42, 3, $this->write() );
 		$this->assertCount( 2, $this->db->queries_like( 'SELECT' ), 'prepare_row() and the verify read: the claim has no read of its own inside the transaction.' );
 		$this->assertCount( 1, array_keys( $this->trace(), 'claim', true ) );
+	}
+
+	public function test_a_failed_statement_inside_the_write_rolls_back_even_when_later_statements_work(): void {
+		$this->row_with_version();
+		$write = function () {
+			$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_posts' );
+			$this->db->query( "UPDATE wp_posts SET post_title = 'a' WHERE ID = 42" ); // A deadlock victim: the server rolled back.
+			$this->db->fails = null;
+			$this->db->query( "UPDATE wp_posts SET post_title = 'b' WHERE ID = 42" ); // Carries on outside the claim.
+		};
+
+		try {
+			TicketTransaction::run( 42, 3, $write );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$trace = $this->trace();
+			$this->assertContains( 'ROLLBACK', $trace );
+			$this->assertNotContains( 'COMMIT', $trace );
+			$this->assertSame( '3', $this->stored_version() );
+			$this->assertSame( 1, QueryFilterSpy::$removed, 'The query filter is removed again.' );
+		}
+	}
+
+	public function test_a_failed_last_statement_of_the_write_rolls_back(): void {
+		$this->row_with_version();
+		$write = function () {
+			$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_posts' );
+			$this->db->query( "UPDATE wp_posts SET post_title = 'a' WHERE ID = 42" );
+			$this->db->fails = null;
+		};
+
+		try {
+			TicketTransaction::run( 42, 3, $write );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertNotContains( 'COMMIT', $this->trace() );
+			$this->assertContains( 'ROLLBACK', $this->trace() );
+			$this->assertSame( '3', $this->stored_version() );
+		}
+	}
+
+	public function test_the_query_filter_is_removed_when_the_write_throws(): void {
+		$this->row_with_version();
+		try {
+			TicketTransaction::run( 42, 3, function () {
+				throw new \LogicException( 'boom' );
+			} );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 1, QueryFilterSpy::$removed );
+		}
+	}
+
+	public function test_a_rollback_that_fails_closes_the_connection_instead_of_committing(): void {
+		$this->row_with_version();
+		$write = function () {
+			throw new \LogicException( 'boom' );
+		};
+		$this->db->fails = fn( string $sql ): bool => 'ROLLBACK' === $sql;
+
+		try {
+			TicketTransaction::run( 42, 3, $write );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertNotContains( 'SET autocommit = 1', $this->trace(), 'It would commit the half-written transaction.' );
+			$this->assertSame( 1, $this->db->reconnects );
+			$this->assertStringContainsString( 'ticket 42', $this->log() );
+		}
+	}
+
+	public function test_a_missing_in_transaction_answer_on_mariadb_means_not_free(): void {
+		$this->engines['version']        = '10.6.0-MariaDB';
+		$this->session['in_transaction'] = null;
+		$this->row_with_version();
+
+		TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
+	}
+
+	public function test_a_refused_set_transaction_means_a_foreign_transaction_is_open(): void {
+		$this->session['settable'] = false;
+		$this->row_with_version();
+
+		$outcome = TicketTransaction::run( 42, 3, $this->write() );
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
+		$this->assertNotContains( 'COMMIT', $this->trace() );
 	}
 }

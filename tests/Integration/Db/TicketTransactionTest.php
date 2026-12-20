@@ -120,6 +120,62 @@ class TicketTransactionTest extends DbTestCase {
 		$this->assertTrue( TicketTransaction::run( $id, 1, static fn() => null )['won'], 'The ticket can be claimed again at the same version.' );
 	}
 
+	public function test_a_database_error_inside_the_write_rolls_back_the_claim(): void {
+		global $wpdb;
+		$id = $this->ticket();
+		add_post_meta( $id, '_swh_tx_field', 'old' );
+
+		try {
+			TicketTransaction::run(
+				$id,
+				1,
+				function () use ( $id, $wpdb ) {
+					update_post_meta( $id, '_swh_tx_field', 'new' );
+					$quiet = $wpdb->suppress_errors( true );
+					$wpdb->query( 'SELECT * FROM swh_no_such_table_claude_test' ); // A statement that fails, as a deadlock victim's does.
+					$wpdb->suppress_errors( $quiet );
+					update_post_meta( $id, '_swh_tx_field', 'newer' ); // The code carries on after the failure.
+				}
+			);
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertNotSame( '', $e->getMessage() );
+		}
+
+		$this->assertSame( array( '1', 'old' ), $this->committed( $id ), 'Neither the claim nor either write was committed.' );
+		$this->assertSame( '1', (string) $wpdb->get_var( 'SELECT @@autocommit' ) );
+	}
+
+	public function test_a_transaction_that_someone_else_opened_is_left_alone(): void {
+		global $wpdb;
+		foreach ( array( 'with a statement', 'with no statement' ) as $case ) {
+			$id = $this->ticket();
+			add_post_meta( $id, '_swh_tx_field', 'old' );
+			TicketTransaction::use_probe( null );
+			$wpdb->query( 'START TRANSACTION' );
+			if ( 'with a statement' === $case ) {
+				$wpdb->get_var( 'SELECT 1' );
+			}
+			$autocommit = null;
+
+			try {
+				$outcome = TicketTransaction::run(
+					$id,
+					1,
+					function () use ( $wpdb, &$autocommit ) {
+						$autocommit = (string) $wpdb->get_var( 'SELECT @@autocommit' );
+						return 'done';
+					}
+				);
+			} finally {
+				$wpdb->query( 'ROLLBACK' );
+			}
+
+			$this->assertTrue( $outcome['won'], $case );
+			$this->assertSame( '1', $autocommit, "run() opened no transaction of its own $case: autocommit was never turned off." );
+		}
+	}
+
 	public function test_a_stale_claim_loses_without_writing(): void {
 		$id = $this->ticket();
 		add_post_meta( $id, '_swh_tx_field', 'old' );

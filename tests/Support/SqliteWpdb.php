@@ -42,6 +42,9 @@ final class SqliteWpdb {
 	/** @var (callable(string): void)|null Runs before each statement, to act as another process. */
 	public $before_query = null;
 
+	/** How many times the connection was closed and opened again. */
+	public int $reconnects = 0;
+
 	public \PDO $pdo;
 
 	private FakeWpdb $option_queries;
@@ -57,6 +60,22 @@ final class SqliteWpdb {
 		$this->pdo->exec( "CREATE TABLE wp_posts ( ID INTEGER PRIMARY KEY AUTOINCREMENT, post_author INTEGER DEFAULT 0, post_date TEXT DEFAULT '', post_date_gmt TEXT DEFAULT '', post_content TEXT DEFAULT '', post_title TEXT DEFAULT '', post_status TEXT DEFAULT 'publish', post_name TEXT DEFAULT '', post_modified TEXT DEFAULT '', post_modified_gmt TEXT DEFAULT '', post_parent INTEGER DEFAULT 0, post_type TEXT DEFAULT 'post', comment_status TEXT DEFAULT '', ping_status TEXT DEFAULT '' )" );
 		$this->pdo->exec( 'CREATE TABLE wp_postmeta ( meta_id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, meta_key TEXT, meta_value TEXT )' );
 		$this->pdo->exec( 'CREATE TABLE wp_commentmeta ( meta_id INTEGER PRIMARY KEY AUTOINCREMENT, comment_id INTEGER, meta_key TEXT, meta_value TEXT )' );
+	}
+
+	/** Drops the connection (the stand-in keeps its data: it is the server that rolls an open transaction back). */
+	public function close(): bool {
+		return true;
+	}
+
+	/** Opens the connection again. */
+	public function db_connect( bool $allow_bail = true ): bool {
+		++$this->reconnects;
+		return true;
+	}
+
+	/** Like core: returns the previous setting. */
+	public function suppress_errors( bool $suppress = true ): bool {
+		return false;
 	}
 
 	public function esc_like( string $text ): string {

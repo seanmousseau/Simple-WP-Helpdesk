@@ -40,8 +40,10 @@ use function wp_installing;
  * cannot form a cycle; the winner holds the row until COMMIT, which with the hooks deferred is the time of the field
  * writes. Core's own `updated_post_meta`, `save_post` and `set_object_terms` still run inside the transaction.
  *
- * Not covered: on MySQL a transaction opened by someone else cannot be seen (there is no `@@in_transaction`);
- * `SET autocommit = 0` leaves it open and our COMMIT ends it with ours.
+ * A transaction opened by someone else is detected with `SET TRANSACTION READ WRITE`, which MySQL and MariaDB refuse
+ * (error 1568) while one is in progress; MariaDB also reports `@@in_transaction`. A missing answer counts as "not free".
+ * If a foreign transaction is ever missed, `SET autocommit = 0` leaves it open and our COMMIT, or our ROLLBACK on a
+ * failure, ends it together with ours: that caller's writes are committed or discarded with this run's.
  *
  * @package Simple_WP_Helpdesk
  * @since   4.2.3
@@ -168,7 +170,7 @@ final class TicketTransaction {
 			self::statement( 'SET autocommit = 0' );
 			if ( TicketVersion::claim( $ticket_id, $expected, $meta_id, false ) ) {
 				$wrote  = true;
-				$result = $write();
+				$result = self::guarded( $write );
 				$lost   = ! self::claim_still_ours( $ticket_id, $meta_id, $expected );
 			} else {
 				$lost = true;
@@ -179,6 +181,7 @@ final class TicketTransaction {
 			} else {
 				self::statement( 'COMMIT' );
 				self::autocommit_on( $ticket_id );
+				self::clean_caches( $ticket_id ); // A reader may have cached the old rows while the transaction was open.
 			}
 		} catch ( \Throwable $e ) {
 			self::abandon( $ticket_id, $depth );
@@ -228,6 +231,51 @@ final class TicketTransaction {
 	}
 
 	/**
+	 * Runs the field writes and fails when any statement in them left a database error.
+	 *
+	 * A server-side rollback (deadlock 1213) or a lock wait timeout (1205) does not throw: $wpdb records it and the
+	 * next statement carries on, outside the claim. The version value alone cannot tell: a rival that claimed the same
+	 * version can leave `expected + 1` in the row. So the `query` filter (it runs before core clears the error) records
+	 * the error the previous statement left, and the last statement is checked after the writes.
+	 *
+	 * @param callable $write The field writes.
+	 * @return mixed What $write returns.
+	 * @throws \RuntimeException When a statement in the writes failed.
+	 */
+	private static function guarded( callable $write ) {
+		$errored = false;
+		$watch   = static function ( $query ) use ( &$errored ) {
+			if ( self::statement_failed() ) {
+				$errored = true;
+			}
+			return $query;
+		};
+		add_filter( 'query', $watch, PHP_INT_MAX );
+		try {
+			$result = $write();
+		} finally {
+			remove_filter( 'query', $watch, PHP_INT_MAX );
+		}
+		if ( $errored || self::statement_failed() ) {
+			self::fail();
+		}
+		return $result;
+	}
+
+	/** True when the last statement left a database error (its message, or the connection's error number). */
+	private static function statement_failed(): bool {
+		global $wpdb;
+		if ( self::failed() ) {
+			return true;
+		}
+		$link = $wpdb->dbh ?? null;
+		if ( $link instanceof \mysqli ) {
+			return 0 !== $link->errno;
+		}
+		return false;
+	}
+
+	/**
 	 * The read after the writes: the claimed row is still the lowest and still holds the version this claim made.
 	 *
 	 * @return bool False when another row is now the lowest (a late duplicate: the claim lost).
@@ -262,15 +310,20 @@ final class TicketTransaction {
 		}
 	}
 
-	/** Rolls back after a failure: best effort, because the connection may be gone. */
+	/** Rolls back after a failure: best effort, because the connection may be gone. A rollback that fails closes the connection and opens a new one. */
 	private static function abandon( int $ticket_id, int $depth ): void {
 		global $wpdb;
 		if ( isset( self::$stack[ $depth ] ) ) {
 			self::$stack[ $depth ]['queue'] = array();
 		}
 		$wpdb->last_error = '';
-		$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$wpdb->query( 'SET autocommit = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( false === $wpdb->query( 'ROLLBACK' ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			// Without a rollback, `SET autocommit = 1` would COMMIT the half-written transaction: drop the connection instead.
+			$wpdb->close();
+			$wpdb->db_connect( false );
+		} else {
+			$wpdb->query( 'SET autocommit = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
 		self::clean_caches( $ticket_id );
 		self::log( $ticket_id );
 	}
@@ -441,6 +494,20 @@ final class TicketTransaction {
 	}
 
 	/**
+	 * Whether this connection has no transaction in progress: `SET TRANSACTION READ WRITE` (no SESSION or GLOBAL) is refused
+	 * with error 1568 inside an active transaction on MySQL and MariaDB, and outside one it only restates the default.
+	 */
+	private static function transaction_is_settable(): bool {
+		global $wpdb;
+		$quiet = $wpdb->suppress_errors( true );
+		$done  = $wpdb->query( 'SET TRANSACTION READ WRITE' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->suppress_errors( $quiet );
+		$ok = false !== $done && ! self::failed();
+		self::clear_error();
+		return $ok;
+	}
+
+	/**
 	 * A database value as a whole number.
 	 *
 	 * @param mixed $value Raw value.
@@ -459,20 +526,24 @@ final class TicketTransaction {
 	private static function session_is_free( bool $mariadb ): bool {
 		global $wpdb;
 		if ( null !== self::$probe ) {
-			$answer = ( self::$probe )( 'session' );
-			$auto   = is_array( $answer ) ? self::whole( $answer['autocommit'] ?? null ) : null;
-			$in_tx  = is_array( $answer ) ? ( self::whole( $answer['in_transaction'] ?? null ) ?? 0 ) : 0;
-		} elseif ( $mariadb ) {
-			self::clear_error();
-			$row   = $wpdb->get_row( 'SELECT @@autocommit, @@in_transaction', ARRAY_N ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$auto  = ! self::failed() && is_array( $row ) ? self::whole( $row[0] ?? null ) : null;
-			$in_tx = is_array( $row ) ? ( self::whole( $row[1] ?? null ) ?? 0 ) : 0;
+			$answer   = ( self::$probe )( 'session' );
+			$auto     = is_array( $answer ) ? self::whole( $answer['autocommit'] ?? null ) : null;
+			$in_tx    = is_array( $answer ) ? self::whole( $answer['in_transaction'] ?? null ) : null;
+			$settable = ! is_array( $answer ) || false !== ( $answer['settable'] ?? true );
 		} else {
 			self::clear_error();
-			$raw   = $wpdb->get_var( 'SELECT @@autocommit' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$auto  = ! self::failed() && null !== $raw ? (int) $raw : null;
-			$in_tx = 0;
+			if ( $mariadb ) {
+				$row   = $wpdb->get_row( 'SELECT @@autocommit, @@in_transaction', ARRAY_N ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$auto  = ! self::failed() && is_array( $row ) ? self::whole( $row[0] ?? null ) : null;
+				$in_tx = ! self::failed() && is_array( $row ) ? self::whole( $row[1] ?? null ) : null;
+			} else {
+				$raw   = $wpdb->get_var( 'SELECT @@autocommit' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$auto  = ! self::failed() ? self::whole( $raw ) : null;
+				$in_tx = 0;
+			}
+			$settable = 1 === $auto && self::transaction_is_settable();
 		}
-		return 1 === $auto && 0 === $in_tx;
+		// Fails closed: an answer that is missing counts as "not free".
+		return 1 === $auto && ( ! $mariadb || 0 === $in_tx ) && $settable;
 	}
 }
