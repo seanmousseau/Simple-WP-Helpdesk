@@ -65,6 +65,7 @@ final class RepliesAttachmentRouteTest extends TestCase {
 		$this->user_id     = 0;
 		$this->roles       = array();
 
+		WP_Mock::userFunction( 'is_multisite', array( 'return' => false ) );
 		WP_Mock::userFunction( 'rest_url', array( 'return' => fn( string $p = '' ) => 'https://example.com/wp-json/' . ltrim( $p, '/' ) ) );
 		WP_Mock::userFunction(
 			'wp_get_upload_dir',

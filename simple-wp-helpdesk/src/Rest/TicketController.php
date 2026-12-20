@@ -414,6 +414,18 @@ class TicketController extends WP_REST_Controller {
 			return new WP_REST_Response( array( 'error' => 'not_found' ), 404 );
 		}
 
+		// Refused before anything is uploaded or the version is claimed.
+		// Measured as the helper stores it (wp_kses_post can lengthen the text).
+		if ( swh_reply_too_long( wp_kses_post( $body ) ) ) {
+			return new WP_REST_Response(
+				array(
+					'error'   => 'reply_too_long',
+					'message' => swh_reply_too_long_message(),
+				),
+				400
+			);
+		}
+
 		// Upload first so the reply helper stores the files before it fires
 		// `swh_ticket_replied`. If the insert fails, this request's uploads
 		// are deleted again below, so a failed reply leaves no stray file.
@@ -611,7 +623,7 @@ class TicketController extends WP_REST_Controller {
 			$author      = $author_id > 0 ? get_userdata( $author_id ) : null;
 			$comment_id  = (int) $c->comment_ID;
 			$meta_raw    = get_comment_meta( $comment_id, '_is_internal_note', true );
-			$is_internal = is_string( $meta_raw ) && '1' === $meta_raw;
+			$is_internal = \swh_is_internal_note_flag( $meta_raw );
 
 			$attach_raw   = get_comment_meta( $comment_id, '_attachments', true );
 			$attach_orig  = get_comment_meta( $comment_id, '_swh_reply_orignames', true );

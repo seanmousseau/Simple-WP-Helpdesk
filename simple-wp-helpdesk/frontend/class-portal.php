@@ -48,6 +48,58 @@ function swh_portal_v2_enqueue_assets(): void {
 }
 
 /**
+ * Reads the file URLs of one attachment meta value (an array, or one URL in the older formats).
+ *
+ * @since 4.2.3
+ * @param mixed $value Meta value as WordPress returns it.
+ * @return string[] URLs, no empty entries.
+ */
+function swh_portal_meta_file_urls( $value ): array {
+	$list = is_array( $value ) ? $value : array( $value );
+	return array_values( array_filter( $list, static fn( $url ): bool => is_string( $url ) && '' !== $url ) );
+}
+
+/**
+ * The download chips of one message of the portal v2 thread.
+ *
+ * Keeps only files in the plugin's folder (swh_plugin_file_name()), the same files the file
+ * gate can serve, and links each through the proxy that carries the ticket token; a raw uploads
+ * URL is never returned. The caller applies the gate's reply rules (internal and parked rows).
+ * The label is the original name when the map has one, else the stored name. The name maps are
+ * passed in: swh_original_file_name() would query the replies once per file.
+ *
+ * @since 4.2.3
+ * @param int              $ticket_id Ticket post ID.
+ * @param array<int,mixed> $urls Stored file URLs of the message.
+ * @param mixed            $names     Stored URL => original name map (anything else is ignored).
+ * @return array<int,array{name:string,url:string}>
+ */
+function swh_portal_message_files( int $ticket_id, array $urls, $names ): array {
+	$files = array();
+	$seen  = array();
+	foreach ( $urls as $url ) {
+		if ( ! is_string( $url ) ) {
+			continue;
+		}
+		$stored = swh_plugin_file_name( $url );
+		if ( '' === $stored || isset( $seen[ $stored ] ) ) {
+			continue;
+		}
+		$proxy = swh_get_file_proxy_url( $url, $ticket_id );
+		if ( ! str_contains( (string) $proxy, 'swh_file=' ) ) {
+			continue; // No ticket token: the helper returned the raw uploads URL, which is never shown.
+		}
+		$seen[ $stored ] = true;
+		$label           = is_array( $names ) && isset( $names[ $url ] ) && is_string( $names[ $url ] ) && '' !== $names[ $url ] ? $names[ $url ] : $stored;
+		$files[]         = array(
+			'name' => $label,
+			'url'  => (string) $proxy,
+		);
+	}
+	return $files;
+}
+
+/**
  * Render the messenger-style thread for Portal v2.
  *
  * Treats the ticket's post body as the first synthetic customer message,
@@ -68,6 +120,9 @@ function swh_portal_render_thread( int $ticket_id ): string {
 	$meta_email     = get_post_meta( $ticket_id, '_ticket_email', true );
 	$customer_email = is_string( $meta_email ) ? $meta_email : '';
 
+	// Same rule as the file gate: a ticket that retention parked offers no files.
+	$parked = metadata_exists( 'post', $ticket_id, '_swh_retention_retry_after' );
+
 	$messages = array(
 		array(
 			'id'       => 0,
@@ -75,6 +130,14 @@ function swh_portal_render_thread( int $ticket_id ): string {
 			'body'     => $post->post_content,
 			'date_gmt' => $post->post_date_gmt,
 			'is_staff' => false,
+			'files'    => $parked ? array() : swh_portal_message_files(
+				$ticket_id,
+				array_merge(
+					swh_portal_meta_file_urls( get_post_meta( $ticket_id, '_ticket_attachments', true ) ),
+					swh_portal_meta_file_urls( get_post_meta( $ticket_id, '_ticket_attachment_url', true ) )
+				),
+				get_post_meta( $ticket_id, '_swh_attachment_orignames', true )
+			),
 		),
 	);
 
@@ -93,16 +156,31 @@ function swh_portal_render_thread( int $ticket_id ): string {
 				continue;
 			}
 			$internal_meta = get_comment_meta( (int) $c->comment_ID, '_is_internal_note', true );
-			$is_internal   = is_string( $internal_meta ) && '1' === $internal_meta;
+			// Same rule as the file gate: any value but '' and '0' is a staff-only note.
+			$is_internal = swh_is_internal_note_flag( $internal_meta );
 			if ( $is_internal ) {
 				continue;
 			}
+			$comment_id = (int) $c->comment_ID;
+			// Files follow the file gate too: a parked reply shows none.
+			$files = array();
+			if ( ! $parked && ! metadata_exists( 'comment', $comment_id, '_swh_retention_retry_after' ) ) {
+				$files = swh_portal_message_files(
+					$ticket_id,
+					array_merge(
+						swh_portal_meta_file_urls( get_comment_meta( $comment_id, '_attachments', true ) ),
+						swh_portal_meta_file_urls( get_comment_meta( $comment_id, '_attachment_url', true ) )
+					),
+					get_comment_meta( $comment_id, '_swh_reply_orignames', true )
+				);
+			}
 			$messages[] = array(
-				'id'       => (int) $c->comment_ID,
+				'id'       => $comment_id,
 				'author'   => $c->comment_author,
 				'body'     => $c->comment_content,
 				'date_gmt' => $c->comment_date_gmt,
 				'is_staff' => (int) $c->user_id > 0,
+				'files'    => $files,
 			);
 		}
 	}
@@ -208,11 +286,13 @@ function swh_render_client_portal() {
 		// only the close-success message renders — no DOM emission, no AJAX surface.
 		$csat_enabled = (bool) swh_get_option( 'portal', 'csat_enabled', true );
 		if ( $csat_enabled ) {
-			$csat_nonce  = wp_create_nonce( 'swh_csat_' . $ticket_id );
-			$csat_prompt = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
-			$csat_thanks = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
-			$csat_skip   = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
-			echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '" data-success="' . esc_attr( $close_msg ) . '">';
+			/* translators: %d: the star rating the client gave, 1 to 5 */
+			$csat_rated_text = __( 'Your rating: %d of 5', 'simple-wp-helpdesk' );
+			$csat_nonce      = wp_create_nonce( 'swh_csat_' . $ticket_id );
+			$csat_prompt     = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
+			$csat_thanks     = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
+			$csat_skip       = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
+			echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '" data-rated-text="' . esc_attr( $csat_rated_text ) . '" data-error-text="' . esc_attr( __( 'Your rating could not be saved. Please try again.', 'simple-wp-helpdesk' ) ) . '" data-success="' . esc_attr( $close_msg ) . '">';
 			echo '<p style="margin:0 0 10px 0;"><strong>' . esc_html( $csat_prompt ) . '</strong></p>';
 			echo '<div class="swh-csat-stars">';
 			for ( $i = 1; $i <= 5; $i++ ) {
@@ -232,6 +312,11 @@ function swh_render_client_portal() {
 		if ( swh_check_antispam( false ) ) {
 			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
+		} elseif ( swh_reply_too_long( __( 'TICKET RE-OPENED:', 'simple-wp-helpdesk' ) . " \n" . ( isset( $_POST['ticket_reopen_text'] ) && is_string( $_POST['ticket_reopen_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reopen_text'] ) ) : '' ) ) ) {
+			// Measured with the prefix the stored line gets. Refused before the ticket is
+			// re-opened or any file is stored, so the ticket stays closed and the lock is released.
+			swh_release_rate_limit( $rl_key );
+			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply is too long. The limit is 64 KB.', 'simple-wp-helpdesk' ) . '</div>';
 		} else {
 			$reply_text = isset( $_POST['ticket_reopen_text'] ) && is_string( $_POST['ticket_reopen_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reopen_text'] ) ) : '';
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
@@ -288,11 +373,19 @@ function swh_render_client_portal() {
 			$data['status'] = $reopened_status;
 		} // end anti-spam else
 	} elseif ( $is_post_action && isset( $_POST['swh_user_reply_submit'], $_POST['swh_reply_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( is_string( $_POST['swh_reply_nonce'] ) ? $_POST['swh_reply_nonce'] : '' ) ), 'swh_user_reply' ) ) {
-		if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		$reply_text = isset( $_POST['ticket_reply_text'] ) && is_string( $_POST['ticket_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reply_text'] ) ) : '';
+		if ( 0 === strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
+			// A Closed ticket takes no reply; the client reopens it first. Nothing is stored.
+			swh_release_rate_limit( $rl_key );
+			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'This ticket is closed. Reopen it to send a reply.', 'simple-wp-helpdesk' ) . '</div>';
+		} elseif ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 			swh_release_rate_limit( $rl_key );
 			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ) ) . '</div>';
+		} elseif ( swh_reply_too_long( $reply_text ) ) {
+			// Refused before any file is stored; nothing was saved, so the lock is released.
+			swh_release_rate_limit( $rl_key );
+			echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html__( 'Your reply is too long. The limit is 64 KB.', 'simple-wp-helpdesk' ) . '</div>';
 		} else {
-			$reply_text = isset( $_POST['ticket_reply_text'] ) && is_string( $_POST['ticket_reply_text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['ticket_reply_text'] ) ) : '';
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			$reply_files     = isset( $_FILES['swh_user_reply_attachments'] ) && is_array( $_FILES['swh_user_reply_attachments'] ) ? $_FILES['swh_user_reply_attachments'] : array();
 			$reply_orignames = null;
@@ -374,11 +467,13 @@ function swh_render_client_portal() {
 	$rated_meta    = get_post_meta( $ticket_id, '_ticket_csat', true );
 	$already_rated = is_scalar( $rated_meta ) ? (string) $rated_meta : '';
 	if ( $is_closed && $csat_enabled && '' === $already_rated ) {
-		$csat_nonce  = wp_create_nonce( 'swh_csat_' . $ticket_id );
-		$csat_prompt = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
-		$csat_thanks = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
-		$csat_skip   = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
-		echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '">';
+		/* translators: %d: the star rating the client gave, 1 to 5 */
+		$csat_rated_text = __( 'Your rating: %d of 5', 'simple-wp-helpdesk' );
+		$csat_nonce      = wp_create_nonce( 'swh_csat_' . $ticket_id );
+		$csat_prompt     = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
+		$csat_thanks     = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
+		$csat_skip       = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
+		echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '" data-rated-text="' . esc_attr( $csat_rated_text ) . '" data-error-text="' . esc_attr( __( 'Your rating could not be saved. Please try again.', 'simple-wp-helpdesk' ) ) . '">';
 		echo '<p style="margin:0 0 10px 0;"><strong>' . esc_html( $csat_prompt ) . '</strong></p>';
 		echo '<div class="swh-csat-stars">';
 		for ( $i = 1; $i <= 5; $i++ ) {
@@ -394,8 +489,14 @@ function swh_render_client_portal() {
 	include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/header.php';
 	// @phpstan-ignore-next-line include.fileNotFound
 	include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/thread.php';
-	// @phpstan-ignore-next-line include.fileNotFound
-	include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/composer.php';
+	// A Closed ticket takes no reply: the client reopens it first (decision 9).
+	if ( $is_closed ) {
+		// @phpstan-ignore-next-line include.fileNotFound
+		include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/closed.php';
+	} else {
+		// @phpstan-ignore-next-line include.fileNotFound
+		include SWH_PLUGIN_DIR . 'frontend/templates/portal-v2/composer.php';
+	}
 	echo '</div>';
 }
 
@@ -681,6 +782,13 @@ function swh_handle_portal_v2_reply() {
 		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
 	}
 
+	// A Closed ticket takes no reply; the client reopens it first. Refused before any file is stored.
+	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
+	if ( 0 === strcasecmp( $meta_status, $closed_status ) ) {
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( __( 'This ticket is closed. Reopen it to send a reply.', 'simple-wp-helpdesk' ), 409, $portal_url );
+	}
+
 	if ( '' === $reply_text && array() === swh_normalize_files_array( $attach_files ) ) {
 		swh_release_rate_limit( $rl_key );
 		swh_portal_v2_refuse( __( 'Please type a message or attach a file.', 'simple-wp-helpdesk' ), 400, $portal_url );
@@ -689,6 +797,12 @@ function swh_handle_portal_v2_reply() {
 	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
 		swh_release_rate_limit( $rl_key );
 		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// Refused before any file is stored; nothing was saved, so the lock is released.
+	if ( swh_reply_too_long( $reply_text ) ) {
+		swh_release_rate_limit( $rl_key );
+		swh_portal_v2_refuse( __( 'Your reply is too long. The limit is 64 KB.', 'simple-wp-helpdesk' ), 400, $portal_url );
 	}
 
 	// Upload first so the helper stores the files before it fires the event.
@@ -758,6 +872,7 @@ function swh_handle_portal_v2_reply() {
 				'comment_id' => $comment_id,
 				'body'       => $reply_body,
 				'notice'     => $notice,
+				'files'      => metadata_exists( 'post', $ticket_id, '_swh_retention_retry_after' ) ? array() : swh_portal_message_files( $ticket_id, $attach_urls, $attach_names ),
 			)
 		);
 	}
@@ -815,6 +930,17 @@ function swh_handle_portal_v2_close() {
 			exit;
 		}
 		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
+	}
+
+	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		swh_release_rate_limit( 'portal_close_' . $ticket_id );
+		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// The double-click shortcut above covers a repeat; any other wrong-state request is refused.
+	if ( 0 === strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
+		swh_release_rate_limit( 'portal_close_' . $ticket_id );
+		swh_portal_v2_refuse( __( 'This ticket is already closed.', 'simple-wp-helpdesk' ), 403, $portal_url );
 	}
 
 	$ticket_name = swh_get_string_meta( $ticket_id, '_ticket_name' );
@@ -901,6 +1027,17 @@ function swh_handle_portal_v2_reopen() {
 			exit;
 		}
 		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
+	}
+
+	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		swh_release_rate_limit( 'portal_reopen_' . $ticket_id );
+		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// The double-click shortcut above covers a repeat; any other wrong-state request is refused.
+	if ( 0 !== strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
+		swh_release_rate_limit( 'portal_reopen_' . $ticket_id );
+		swh_portal_v2_refuse( __( 'This ticket is not closed.', 'simple-wp-helpdesk' ), 403, $portal_url );
 	}
 
 	$reopened_status = swh_get_string_option( 'swh_reopened_status', is_string( $defs['swh_reopened_status'] ) ? $defs['swh_reopened_status'] : '' );

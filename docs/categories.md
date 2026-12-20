@@ -75,6 +75,7 @@ Per-category reports are on the v4.x roadmap — see the [project roadmap](https
 - **Keep your category list short.** Three to seven top-level categories works well; more than that and operators struggle to pick consistently.
 - **Use the hierarchy when it helps reporting**, not just for organization. Sub-categories are useful when you want to know "how much of our Technical Support volume is Network Issues vs Software Bugs" — but only if you'll actually use that breakdown.
 - **Auto-assignment rules apply at ticket creation only**, not on later category changes. If you change a ticket's category after submission, the assignee doesn't change automatically.
+- **Uninstalling with delete-on-uninstall removes all categories.** A factory reset keeps them.
 
 ---
 

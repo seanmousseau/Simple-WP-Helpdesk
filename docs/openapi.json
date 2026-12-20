@@ -467,7 +467,7 @@
           "Replies"
         ],
         "summary": "Append a reply",
-        "description": "Inserts a `helpdesk_reply` comment via the canonical\n`swh_insert_helpdesk_reply()` helper (invariant #20). Requires `write`\nscope. Set `is_internal_note=true` to file a staff-only note.\n",
+        "description": "Inserts a `helpdesk_reply` comment via the canonical\n`swh_insert_helpdesk_reply()` helper (invariant #20). Requires `write`\nscope. Set `is_internal_note=true` to file a staff-only note. A body over\n64 KB (65,535 bytes, counted in bytes, not characters) answers 400 with\n`data.errors.body`; nothing is stored.\n",
         "operationId": "createReply",
         "requestBody": {
           "required": true,
@@ -920,6 +920,18 @@
                     "status": 400,
                     "errors": {
                       "requester_email": "A valid requester_email is required."
+                    }
+                  }
+                }
+              },
+              "reply-too-long": {
+                "value": {
+                  "code": "swh_rest_validation_failed",
+                  "message": "Validation failed.",
+                  "data": {
+                    "status": 400,
+                    "errors": {
+                      "body": "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
                     }
                   }
                 }

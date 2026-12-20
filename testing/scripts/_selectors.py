@@ -228,7 +228,13 @@ def portal_close_button(page: Page) -> Locator:
 
 
 def portal_reopen_button(page: Page) -> Locator:
-    return portal_root(page).get_by_role("button", name="Reopen ticket")
+    """The Reopen item in the header menu (a Closed ticket also has the notice button, below)."""
+    return portal_root(page).locator('.swh-portal-v2-menu button[data-action="reopen"]')
+
+
+def portal_closed_reopen_button(page: Page) -> Locator:
+    """The Reopen button of the closed notice that replaces the reply box (4.2.3)."""
+    return portal_root(page).locator(".swh-portal-v2-closed button[type=submit]")
 
 
 # ---------- Generic ----------

@@ -28,13 +28,13 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 	public function test_hash_equals_call_sites_are_present(): void {
 		$pattern = '/hash_equals\s*\(/';
 		// Allow-list — every legitimate constant-time comparison in the plugin:
-		//   class-portal.php:143 — portal page render
-		//   class-portal.php:656 — portal reply
-		//   class-portal.php:798 — portal close
-		//   class-portal.php:884 — portal reopen
-		//   class-portal.php:965 — portal v2 CSAT redirect
-		//   class-ticket.php:313 — merged-file grant fingerprint (a file hash, not a token)
-		//   class-ticket.php:449 — file proxy token check
+		//   class-portal.php:221 — portal page render
+		//   class-portal.php:757 — portal reply
+		//   class-portal.php:913 — portal close
+		//   class-portal.php:1010 — portal reopen
+		//   class-portal.php:1102 — portal v2 CSAT redirect
+		//   class-ticket.php:434 — merged-file grant fingerprint (a file hash, not a token)
+		//   class-ticket.php:570 — file proxy token check
 		//   class-email.php:249  — inbound-email bearer auth
 		//   class-email.php:312  — inbound-email From-address match
 		//   src/Rest/ApiKeys.php:157 — API key prefix comparison (v4.1.0 #365;
@@ -44,13 +44,13 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		// the portal v2 wrapper added an unconditional CSAT render block to close
 		// the gap that the v4.0.3 settings UI couldn't surface; no semantic change.
 		$allow = array(
-			'frontend/class-portal.php:143',
-			'frontend/class-portal.php:656',
-			'frontend/class-portal.php:798',
-			'frontend/class-portal.php:884',
-			'frontend/class-portal.php:965',
-			'includes/class-ticket.php:313',
-			'includes/class-ticket.php:449',
+			'frontend/class-portal.php:221',
+			'frontend/class-portal.php:757',
+			'frontend/class-portal.php:913',
+			'frontend/class-portal.php:1010',
+			'frontend/class-portal.php:1102',
+			'includes/class-ticket.php:434',
+			'includes/class-ticket.php:570',
 			'includes/class-email.php:249',
 			'includes/class-email.php:312',
 			'src/Rest/ApiKeys.php:157',

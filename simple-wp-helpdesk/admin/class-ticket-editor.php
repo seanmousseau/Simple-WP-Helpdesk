@@ -88,6 +88,39 @@ function swh_add_reply_failed_arg( $location ) {
 }
 
 /**
+ * Adds the flag that makes the editor say the internal note was too long.
+ *
+ * @since 4.2.3
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_note_too_long_arg( $location ) {
+	return add_query_arg( array( 'swh_note_failed' => 'too_long' ), is_string( $location ) ? $location : '' );
+}
+
+/**
+ * Adds the flag that makes the editor say the reply was too long.
+ *
+ * @since 4.2.3
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_reply_too_long_arg( $location ) {
+	return add_query_arg( array( 'swh_reply_failed' => 'too_long' ), is_string( $location ) ? $location : '' );
+}
+
+/**
+ * Tells whether the last reply insert was refused for length.
+ *
+ * @since 4.2.3
+ * @return bool
+ */
+function swh_last_reply_error_is_too_long(): bool {
+	$error = swh_insert_helpdesk_reply_last_error();
+	return isset( $error['body'] ) && swh_reply_too_long_message() === $error['body'];
+}
+
+/**
  * Hooks into admin_notices to tell staff that an internal note was not saved.
  *
  * @since 4.2.0
@@ -107,8 +140,14 @@ function swh_note_not_saved_notice() {
 	if ( ! isset( $_GET['swh_note_failed'] ) ) {
 		return;
 	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	$reason = is_string( $_GET['swh_note_failed'] ) ? sanitize_key( wp_unslash( $_GET['swh_note_failed'] ) ) : '';
 	echo '<div class="notice notice-error is-dismissible"><p>';
-	echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	if ( 'too_long' === $reason ) {
+		echo esc_html__( 'The note is too long (limit 64 KB). Shorten it and save it again.', 'simple-wp-helpdesk' );
+	} else {
+		echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	}
 	echo '</p></div>';
 }
 
@@ -126,8 +165,14 @@ function swh_reply_not_saved_notice() {
 	if ( ! isset( $_GET['swh_reply_failed'] ) ) {
 		return;
 	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	$reason = is_string( $_GET['swh_reply_failed'] ) ? sanitize_key( wp_unslash( $_GET['swh_reply_failed'] ) ) : '';
 	echo '<div class="notice notice-error is-dismissible"><p>';
-	echo esc_html__( 'The reply was not saved or sent. Please send it again.', 'simple-wp-helpdesk' );
+	if ( 'too_long' === $reason ) {
+		echo esc_html__( 'The reply is too long (limit 64 KB). Shorten it and send it again.', 'simple-wp-helpdesk' );
+	} else {
+		echo esc_html__( 'The reply was not saved or sent. Please send it again.', 'simple-wp-helpdesk' );
+	}
 	echo '</p></div>';
 }
 
@@ -747,7 +792,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		);
 		if ( ! $note_saved ) {
 			// Tell the staff member after the redirect; the note text is gone with the request.
-			add_filter( 'redirect_post_location', 'swh_add_note_failed_arg', 20 );
+			add_filter( 'redirect_post_location', swh_last_reply_error_is_too_long() ? 'swh_add_note_too_long_arg' : 'swh_add_note_failed_arg', 20 );
 		}
 	}
 
@@ -769,9 +814,11 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// pre-uploaded URL set so the admin path remains the one place that
 		// owns the $_FILES pipeline.
 		$tech_skipped = 0;
+		// Measured as the helper stores it; refused before any file is uploaded.
+		$reply_too_long = swh_reply_too_long( wp_kses_post( $reply_text ) );
 		// $_FILES array is validated and sanitized inside swh_handle_multiple_uploads(); cannot apply sanitize_text_field() to a file array.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$attach_urls = ! empty( $files_raw ) ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
+		$attach_urls = ! empty( $files_raw ) && ! $reply_too_long ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
 
 		// v4.1.0 Phase 4: route through the canonical reply-insert helper
 		// (invariant #20). dispatch_email=false because the admin path emits
@@ -779,7 +826,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// Only mark $just_replied true when the canonical insert helper
 		// confirms success — otherwise email branching below would fire
 		// "user reply" messages without an actual reply persisted.
-		$reply_result = swh_insert_helpdesk_reply(
+		$reply_result = $reply_too_long ? false : swh_insert_helpdesk_reply(
 			$post_id,
 			array(
 				'body'             => $reply_text,
@@ -805,7 +852,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 			swh_discard_uploads( $attach_urls );
 			$attach_urls = array();
 			// Tell the staff member after the redirect; the reply text is gone with the request.
-			add_filter( 'redirect_post_location', 'swh_add_reply_failed_arg', 20 );
+			add_filter( 'redirect_post_location', $reply_too_long || swh_last_reply_error_is_too_long() ? 'swh_add_reply_too_long_arg' : 'swh_add_reply_failed_arg', 20 );
 		}
 	}
 

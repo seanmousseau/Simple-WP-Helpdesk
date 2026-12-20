@@ -168,6 +168,19 @@ Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are n
 
 > ⚠️ Anyone who can manage webhooks can make your server send requests to these hosts. Add only hosts you control.
 
+### `swh_file_search_dirs`
+
+*Since 4.2.3.* Add an uploads folder where older ticket files can still be found, for example after you moved the uploads folder.
+
+```php
+add_filter( 'swh_file_search_dirs', function( array $dirs ): array {
+    $dirs[] = '/var/www/old-uploads'; // Holds a swh-helpdesk/ folder.
+    return $dirs;
+} );
+```
+
+**Parameters:** `$dirs` (array) — uploads folders, the current one first. Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that folder. A later folder is used only when the file does not exist in the earlier ones.
+
 ---
 
 ## Actions
@@ -332,7 +345,7 @@ add_action( 'swh_sla_breached', function ( int $ticket_id, int $minutes_over ) {
 
 *Since 3.7.0.*
 
-Fires after a client successfully submits a CSAT rating via the post-close prompt.
+Fires after a client successfully submits a CSAT rating via the post-close prompt. It fires once per closure: a ticket that is already rated refuses a second rating (HTTP 409) and the hook does not fire again. Reopening the ticket clears the rating, so the next close can be rated and fires it again.
 
 ```php
 add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {

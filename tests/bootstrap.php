@@ -24,7 +24,10 @@ define( 'MINUTE_IN_SECONDS', 60 );
 define( 'SWH_PLUGIN_DIR', dirname( __DIR__ ) . '/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_URL', 'https://example.com/wp-content/plugins/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_FILE', SWH_PLUGIN_DIR . 'simple-wp-helpdesk.php' );
+// A content folder of its own, so the uploads-folder fallbacks can be tested on disk.
+define( 'WP_CONTENT_DIR', sys_get_temp_dir() . '/swh-wp-content-' . getmypid() );
 define( 'SWH_VERSION', '4.2.2' );
+define( 'SWH_REPLY_MAX_BYTES', 65535 );
 
 WP_Mock::setUsePatchwork( false );
 WP_Mock::bootstrap();
@@ -467,6 +470,22 @@ if ( ! function_exists( 'wp_unslash' ) ) {
 			return array_map( 'wp_unslash', $value );
 		}
 		return is_string( $value ) ? stripslashes( $value ) : $value;
+	}
+}
+
+if ( ! function_exists( 'wp_slash' ) ) {
+	/**
+	 * Stub: mirror WP core's `wp_slash()` — arrays get mapped, strings get
+	 * `addslashes()`, everything else passes through.
+	 *
+	 * @param mixed $value Input value.
+	 * @return mixed
+	 */
+	function wp_slash( $value ) {
+		if ( is_array( $value ) ) {
+			return array_map( 'wp_slash', $value );
+		}
+		return is_string( $value ) ? addslashes( $value ) : $value;
 	}
 }
 

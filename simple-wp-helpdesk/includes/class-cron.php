@@ -262,6 +262,7 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		return true;
 	}
 	if ( $damaged ) {
+		swh_record_damaged_attachment_list( $ticket_id, false );
 		swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 	} elseif ( $urls || $legacy_id ) {
 		/* translators: %d: number of days for retention */
@@ -412,6 +413,7 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 			continue;
 		}
 		if ( $damaged ) {
+			swh_record_damaged_attachment_list( $ticket_id, false );
 			swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 		} elseif ( $urls ) {
 			/* translators: 1: date and time of the reply, 2: number of days for retention */
@@ -453,7 +455,8 @@ function swh_keep_only_failed_files( string $type, int $id, array $failed, bool 
 		);
 	$ok   = true;
 	$get  = static fn( string $key ) => $post ? get_post_meta( $id, $key, true ) : get_comment_meta( $id, $key, true );
-	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
+	// Meta values are unslashed on write: slash first so a backslash in a kept name survives.
+	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, wp_slash( $value ) ) : false !== update_comment_meta( $id, $key, wp_slash( $value ) );
 	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
 
 	$failed = array_values( array_unique( $failed ) );
@@ -513,6 +516,7 @@ function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool
  *
  * A failed trim or a failed write never removes the marker: the value written before the
  * purge (0) stays, so the row stays selectable and its files stay hidden from clients.
+ * A failed trim is logged once, by swh_keep_only_failed_files(); this function logs only a failed write.
  *
  * @since 4.2.2
  * @param string $type      `post` (a ticket) or `comment` (a reply).
@@ -523,13 +527,10 @@ function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool
  */
 function swh_defer_retention_row( string $type, int $id, bool $trimmed, int $ticket_id = 0 ): void {
 	$what = 'post' === $type ? 'ticket' : 'reply';
-	if ( ! $trimmed ) {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-		error_log( sprintf( 'Simple WP Helpdesk: the file list of %s %d (ticket %d) was not cut down; its marker stays.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
-	}
+	// A failed trim was logged by swh_keep_only_failed_files(); only the retry-time write is logged here.
 	if ( ! swh_mark_retention_row( $type, $id, time() + DAY_IN_SECONDS ) ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %s %d could not be stored; it is tried again on the next run.', $what, $id ) );
+		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %1$s %2$d (ticket %3$d) could not be stored; it is tried again on the next run.%4$s', $what, $id, 0 === $ticket_id ? $id : $ticket_id, $trimmed ? '' : ' Its file list is not cut either, so its files stay hidden from clients.' ) );
 	}
 }
 
@@ -572,6 +573,8 @@ function swh_mark_retention_row( string $type, int $id, int $value ): bool {
  * @return void
  */
 function swh_add_retention_note( int $ticket_id, string $text ): void {
+	// A note longer than a comment can hold is cut (never splitting a character) rather than lost.
+	$text       = swh_utf8_cut( $text, SWH_REPLY_MAX_BYTES );
 	$comment_id = wp_insert_comment(
 		array(
 			'comment_post_ID'  => $ticket_id,

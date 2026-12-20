@@ -13,13 +13,26 @@ starting from the next release after 1.8.
 ### Added
 
 - A Satisfaction (CSAT) tile in Reports (average rating and number of ratings for tickets created in the range).
+- Portal v2 lists each reply's attachments, with their original file names.
+- A closed ticket in the portal shows a "Reopen ticket" notice in place of the reply box.
+- Site Health reports tickets whose attachment list was damaged.
+- New filter `swh_file_search_dirs` adds folders to search for old ticket files.
 
 ### Changed
 
+- A second rating of a closed ticket is refused (HTTP 409) and the portal shows the stored rating ("Your rating: N of 5"). The Reports CSAT tile no longer counts a ticket that was merged into another.
 - Report change chips now show green or red (with an arrow and hidden text) for open backlog, resolution time and first-response time; "(30d)" labels removed.
 
 ### Fixed
 
+- Replies longer than 64 KB (65,535 bytes) are refused with a clear message in the admin, the portal, the inbox drawer and REST; an over-long inbound email is saved shortened with a note.
+- A closed ticket can be rated once; reopening it allows a new rating after the next close.
+- Portal v2 close and reopen now run the anti-spam check and refuse a ticket that is already in the target state.
+- Permanently deleting or emptying the trash of tickets now deletes their uploaded files.
+- Files of old tickets are found again after the uploads folder was renamed or the site became multisite.
+- Uninstall removes personal inbox views and ticket categories.
+- Merging tickets keeps the HTML of replies and notes, and a merged ticket's old file link keeps the original file name.
+- Greek labels ending in a capital sigma now match their lower-case form. `ς` and `σ` count as one letter, and a settings list that holds both forms of one label is refused as a collision.
 - In the command palette, Enter opens the highlighted result and the arrow keys move through the list.
 - Inbox ticket rows show a visible focus ring.
 - The ticket drawer takes keyboard focus when it opens, keeps Tab inside it and returns focus to the row when it closes.

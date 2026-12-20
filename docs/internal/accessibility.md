@@ -16,6 +16,7 @@ The plugin targets **WCAG 2.2 Level AA** across both light and dark themes, in b
 - **Heading hierarchy** has been audited — no skipped levels, no duplicate `<h1>` across portal or admin views.
 - **Helper `swh_render_empty_state( $title, $desc, $icon_svg_path, $heading_level = 'h2' )`** so every empty-state emits the correct heading level for its surrounding context.
 - **Internal-note contrast** raised from AA (4.5:1) to AAA (7:1) on the amber background.
+- **Rating shown as text:** a closed, rated ticket reads `Your rating: N of 5` (the stars are `aria-hidden`; colour never carries the value alone). A refused second rating (409) moves focus to the same message area.
 - **Focus management on dialogs and transitions:** CSAT submit moves focus to the thank-you message; portal token expiry moves focus to the lookup form; modal Esc returns focus to the trigger.
 - **Logical CSS properties** (`margin-inline-*`, `padding-block-*`) so RTL locales render correctly.
 
@@ -117,6 +118,17 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] While a reply is being sent, the Remove buttons of the chosen files are disabled (with the `disabled` attribute), so a file cannot be dropped from a request that is already running. They work again when the request ends.
 - [x] A reply with no answer after 120 seconds ends the wait. The same `role="alert"` box says the reply may already be sent and asks the client to check the conversation first. The text and files stay, and nothing is sent again by the page.
 - [x] The text and the chosen files stay after a failure.
+
+#### Portal v2 closed notice (`.swh-portal-v2-closed`, 4.2.3)
+
+- [x] On a Closed ticket the notice replaces the reply box: the text `This ticket is closed.` and a real `<button type="submit">` named `Reopen ticket`, reachable by Tab and usable with Enter or Space. No hidden or disabled reply field is left behind.
+- [x] The text and the button meet the contrast rules in light and dark, classic and violet (section 94), with no new colours; the focus ring is the 2px `--swh-primary` outline.
+
+#### Portal v2 download chips (`.swh-msg-file`, 4.2.3)
+
+- [x] A chip is a real link in a list (`ul.swh-msg-files`), reachable by Tab, with the accessible name `Download <file name>` (`aria-label`, translated).
+- [x] The text meets 4.5:1 on the chip and the focus ring (`:focus-visible`, 2px, `--swh-primary`) meets 3:1 against the thread, in light and dark, classic and violet (section 94). The ring colour is `--swh-primary` in light too, not the shared #005fcc, which fails 3:1 on the dark surface.
+- [x] A long name wraps (`overflow-wrap: anywhere`) so a chip never overflows the 375 px layout.
 
 #### Inbox rows (`.swh-inbox-row`, 4.2.3)
 

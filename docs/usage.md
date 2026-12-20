@@ -23,7 +23,7 @@ You will receive an email confirmation containing a secure tracking link unique 
 
 1. Open the confirmation email and click the secure tracking link.
 2. Your private ticket portal shows the current status, priority, and the full conversation history. Reply timestamps display as relative times ("3 hours ago", "Yesterday", etc.) with the exact date shown on hover.
-3. To reply, type your message in the reply box, optionally attach files, and click **Send Reply**. You can also send files without a message. If the reply could not be sent, an error tells you why. With JavaScript enabled, your text and files stay in the reply box so you can try again. Without JavaScript, you see a message page with a link back to the ticket, and you must enter the reply again.
+3. To reply, type your message in the reply box, optionally attach files, and click **Send Reply**. You can also send files without a message. Files attached to a message appear under it as download links; click one to download the file. If the reply could not be sent, an error tells you why. A reply over 64 KB is refused with a message and can be shortened and sent again. With JavaScript enabled, your text and files stay in the reply box so you can try again. Without JavaScript, you see a message page with a link back to the ticket, and you must enter the reply again.
 
 ### My Tickets Dashboard
 
@@ -37,7 +37,7 @@ After closing, you may be shown a 1–5 star satisfaction prompt. Rating is opti
 
 ### Re-Opening a Ticket
 
-If a ticket is **Closed** but your issue is unresolved, the standard reply form is replaced with a **Re-Open Ticket** form. You can optionally explain why you need it re-opened, but submitting without a message is also accepted. The ticket status is updated and the support team is notified.
+If a ticket is **Closed** but your issue is unresolved, the reply box is replaced with the notice **This ticket is closed.** and a **Reopen ticket** button (the ⋮ menu has the same action). You cannot reply to a Closed ticket until you reopen it; reopening brings the reply box back. In the older classic layout the reply form is replaced with a **Re-Open Ticket** form. You can optionally explain why you need it re-opened, but submitting without a message is also accepted. The ticket status is updated and the support team is notified.
 
 ---
 
@@ -69,6 +69,8 @@ After making changes, click **Update** at the top-right to save.
 1. Scroll down to the **Conversation & Reply** section.
 2. Type your reply in the **Reply** text box. Attach files if needed.
 3. Click **Send Reply** (or the main **Update** button) to save and email the reply to the client.
+
+A reply or note can be up to 64 KB (65,535 bytes). Text in non-Latin scripts, and emoji, use more than one byte per character, so the limit comes sooner. A longer reply is not saved: the editor shows "The reply is too long (limit 64 KB). Shorten it and send it again." (or the same for a note), and nothing is sent to the client.
 
 > **Tip:** If you change the status to Resolved or Closed at the same time as sending a reply, the system sends a single combined email rather than two separate notifications.
 
@@ -116,6 +118,10 @@ If a client submits a duplicate ticket, you can merge it into the original:
 3. Enter the **Target Ticket ID** (the ticket to keep all replies on).
 4. Click **Merge**. All replies and attachments from the source ticket are moved to the target; the source ticket is then closed.
 
+### Deleting Tickets
+
+**Trash** keeps a ticket and its files; **Restore** brings it back with its files. **Delete Permanently** and **Empty Trash** delete the ticket together with its files and those of its replies and notes. A file that another ticket still lists stays until that ticket is gone too.
+
 ### Reporting Dashboard
 
 Go to **Tickets → Reports** to view the reporting dashboard:
@@ -128,7 +134,7 @@ Go to **Tickets → Reports** to view the reporting dashboard:
 | **Avg Resolution Time** | Average time from ticket creation to resolution |
 | **Avg First Response** | Average time from ticket creation to first staff reply |
 
-Pick a range (7d, 30d, 90d, YTD or custom) with the range bar; every card and chart follows the selected range, and card titles do not name a fixed window. The Satisfaction (CSAT) card shows the average rating (out of 5) and how many ratings it covers, counted by the date each ticket was created; it appears whenever ratings exist in the range, or whenever CSAT is switched on. The dashboard always requests the range you pick, so the one-hour cache does not apply to it (it serves only direct requests without a range). The KPI cards load asynchronously after page load.
+Pick a range (7d, 30d, 90d, YTD or custom) with the range bar; every card and chart follows the selected range, and card titles do not name a fixed window. A closed ticket can be rated once: the first rating stays, the portal then shows "Your rating: N of 5", and reopening the ticket clears it so the next close can be rated again. A ticket that was merged into another is not counted. The Satisfaction (CSAT) card shows the average rating (out of 5) and how many ratings it covers, counted by the date each ticket was created; it appears whenever ratings exist in the range, or whenever CSAT is switched on. The dashboard always requests the range you pick, so the one-hour cache does not apply to it (it serves only direct requests without a range). The KPI cards load asynchronously after page load.
 
 Each of the four report cards shows a change chip against the range before it: an arrow, a percentage, and green or red. Lower resolution time, lower first-response time and a lower open backlog (the status chip reads "Open") are green; higher is red. Total and weekly ticket volume (the weekly chip reads "Opened") stay grey, because more tickets is not good or bad. Screen readers also hear "better", "worse" or "no change". A change under 0.05% counts as no change.
 

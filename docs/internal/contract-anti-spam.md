@@ -30,11 +30,11 @@ Every action also has a nonce and a rate limit. The honeypot column applies only
 | Look up tickets | Yes | No | `swh_check_antispam( false )` |
 | Reply (portal, both layouts) | Yes | No | `swh_check_antispam( false )` |
 | Reopen (classic form) | Yes | No | `swh_check_antispam( false )` |
-| Reopen (v2), close | No | No | — |
+| Close, reopen (portal v2) | Yes | No | `swh_check_antispam( false )` (honeypot only, no CAPTCHA) |
 
 The portal has no CAPTCHA because clients reach it through the private link to their ticket, and neither portal page shows one. Someone who has a ticket link can therefore post replies on that ticket, at most one every 30 seconds per IP address.
 
-The portal reply and reopen forms do not print the honeypot field. The check there only stops a bot that sends `swh_website_url_hp` anyway.
+The portal reply and reopen forms do not print the honeypot field. The check there only stops a bot that sends `swh_website_url_hp` anyway. Portal v2 close and reopen run the same `swh_check_antispam( false )` check (4.2.3), after the rate-limit lock; a refusal releases the lock. The header menu form has no honeypot field either.
 
 Removing a check from this table is a regression. A form that calls `swh_check_antispam( true )` must show the CAPTCHA; otherwise every submission is rejected.
 

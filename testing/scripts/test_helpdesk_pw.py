@@ -28,6 +28,7 @@ Requirements (testing/.venv):
     pip install -r testing/requirements.txt
     playwright install chromium
 """
+import base64
 import calendar
 import json
 import os
@@ -227,6 +228,15 @@ def _anon_status(page, url):
     ctx = page.context.browser.new_context()
     try:
         return ctx.request.get(url).status
+    finally:
+        ctx.close()
+
+
+def _anon_content_disposition(page, url):
+    """Content-Disposition header of a GET with no cookies ('' when none is sent)."""
+    ctx = page.context.browser.new_context()
+    try:
+        return ctx.request.get(url).headers.get("content-disposition", "")
     finally:
         ctx.close()
 
@@ -818,6 +828,12 @@ def test_10_portal_close_reopen(page: Page):
         page.wait_for_load_state("load", timeout=8000)
     page.wait_for_timeout(500)
     screenshot(page, "14_ticket_closed_portal")
+    # Decision 9 (v4.2.3): a Closed ticket shows a Reopen notice, not the reply box.
+    check("portal closed: reply box is gone", page.locator(".swh-portal-v2-composer").count() == 0)
+    check("portal closed: Reopen notice is shown",
+          page.locator(".swh-portal-v2-closed").count() == 1
+          and "This ticket is closed." in page.locator(".swh-portal-v2-closed").inner_text()
+          and page.locator(".swh-portal-v2-closed button[type=submit]").is_visible())
     # After close the ⋮ menu should show "Reopen ticket" instead of "Close ticket".
     trigger_after = portal_menu_trigger(page)
     if trigger_after.count() > 0:
@@ -866,6 +882,27 @@ def test_10_portal_close_reopen(page: Page):
     check("portal: immediate reopen stores Open status",
           reopened_status == "Open", f"got {reopened_status!r}")
     check("portal: reopen marks the ticket unread", _post_meta(pid, "_swh_unread") == "1")
+    check("portal reopened: the reply box is back and the notice is gone",
+          page.locator(".swh-portal-v2-composer").count() == 1
+          and page.locator(".swh-portal-v2-closed").count() == 0)
+
+    # Reopen from the notice button (not the header menu); the composer returns.
+    _clear_rate_limits()
+    wpcli(f"post meta update {pid} _ticket_status 'Closed'")
+    page.goto(state['portal_url'])
+    page.wait_for_load_state("load")
+    notice_btn = page.locator(".swh-portal-v2-closed button[type=submit]")
+    check("portal closed: notice Reopen button present", notice_btn.count() == 1)
+    if notice_btn.count() == 1:
+        notice_btn.click()
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_load_state("load", timeout=8000)
+        page.wait_for_timeout(500)
+        notice_status = _wait_post_meta(pid, "_ticket_status", "Open")
+        check("portal: notice button reopens the ticket", notice_status == "Open", f"got {notice_status!r}")
+        check("portal: composer returns after the notice reopen",
+              page.locator(".swh-portal-v2-composer").count() == 1
+              and page.locator(".swh-portal-v2-closed").count() == 0)
 
 
 def _get_restrict_setting() -> str:
@@ -1026,8 +1063,11 @@ def test_16_honeypot_spam(page: Page):
     print("\n[16] Anti-Spam: Honeypot Rejection")
 
     # Enable honeypot for this test regardless of the site's current setting
-    original_spam_method = wpcli("option get swh_spam_method 2>/dev/null") or "none"
-    wpcli("option update swh_spam_method honeypot")
+    # The method lives in the grouped bag swh_settings_tools (swh_check_antispam() reads it there).
+    original_spam_method = _php_eval(
+        "$o = get_option( 'swh_settings_tools', array() ); echo isset( $o['spam_method'] ) ? $o['spam_method'] : '__unset__';"
+    ).strip()
+    _php_eval("$o = get_option( 'swh_settings_tools', array() ); $o['spam_method'] = 'honeypot'; update_option( 'swh_settings_tools', $o );")
     wpcli("cache flush")  # clear object cache so the updated option is served immediately
 
     before_count = wpcli("post list --post_type=helpdesk_ticket --post_status=any --format=count")
@@ -1060,10 +1100,11 @@ def test_16_honeypot_spam(page: Page):
               f"count before={before_count} after={after_count}")
 
     # Restore original spam method
-    if original_spam_method in ("", "none"):
-        wpcli("option delete swh_spam_method 2>/dev/null")
-    else:
-        wpcli(f"option update swh_spam_method {original_spam_method}")
+    _php_eval(
+        "$o = get_option( 'swh_settings_tools', array() ); "
+        + ("unset( $o['spam_method'] ); " if original_spam_method == "__unset__" else f"$o['spam_method'] = '{original_spam_method}'; ")
+        + "update_option( 'swh_settings_tools', $o );"
+    )
 
 
 # ── New sections ──────────────────────────────────────────────────────────────
@@ -2024,6 +2065,49 @@ def test_33_csat_prompt(page: Page):
             else:
                 skip("CSAT star rating (re-close)", "CSAT widget not present after second close (v2 redirect path)")
 
+    # ── Once per closure (v4.2.3 Task 6.7): the first rating is final, reopening releases it ──
+    if ticket_id and wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "4":
+        ajax_once = WP_URL.rstrip('/') + '/wp-admin/admin-ajax.php'
+        page.goto(state['portal_url'])
+        portal_root(page).wait_for(timeout=10_000)
+        shown = page.locator(".swh-portal-v2-closed-rating-text")
+        check("CSAT once: a reload shows the stored rating", shown.count() == 1 and "Your rating: 4 of 5" in shown.inner_text(),
+              shown.all_inner_texts() if shown.count() else "no rating text")
+        check("CSAT once: a reload shows no rating widget", page.locator("#swh-csat").count() == 0)
+        once_nonce = wpcli(f"eval \"echo wp_create_nonce('swh_csat_{ticket_id}');\"").strip()
+        again = page.request.post(ajax_once, form={"action": "swh_submit_csat", "ticket_id": str(ticket_id),
+                                                   "rating": "1", "nonce": once_nonce})
+        again_json = again.json() if again.headers.get("content-type", "").startswith("application/json") else {}
+        check("CSAT once: a second rating -> 409", again.status == 409, f"HTTP {again.status}: {again.text()[:160]}")
+        check("CSAT once: the 409 names the stored rating", (again_json.get("data") or {}).get("rating") == 4, str(again_json))
+        check("CSAT once: the stored rating is unchanged",
+              wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "4")
+        # Reopen through the lifecycle mutator (it clears the rating), then close again: the widget is back.
+        wpcli(f"eval \"swh_set_ticket_status({ticket_id}, 'Open');\"")
+        check("CSAT once: reopening clears the rating",
+              wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "")
+        wpcli(f"eval \"swh_set_ticket_status({ticket_id}, swh_get_string_option('swh_closed_status', 'Closed'));\"")
+        page.goto(state['portal_url'])
+        portal_root(page).wait_for(timeout=10_000)
+        check("CSAT once: closing again shows the widget again", page.locator("#swh-csat").is_visible())
+
+        # A busy reply (503) is shown in a live region and the stars stay clickable.
+        busy = "Please try again in a moment."
+        page.route("**/admin-ajax.php", lambda route: route.fulfill(
+            status=503, content_type="application/json",
+            body=json.dumps({"success": False, "data": {"message": busy}}))
+            if "swh_submit_csat" in (route.request.post_data or "") else route.continue_())
+        page.locator('.swh-csat-star[data-rating="3"]').click()
+        err = page.locator("#swh-csat .swh-csat-error")
+        with suppress(PlaywrightTimeoutError):
+            err.wait_for(timeout=4000)
+        check("CSAT busy: the 503 message is visible", err.count() == 1 and err.is_visible() and busy in err.inner_text(),
+              err.all_inner_texts() if err.count() else "no message")
+        check("CSAT busy: the message is an alert region", err.count() == 1 and err.get_attribute("role") == "alert")
+        check("CSAT busy: the widget stays and the stars are clickable",
+              page.locator("#swh-csat").is_visible() and page.locator('.swh-csat-star[data-rating="3"]').is_enabled())
+        page.unroute("**/admin-ajax.php")
+
     # ── Security boundary: invalid nonce and out-of-range ratings ────────────
 
     if ticket_id:
@@ -2695,6 +2779,7 @@ def test_43_ticket_merge(page: Page):
         '$u = wp_get_upload_dir();'
         f' update_post_meta( {source_id}, "_ticket_token", wp_generate_password( 20, false ) );'
         f' update_post_meta( {source_id}, "_ticket_attachments", array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" ) );'
+        f' update_post_meta( {source_id}, "_swh_attachment_orignames", wp_slash( array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" => "\\u{{00DC}}nique report.txt" ) ) );'
         "'"
     )
     old_link = _file_link(source_id, merge_file)
@@ -2764,6 +2849,14 @@ def test_43_ticket_merge(page: Page):
         else:
             skip("ticket merge: the merged ticket's old link opens the moved file", "needs to write files into the uploads folder (Docker mode only)")
 
+        # 4.2.3: the old link keeps the original name, which now lives on the target ticket.
+        if files_checked:
+            disposition = _anon_content_disposition(page, old_link)
+            check("ticket merge: the merged ticket's old link offers the original file name",
+                  "filename*=UTF-8''%C3%9Cnique%20report.txt" in disposition, disposition)
+        else:
+            skip("ticket merge: the old link offers the original file name", "needs to write files into the uploads folder (Docker mode only)")
+
         # Verify target ticket has the merged reply
         target_comments = wpcli(
             f"comment list --post_id={target_id} --comment_type=helpdesk_reply "
@@ -2772,6 +2865,44 @@ def test_43_ticket_merge(page: Page):
         check("ticket merge: target ticket has comments (including merged reply)",
               target_comments.isdigit() and int(target_comments) >= 1,
               f"target comment count: {target_comments!r}")
+
+        # 4.2.3: a member of staff without unfiltered_html merges a ticket whose note holds
+        # headings and a table. Their request runs kses on every comment update; the merge
+        # must keep the stored HTML. The WP-CLI --user flag gives that user to the request.
+        html_source = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f"--post_title='CLAUDE-TEST-PW Merge HTML {int(time.time())}' --post_author=1 --porcelain"
+        ).strip()
+        if html_source.isdigit():
+            try:
+                wpcli(f"post meta update {html_source} _ticket_status 'Open'")
+                wpcli(f"post meta update {html_source} _ticket_uid 'TKT-MERGE-{html_source}'")
+                note_html = "<h3>CLAUDE-TEST-Steps</h3><table><tr><td>A\\B</td></tr></table>"
+                note_id = wpcli(
+                    f"comment create --comment_post_ID={html_source} --comment_author='Staff' "
+                    "--comment_author_email='staff@example.com' "
+                    f"--comment_content='{note_html}' "
+                    "--comment_type=helpdesk_reply --comment_approved=1 --porcelain"
+                ).strip()
+                wpcli(f"comment meta update {note_id} _is_internal_note 1")
+                no_unfiltered = wpcli(
+                    f"eval \"echo current_user_can('unfiltered_html') ? 'yes' : 'no';\" --user={TECH1_USER}"
+                ).strip()
+                check("ticket merge: the technician has no unfiltered_html",
+                      no_unfiltered == "no", f"got {no_unfiltered!r}")
+                before = wpcli(f"comment get {note_id} --field=comment_content").strip()
+                wpcli(f"eval \"swh_merge_tickets( {html_source}, {target_id} );\" --user={TECH1_USER}")
+                stored = wpcli(f"comment get {note_id} --field=comment_content").strip()
+                moved_to = wpcli(f"comment get {note_id} --field=comment_post_ID").strip()
+                check("ticket merge: the note moved to the target thread", moved_to == str(target_id),
+                      f"post {moved_to!r}")
+                check("ticket merge: the note's headings and table survive for a user without unfiltered_html",
+                      "<h3>" in stored and "<table>" in stored and stored == before and "\\" in stored,
+                      f"before {before!r}, stored {stored!r}")
+            finally:
+                wpcli(f"post delete {html_source} --force 2>/dev/null")
+        else:
+            skip("ticket merge: HTML kept for a user without unfiltered_html", "could not create the source ticket")
 
     finally:
         wpcli(f"post delete {source_id} --force 2>/dev/null")
@@ -5208,6 +5339,28 @@ def test_72_portal_v2_renders_conversation(page):
             portal_send_button(page).click()
         check("portal v2 test_72: reply with attachment accepted",
               resp.value.status == 200, f"HTTP {resp.value.status}")
+        # v4.2.3 #596 — the sent file is a download chip at once, and after a reload.
+        sent_chip = portal_message(page, "customer").last.locator("a.swh-msg-file")
+        with suppress(PlaywrightTimeoutError):
+            sent_chip.first.wait_for(timeout=10000)
+        check("portal v2 test_72: sent file shows as a chip at once",
+              sent_chip.count() == 1 and sent_chip.inner_text() == "portal-reply-log.txt",
+              f"{sent_chip.count()} chip(s)")
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        chip = portal_thread(page).locator("a.swh-msg-file", has_text="portal-reply-log.txt")
+        check("portal v2 test_72: the chip is there after a reload", chip.count() == 1, f"{chip.count()} chip(s)")
+        if chip.count() == 1:
+            check("portal v2 test_72: the chip has a Download name",
+                  chip.get_attribute("aria-label") == "Download portal-reply-log.txt")
+            href = chip.get_attribute("href") or ""
+            check("portal v2 test_72: the chip links the token proxy, not the raw file",
+                  "swh_file=" in href and "token=" in href and "/wp-content/uploads/" not in href, href)
+            dl = page.request.get(href)
+            check("portal v2 test_72: the chip downloads the file (200)", dl.status == 200, f"HTTP {dl.status}")
+            check("portal v2 test_72: the download carries the original name",
+                  "portal-reply-log.txt" in dl.headers.get("content-disposition", ""),
+                  dl.headers.get("content-disposition", ""))
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -6054,6 +6207,24 @@ def test_77_rest_tickets_crud(page: Page):
                         body={"priority": "Medium"})
         check("77 rest crud: PATCH without expected_version → 200",
               r.status == 200, f"got {r.status}: {r.text()[:200]}")
+
+        # ── Greek capitals ending in sigma (#593) ───────────────────────
+        original_priorities = wpcli("option get swh_ticket_priorities").strip()
+        try:
+            wpcli("option update swh_ticket_priorities 'Low, Medium, High, κλειστος'")
+            r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                            body={"priority": "ΚΛΕΙΣΤΟΣ"})
+            check("77 rest crud: PATCH priority given in Greek capitals ending in sigma → 200",
+                  r.status == 200, f"got {r.status}: {r.text()[:200]}")
+            r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+            check("77 rest crud: the stored priority is the configured lower-case label",
+                  (r.json() if r.status == 200 else {}).get("priority") == "κλειστος",
+                  f"got {(r.json() if r.status == 200 else {}).get('priority')!r}")
+        finally:
+            if original_priorities:
+                wpcli(f"option update swh_ticket_priorities '{original_priorities}'")
+            api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Medium"})
 
         # ── One winner (#590): two PATCHes holding the same version, sent at once ──
         # Plain HTTP in two threads (the Playwright page is not thread-safe).
@@ -8248,6 +8419,13 @@ def test_94_portal_dark_contrast(page: Page):
             wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
             wpcli(f"post meta update {ticket_id} _ticket_token contrast94token")
             wpcli(f"post meta update {ticket_id} _ticket_priority High")
+            # One ticket-level file, so the thread shows a download chip (#596).
+            chip_php = (
+                "$u = wp_get_upload_dir()['baseurl'] . '/swh-helpdesk/claude-test-94-0123456789abcdef.txt'; "
+                f"update_post_meta( {ticket_id}, '_ticket_attachments', array( $u ) ); "
+                f"update_post_meta( {ticket_id}, '_swh_attachment_orignames', array( $u => 'CLAUDE-TEST contrast.txt' ) );"
+            )
+            wpcli('eval "' + chip_php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
             php = (
                 "foreach ( array( array('Customer says hi','_is_user_reply'), array('Staff replies','') ) as $r ) { "
                 f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
@@ -8280,12 +8458,18 @@ def test_94_portal_dark_contrast(page: Page):
                                                min_ratio=3.0, prop="borderTopColor")
                 ch.must_exist(page, f"94 {v} ticket: priority pill exists", ".swh-pill-priority")
                 ch.assert_contrast(page, f"94 {v} ticket: priority pill", ".swh-pill-priority")
+                # v4.2.3 #596 — download chips: text 4.5:1 on the chip, focus ring 3:1.
+                if ch.must_exist(page, f"94 {v} ticket: download chip exists", "a.swh-msg-file"):
+                    ch.assert_contrast(page, f"94 {v} ticket: download chip text", "a.swh-msg-file")
+                    ratio, ring, around = ch.focus_ring_contrast(page, "a.swh-msg-file")
+                    ch.report(f"94 {v} ticket: download chip focus ring (3:1)", ratio >= 3.0,
+                              f"ring {ring} on {around} = {ratio:.2f}:1")
                 ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
                                   ".swh-portal-v2",
                                   "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-pill-status, "
                                   ".swh-pill-priority, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
                                   ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-portal-v2-composer-error, "
-                                  ".swh-portal-v2-attachment-chip, .swh-alert, [class*=banner], [class*=csat] button, "
+                                  ".swh-portal-v2-attachment-chip, .swh-msg-file, .swh-alert, [class*=banner], [class*=csat] button, "
                                   "[class*=csat] p")
                 # Closed ticket: CSAT widget and the composer-error banner (hidden until it fires).
                 wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
@@ -8295,6 +8479,16 @@ def test_94_portal_dark_contrast(page: Page):
                     ch.assert_contrast(page, f"94 {v} ticket: CSAT prompt", "#swh-csat p strong")
                     ch.assert_contrast(page, f"94 {v} ticket: CSAT skip link", "#swh-csat-skip")
                     ch.sweep_contrast(page, f"94 {v} ticket: CSAT widget", "#swh-csat", "p, a, button, strong, div")
+                # v4.2.3 decision 9: the Reopen notice replaces the reply box (light and dark).
+                if ch.must_exist(page, f"94 {v} ticket: closed notice exists", ".swh-portal-v2-closed"):
+                    for pinned in ("dark", "light"):
+                        wpcli(f"option update swh_portal_theme {pinned}")
+                        page.goto(link)
+                        portal_root(page).wait_for(timeout=10000)
+                        ch.assert_contrast(page, f"94 {v} {pinned}: closed notice text", ".swh-portal-v2-closed-text")
+                        ch.assert_contrast(page, f"94 {v} {pinned}: closed notice Reopen button", ".swh-portal-v2-closed-reopen")
+                        ch.sweep_contrast(page, f"94 {v} {pinned}: closed notice", ".swh-portal-v2-closed", "p, button")
+                    wpcli("option update swh_portal_theme dark")
                 wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
                 page.goto(link)
                 portal_root(page).wait_for(timeout=10000)
@@ -8319,7 +8513,7 @@ def test_94_portal_dark_contrast(page: Page):
                 ch.assert_contrast(page, f"94 {v} ticket auto+dark: priority pill", ".swh-pill-priority")
                 ch.sweep_contrast(page, f"94 {v} ticket auto+dark: whole ticket view", ".swh-portal-v2",
                                   "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
-                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach")
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-msg-file")
             # Pinned theme vs device scheme on the ticket view: wrapper surface only.
             for violet in (False, True):
                 v = "violet" if violet else "classic"
@@ -8516,6 +8710,443 @@ def test_95_settings_reflow_375(page: Page):
               left == [0, 0, 0, 0, 0, 0] and snap_left == "gone", f"counts {left}, snapshot {snap_left}")
 
 
+def _reply_count_99(ticket_id: str) -> str:
+    return wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) );'").strip()
+
+
+@pytest.mark.slow
+def test_97_portal_v2_guards(page: Page):
+    """v4.2.3 PR 6 — portal v2: a reply to a Closed ticket is refused (409), and a chip fits and downloads at 375 px.
+
+    Tasks 6.6 and 6.7 add the close/reopen guards and the rating checks here.
+    """
+    print("\n[97] Portal v2 guards (decision 9, #596)")
+
+    ticket_id = ""
+    stored = "claude-test-97-0123456789abcdef.txt"
+    try:
+        ticket_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-portal-guards-97 fixture' --post_author=1 --porcelain"
+        ).strip()
+        check("97 guards: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        for key, val in (("_ticket_status", "Open"), ("_ticket_priority", "Medium"),
+                         ("_ticket_email", CLIENT1_EMAIL), ("_ticket_name", CLIENT1_NAME),
+                         ("_ticket_token", f"CLAUDE-TEST-tok97-{_ts}"), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        # A real file on disk, linked as a ticket-level attachment with an original name.
+        check("97 guards: fixture file written", _write_upload_file(stored, "claude test 97"))
+        _php_eval(
+            f"$u = wp_get_upload_dir()['baseurl'] . '/swh-helpdesk/{stored}'; "
+            f"update_post_meta( {ticket_id}, '_ticket_attachments', array( $u ) ); "
+            f"update_post_meta( {ticket_id}, '_swh_attachment_orignames', array( $u => 'CLAUDE-TEST chip 97.txt' ) );"
+        )
+        wp_logout(page)
+        _clear_rate_limits()
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        # Carried from Task 6.4: at 375 px the chip shows, fits and downloads with the original name.
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        chip = page.locator("a.swh-msg-file", has_text="CLAUDE-TEST chip 97.txt")
+        check("97 guards: 375 px thread shows the attachment chip", chip.count() == 1, f"{chip.count()} chip(s)")
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("97 guards: 375 px thread does not scroll sideways", overflow <= 0, f"{overflow}px too wide")
+        if chip.count() == 1:
+            box = chip.bounding_box() or {"x": 0, "width": 9999}
+            check("97 guards: 375 px chip fits inside the viewport", box["x"] >= 0 and box["x"] + box["width"] <= 375.5, str(box))
+            dl = page.request.get(chip.get_attribute("href") or "")
+            check("97 guards: 375 px chip downloads (200)", dl.status == 200, f"HTTP {dl.status}")
+            check("97 guards: 375 px download carries the original name",
+                  "CLAUDE-TEST chip 97.txt" in dl.headers.get("content-disposition", ""),
+                  dl.headers.get("content-disposition", ""))
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+        # Decision 9: a reply to a Closed ticket is refused with 409, and nothing is stored.
+        wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+        _clear_rate_limits()
+        nonce = wpcli("eval 'echo wp_create_nonce( \"swh_portal_reply\" );'").strip()
+        token = f"CLAUDE-TEST-tok97-{_ts}"
+        guest = page.context.browser.new_context()
+        try:
+            r = guest.request.post(f"{WP_URL}/wp-admin/admin-post.php",
+                                   headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+                                   form={"action": "swh_portal_reply", "ticket_id": ticket_id, "token": token,
+                                         "swh_portal_reply_nonce": nonce, "reply_body": "CLAUDE-TEST reply to closed"})
+            check("97 guards: reply to a Closed ticket -> 409", r.status == 409, f"HTTP {r.status}: {r.text()[:200]}")
+            check("97 guards: the refusal says to reopen first",
+                  "This ticket is closed. Reopen it to send a reply." in r.text(), r.text()[:200])
+        finally:
+            guest.close()
+        status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+        check("97 guards: the refused reply leaves the ticket Closed", status == "Closed", status)
+        replies = wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
+        check("97 guards: the refused reply stored nothing", replies == "0", replies)
+
+        # Task 6.7: a Closed ticket with a rating and a chip fits a 375 px screen.
+        wpcli(f"post meta update {ticket_id} _ticket_csat 4")
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        rating = page.locator(".swh-portal-v2-closed-rating-text")
+        check("97 guards: 375 px closed ticket shows the stored rating as text",
+              rating.count() == 1 and "Your rating: 4 of 5" in rating.inner_text(), str(rating.all_inner_texts()))
+        check("97 guards: 375 px closed ticket shows no rating widget", page.locator("#swh-csat").count() == 0)
+        check("97 guards: 375 px closed ticket still shows the chip", page.locator("a.swh-msg-file").count() == 1)
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("97 guards: 375 px closed ticket with rating and chip does not scroll sideways", overflow <= 0, f"{overflow}px too wide")
+        box = page.locator(".swh-portal-v2-closed").bounding_box() or {"x": 0, "width": 9999}
+        check("97 guards: 375 px closed notice fits inside the viewport", box["x"] >= 0 and box["x"] + box["width"] <= 375.5, str(box))
+        page.set_viewport_size({"width": 1280, "height": 800})
+        wpcli(f"post meta delete {ticket_id} _ticket_csat")
+
+        # Task 6.6: close and reopen run the anti-spam check, the expiry check and a status guard (403, no change).
+        # The method lives in the grouped bag swh_settings_tools; remember it and force the honeypot.
+        original_spam_method = _php_eval(
+            "$o = get_option( 'swh_settings_tools', array() ); echo isset( $o['spam_method'] ) ? $o['spam_method'] : '__unset__';"
+        ).strip()
+        _php_eval("$o = get_option( 'swh_settings_tools', array() ); $o['spam_method'] = 'honeypot'; update_option( 'swh_settings_tools', $o );")
+        guest = page.context.browser.new_context()
+
+        def post_action(action: str, **extra):
+            _clear_rate_limits()
+            form = {"action": action, "ticket_id": ticket_id, "token": token, "swh_portal_reply_nonce": nonce}
+            form.update(extra)
+            return guest.request.post(f"{WP_URL}/wp-admin/admin-post.php",
+                                      headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+                                      form=form, max_redirects=0)
+
+        def markers() -> str:
+            return wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
+
+        try:
+            r = post_action("swh_portal_close")
+            check("97 guards: close on a Closed ticket -> 403", r.status == 403 and "already closed" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            r = post_action("swh_portal_close", swh_website_url_hp="x")
+            check("97 guards: close with the honeypot filled -> 403", r.status == 403 and "Anti-spam" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            r = post_action("swh_portal_reopen", swh_website_url_hp="x")
+            check("97 guards: reopen with the honeypot filled -> 403", r.status == 403 and "Anti-spam" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: a spam-refused reopen leaves the ticket Closed", status == "Closed", status)
+
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            r = post_action("swh_portal_reopen")
+            check("97 guards: reopen on an Open ticket -> 403", r.status == 403 and "not closed" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: a refused reopen leaves the ticket Open", status == "Open", status)
+
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+            created = wpcli(f"post meta get {ticket_id} _ticket_token_created").strip()
+            try:
+                wpcli(f"post meta update {ticket_id} _ticket_token_created {int(time.time()) - 400 * 86400}")
+                for act in ("swh_portal_close", "swh_portal_reopen"):
+                    r = post_action(act)
+                    check(f"97 guards: {act} with an expired link -> 403", r.status == 403 and "expired" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            finally:
+                wpcli(f"post meta update {ticket_id} _ticket_token_created {created}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: refused close/reopen requests changed nothing", status == "Closed" and markers() == "0", f"{status}, {markers()} replies")
+        finally:
+            guest.close()
+            _php_eval(
+                "$o = get_option( 'swh_settings_tools', array() ); "
+                + ("unset( $o['spam_method'] ); " if original_spam_method == "__unset__" else f"$o['spam_method'] = '{original_spam_method}'; ")
+                + "update_option( 'swh_settings_tools', $o );"
+            )
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _remove_test_files(stored)
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
+@pytest.mark.slow
+def test_99_reply_length_limit(page: Page):
+    """v4.2.3 #593 — a reply over 64 KB is refused with a reason on REST v1, the admin editor and the portal."""
+    print("\n[99] Reply length limit (#593)")
+    from rest_helpers import api_request, create_api_key, revoke_all_test_keys
+
+    ticket_id = ""
+    try:
+        ticket_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-reply-limit-99 fixture' --post_author=1 --porcelain"
+        ).strip()
+        check("99 limit: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        for key, val in (("_ticket_status", "Open"), ("_ticket_priority", "Medium"),
+                         ("_ticket_email", CLIENT1_EMAIL), ("_ticket_name", CLIENT1_NAME),
+                         ("_ticket_token", f"CLAUDE-TEST-tok99-{_ts}"), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        too_long = "a" * 70000
+
+        # REST v1: 400 with the reason under data.errors.body, nothing stored.
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            write_key = create_api_key(page, scope="write", label="test_99_limit_write")
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": too_long})
+            check("99 limit: REST v1 reply of 70 000 bytes -> 400", r.status == 400, f"got {r.status}: {r.text()[:200]}")
+            errors = (r.json().get("data") or {}).get("errors") or {} if r.status == 400 else {}
+            check("99 limit: REST v1 error is data.errors.body and names the 64 KB limit",
+                  "64 KB" in str(errors.get("body", "")), str(errors))
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": "a" * 65535})
+            check("99 limit: REST v1 reply of exactly 65 535 bytes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
+            revoke_all_test_keys(page)
+        check("99 limit: only the reply within the limit was stored", _reply_count_99(ticket_id) == "1", _reply_count_99(ticket_id))
+        wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
+
+        # A backslash in a reply is stored unchanged (task 6.2): post through REST v1, read the stored content back.
+        backslash_body = "C:\\temp\\new <b>x\\y</b>"
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            write_key = create_api_key(page, scope="write", label="test_99_backslash_write")
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": backslash_body})
+            check("99 backslash: REST v1 reply with backslashes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
+            revoke_all_test_keys(page)
+        stored = wpcli(
+            "eval 'foreach ( get_comments( array( \"post_id\" => " + ticket_id + ", \"type\" => \"helpdesk_reply\" ) ) as $c ) "
+            "{ echo base64_encode( $c->comment_content ); }'"
+        ).strip()
+        stored_text = base64.b64decode(stored).decode("utf-8", "replace") if stored else ""
+        check("99 backslash: the reply is stored with every backslash intact", stored_text == backslash_body,
+              f"stored {stored_text!r}")
+        wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
+
+        # Admin editor: the notices say why, and no reply or note was stored.
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            admin_update_ticket(page, ticket_id, tech_reply=too_long, internal_note=too_long)
+            notices = " ".join(page.locator(".notice-error").all_inner_texts())
+            check("99 limit: admin editor says the reply is too long",
+                  "The reply is too long (limit 64 KB)" in notices, notices[:200])
+            check("99 limit: admin editor says the note is too long",
+                  "The note is too long (limit 64 KB)" in notices, notices[:200])
+            check("99 limit: admin redirect carries too_long", "swh_reply_failed=too_long" in page.url, page.url)
+        check("99 limit: the editor stored no reply or note", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+
+        # Portal composer: the message shows and the text stays for editing.
+        _clear_rate_limits()
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+        page.goto(portal_url)
+        portal_reply_box(page).fill(too_long)
+        portal_send_button(page).click()
+        err = page.locator(".swh-portal-v2-composer-error")
+        with suppress(PlaywrightTimeoutError):
+            err.wait_for(state="visible", timeout=10000)
+        check("99 limit: portal composer shows the too-long message",
+              err.count() > 0 and "too long" in err.first.inner_text(), err.first.inner_text() if err.count() else "no error element")
+        check("99 limit: portal keeps the text in the reply box", len(portal_reply_box(page).input_value()) == 70000)
+        check("99 limit: portal stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+        screenshot(page, "99_reply_limit_portal")
+
+        # Classic reopen form with an over-long message: the ticket stays Closed and the reason shows.
+        wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+        _clear_rate_limits()
+        nonce = wpcli("eval 'echo wp_create_nonce( \"swh_user_reopen\" );'").strip()
+        guest = page.context.browser.new_context()
+        try:
+            r = guest.request.post(portal_url, form={
+                "swh_user_reopen_submit": "1", "swh_reopen_nonce": nonce, "ticket_reopen_text": too_long,
+            })
+            body = r.text()
+            check("99 limit: classic reopen over 64 KB shows the length message",
+                  "Your reply is too long. The limit is 64 KB." in body and "re-opened, but" not in body)
+        finally:
+            guest.close()
+        status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+        check("99 limit: classic reopen over 64 KB leaves the ticket Closed", status == "Closed", status)
+        check("99 limit: classic reopen over 64 KB stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+        _site_health_damaged_list_99(page)
+    finally:
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
+def _site_health_damaged_list_99(page: Page):
+    """Task 6.10: a damaged attachment list found by the retention job shows in Site Health."""
+    damaged_id = ""
+    old_days = wpcli("option get swh_retention_attachments_days").strip()
+    try:
+        damaged_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-site-health-99 damaged list' --post_author=1 --porcelain"
+        ).strip()
+        check("99 health: fixture ticket created", damaged_id.isdigit(), f"wp post create returned {damaged_id!r}")
+        if not damaged_id.isdigit():
+            return
+        wpcli(f"post meta update {damaged_id} _ticket_status 'Open'")
+        # A list that was cut off (its length is wrong), and a ticket older than the retention period.
+        wpcli(f"post meta add {damaged_id} _ticket_attachments 'a:1:{{i:0;s:99:\"https://example.com/swh-helpdesk/claude-test-99-torn.txt\";}}'")
+        # Retention selects by the modified date, which a post update would reset, so it is written directly.
+        wpcli(
+            "eval 'global $wpdb; $wpdb->update( $wpdb->posts, array( \"post_modified\" => \"2020-01-01 00:00:00\", "
+            f"\"post_modified_gmt\" => \"2020-01-01 00:00:00\" ), array( \"ID\" => {damaged_id} ) ); clean_post_cache( {damaged_id} );'"
+        )
+        stored = wpcli(f"post meta get {damaged_id} _ticket_attachments")
+        check("99 health: the damaged list is stored as seeded", "claude-test-99-torn" in stored, stored[:120])
+        wpcli("option delete swh_damaged_attachment_lists")
+        wpcli("option update swh_retention_attachments_days 30")
+        for _ in range(3):
+            wpcli("eval 'swh_process_retention_attachments();'")
+        recorded = wpcli("eval 'echo wp_json_encode( array_column( (array) get_option( \"swh_damaged_attachment_lists\", array() ), \"ticket_id\" ) );'")
+        check("99 health: the retention job recorded the damaged list", f"{damaged_id}" in recorded, recorded)
+
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(WP_URL.rstrip("/") + "/wp-admin/site-health.php")
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_selector("#health-check-issues-recommended .issue-container", timeout=20000)
+            link = page.locator(f'#health-check-issues-recommended a[href*="post={damaged_id}"]')
+            check("99 health: Site Health lists the ticket with its edit link", link.count() > 0,
+                  page.locator("#health-check-issues-recommended").inner_text()[:300] if page.locator("#health-check-issues-recommended").count() else "no recommended list")
+            # The panels of the list are collapsed, so inner_text() would skip their text.
+            body = page.locator("#health-check-issues-recommended").text_content() if page.locator("#health-check-issues-recommended").count() else ""
+            body = " ".join((body or "").split())
+            check("99 health: the text names the folder to check",
+                  "Check the uploads/swh-helpdesk folder for files that belong to these tickets." in body, body[:300])
+            screenshot(page, "99_site_health_damaged_list")
+    finally:
+        if damaged_id.isdigit():
+            wpcli(f"post delete {damaged_id} --force")
+        wpcli("option delete swh_damaged_attachment_lists")
+        if old_days:
+            wpcli(f"option update swh_retention_attachments_days {old_days}")
+        else:
+            wpcli("option delete swh_retention_attachments_days")
+
+
+def test_98_ticket_files_lifecycle(page: Page):
+    """v4.2.3 PR 6 — ticket files: an old file is still found in a folder added through swh_file_search_dirs (Task 6.8).
+
+    Task 6.9 adds permanent delete; Task 6.13 adds the merged-name checks here.
+    """
+    print("\n[98] Ticket files lifecycle (uploads-folder fallback)")
+
+    uploads = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    moved_root = f"{WP_PATH}/wp-content/claude-test-98-moved"
+    mu_file = f"{WP_PATH}/wp-content/mu-plugins/claude-test-98-search-dirs.php"
+    name = "claude-test-98-0123456789abcdef.txt"
+    ticket_id = ""
+    moved = False
+    try:
+        ticket_id = _make_ticket_with_file("CLAUDE-TEST-files-98 fixture", name, "claude test 98")
+        check("98 files: fixture ticket with a stored file", ticket_id.isdigit(), f"got {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        link = _file_link(ticket_id, name)
+        check("98 files: the client link is built", "swh_file=" in link, link)
+        wp_logout(page)
+        _clear_rate_limits()
+        check("98 files: the client link downloads before the move", _anon_status(page, link) == 200)
+
+        # Move the folder out of the uploads folder: the link no longer finds it.
+        check("98 files: folder moved away", _upload_dir_exec(f"mkdir -p {moved_root} && mv {uploads} {moved_root}/swh-helpdesk"))
+        moved = True
+        _clear_rate_limits()
+        check("98 files: a moved folder nobody told about gives 404", _anon_status(page, link) == 404)
+
+        # Tell the plugin where it went, through a must-use plugin.
+        snippet = (
+            "<?php add_filter( 'swh_file_search_dirs', function ( $d ) { $d[] = '" + moved_root + "'; return $d; } );"
+        )
+        check("98 files: search-dirs snippet written", _upload_dir_exec(
+            f"mkdir -p {WP_PATH}/wp-content/mu-plugins && cat > {mu_file} <<'PHPEOF'\n{snippet}\nPHPEOF"))
+        _clear_rate_limits()
+        ctx = page.context.browser.new_context()
+        try:
+            r = ctx.request.get(link)
+            check("98 files: the client link downloads from the added folder", r.status == 200, f"HTTP {r.status}")
+            check("98 files: the content is the stored file", "claude test 98" in r.text(), r.text()[:80])
+        finally:
+            ctx.close()
+        # The access decision is unchanged: a wrong token still gets 403, an unlisted name 404.
+        bad = link.replace("token=", "token=x")
+        check("98 files: a wrong token is still refused (403)", _anon_status(page, bad) == 403)
+        other = link.replace(name, "claude-test-98-other.txt")
+        check("98 files: a name the ticket does not own is still 404", _anon_status(page, other) == 404)
+    finally:
+        _upload_dir_exec(f"rm -f {mu_file}")
+        if moved:
+            _upload_dir_exec(f"mv {moved_root}/swh-helpdesk {uploads} && rmdir {moved_root}")
+        restored = _upload_dir_exec(f"test -f {uploads}/{name} && test ! -e {mu_file} && test ! -e {moved_root}")
+        check("98 files: the folder is restored and the snippet removed", restored)
+        _remove_test_files(name)
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+    _ticket_files_permanent_delete_98()
+
+
+def _ticket_files_permanent_delete_98():
+    """Task 6.9: deleting a ticket for good (wp post delete --force) deletes its files; trashing does not."""
+    folder = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    own, reply, shared, other = (f"claude-test-98-{n}-0123456789abcdef.txt" for n in ("own", "reply", "shared", "other"))
+    first = second = ""
+    mode_file = "/tmp/claude-test-98-folder-mode"
+    mode_recorded = False
+
+    def on_disk(n):
+        return _upload_dir_exec(f"test -f {folder}/{n}")
+
+    try:
+        first = _make_ticket_with_file("CLAUDE-TEST-files-98 delete one", own, "claude test 98 own")
+        second = _make_ticket_with_file("CLAUDE-TEST-files-98 delete two", other, "claude test 98 other")
+        check("98 delete: both fixture tickets exist", first.isdigit() and second.isdigit(), f"{first!r} {second!r}")
+        if not (first.isdigit() and second.isdigit()):
+            return
+        for n, body in ((reply, "claude test 98 reply"), (shared, "claude test 98 shared")):
+            check(f"98 delete: {n} written", _write_upload_file(n, body))
+        # The first ticket also has a file on a reply and one that the second ticket lists too.
+        code = (
+            '$u = wp_get_upload_dir();'
+            f' $c = wp_insert_comment( array( "comment_post_ID" => {first}, "comment_type" => "helpdesk_reply", "comment_content" => "CLAUDE-TEST-98 reply" ) );'
+            f' add_comment_meta( $c, "_attachments", array( $u["baseurl"] . "/swh-helpdesk/{reply}" ) );'
+            f' foreach ( array( {first}, {second} ) as $t ) {{ $a = (array) get_post_meta( $t, "_ticket_attachments", true );'
+            f' $a[] = $u["baseurl"] . "/swh-helpdesk/{shared}"; update_post_meta( $t, "_ticket_attachments", $a ); }}'
+        )
+        wpcli(f"eval '{code}'")
+
+        # WP-CLI runs as another user than the web server (the files belong to the web server's user):
+        # let it unlink the test files, as the web server itself could.
+        # The folder mode is recorded first and put back in `finally`, so the section leaves no mark.
+        check("98 delete: the folder mode is recorded", _upload_dir_exec(f"stat -c %a {folder} > {mode_file}"))
+        mode_recorded = True
+        check("98 delete: test files can be removed by WP-CLI", _upload_dir_exec(f"chmod 777 {folder} && chmod 666 {folder}/claude-test-98-*"))
+
+        # Trash and restore keep every file.
+        wpcli(f"eval 'wp_trash_post( {first} );'")
+        check("98 delete: a trashed ticket keeps its file", on_disk(own))
+        wpcli(f"eval 'wp_untrash_post( {first} );'")
+        check("98 delete: a restored ticket keeps its file", on_disk(own) and on_disk(reply))
+
+        # Delete for good.
+        wpcli(f"post delete {first} --force")
+        check("98 delete: the ticket is gone", wpcli(f"post get {first} --field=ID") == "")
+        check("98 delete: its own file is deleted", not on_disk(own))
+        check("98 delete: the file of its reply is deleted", not on_disk(reply))
+        check("98 delete: a file the second ticket also lists stays", on_disk(shared))
+        check("98 delete: the second ticket's own file is untouched", on_disk(other))
+
+        wpcli(f"post delete {second} --force")
+        check("98 delete: the last ticket that listed a shared file takes it along", not on_disk(shared))
+        check("98 delete: the second ticket's file is deleted with it", not on_disk(other))
+    finally:
+        for t in (first, second):
+            if t.isdigit():
+                wpcli(f"post delete {t} --force")
+        _remove_test_files(own, reply, shared, other)
+        if mode_recorded:
+            restored = _upload_dir_exec(f'chmod "$(cat {mode_file})" {folder} && rm -f {mode_file}')
+            check("98 delete: the folder mode is restored", restored)
+            check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -8607,6 +9238,9 @@ SECTIONS = [
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
+    test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
+    test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
+    test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_28_cleanup,                  # 28 — always last
 ]
 

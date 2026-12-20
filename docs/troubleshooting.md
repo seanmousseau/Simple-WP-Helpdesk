@@ -144,6 +144,18 @@ If you write the receiving service, read [Receiving webhooks](developer/webhooks
 
 ---
 
+## Old attachments say "File not found" after I moved the uploads folder or went multisite
+
+The plugin looks for ticket files in the current uploads folder, then in `wp-content/uploads` and, on multisite, in `wp-content/blogs.dir/<id>/files`. A subsite never looks in another site's folder. If the files are somewhere else, add that folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. The folder must contain a `swh-helpdesk/` folder with the files. Files are served only from inside it.
+
+---
+
+## Site Health says "Helpdesk attachment lists" needs attention
+
+An attachment list of a ticket could not be read, for example after a plain search and replace in the database changed the length of a stored address. Open **Tools > Site Health**, then **Status**. The test lists the tickets, with a link to each one that still exists. The files of those tickets may remain in the `wp-content/uploads/swh-helpdesk` folder: check it for files that belong to them and delete the ones you do not need. A ticket drops off the list once its lists can be read again. A ticket that was deleted, or whose damaged list the retention job already removed, drops off after 90 days.
+
+---
+
 ## Rate limiting is blocking legitimate users
 
 The default cooldown is 30 seconds per action per IP. Clients who reply again too soon see "Please wait a moment before submitting again." and can resend after that. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.

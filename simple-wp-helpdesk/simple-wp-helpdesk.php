@@ -21,6 +21,9 @@ define( 'SWH_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SWH_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'SWH_PLUGIN_FILE', __FILE__ );
 
+// Longest reply or note body, in bytes: the size of the MySQL TEXT column that holds a comment. Not filterable.
+define( 'SWH_REPLY_MAX_BYTES', 65535 );
+
 // Bundled brand assets (served locally — no CDN dependency).
 define( 'SWH_ICON_1X', SWH_PLUGIN_URL . 'assets/icon-128x128.png' );
 define( 'SWH_ICON_2X', SWH_PLUGIN_URL . 'assets/icon-256x256.png' );
@@ -123,6 +126,7 @@ if ( is_admin() ) {
 	require_once SWH_PLUGIN_DIR . 'admin/class-reporting.php';
 	require_once SWH_PLUGIN_DIR . 'admin/class-reporting-ui.php';
 	require_once SWH_PLUGIN_DIR . 'admin/class-plugin-action-links.php';
+	require_once SWH_PLUGIN_DIR . 'admin/class-site-health.php'; // v4.2.3 — damaged attachment lists in Site Health.
 }
 
 // Frontend includes.
@@ -280,7 +284,7 @@ function swh_ajax_merge_ticket() {
 		wp_send_json_error( array( 'message' => __( 'Invalid ticket IDs.', 'simple-wp-helpdesk' ) ) );
 	}
 	if ( ! swh_merge_tickets( $source_id, $target_id ) ) {
-		wp_send_json_error( array( 'message' => __( 'Merge failed. Nothing was moved. Check that both tickets exist, then try again.', 'simple-wp-helpdesk' ) ) );
+		wp_send_json_error( array( 'message' => __( 'Merge failed. Check that both tickets exist, then try again. Running the merge again finishes any part that was left.', 'simple-wp-helpdesk' ) ) );
 	}
 	wp_send_json_success( array( 'message' => __( 'Tickets merged successfully.', 'simple-wp-helpdesk' ) ) );
 }

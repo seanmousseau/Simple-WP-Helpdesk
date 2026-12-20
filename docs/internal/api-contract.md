@@ -82,6 +82,7 @@ Enumerated from `grep -rn "apply_filters(\s*['\"]swh_" simple-wp-helpdesk/`:
 | `swh_email_headers` | `(string[] $headers, string $to, string $subject) -> string[]` | Add or replace email headers. Canonical place to add Reply-To, BCC, or X-* headers. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/class-email.php` |
 | `swh_sla_open_statuses` | `(string[] $statuses) -> string[]` | Statuses considered "open" by the SLA cron. | post-3.0 | — | `includes/class-cron.php` |
 | `swh_webhook_allowed_hosts` | `(string[] $hosts) -> string[]` | Hosts that outbound webhooks may reach over HTTP or at a private address. Exact match, default empty. See `security-model.md`. | 4.2.0 | — | `src/Webhooks/UrlGuard.php` |
+| `swh_file_search_dirs` | `(string[] $dirs) -> string[]` | Uploads folders searched for ticket files, current one first. Each must hold a `swh-helpdesk/` folder; files are served only from inside it. See `contract-file-uploads.md`. | 4.2.3 | — | `includes/class-ticket.php` |
 
 **Webhook storage (4.2.1, #586):** no hook changed. `swh_webhook_failed` does not fire for a failure that could not be stored (a `queue_full` refusal that cannot be saved removes the delivery instead). `Deliveries` methods now return `bool` or throw `RuntimeException` codes on database errors; see `contract-cron.md`.
 
@@ -207,6 +208,8 @@ Since v4.2.0: `version` is the optimistic-lock counter (starts at 1). `sla.breac
 ```
 
 Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`, `cc_emails`. All optional fields are forwarded to `swh_update_ticket_fields()` after the post is created; any validation failure surfaces as `swh_rest_validation_failed` with the failing field key in `data.errors`.
+
+**Label keys.** The inbox keys for status and priority come from `swh_normalize_label()`: lower case, every run of spaces, hyphens and underscores becomes one underscore, and (4.2.3) `ς` becomes `σ`, so a key for a label containing `ς` now holds `σ`. `MetaRow.jsx` mirrors this. Nothing stores these keys, and values sent in are compared through the same function. A settings list that holds both the `…ς` and the `…σ` form of one label is refused at save as a label collision, because both normalise to the same key.
 
 **PATCH `/swh/v1/tickets/{id}` body** — any subset of the keys above (no `subject` is required; PATCH is partial). Status / priority / assignee / category / subject / body / requester contact mutations all route through `swh_update_ticket_fields()` (invariant #19, design-document.md). Invalid values return `swh_rest_validation_failed`. Without `expected_version` the valid fields in the same request may already be saved (and the version raised), so a client must reload the ticket after a `400`; with `expected_version` the whole patch is refused and nothing is stored.
 
@@ -374,7 +377,7 @@ All `swh/v1` endpoints follow a uniform envelope shape. JS clients (admin-inbox,
 | `200` / `201` | resource-keyed: `{ view }`, `{ views }`, `{ tickets }`, full ticket payload | success | The HTTP status code carries the success bit; the body carries the resource. No `success: true` redundancy. |
 | `200` (delete) | `{ deleted: bool }` | DELETE `/views/{id}` | Distinguishes "operation rejected" (would be 403) from "already gone" (`deleted: false` + 404). |
 | `200` (bulk) | `{ succeeded: int[], conflicts: [{ id, version_now, error? }] }` | POST `/bulk-action` | Per-ticket conflicts carry `version_now`; `error` field is present only for non-version conflicts (`not_found`, `forbidden`, `server_error` (the version could not be claimed because of a database error; nothing was changed), `invalid_value`; `invalid_value` also carries a `message`). Absence of `error` ⇒ stale-version conflict, safe to retry. |
-| `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. The drawer reply returns `{ error: 'empty_reply', message }` when there is no text, no stored file and no `mark_resolved`. |
+| `400` | `{ error: <code>, ...extras }` | validation failures | `extras` may include caps like `max`. Example: `{ error: 'too_many_tickets', max: 200 }`. The drawer reply returns `{ error: 'empty_reply', message }` when there is no text, no stored file and no `mark_resolved`, and `{ error: 'reply_too_long', message }` (since 4.2.3) when the body is over 64 KB; that check runs before any upload and before the ticket version is claimed. REST v1 `POST /swh/v1/tickets/{id}/replies` reports the same limit as `data.errors.body`. |
 | `403` | `{ error: 'forbidden' }` | capability failures | Returned by `ViewsController` when a non-admin attempts a global-scope mutation. |
 | `404` | `{ error: 'not_found' }` | missing ticket / view | Same shape used by `TicketController` and `ViewsController` update paths. |
 | `409` | `{ error: 'version_conflict', current: <full ticket payload> }` | stale optimistic-lock | The `current` payload lets the React inbox reconcile without an extra round-trip. `current.version` reflects server state; client retries with that value. |

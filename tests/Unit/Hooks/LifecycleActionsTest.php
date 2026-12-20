@@ -99,10 +99,27 @@ class LifecycleActionsTest extends TestCase {
 			->with( 'swh_settings_general', [] )
 			->andReturn( [ 'closed_status' => 'Closed' ] );
 
+		WP_Mock::userFunction( 'delete_post_meta' )->once()->with( 42, '_ticket_csat' );
 		WP_Mock::expectAction( 'swh_ticket_status_changed', 42, 'Closed', 'Open' );
 		WP_Mock::expectAction( 'swh_ticket_reopened', 42, 'Closed' );
 
 		swh_set_ticket_status( 42, 'Open' );
+
+		$this->assertConditionsMet();
+	}
+
+	/** Reopening a closed ticket clears its CSAT rating, so the next closure can be rated. */
+	public function test_reopening_a_closed_ticket_clears_the_csat_rating(): void {
+		WP_Mock::userFunction( 'get_post_meta' )
+			->with( 42, '_ticket_status', true )
+			->andReturn( 'Closed' );
+		WP_Mock::userFunction( 'update_post_meta' )->andReturn( true );
+		WP_Mock::userFunction( 'get_option' )
+			->with( 'swh_settings_general', [] )
+			->andReturn( [ 'closed_status' => 'Closed' ] );
+		WP_Mock::userFunction( 'delete_post_meta' )->once()->with( 42, '_ticket_csat' );
+
+		swh_set_ticket_status( 42, 'In Progress' );
 
 		$this->assertConditionsMet();
 	}

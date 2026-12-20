@@ -218,6 +218,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Do:** In the portal, post a reply with marker `PORTAL-REPLY-<timestamp>`.
 - **Expect:** Reply appears in the thread immediately (no full page reload, or reload completes within 2s). Status shown remains the same (or moves to "Open" if it was "Pending").
 - **Verify:** Admin inbox shows the ticket with the new client reply highlighted as unread. The reply marker is visible in the activity log.
+- **Verify (4.2.3):** Attach a file to the reply: it shows as a download chip under the new bubble at once and after a reload; clicking it downloads the file under its original name. A file on an internal note never shows a chip.
 
 ### 4.3 — Client close → reopen does not get rate-limited
 
@@ -229,7 +230,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 
 - **Do:** From the portal, close the ticket. The page should display a 1–5 satisfaction prompt.
 - **Expect:** Prompt is visible, keyboard-focusable. Submit a rating of 4.
-- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4. Reports shows a Satisfaction (CSAT) tile with the average and the number of ratings.
+- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4. Reports shows a Satisfaction (CSAT) tile with the average and the number of ratings. Reload the portal link: the rating shows as `Your rating: 4 of 5` and no widget. Reopen the ticket and close it again: the widget is back and a new rating replaces the old one (reopening clears it); a second rating on the same closure is refused.
 
 ### 4.4a — CSAT can be disabled (v4.0.3 #471)
 
@@ -495,6 +496,11 @@ Unit tests fake the database. This step checks a real update from an old release
 
 - **Do:** Run `wp cron event list`. Open Reports and Settings.
 - **Expect:** The four hourly events `swh_autoclose_event`, `swh_retention_tickets_event`, `swh_retention_attachments_event` and `swh_sla_check_event` are listed. Both screens load without a notice.
+
+### 8.7.3 — Damaged attachment list in Site Health (v4.2.3)
+
+- **Do:** On a disposable site, set `swh_retention_attachments_days` to 30. Give a ticket older than that a cut-off `_ticket_attachments` value, run `wp eval 'swh_process_retention_attachments();'`, then open Tools > Site Health.
+- **Expect:** The Status tab shows "Helpdesk attachment lists" under recommended improvements, with an edit link for the ticket and the text about the `uploads/swh-helpdesk` folder.
 
 - [ ] Section 8.7 complete.
 

@@ -52,6 +52,10 @@ final class UninstallTest extends TestCase {
 		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => fn() => array( 'basedir' => sys_get_temp_dir() ) ) );
 		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $p ) => rtrim( (string) $p, '/' ) . '/' ) );
 		WP_Mock::userFunction( 'get_users', array( 'return' => fn() => array() ) );
+		WP_Mock::userFunction( 'is_multisite', array( 'return' => false ) );
+		WP_Mock::userFunction( 'delete_metadata', array( 'return' => true ) );
+		WP_Mock::userFunction( 'taxonomy_exists', array( 'return' => true ) );
+		WP_Mock::userFunction( 'get_terms', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'remove_role', array( 'return' => true ) );
 	}
 

@@ -247,6 +247,92 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$this->assertArrayHasKey( 'body', $err );
 	}
 
+	/** Records every wp_insert_comment() call and returns the list. @return array<int,array> */
+	private function record_inserts(): \ArrayObject {
+		$inserts = new \ArrayObject();
+		WP_Mock::userFunction( 'wp_insert_comment', array(
+			'return' => function ( $args ) use ( $inserts ) {
+				$inserts[] = $args;
+				return 3003;
+			},
+		) );
+		return $inserts;
+	}
+
+	public function test_a_body_of_65536_bytes_is_refused_with_a_body_error_and_no_insert(): void {
+		$this->stub_ticket( 42 );
+		$inserts = $this->record_inserts();
+		$this->permissive_meta_writes();
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'            => str_repeat( 'a', 65536 ),
+			'author_user_id'  => 7,
+			'attachment_urls' => array( 'https://example.com/wp-content/uploads/swh-helpdesk/a.txt' ),
+			'dispatch_email'  => false,
+		) );
+
+		$this->assertFalse( $id );
+		$this->assertCount( 0, $inserts );
+		$err = swh_insert_helpdesk_reply_last_error();
+		$this->assertSame( 'This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character.', $err['body'] ?? null );
+	}
+
+	public function test_a_body_of_exactly_65535_bytes_is_accepted(): void {
+		$this->stub_ticket( 42 );
+		$inserts = $this->record_inserts();
+		$this->permissive_meta_writes();
+		WP_Mock::expectAction( 'swh_ticket_replied', 42, 3003, true );
+
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => str_repeat( 'a', 65535 ),
+			'author_user_id' => 7,
+			'dispatch_email' => false,
+		) );
+
+		$this->assertSame( 3003, $id );
+		$this->assertCount( 1, $inserts );
+	}
+
+	public function test_the_limit_counts_bytes_not_characters(): void {
+		$this->stub_ticket( 42 );
+		$inserts = $this->record_inserts();
+		$this->permissive_meta_writes();
+
+		// 22 000 characters, 66 000 bytes.
+		$id = swh_insert_helpdesk_reply( 42, array(
+			'body'           => str_repeat( '€', 22000 ),
+			'author_user_id' => 7,
+			'dispatch_email' => false,
+		) );
+
+		$this->assertFalse( $id );
+		$this->assertCount( 0, $inserts );
+	}
+
+	/** Review focus 3: emoji take four bytes each, so character counts would let this through. */
+	public function test_a_multibyte_body_is_measured_in_bytes(): void {
+		$this->stub_ticket( 42 );
+		$inserts = $this->record_inserts();
+		$this->permissive_meta_writes();
+		WP_Mock::expectAction( 'swh_ticket_replied', 42, 3003, true );
+
+		$refused = swh_insert_helpdesk_reply( 42, array(
+			'body'           => str_repeat( "\u{1F600}", 16384 ), // 65 536 bytes.
+			'author_user_id' => 7,
+			'dispatch_email' => false,
+		) );
+		$this->assertFalse( $refused );
+		$this->assertCount( 0, $inserts );
+
+		$saved = swh_insert_helpdesk_reply( 42, array(
+			'body'           => str_repeat( "\u{1F600}", 16383 ) . 'abc', // 65 535 bytes.
+			'author_user_id' => 7,
+			'dispatch_email' => false,
+		) );
+		$this->assertSame( 3003, $saved );
+		$this->assertCount( 1, $inserts );
+	}
+
 	public function test_invalid_attachment_id_rejected_without_comment_insert(): void {
 		$this->stub_ticket( 42 );
 		// Returning null for attachment lookup mimics "media id does not exist".
@@ -686,6 +772,30 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$this->assertSame( 6006, $id );
 	}
 
+	public function test_a_file_name_with_a_backslash_survives_the_unslash_of_comment_meta(): void {
+		$this->stub_ticket( 42 );
+		$valid_url = 'https://example.com/wp-content/uploads/2026/01/y.png';
+		WP_Mock::userFunction( 'wp_insert_comment', array( 'return' => 6007 ) );
+		$stored = array();
+		WP_Mock::userFunction( 'update_comment_meta', array(
+			'return' => function ( $cid, $key, $value ) use ( &$stored ) {
+				// Core unslashes the value of every meta write.
+				$stored[ $key ] = wp_unslash( $value );
+				return true;
+			},
+		) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+
+		swh_insert_helpdesk_reply( 42, array(
+			'body'             => 'with file',
+			'author_user_id'   => 7,
+			'attachment_urls'  => array( $valid_url ),
+			'attachment_names' => array( $valid_url => 'C:\\temp\\y.png' ),
+			'dispatch_email'   => false,
+		) );
+		$this->assertSame( array( $valid_url => 'C:\\temp\\y.png' ), $stored['_swh_reply_orignames'] ?? null );
+	}
+
 	/**
 	 * Security regression: pre-uploaded URLs that don't live under the site's
 	 * uploads baseurl must be rejected outright. A caller could otherwise
@@ -733,6 +843,19 @@ final class InsertHelpdeskReplyTest extends TestCase {
 			'dispatch_email'   => false,
 		) );
 		$this->assertFalse( $id, 'insert helper must reject traversal URL: ' . $url );
+	}
+
+	public function test_a_reply_with_backslashes_is_stored_unchanged(): void {
+		$this->stub_ticket( 42 );
+		$inserts = $this->record_inserts();
+		$this->permissive_meta_writes();
+		$body = 'C:\temp\new <b>x\y</b>';
+
+		swh_insert_helpdesk_reply( 42, array( 'body' => $body, 'author_user_id' => 7, 'dispatch_email' => false ) );
+
+		$this->assertCount( 1, $inserts );
+		// wp_insert_comment() removes one level of slashes, so the content is handed over slashed once.
+		$this->assertSame( addslashes( $body ), $inserts[0]['comment_content'] );
 	}
 
 	/**

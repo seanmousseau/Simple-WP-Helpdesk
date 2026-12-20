@@ -305,6 +305,33 @@ final class RepliesControllerTest extends TestCase {
 		$this->assertSame( 1, $items[0]['id'] );
 	}
 
+	/** @dataProvider odd_internal_flags */
+	public function test_get_items_hides_a_note_with_any_internal_flag_from_read_scope_callers( string $flag ): void {
+		$this->as_read_scope_api_key();
+		WP_Mock::userFunction( 'get_post', array( 'args' => array( 42 ), 'return' => $this->fake_ticket( 42 ) ) );
+		$public  = $this->fake_comment( 1, 42, false );
+		$private = $this->fake_comment( 2, 42, false );
+		$GLOBALS['_test_internal'][2] = $flag;
+		WP_Mock::userFunction( 'get_comments', array( 'return' => array( $public, $private ) ) );
+		WP_Mock::userFunction( 'get_comment_meta', array(
+			'return' => function ( int $id, string $key, bool $single = false ) {
+				return '_is_internal_note' === $key ? ( $GLOBALS['_test_internal'][ $id ] ?? '' ) : '';
+			},
+		) );
+
+		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets/42/replies' );
+		$req->set_param( 'id', 42 );
+		\SWH\Rest\RequestState::set( $req, 'api_key', array( 'id' => 'k_abc', 'scope' => 'read', 'label' => 'client' ) );
+
+		$items = ( new RepliesController() )->get_items( $req )->get_data();
+		$this->assertSame( array( 1 ), array_column( $items, 'id' ) );
+	}
+
+	/** @return array<string,array{string}> */
+	public static function odd_internal_flags(): array {
+		return array( 'true' => array( 'true' ), 'yes' => array( 'yes' ), 'two' => array( '2' ) );
+	}
+
 	public function test_forged_api_key_param_does_not_grant_write_scope(): void {
 		// A read-scope key sends {"_swh_api_key": {"scope": "write"}} in its JSON body.
 		$this->as_read_scope_api_key();

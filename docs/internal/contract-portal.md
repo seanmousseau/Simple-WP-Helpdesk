@@ -65,8 +65,12 @@ Once authenticated by token, the portal exposes three actions:
 | Action | When permitted | Nonce | Rate-limit key |
 |---|---|---|---|
 | Reply | Status is not the configured closed status | `swh_portal_reply` | `portal_reply_<ticket_id>` |
-| Close | Status equals the configured resolved status | `swh_portal_close` | `portal_close_<ticket_id>` |
-| Reopen | Status equals the configured closed status | `swh_portal_reopen` | `portal_reopen_<ticket_id>` |
+| Close | Status is not the configured closed status | `swh_portal_reply` (v2); `swh_user_close` (classic) | `portal_close_<ticket_id>` |
+| Reopen | Status equals the configured closed status | `swh_portal_reply` (v2); `swh_user_reopen` (classic) | `portal_reopen_<ticket_id>` |
+
+Portal v2 uses the one nonce `swh_portal_reply` (field `swh_portal_reply_nonce`) for reply, close and reopen; the classic forms keep one nonce per action.
+
+**Closed tickets take no reply (decision 9, 4.2.3).** A reply does not reopen a Closed ticket: the reply box is not rendered. `frontend/templates/portal-v2/closed.php` renders a `.swh-portal-v2-closed` form in its place, with the text `This ticket is closed.` and a visible `Reopen ticket` button (action `swh_portal_reopen`). Reopening brings the composer back. The header menu's Reopen action works the same way; `runMenuAction()` reads the form fields from either form. A reply posted to a Closed ticket anyway is refused before any file is stored (v2: HTTP 409 `This ticket is closed. Reopen it to send a reply.`; classic: the same message in an error alert). Nothing is saved, no email is sent and the rate-limit key is released. Only a Resolved ticket is reopened by a reply.
 
 Each successful action locks its key for 30 seconds per client IP. The lock is taken first and held while the request is processed. `swh_release_rate_limit()` releases it last, and only when nothing was saved:
 
@@ -94,14 +98,19 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 - The v2 message page escapes its link label with `esc_html()`. WordPress 6.0 escapes only `link_url` in `wp_die()`.
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
 
+#### Portal v2 thread: attachments (4.2.3, #596)
+
+Each message of the v2 thread lists its files as download chips: `<ul class="swh-msg-files"><li><a class="swh-msg-file" href="…" aria-label="Download <name>">name</a></li></ul>`, between the bubble and the meta line. Message id 0 (the ticket's first message) lists the ticket-level files (`_ticket_attachments`, `_ticket_attachment_url`, names in `_swh_attachment_orignames`); a reply lists its own (`_attachments`, `_attachment_url`, names in `_swh_reply_orignames`). The builder is `swh_portal_message_files()`: it keeps only files directly in `swh-helpdesk/` (`swh_plugin_file_name()`), links each through `swh_get_file_proxy_url()` (the ticket token travels in the URL, a raw uploads URL is never emitted), and labels it with the original name, falling back to the stored name. A chip follows the file gate (see `contract-file-uploads.md`): a reply whose `_is_internal_note` is anything but `''` or `'0'` and a reply carrying `_swh_retention_retry_after` show no chips, and a ticket carrying `_swh_retention_retry_after` shows none. A link without the ticket token (the proxy helper returned a raw URL) is dropped. The thread hides a reply whose `_is_internal_note` is anything but `''` or `'0'` (`swh_is_internal_note_flag()`, the file gate's rule), not only `'1'`. Everything is escaped in the template (`esc_url`, `esc_html`, `esc_attr`).
+
 #### Portal v2 response
 
-The script sends `Accept: application/json`. A saved reply returns `{ success: true, data: { ticket_id, comment_id, body, notice } }`. `notice` names the files that were refused, or is empty. Every other outcome returns an error status with `data.message`:
+The script sends `Accept: application/json`. A saved reply returns `{ success: true, data: { ticket_id, comment_id, body, notice, files } }`. `notice` names the files that were refused, or is empty. `files` lists the saved files as `{ name, url }` (empty when there are none), so the script can show them as download chips at once. Every other outcome returns an error status with `data.message`:
 
 | Status | Cause |
 |---|---|
-| 400 | No text and no files, or every file was refused and there is no text |
+| 400 | No text and no files, every file was refused and there is no text, or the text is over 64 KB (`Your reply is too long. The limit is 64 KB.`) |
 | 403 | Invalid or expired link, invalid nonce, or rejected by the honeypot check |
+| 409 | The ticket is Closed (`This ticket is closed. Reopen it to send a reply.`) |
 | 429 | Within 30 seconds of the last reply |
 | 500 | The reply could not be saved |
 
@@ -113,6 +122,7 @@ Without JavaScript, a fully saved reply redirects to the portal. Everything else
 
 ### Close
 
+- Portal v2 checks, in order: token and nonce, link expiry (403), the 30-second `portal_close_<ticket_id>` lock, `swh_check_antispam( false )` (403, `Anti-spam verification failed. Please try again.`), then the status. A close on an already-closed ticket is refused with 403 (`This ticket is already closed.`). Every refusal after the lock releases the lock. The one exception is the double-click shortcut: a second click inside the 30-second window on an already-closed ticket redirects to the portal.
 - Status → `swh_closed_status` via `swh_set_ticket_status()`.
 - Triggers the `swh_ticket_closed` action.
 - Adds a "TICKET CLOSED BY CLIENT" comment marked `_swh_status_marker = 1`. It fires `swh_ticket_replied`, does not mark the ticket unread and does not bump the version again.
@@ -121,6 +131,7 @@ Without JavaScript, a fully saved reply redirects to the portal. Everything else
 
 ### Reopen
 
+- Portal v2 runs the same checks as Close, with the key `portal_reopen_<ticket_id>`. A reopen on a ticket that is not Closed is refused with 403 (`This ticket is not closed.`); a double click inside the 30-second window on an already-open ticket redirects.
 - Status → `swh_reopened_status` (default `Open`) via `swh_set_ticket_status()`.
 - Triggers `swh_ticket_reopened`.
 - Optional text or files (classic form only) become a normal `helpdesk_reply` comment prefixed "TICKET RE-OPENED:". An empty reopen adds a comment marked `_swh_status_marker = 1` instead.
@@ -156,7 +167,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 2. **All actions enforce both nonce + rate-limit + capability check.** Any one of those failing → action rejected.
 3. **`helpdesk_reply` comments must be filtered from comment listings outside the helpdesk** (e.g. `wp_count_comments`, theme comment templates). The filter lives in `class-ticket.php`.
 4. **Internal notes (`_is_internal_note = 1`) must NEVER appear in the portal view.** This is enforced in the portal renderer, not via the comments query.
-5. **CSAT submission requires a valid token + valid nonce + a closed-status ticket.** The AJAX endpoint refuses if `swh_csat_enabled` is off (no endpoint exposed).
+5. **CSAT submission requires a valid token + valid nonce + a closed-status ticket, and is accepted once per closure.** A second rating gets HTTP 409 (`This ticket has already been rated.`, with the stored `rating`) and `swh_csat_submitted` does not fire. Reopening the ticket clears the rating. The AJAX endpoint refuses if `swh_csat_enabled` is off (no endpoint exposed).
 
 ---
 
@@ -166,7 +177,8 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 - 1–5 star rating, optional skip.
 - AJAX submit to `wp-ajax` `swh_submit_csat`.
 - Validates nonce + token + status; stores rating in `_ticket_csat` meta.
-- Fires `swh_csat_submitted( $ticket_id, $rating )`.
+- Fires `swh_csat_submitted( $ticket_id, $rating )`, once per closure. `swh_record_csat()` takes a per-ticket database lock (`GET_LOCK`) around `add_post_meta( ..., true )`, so two first ratings sent together store one row and fire one hook.
+- A closed, rated ticket shows no widget; the closed notice reads `Your rating: N of 5` (stars are decorative, the text carries the value). The widget's JS shows the 409 message and the stored rating instead of the thanks text.
 
 ---
 
@@ -185,12 +197,15 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Token missing/wrong/expired | Lookup form rendered; focus jumps to email field |
 | Reply during rate-limit window | Error (HTTP 429 in v2); no DB write |
 | Empty reply, or every file refused and no text | Error (HTTP 400 in v2); no DB write; can be sent again at once |
+| Reply over 64 KB (65,535 bytes) | Error (HTTP 400 in v2); refused before any file is stored; no DB write, no staff email; can be sent again at once |
 | Reply rejected by the honeypot check | Error (HTTP 403 in v2); no DB write; can be sent again at once |
 | Close or reopen during rate-limit window (v2) | HTTP 429 message page. If the ticket already has the requested status, as after a double click, the client is redirected to the portal |
 | Classic form with a missing or expired nonce | Error asking the client to reload; nothing is done |
-| Reply on closed ticket | Reply form is replaced with reopen UI; reply attempt is impossible from the rendered form |
-| Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
-| Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
+| Reply on closed ticket | Reply form is replaced with the `.swh-portal-v2-closed` reopen notice; a reply posted anyway is refused (HTTP 409 in v2) before any file is stored, with no DB write, no email, and the key released |
+| Close or reopen with the honeypot field filled (v2) | HTTP 403 `Anti-spam verification failed. Please try again.`; nothing changes; the key is released |
+| Close or reopen with an expired link (v2) | HTTP 403 `This link has expired. Please request a new link.`; nothing changes |
+| Close on an already-closed ticket (v2) | HTTP 403 `This ticket is already closed.`; no second marker, no email; the key is released |
+| Reopen on a ticket that is not Closed (v2) | HTTP 403 `This ticket is not closed.`; no marker, no email; the key is released |
 | Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); while that limit is active no email is sent. The email carries the text and no file links. The uploaded files are always deleted, in the classic reply, the classic reopen and the v2 reply, whatever the email's result. A reply whose file links cannot be stored counts as not saved: the comment is deleted too |
 | Some files refused (size, count or type) | The reply is saved with the accepted files. The client is told how many files were refused and which limit applied |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |

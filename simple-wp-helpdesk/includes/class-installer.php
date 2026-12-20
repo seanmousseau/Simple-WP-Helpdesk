@@ -379,7 +379,7 @@ function swh_delete_all_settings(): bool {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
 	$sentinel = new stdClass();
-	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) );
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
 	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
 	// copy goes before the group, and the group stays if the flat copy does.
@@ -464,6 +464,29 @@ function swh_uninstall() {
 		// has already forgotten the uninstall hook; activating the plugin restores it.
 		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
 	}
+	// Personal views live in user meta. The keys carry no site prefix, so one call covers every
+	// user on the network; on multisite no other site's helpdesk keeps its own copy.
+	foreach ( array( \SWH\Views\ViewsRepository::META_PERSONAL, \SWH\Views\ViewsRepository::META_HIDDEN_GLOBALS, \SWH\Views\ViewsRepository::META_DEFAULT_VIEW ) as $view_meta_key ) {
+		delete_metadata( 'user', 0, $view_meta_key, '', true );
+	}
+	// Ticket categories. The taxonomy is not registered this late in an uninstall request.
+	if ( ! taxonomy_exists( 'helpdesk_category' ) ) {
+		swh_register_ticket_taxonomy();
+	}
+	$category_ids = get_terms(
+		array(
+			'taxonomy'   => 'helpdesk_category',
+			'hide_empty' => false,
+			'fields'     => 'ids',
+		)
+	);
+	foreach ( is_array( $category_ids ) ? $category_ids : array() as $category_id ) {
+		$deleted = wp_delete_term( (int) $category_id, 'helpdesk_category' );
+		if ( true !== $deleted && ! is_int( $deleted ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the uninstall goes on.
+			error_log( 'Simple WP Helpdesk: uninstall could not delete category ' . (int) $category_id . '.' );
+		}
+	}
 	// Clear cron hooks (defensive; deactivation may have been skipped).
 	wp_clear_scheduled_hook( 'swh_autoclose_event' );
 	wp_clear_scheduled_hook( 'swh_retention_tickets_event' );
@@ -474,19 +497,29 @@ function swh_uninstall() {
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
 	// Remove upload protection files and directory.
 	// Paths are derived entirely from wp_get_upload_dir() + hardcoded suffixes — not user input.
-	$upload_dir   = wp_get_upload_dir();
-	$swh_dir      = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk';
-	$real_swh_dir = realpath( $swh_dir );
-	// Decide from what is on disk, not from this call alone: a retry after a partial failure
-	// starts with $files_left false, but the file that could not be deleted is still there.
-	if ( $real_swh_dir && swh_uploads_folder_has_files( $real_swh_dir ) ) {
-		$files_left = true;
-	}
-	if ( $real_swh_dir && $files_left ) {
-		// A file could not be deleted. Without these two files the folder would be open to the web.
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
-		error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
-	} elseif ( $real_swh_dir ) {
+	// Every folder a ticket file can be in (see swh_file_search_dirs()), so none is left half-open.
+	foreach ( swh_file_search_dirs() as $uploads_base ) {
+		$swh_dir = trailingslashit( $uploads_base ) . 'swh-helpdesk';
+		// A link could lead anywhere: the guard files and the folder are removed only inside the tree.
+		if ( is_link( $swh_dir ) ) {
+			continue;
+		}
+		$real_swh_dir = realpath( $swh_dir );
+		if ( ! $real_swh_dir ) {
+			continue;
+		}
+		// Decide from what is on disk, not from this call alone: a retry after a partial failure
+		// starts with $files_left false, but the file that could not be deleted is still there.
+		$folder_has_files = swh_uploads_folder_has_files( $real_swh_dir );
+		if ( $folder_has_files ) {
+			$files_left = true;
+		}
+		if ( $folder_has_files || $files_left ) {
+			// A file could not be deleted. Without these two files the folder would be open to the web.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
+			error_log( 'Simple WP Helpdesk: files are left in ' . $real_swh_dir . '; folder protection kept.' );
+			continue;
+		}
 		$htaccess = $real_swh_dir . DIRECTORY_SEPARATOR . '.htaccess';
 		$index    = $real_swh_dir . DIRECTORY_SEPARATOR . 'index.php';
 		// Confirm files are within the expected directory before removing.

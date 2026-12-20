@@ -163,6 +163,37 @@
 	border: 1px solid var(--swh-border-strong, var(--swh-border, #c3c4c7));
 	border-bottom-left-radius: var(--swh-radius-sm, 4px);
 }
+.swh-msg-files {
+	list-style: none;
+	margin: 6px 0 0;
+	padding: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.swh-msg-customer .swh-msg-files { justify-content: flex-end; }
+.swh-msg-file {
+	display: inline-block;
+	max-width: 100%;
+	padding: 3px 10px;
+	background: var(--swh-surface-card, #fff);
+	border: 1px solid var(--swh-border-strong, var(--swh-border, #c3c4c7));
+	border-radius: 999px;
+	font-size: 12px;
+	color: var(--swh-text-body, #1d2327);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+	&:hover { text-decoration: underline; }
+	&:focus-visible {
+		outline: 2px solid var(--swh-primary, #2271b1);
+		outline-offset: 2px;
+	}
+}
+/* The shared focus rule (swh-shared.css, #005fcc) is not dark-aware: it is 2.98:1 on the dark
+   surface. Same specificity as it, and later in the cascade, so the portal token wins. */
+.swh-helpdesk-wrapper a.swh-msg-file:focus {
+	outline-color: var(--swh-primary, #2271b1);
+}
 .swh-msg-meta {
 	font-size: 11px;
 	color: var(--swh-text-muted, #50575e);
@@ -206,6 +237,45 @@
 			box-shadow: var(--swh-focus-ring, 0 0 0 2px #2271b1);
 			border-color: var(--swh-primary, #2271b1);
 		}
+	}
+}
+/* Closed ticket: a notice and a Reopen button take the composer's place. */
+.swh-portal-v2-closed {
+	border-top: 1px solid var(--swh-border, #c3c4c7);
+	padding: 12px 16px;
+	background: var(--swh-surface-card, #fff);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	.swh-portal-v2-closed-text {
+		flex: 1 1 200px;
+		margin: 0;
+		color: var(--swh-text-body, #1d2327);
+		font-size: 14px;
+	}
+	.swh-portal-v2-closed-rating {
+		flex: 1 1 100%;
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		font-size: 14px;
+		color: var(--swh-text-body, #1d2327);
+		.swh-portal-v2-closed-stars { color: #b26200; letter-spacing: 2px; }
+	}
+	.swh-portal-v2-closed-reopen {
+		background: var(--swh-primary, #2271b1);
+		color: var(--swh-primary-fg, #fff);
+		border: none;
+		border-radius: var(--swh-radius-md, 8px);
+		padding: 8px 16px;
+		font-size: 14px;
+		font-weight: 600;
+		cursor: pointer;
+		&:hover { background: var(--swh-primary-hover, #135e96); }
+		&:focus-visible { outline: 2px solid var(--swh-primary, #2271b1); outline-offset: 2px; }
 	}
 }
 .swh-portal-v2-composer-toolbar { flex: 1 1 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

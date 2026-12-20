@@ -324,6 +324,9 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 */
 		do_action( 'swh_ticket_closed', $ticket_id, $old_status );
 	} elseif ( $was_closed && ! $is_closed ) {
+		if ( $ticket_id > 0 ) {
+			delete_post_meta( $ticket_id, '_ticket_csat' ); // The rating belongs to one closure.
+		}
 		/**
 		 * Fires when a ticket transitions from a closed status to a non-closed status.
 		 *
@@ -333,6 +336,23 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 */
 		do_action( 'swh_ticket_reopened', $ticket_id, $old_status );
 	}
+}
+
+/**
+ * Tells whether a stored `_is_internal_note` value marks a note as staff-only.
+ *
+ * One rule for every client-facing reader, the same as swh_client_visible_reply_sql(): only
+ * '', '0' (and 0, false, null) mean public; any other value, a list included, is internal.
+ *
+ * @since 4.2.3
+ * @param mixed $value Value of the `_is_internal_note` comment meta.
+ * @return bool True when the note must not be shown to a client.
+ */
+function swh_is_internal_note_flag( $value ): bool {
+	if ( null === $value || is_scalar( $value ) ) {
+		return ! in_array( (string) $value, array( '', '0' ), true );
+	}
+	return true;
 }
 
 /**
@@ -411,7 +431,7 @@ function swh_get_all_option_keys() {
  *
  * Lower case (multibyte aware, so `Открыт`, `Élevée` and `Überfällig` work), and every
  * run of spaces, hyphens and underscores becomes one underscore. The inbox JavaScript
- * builds the same key (`toLowerCase()` and `/[\s_-]+/g`). Text that is not valid UTF-8
+ * builds the same key (`toLowerCase()`, `ς` to `σ`, and `/[\s_-]+/g`). Text that is not valid UTF-8
  * gives an empty string, which matches nothing.
  *
  * @since 4.2.0
@@ -423,7 +443,9 @@ function swh_normalize_label( string $label ): string {
 		return '';
 	}
 	// Without mbstring only ASCII capitals are lowered; the rest must then match exactly.
-	$lower      = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	$lower = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	// Greek final sigma: PHP versions and cases differ on ς against σ, so fold it (not MB_CASE_FOLD: that maps ß to ss).
+	$lower      = str_replace( 'ς', 'σ', $lower );
 	$normalized = preg_replace( '/[\s_-]+/u', '_', $lower );
 	return is_string( $normalized ) ? $normalized : '';
 }
@@ -943,6 +965,41 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
 }
 
 /**
+ * The ID of the comment `swh_merge_tickets()` is moving right now (0 when none).
+ *
+ * @since 4.2.3
+ * @param int|null $set New value, or null to only read.
+ * @return int
+ */
+function swh_moving_comment_id( ?int $set = null ): int {
+	static $id = 0;
+	if ( null !== $set ) {
+		$id = $set;
+	}
+	return $id;
+}
+
+/**
+ * `wp_update_comment_data` callback used while a merge moves a comment: puts back the
+ * stored content so kses cannot strip HTML that was allowed when it was first saved.
+ * Acts only on the comment being moved.
+ *
+ * @since 4.2.3
+ * @param mixed $data   Comment data about to be saved (unslashed).
+ * @param mixed $stored The comment as currently stored (slashed by core).
+ * @return mixed
+ */
+function swh_keep_stored_comment_content( $data, $stored ) {
+	$moving = swh_moving_comment_id();
+	if ( $moving > 0 && is_array( $data ) && is_array( $stored ) && isset( $stored['comment_ID'], $stored['comment_content'] ) && (int) $stored['comment_ID'] === $moving ) {
+		// Core hands over the stored row slashed (it slashes the row, then unslashes the merged
+		// data), so unslash it to match $data.
+		$data['comment_content'] = is_string( $stored['comment_content'] ) ? wp_unslash( $stored['comment_content'] ) : $data['comment_content'];
+	}
+	return $data;
+}
+
+/**
  * Merges source ticket into target ticket.
  *
  * Moves all helpdesk_reply comments from source to target, consolidates attachment
@@ -1022,16 +1079,32 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		}
 	}
 
-	foreach ( $comments as $comment ) {
-		if ( ! $comment instanceof WP_Comment ) {
-			continue;
+	// wp_update_comment() runs the content through kses again, which strips the HTML of
+	// replies and notes written by staff without unfiltered_html. The text was filtered
+	// when it was first stored, so while one comment moves, put its stored content back.
+	// The callback touches only the comment being moved and is always removed again.
+	add_filter( 'wp_update_comment_data', 'swh_keep_stored_comment_content', 10, 2 );
+	try {
+		foreach ( $comments as $comment ) {
+			if ( ! $comment instanceof WP_Comment ) {
+				continue;
+			}
+			swh_moving_comment_id( (int) $comment->comment_ID );
+			$result = wp_update_comment(
+				array(
+					'comment_ID'      => $comment->comment_ID,
+					'comment_post_ID' => $target_id,
+				)
+			);
+			// Stop before the notes and before the source is closed. Comments that already
+			// moved stay on the target; a retry finds only the rest still on the source.
+			if ( false === $result || is_wp_error( $result ) ) {
+				return false;
+			}
 		}
-		wp_update_comment(
-			array(
-				'comment_ID'      => $comment->comment_ID,
-				'comment_post_ID' => $target_id,
-			)
-		);
+	} finally {
+		swh_moving_comment_id( 0 );
+		remove_filter( 'wp_update_comment_data', 'swh_keep_stored_comment_content', 10 );
 	}
 
 	// Merge root-level attachment URLs (files attached to the ticket, not to a reply comment).
@@ -1052,7 +1125,7 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$target_names = get_post_meta( $target_id, '_swh_attachment_orignames', true );
 	if ( is_array( $source_names ) && ! empty( $source_names ) ) {
 		$merged = is_array( $target_names ) ? array_merge( $target_names, $source_names ) : $source_names;
-		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', $merged ) && $moved ) {
+		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', wp_slash( $merged ) ) && $moved ) {
 			delete_post_meta( $source_id, '_swh_attachment_orignames' );
 		}
 	}
@@ -1212,6 +1285,30 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	$held[ $key ]                     = $expires;
 	$GLOBALS['_swh_held_rate_limits'] = $held;
 	return false;
+}
+
+/**
+ * Tells whether a reply or note body is longer than a comment can hold.
+ *
+ * Counts bytes, not characters: the limit is the size of a MySQL `TEXT` column, and
+ * non-Latin text uses more than one byte per character.
+ *
+ * @since 4.2.3
+ * @param string $content Reply or note body, as it would be stored.
+ * @return bool True when the body is over `SWH_REPLY_MAX_BYTES`.
+ */
+function swh_reply_too_long( string $content ): bool {
+	return strlen( $content ) > SWH_REPLY_MAX_BYTES;
+}
+
+/**
+ * Message shown for a reply or note that is over the length limit.
+ *
+ * @since 4.2.3
+ * @return string
+ */
+function swh_reply_too_long_message(): string {
+	return __( 'This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character.', 'simple-wp-helpdesk' );
 }
 
 /**

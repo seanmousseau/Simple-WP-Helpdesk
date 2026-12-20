@@ -296,7 +296,7 @@ No tool deletes files that you added to your Media Library, or files that anothe
 
 ### Uninstallation
 
-Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
+Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, settings, personal saved views, and ticket categories when the plugin is deleted from WordPress. A factory reset keeps personal views and categories.
 
 ### Danger Zone
 

@@ -229,7 +229,7 @@ function swh_render_submission_form( $atts = array() ) {
 				if ( ! empty( $attach_urls ) ) {
 					update_post_meta( $ticket_id, '_ticket_attachments', $attach_urls );
 					if ( ! empty( $attach_names ) ) {
-						update_post_meta( $ticket_id, '_swh_attachment_orignames', $attach_names );
+						update_post_meta( $ticket_id, '_swh_attachment_orignames', wp_slash( $attach_names ) );
 					}
 				}
 				// Identity first, so the portal token exists before any link is built.

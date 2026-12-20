@@ -36,6 +36,8 @@ final class LabelNormalizeTest extends TestCase {
 			'cyrillic'           => array( 'В Работе', 'в_работе' ),
 			'german'             => array( 'Überfällig', 'überfällig' ),
 			'french'             => array( 'Élevée', 'élevée' ),
+			'greek capitals ending in sigma' => array( 'ΚΛΕΙΣΤΟΣ', 'κλειστοσ' ),
+			'both sigma forms in one label' => array( 'ΣΤΟΣ  ß-ΚΛΕΙΣΤΟΣ', 'στοσ_ß_κλειστοσ' ),
 			'empty'              => array( '', '' ),
 			'invalid utf-8'      => array( "clos\xE9d", '' ),
 		);
@@ -44,6 +46,11 @@ final class LabelNormalizeTest extends TestCase {
 	/** @dataProvider cases */
 	public function test_normalizer( string $label, string $expected ): void {
 		$this->assertSame( $expected, swh_normalize_label( $label ) );
+	}
+
+	public function test_final_sigma_forms_normalise_alike(): void {
+		$this->assertSame( swh_normalize_label( 'ΚΛΕΙΣΤΟΣ' ), swh_normalize_label( 'κλειστος' ) );
+		$this->assertSame( swh_normalize_label( 'κλειστος' ), swh_normalize_label( 'κλειστοσ' ) );
 	}
 
 	/** @dataProvider cases */
