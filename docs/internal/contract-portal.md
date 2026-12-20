@@ -139,6 +139,17 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 
 ---
 
+## Theme behaviour
+
+`swh_portal_theme` is `auto`, `light` or `dark`. Every `.swh-helpdesk-wrapper` (submit form, lookup, My tickets, error notices and the v2 ticket view) carries `data-swh-theme="light"` or `"dark"` when pinned; `auto` writes no attribute.
+
+- `auto` follows `prefers-color-scheme`; on a dark device the wrapper takes the dark tokens and a dark surface (`background: var(--swh-color-bg)`, padding, radius).
+- `dark` gives the same dark surface on any device.
+- `light` keeps the light tokens and surface on a dark device (the escape hatch is never overridden by the media query).
+- Violet: `.swh-theme-violet .swh-helpdesk-wrapper` maps the violet dark values (`--swh-surface-page` `#0a0a0a`, text, border, link) in the same cases.
+- Form-control borders meet 3:1 on the field background in both themes. Section 94 asserts all of this, plus the ticket-lookup form.
+- Ticket view (`style.scss` in `portal-v2`): in dark, `:where(.swh-portal-v2[data-swh-theme="dark"])` (and the same under the media query, minus `light`) maps `--swh-surface-card`/`-elev`, `--swh-text-body`/`-strong`/`-muted`, `--swh-border`, `--swh-primary` onto the `--swh-color-*` dark set, with `--swh-primary-fg: #0f172a`. `:where()` keeps violet's own values winning. Staff bubble borders use `--swh-border-strong` (3:1). The priority pill and composer-error banner use token pairs (`--swh-warn-*`, `--swh-notice-*`; light falls back to `--swh-color-warning-bg/-text`). Links inside `.swh-alert` (CSAT) inherit the alert text colour in dark. `test_94` checks bubbles, header, composer, pills, banner and CSAT in Dark and Auto-on-dark, classic and violet.
+
 ## Invariants
 
 1. **Token check uses `hash_equals()` after the empty-token guard** (see [Validation order](#validation-order)).

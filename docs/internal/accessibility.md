@@ -154,6 +154,16 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] Revoked rows: keep DOM order, drop opacity to 0.55, strike-through the label cell, and replace the Revoke button with a `<span class="swh-api-key-revoked-label">Revoked <date></span>` — opacity is a reinforcing signal, the strike-through + the textual "Revoked" label are the primary signals (no color-only encoding).
 - [x] Confirmation modal for revoke uses the same dialog/aria-modal pattern; default focus is **Cancel** so accidental Enter presses don't destroy a working key.
 
+- [x] At 375 px the seven-column table sits in `<div class="swh-table-scroll" role="region" tabindex="0" aria-label="API keys">` (`overflow-x: auto`, visible focus ring), so the region scrolls and the page does not (WCAG 1.4.10 Reflow). The Auto-assignment rules table gets the same wrapper (label "Assignment rules"). `.swh-settings-group` has `min-width: 0`; a fieldset otherwise stretches to its widest child and pushed the page sideways (#593). Section 95 asserts `scrollWidth <= clientWidth` on all ten tabs in light and classic dark with long API key labels, rules, webhooks, canned replies and templates seeded, and that the seeded rows are gone afterwards.
+
+#### Admin dark canvas (4.2.3)
+
+In the admin Dark and Midnight schemes the page canvas (`#wpcontent`, `#wpbody-content`) takes `--swh-color-bg` (violet dark: `--swh-surface-page`) on plugin screens only, so the settings heading, tab labels, legends, labels and descriptions meet 4.5:1 against it. The active tab uses the primary token, inactive tabs the text token on the subtle surface. Section 93 asserts the canvas, `.wrap h1` and both tab states in classic dark, Midnight and violet dark, plus that the light canvas and `/wp-admin/index.php` stay `rgb(240, 240, 241)`.
+
+#### Portal dark surface (4.2.3)
+
+`.swh-helpdesk-wrapper` gets a real dark surface in Dark and in Auto on a dark device (`--swh-color-bg`, `#0f172a`; violet `#0a0a0a`), so labels, inputs and links are measured against it, not the page behind. `Light` keeps the light surface on a dark device. Form-control borders use the muted token (`--swh-color-muted`; violet `--swh-text-muted`) so they meet 3:1 (WCAG 1.4.11) in both themes; the old `#ccc` and violet `#e5e7eb` borders were 1.61:1 and 1.24:1. Section 94 asserts the submit form and the ticket-lookup form in all four Auto/Light/Dark and device combinations, classic and violet.
+
 ### 8. Dark mode parity
 
 Every check above applies in dark mode too. A focus ring that's visible in light mode but invisible in dark is a bug. Run audits in both modes.
@@ -165,6 +175,7 @@ Every check above applies in dark mode too. A focus ring that's visible in light
 ### Automated checks
 
 - **Lighthouse** via Chrome DevTools MCP: `mcp__plugin_chrome-devtools-mcp_chrome-devtools__lighthouse_audit` on every new page or major UI change. Accessibility category must score ≥ 95.
+- **Computed contrast sweep** (E2E sections 93 and 94, `testing/scripts/contrast_helpers.py`) — measures each named element's computed `color` against its effective background (ancestor walk, alpha composited) and asserts WCAG 2.2 ratio: 4.5:1 text, 3:1 large text, borders and icons. Covers admin and portal in dark themes, classic and violet, including the "My tickets" View buttons. Every assertion is a hard failure.
 - **`chrome-devtools-mcp:a11y-debugging` skill** — use when reviewing UI work for semantic HTML, ARIA, focus, keyboard nav, tap targets, contrast.
 
 ### Manual checks per PR

@@ -75,10 +75,16 @@ See `js-architecture.md`. The short version: vanilla JS, `@wordpress/scripts` bu
 
 | Surface | Activation | Selector | Defined in |
 |---|---|---|---|
-| Frontend portal | `prefers-color-scheme: dark` (auto) | `@media (prefers-color-scheme: dark)` in `swh-shared.css` | `swh-shared.css` |
+| Frontend portal | `prefers-color-scheme: dark` (auto) or `data-swh-theme="dark"`. The wrapper takes `background: var(--swh-color-bg)` plus padding and radius (violet: `--swh-surface-page`, via `.swh-theme-violet .swh-helpdesk-wrapper`) | `@media (prefers-color-scheme: dark)` in `swh-shared.css` | `swh-shared.css`, `theme-violet/components.scss` |
 | Frontend portal escape | `swh_portal_theme=light` setting | `.swh-helpdesk-wrapper[data-swh-theme="light"]` | `swh-shared.css` |
 | Admin pages | `swh_admin_theme` setting (Light / Dark / Auto). Auto falls back to per-user WP admin colour (midnight / modern / ectoplasm) | `body.swh-helpdesk-admin.swh-admin-theme-dark` | `swh-shared.css` (tokens) and `swh-admin.css` (components) |
 | Email | `<meta name="color-scheme">` + inline `@media (prefers-color-scheme: dark)` | inline in wrapper | `swh_wrap_html_email()` at `class-email.php:145` |
+
+**Dark canvas rule (4.2.3).** The dark schemes flip tokens, so the WordPress canvas must go dark too. One rule under `body.swh-helpdesk-admin.swh-admin-theme-dark` sets `#wpcontent, #wpbody-content` to `--swh-color-bg` (violet: `--swh-surface-page`). `.wrap` text, headings, legends, labels, descriptions and `.nav-tab` states read tokens there. The scope is the plugin-screen body class, so `/wp-admin/index.php` and other screens keep the light canvas. Do not add token colours on text that sits on the canvas without this rule; do not add colours outside the existing dark palette.
+
+**Inbox rows (4.2.3).** `.swh-inbox`, `-list`, `-row` (odd `#0f172a`, even `#1e293b`, hover and selected `#1e3a5f`), `-id`, `-email`, `-age`, chips, empty, loading and error states have a `body.swh-admin-theme-dark:not(.swh-theme-violet)` branch in `admin-inbox/style.scss`. Violet dark reads its own tokens in `theme-violet/components.scss` (`.swh-inbox-list` on `--swh-surface-card`, even rows on `--swh-surface-elev`). Light rows keep `#fff` / `#f6f7f7`.
+
+**Classic ticket editor (4.2.3).** Under the dark body class `.postbox` sits on `--swh-color-bg-subtle` with `--swh-color-text` titles (`.hndle`, `.postbox-header h2`). `.swh-bubble-user` reads `--swh-color-text` on `--swh-color-bg-subtle`; `-tech` and `-note` keep their light `--swh-color-info-bg` / `--swh-color-warning-bg` backgrounds in dark, so their text is `--swh-color-info-text` / `--swh-color-warning-text`. Timestamps use `--swh-color-text-secondary` (user) or the same info/warning text token (tech, note) in both themes; the grey muted token measured 4.3:1 on those light backgrounds.
 
 ## Violet theme tokens (v4.0.0, opt-in)
 

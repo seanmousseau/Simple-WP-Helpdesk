@@ -365,7 +365,7 @@ function swh_render_client_portal() {
 
 	swh_portal_v2_enqueue_assets();
 
-	echo '<div id="swh-portal-app" class="swh-portal-v2 swh-helpdesk-wrapper">';
+	echo '<div id="swh-portal-app" class="swh-portal-v2 swh-helpdesk-wrapper"' . $theme_attr . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $theme_attr is built with esc_attr() above
 	// CSAT widget — render once a ticket is closed and the client hasn't rated yet.
 	// (#477) Portal v2's close path is a server redirect; the legacy inline-render
 	// branch above only fires on POST-back, so without this block the v4.0.3

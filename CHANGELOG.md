@@ -20,6 +20,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- Dark mode now darkens the whole plugin admin area, so settings headings, tabs, dialogs, the ticket editor and the inbox rows are readable; the portal form and ticket view follow the Dark and Auto theme, and "My tickets" View buttons are legible. The settings page no longer scrolls sideways on narrow screens.
 - Reports charts and averages painted blank because the page read the old data shape; the KPI tiles now follow the 7, 30 and 90 day buttons.
 
 ### Internal

@@ -64,6 +64,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `08-canned` | Settings → Canned Responses | At least one entry |
 | `09-templates` | Settings → Templates | At least one entry |
 | `10-tools` | Settings → Tools | Retention values + danger zone visible |
+| `07-integrations-375` | Settings → Integrations at 375 px wide (v4.2.3) | Several API keys saved. The page does not scroll sideways; the API keys table scrolls inside its own region. Capture light and classic dark |
 
 ### Admin chrome
 
@@ -114,10 +115,12 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `settings/03-portal`
 - `settings/07-integrations`
 - `settings/07-webhooks-table`, `settings/07-webhooks-log` and `settings/07-webhooks-secret` (also the violet theme)
-- `admin/inbox-light` (capture `inbox-dark`)
-- `admin/editor-open` (capture `editor-open-dark`)
+- every settings tab (`settings/01-general` to `settings/10-tools`), in classic dark, Midnight and violet dark: text, form controls, buttons, "Existing keys" heading, API-key and webhook dialogs (v4.2.3)
+- `admin/inbox-light` (capture `inbox-dark`), and `admin/inbox-violet-dark` (4.2.3): odd, even and selected rows readable
+- `admin/editor-open` (capture `editor-open-dark`), in classic dark, Midnight and violet dark (4.2.3): heading, metabox titles, client / technician / note bubbles with meta and timestamp readable
 - `portal/submit-form` (capture `submit-form-dark`)
 - `portal/portal-active` (capture `portal-active-dark`)
+- `portal/ticket-dark` (4.2.3): ticket view in Dark and Auto on a dark device, classic and violet: bubbles, header, composer, priority pill, composer-error banner and CSAT widget readable
 
 For frontend: toggle OS appearance to Dark (or set portal theme to `Dark`).
 For admin: switch the active WP user's Profile → Color Scheme to **Midnight**.

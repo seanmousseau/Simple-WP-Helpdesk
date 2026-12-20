@@ -144,6 +144,12 @@
 		--swh-color-primary:        #818cf8;  /* indigo-400: sufficient contrast on dark bg */
 		--swh-color-track:          #334155;
 	}
+	/* Real dark surface for the wrapper (#596); `light` keeps the escape hatch. */
+	.swh-helpdesk-wrapper:not([data-swh-theme="light"]) {
+		background:    var( --swh-color-bg );
+		padding:       var( --swh-space-lg );
+		border-radius: var( --swh-radius-md );
+	}
 }
 
 /* ── Force dark mode — add data-swh-theme="dark" to apply dark tokens regardless of system preference ── */
@@ -160,6 +166,9 @@
 	--swh-color-muted:          #64748b;
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
+	background:                 var( --swh-color-bg );
+	padding:                    var( --swh-space-lg );
+	border-radius:              var( --swh-radius-md );
 }
 
 /* ── Light mode escape hatch — add data-swh-theme="light" to override dark ─ */

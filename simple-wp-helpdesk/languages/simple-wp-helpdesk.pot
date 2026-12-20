@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-19T18:56:09+00:00\n"
+"POT-Creation-Date: 2026-12-20T00:28:34+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -110,7 +110,7 @@ msgstr ""
 
 #: admin/class-reporting-ui.php:145
 #: admin/class-reporting.php:28
-#: admin/class-settings.php:1370
+#: admin/class-settings.php:1372
 #: simple-wp-helpdesk.php:273
 msgid "Permission denied."
 msgstr ""
@@ -230,23 +230,23 @@ msgid "Response title..."
 msgstr ""
 
 #: admin/class-settings.php:85
-#: admin/class-settings.php:1179
+#: admin/class-settings.php:1181
 msgid "Canned response title"
 msgstr ""
 
 #: admin/class-settings.php:86
-#: admin/class-settings.php:1180
+#: admin/class-settings.php:1182
 msgid "Canned response body"
 msgstr ""
 
 #. translators: %s: rule number, e.g. 'Rule 1'
 #: admin/class-settings.php:87
-#: admin/class-settings.php:763
-#: admin/class-settings.php:842
-#: admin/class-settings.php:843
-#: admin/class-settings.php:1183
-#: admin/class-settings.php:1207
-#: admin/class-settings.php:1220
+#: admin/class-settings.php:764
+#: admin/class-settings.php:844
+#: admin/class-settings.php:845
+#: admin/class-settings.php:1185
+#: admin/class-settings.php:1209
+#: admin/class-settings.php:1222
 msgid "Remove"
 msgstr ""
 
@@ -266,7 +266,7 @@ msgid "Failed to send test email."
 msgstr ""
 
 #: admin/class-settings.php:92
-#: admin/class-settings.php:1779
+#: admin/class-settings.php:1783
 #: admin/class-ticket-editor.php:337
 #: admin/class-webhooks-ui.php:116
 msgid "Network error. Please try again."
@@ -448,8 +448,8 @@ msgid "Auto-Close Days"
 msgstr ""
 
 #: admin/class-settings.php:595
-#: admin/class-settings.php:1298
-#: admin/class-settings.php:1305
+#: admin/class-settings.php:1300
+#: admin/class-settings.php:1307
 msgid "days"
 msgstr ""
 
@@ -595,793 +595,801 @@ msgid "When a new ticket is submitted with a matching category, it is automatica
 msgstr ""
 
 #: admin/class-settings.php:722
+msgid "Assignment rules"
+msgstr ""
+
+#: admin/class-settings.php:723
 msgid "Auto-assignment rules"
 msgstr ""
 
-#: admin/class-settings.php:724
+#: admin/class-settings.php:725
 #: admin/class-ticket-list.php:110
 #: includes/class-installer.php:614
 msgid "Category"
 msgstr ""
 
-#: admin/class-settings.php:725
+#: admin/class-settings.php:726
 msgid "Assign To"
 msgstr ""
 
-#: admin/class-settings.php:726
-#: admin/class-settings.php:1521
+#: admin/class-settings.php:727
+#: admin/class-settings.php:1524
 #: admin/class-webhooks-ui.php:264
 #: assets/dist/views-settings.js:1
 #: assets/src/views-settings/ViewsSettingsPage.jsx:114
 msgid "Actions"
 msgstr ""
 
-#: admin/class-settings.php:733
+#: admin/class-settings.php:734
 msgid "No rules configured"
 msgstr ""
 
-#: admin/class-settings.php:734
+#: admin/class-settings.php:735
 msgid "Tickets will use the default assignee."
 msgstr ""
 
 #. translators: %d: 1-indexed rule number
-#: admin/class-settings.php:744
+#: admin/class-settings.php:745
 #, php-format
 msgid "Rule %d"
 msgstr ""
 
-#: admin/class-settings.php:748
-#: admin/class-settings.php:811
+#: admin/class-settings.php:749
+#: admin/class-settings.php:813
 msgid "category"
 msgstr ""
 
-#: admin/class-settings.php:749
-#: admin/class-settings.php:814
+#: admin/class-settings.php:750
+#: admin/class-settings.php:816
 msgid "— Select category —"
 msgstr ""
 
-#: admin/class-settings.php:756
-#: admin/class-settings.php:826
+#: admin/class-settings.php:757
+#: admin/class-settings.php:828
 msgid "assignee"
 msgstr ""
 
-#: admin/class-settings.php:757
-#: admin/class-settings.php:829
+#: admin/class-settings.php:758
+#: admin/class-settings.php:831
 msgid "— Select technician —"
 msgstr ""
 
 #. translators: %s: rule number, e.g. 'Rule 1'
 #. translators: %s: filename
-#: admin/class-settings.php:763
+#: admin/class-settings.php:764
 #: assets/dist/admin-inbox.js:6
 #: assets/src/admin-inbox/components/Composer.jsx:125
 #, js-format,php-format
 msgid "Remove %s"
 msgstr ""
 
-#: admin/class-settings.php:768
+#: admin/class-settings.php:770
 msgid "+ Add Rule"
 msgstr ""
 
-#: admin/class-settings.php:805
+#: admin/class-settings.php:807
 msgid "Rule"
 msgstr ""
 
-#: admin/class-settings.php:861
+#: admin/class-settings.php:863
 msgid "Frontend portal appearance and post-close customer-satisfaction (CSAT) widget."
 msgstr ""
 
-#: admin/class-settings.php:863
+#: admin/class-settings.php:865
 msgid "Customer Satisfaction (CSAT)"
 msgstr ""
 
-#: admin/class-settings.php:866
+#: admin/class-settings.php:868
 msgid "Show CSAT widget"
 msgstr ""
 
-#: admin/class-settings.php:870
+#: admin/class-settings.php:872
 msgid "Show 1–5 star rating after the customer closes a ticket"
 msgstr ""
 
-#: admin/class-settings.php:872
+#: admin/class-settings.php:874
 msgid "When disabled, only the close-success message is shown — no rating widget renders, and no AJAX endpoint is exposed."
 msgstr ""
 
-#: admin/class-settings.php:876
+#: admin/class-settings.php:878
 msgid "Prompt text"
 msgstr ""
 
-#: admin/class-settings.php:878
+#: admin/class-settings.php:880
 msgid "Heading shown above the star rating buttons."
 msgstr ""
 
-#: admin/class-settings.php:882
+#: admin/class-settings.php:884
 msgid "Thank-you message"
 msgstr ""
 
-#: admin/class-settings.php:884
+#: admin/class-settings.php:886
 msgid "Confirmation shown after the customer submits a rating."
 msgstr ""
 
-#: admin/class-settings.php:888
+#: admin/class-settings.php:890
 msgid "Skip link label"
 msgstr ""
 
-#: admin/class-settings.php:890
+#: admin/class-settings.php:892
 msgid "Text for the link that dismisses the widget without rating."
 msgstr ""
 
-#: admin/class-settings.php:896
+#: admin/class-settings.php:898
 msgid "Theme"
 msgstr ""
 
-#: admin/class-settings.php:899
+#: admin/class-settings.php:901
 msgid "Frontend portal theme"
 msgstr ""
 
-#: admin/class-settings.php:902
+#: admin/class-settings.php:904
 msgid "Auto (follow visitor)"
 msgstr ""
 
-#: admin/class-settings.php:903
-#: admin/class-settings.php:911
+#: admin/class-settings.php:905
+#: admin/class-settings.php:913
 msgid "Light"
 msgstr ""
 
-#: admin/class-settings.php:904
-#: admin/class-settings.php:912
+#: admin/class-settings.php:906
+#: admin/class-settings.php:914
 msgid "Dark"
 msgstr ""
 
-#: admin/class-settings.php:908
+#: admin/class-settings.php:910
 msgid "Admin theme"
 msgstr ""
 
-#: admin/class-settings.php:913
+#: admin/class-settings.php:915
 msgid "Auto (follow WP admin color scheme)"
 msgstr ""
 
-#: admin/class-settings.php:922
+#: admin/class-settings.php:924
 msgid "Send Test Email"
 msgstr ""
 
-#: admin/class-settings.php:924
+#: admin/class-settings.php:926
 msgid "Sends a sample \"New Ticket\" email to your account email address to verify your email settings."
 msgstr ""
 
-#: admin/class-settings.php:929
+#: admin/class-settings.php:931
 msgid "Email Format"
 msgstr ""
 
-#: admin/class-settings.php:933
+#: admin/class-settings.php:935
 msgid "HTML (Recommended)"
 msgstr ""
 
-#: admin/class-settings.php:934
+#: admin/class-settings.php:936
 msgid "Plain Text"
 msgstr ""
 
-#: admin/class-settings.php:936
+#: admin/class-settings.php:938
 msgid "HTML emails include clickable links and a clean layout. Switch to Plain Text for basic SMTP setups."
 msgstr ""
 
-#: admin/class-settings.php:940
+#: admin/class-settings.php:942
 msgid "Email Header Logo URL"
 msgstr ""
 
-#: admin/class-settings.php:943
+#: admin/class-settings.php:945
 msgid "Optional. A logo image to display in the HTML email header. Leave blank to use the site icon (if set). Displayed at 32×32px."
 msgstr ""
 
-#: admin/class-settings.php:948
+#: admin/class-settings.php:950
 msgid "Placeholders:"
 msgstr ""
 
-#: admin/class-settings.php:948
+#: admin/class-settings.php:950
 msgid "lookup only"
 msgstr ""
 
-#: admin/class-settings.php:949
+#: admin/class-settings.php:951
 msgid "Conditional blocks:"
 msgstr ""
 
-#: admin/class-settings.php:949
+#: admin/class-settings.php:951
 msgid "content is only included when the placeholder has a value."
 msgstr ""
 
-#: admin/class-settings.php:950
+#: admin/class-settings.php:952
 msgid "Emails Sent to Client"
 msgstr ""
 
-#: admin/class-settings.php:952
-#: admin/class-settings.php:975
+#: admin/class-settings.php:954
+#: admin/class-settings.php:977
 msgid "New Ticket (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:953
-#: admin/class-settings.php:976
+#: admin/class-settings.php:955
+#: admin/class-settings.php:978
 msgid "New Ticket (Body)"
 msgstr ""
 
-#: admin/class-settings.php:954
+#: admin/class-settings.php:956
 msgid "Tech Replied (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:955
+#: admin/class-settings.php:957
 msgid "Tech Replied (Body)"
 msgstr ""
 
-#: admin/class-settings.php:956
+#: admin/class-settings.php:958
 msgid "Status Changed (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:957
+#: admin/class-settings.php:959
 msgid "Status Changed (Body)"
 msgstr ""
 
-#: admin/class-settings.php:958
+#: admin/class-settings.php:960
 msgid "Reply + Status Change (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:959
+#: admin/class-settings.php:961
 msgid "Reply + Status Change (Body)"
 msgstr ""
 
-#: admin/class-settings.php:960
+#: admin/class-settings.php:962
 msgid "Ticket Resolved (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:961
-msgid "Ticket Resolved (Body)"
-msgstr ""
-
-#: admin/class-settings.php:962
-#: admin/class-settings.php:979
-msgid "Ticket Re-opened (Subject)"
-msgstr ""
-
 #: admin/class-settings.php:963
-#: admin/class-settings.php:980
-msgid "Ticket Re-opened (Body)"
+msgid "Ticket Resolved (Body)"
 msgstr ""
 
 #: admin/class-settings.php:964
 #: admin/class-settings.php:981
-msgid "Client Closed Ticket (Subject)"
+msgid "Ticket Re-opened (Subject)"
 msgstr ""
 
 #: admin/class-settings.php:965
 #: admin/class-settings.php:982
-msgid "Client Closed Ticket (Body)"
+msgid "Ticket Re-opened (Body)"
 msgstr ""
 
 #: admin/class-settings.php:966
-msgid "Auto-Closed (Subject)"
+#: admin/class-settings.php:983
+msgid "Client Closed Ticket (Subject)"
 msgstr ""
 
 #: admin/class-settings.php:967
-msgid "Auto-Closed (Body)"
+#: admin/class-settings.php:984
+msgid "Client Closed Ticket (Body)"
 msgstr ""
 
 #: admin/class-settings.php:968
-msgid "Ticket Merged (Subject)"
+msgid "Auto-Closed (Subject)"
 msgstr ""
 
 #: admin/class-settings.php:969
-msgid "Ticket Merged (Body)"
+msgid "Auto-Closed (Body)"
 msgstr ""
 
 #: admin/class-settings.php:970
-msgid "Ticket Lookup (Subject)"
+msgid "Ticket Merged (Subject)"
 msgstr ""
 
 #: admin/class-settings.php:971
-msgid "Ticket Lookup (Body)"
+msgid "Ticket Merged (Body)"
+msgstr ""
+
+#: admin/class-settings.php:972
+msgid "Ticket Lookup (Subject)"
 msgstr ""
 
 #: admin/class-settings.php:973
+msgid "Ticket Lookup (Body)"
+msgstr ""
+
+#: admin/class-settings.php:975
 msgid "Emails Sent to Technician/Admin"
 msgstr ""
 
-#: admin/class-settings.php:977
+#: admin/class-settings.php:979
 msgid "Client Replied (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:978
+#: admin/class-settings.php:980
 msgid "Client Replied (Body)"
 msgstr ""
 
-#: admin/class-settings.php:983
+#: admin/class-settings.php:985
 msgid "Ticket Assigned to You (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:984
+#: admin/class-settings.php:986
 msgid "Ticket Assigned to You (Body)"
 msgstr ""
 
-#: admin/class-settings.php:985
+#: admin/class-settings.php:987
 msgid "SLA Breach Alert (Subject)"
 msgstr ""
 
-#: admin/class-settings.php:986
+#: admin/class-settings.php:988
 msgid "SLA Breach Alert (Body)"
 msgstr ""
 
-#: admin/class-settings.php:992
+#: admin/class-settings.php:994
 msgid "Success Messages"
 msgstr ""
 
-#: admin/class-settings.php:994
+#: admin/class-settings.php:996
 msgid "Success: Ticket Created"
 msgstr ""
 
-#: admin/class-settings.php:995
+#: admin/class-settings.php:997
 msgid "Success: Reply Added"
 msgstr ""
 
-#: admin/class-settings.php:996
+#: admin/class-settings.php:998
 msgid "Success: Ticket Re-opened"
 msgstr ""
 
-#: admin/class-settings.php:997
+#: admin/class-settings.php:999
 msgid "Success: Ticket Closed"
 msgstr ""
 
-#: admin/class-settings.php:998
+#: admin/class-settings.php:1000
 msgid "Success: Ticket Links Sent"
 msgstr ""
 
-#: admin/class-settings.php:1002
+#: admin/class-settings.php:1004
 msgid "Error Messages"
 msgstr ""
 
-#: admin/class-settings.php:1004
+#: admin/class-settings.php:1006
 msgid "Error: Anti-Spam Failed"
 msgstr ""
 
-#: admin/class-settings.php:1005
+#: admin/class-settings.php:1007
 msgid "Error: Missing Fields"
 msgstr ""
 
-#: admin/class-settings.php:1006
+#: admin/class-settings.php:1008
 msgid "Error: Invalid Link"
 msgstr ""
 
-#: admin/class-settings.php:1007
+#: admin/class-settings.php:1009
 msgid "Error: Expired Link"
 msgstr ""
 
-#: admin/class-settings.php:1019
+#: admin/class-settings.php:1021
 msgid "Spam Detection"
 msgstr ""
 
-#: admin/class-settings.php:1022
+#: admin/class-settings.php:1024
 msgid "Spam Prevention"
 msgstr ""
 
-#: admin/class-settings.php:1025
+#: admin/class-settings.php:1027
 #: admin/class-webhooks-ui.php:151
 msgid "None"
 msgstr ""
 
-#: admin/class-settings.php:1026
+#: admin/class-settings.php:1028
 msgid "Honeypot"
 msgstr ""
 
-#: admin/class-settings.php:1027
+#: admin/class-settings.php:1029
 msgid "Google reCAPTCHA"
 msgstr ""
 
-#: admin/class-settings.php:1028
+#: admin/class-settings.php:1030
 msgid "Cloudflare Turnstile"
 msgstr ""
 
-#: admin/class-settings.php:1033
+#: admin/class-settings.php:1035
 msgid "reCAPTCHA Type"
 msgstr ""
 
-#: admin/class-settings.php:1035
+#: admin/class-settings.php:1037
 msgid "v2 (Checkbox)"
 msgstr ""
 
-#: admin/class-settings.php:1036
+#: admin/class-settings.php:1038
 msgid "Enterprise (Score-based)"
 msgstr ""
 
-#: admin/class-settings.php:1040
+#: admin/class-settings.php:1042
 msgid "reCAPTCHA Site Key"
 msgstr ""
 
-#: admin/class-settings.php:1044
+#: admin/class-settings.php:1046
 msgid "reCAPTCHA Secret Key"
 msgstr ""
 
-#: admin/class-settings.php:1048
+#: admin/class-settings.php:1050
 msgid "reCAPTCHA Project ID"
 msgstr ""
 
-#: admin/class-settings.php:1052
+#: admin/class-settings.php:1054
 msgid "reCAPTCHA API Key"
 msgstr ""
 
-#: admin/class-settings.php:1056
+#: admin/class-settings.php:1058
 msgid "Enterprise Score Threshold"
 msgstr ""
 
-#: admin/class-settings.php:1059
+#: admin/class-settings.php:1061
 msgid "Submissions with a score below this threshold are flagged as spam (0.0 = likely bot, 1.0 = likely human)."
 msgstr ""
 
-#: admin/class-settings.php:1062
+#: admin/class-settings.php:1064
 msgid "Turnstile Site Key"
 msgstr ""
 
-#: admin/class-settings.php:1063
+#: admin/class-settings.php:1065
 msgid "Turnstile Secret Key"
 msgstr ""
 
-#: admin/class-settings.php:1099
+#: admin/class-settings.php:1101
 msgid "Connect Simple WP Helpdesk to other systems: receive replies by email, call the REST API, and send signed webhooks to your own services."
 msgstr ""
 
-#: admin/class-settings.php:1101
+#: admin/class-settings.php:1103
 msgid "Reply-by-Email Webhook"
 msgstr ""
 
-#: admin/class-settings.php:1104
+#: admin/class-settings.php:1106
 msgid "Webhook URL"
 msgstr ""
 
-#: admin/class-settings.php:1107
+#: admin/class-settings.php:1109
 msgid "Point your email service (Mailgun, SendGrid, Postmark) inbound webhook here. Clients can reply to notification emails and the reply is attached to their ticket."
 msgstr ""
 
-#: admin/class-settings.php:1111
+#: admin/class-settings.php:1113
 msgid "Webhook secret"
 msgstr ""
 
-#: admin/class-settings.php:1114
+#: admin/class-settings.php:1116
 msgid "Required. The inbound webhook is disabled when blank. Use a strong random string; your mail provider must send Authorization: Bearer <secret> in each POST request. Compared in constant time."
 msgstr ""
 
-#: admin/class-settings.php:1131
+#: admin/class-settings.php:1133
 msgid "API access audit log"
 msgstr ""
 
-#: admin/class-settings.php:1134
+#: admin/class-settings.php:1136
 msgid "Enable API access log"
 msgstr ""
 
-#: admin/class-settings.php:1138
+#: admin/class-settings.php:1140
 msgid "Record the last 10 API requests against each ticket."
 msgstr ""
 
-#: admin/class-settings.php:1141
+#: admin/class-settings.php:1143
 msgid "When enabled, records the last 10 API requests against each ticket (key label, route, action, timestamp). Off by default. Disabling the toggle does not delete existing log entries."
 msgstr ""
 
-#: admin/class-settings.php:1159
+#: admin/class-settings.php:1161
 msgid "Pre-written reply templates. Select one in the ticket editor to insert it into the reply field."
 msgstr ""
 
-#: admin/class-settings.php:1160
+#: admin/class-settings.php:1162
 #: simple-wp-helpdesk.php:203
 msgid "Canned responses"
 msgstr ""
 
-#: admin/class-settings.php:1170
+#: admin/class-settings.php:1172
 msgid "No canned responses yet"
 msgstr ""
 
-#: admin/class-settings.php:1171
+#: admin/class-settings.php:1173
 msgid "Add a template below to speed up replies."
 msgstr ""
 
-#: admin/class-settings.php:1179
+#: admin/class-settings.php:1181
 msgid "Response title…"
 msgstr ""
 
-#: admin/class-settings.php:1188
+#: admin/class-settings.php:1190
 msgid "+ Add Response"
 msgstr ""
 
-#: admin/class-settings.php:1192
+#: admin/class-settings.php:1194
 msgid "Pre-configured submission types that pre-fill the ticket description on the frontend form. Clients select a \"Request Type\" to load the matching template."
 msgstr ""
 
-#: admin/class-settings.php:1193
+#: admin/class-settings.php:1195
 msgid "Ticket templates"
 msgstr ""
 
-#: admin/class-settings.php:1203
-#: admin/class-settings.php:1216
+#: admin/class-settings.php:1205
+#: admin/class-settings.php:1218
 msgid "Request type label…"
 msgstr ""
 
-#: admin/class-settings.php:1203
-#: admin/class-settings.php:1217
+#: admin/class-settings.php:1205
+#: admin/class-settings.php:1219
 msgid "Template label"
 msgstr ""
 
-#: admin/class-settings.php:1204
-#: admin/class-settings.php:1218
+#: admin/class-settings.php:1206
+#: admin/class-settings.php:1220
 msgid "Template description"
 msgstr ""
 
-#: admin/class-settings.php:1204
-#: admin/class-settings.php:1219
+#: admin/class-settings.php:1206
+#: admin/class-settings.php:1221
 msgid "Description template text…"
 msgstr ""
 
-#: admin/class-settings.php:1212
+#: admin/class-settings.php:1214
 msgid "+ Add Template"
 msgstr ""
 
-#: admin/class-settings.php:1267
+#: admin/class-settings.php:1269
 msgid "Save Changes"
 msgstr ""
 
-#: admin/class-settings.php:1291
+#: admin/class-settings.php:1293
 msgid "Automated Data Retention"
 msgstr ""
 
-#: admin/class-settings.php:1296
+#: admin/class-settings.php:1298
 msgid "Purge Old Attachments"
 msgstr ""
 
-#: admin/class-settings.php:1299
+#: admin/class-settings.php:1301
 msgid "Automatically delete physical file attachments older than this many days to save server space. Links to the files will be safely removed from the ticket. Set to 0 to disable."
 msgstr ""
 
-#: admin/class-settings.php:1303
+#: admin/class-settings.php:1305
 msgid "Purge Old Tickets"
 msgstr ""
 
-#: admin/class-settings.php:1306
+#: admin/class-settings.php:1308
 msgid "Automatically delete entire tickets (and their files) that haven't been updated in this many days. Set to 0 to disable."
 msgstr ""
 
-#: admin/class-settings.php:1310
+#: admin/class-settings.php:1312
 msgid "Uninstallation Behavior"
 msgstr ""
 
-#: admin/class-settings.php:1314
+#: admin/class-settings.php:1316
 msgid "Delete all Plugin Data when uninstalled"
 msgstr ""
 
-#: admin/class-settings.php:1316
+#: admin/class-settings.php:1318
 msgid "If checked, completely deleting this plugin from the WP Plugins screen will wipe all tickets, files, and settings. Leave unchecked to safely preserve data."
 msgstr ""
 
-#: admin/class-settings.php:1320
+#: admin/class-settings.php:1322
 msgid "Save Retention Settings"
 msgstr ""
 
-#: admin/class-settings.php:1324
+#: admin/class-settings.php:1326
 msgid "Danger Zone (Manual Cleanup)"
 msgstr ""
 
-#: admin/class-settings.php:1325
+#: admin/class-settings.php:1327
 msgid "These manual actions are permanent and cannot be undone."
 msgstr ""
 
-#: admin/class-settings.php:1329
+#: admin/class-settings.php:1331
 msgid "GDPR / Client Data Purge:"
 msgstr ""
 
-#: admin/class-settings.php:1329
+#: admin/class-settings.php:1331
 msgid "Deletes all tickets, comments, and files associated with a specific email address, including tickets in the Trash."
 msgstr ""
 
-#: admin/class-settings.php:1331
+#: admin/class-settings.php:1333
 msgid "Are you sure you want to delete all data for this email?"
 msgstr ""
 
-#: admin/class-settings.php:1331
+#: admin/class-settings.php:1333
 msgid "Delete Client Data"
 msgstr ""
 
-#: admin/class-settings.php:1335
+#: admin/class-settings.php:1337
 msgid "Purge ALL Tickets:"
 msgstr ""
 
-#: admin/class-settings.php:1335
+#: admin/class-settings.php:1337
 msgid "Deletes all helpdesk tickets, conversation history, and associated file uploads for EVERYONE, including tickets in the Trash."
 msgstr ""
 
-#: admin/class-settings.php:1336
+#: admin/class-settings.php:1338
 msgid "Are you sure you want to PURGE ALL TICKETS? This cannot be undone."
 msgstr ""
 
-#: admin/class-settings.php:1336
+#: admin/class-settings.php:1338
 msgid "Purge All Tickets"
 msgstr ""
 
-#: admin/class-settings.php:1340
+#: admin/class-settings.php:1342
 msgid "Factory Reset:"
 msgstr ""
 
-#: admin/class-settings.php:1340
+#: admin/class-settings.php:1342
 msgid "Purges all tickets AND resets all plugin settings back to original defaults. API keys, the inbound webhook secret and shared views are deleted."
 msgstr ""
 
-#: admin/class-settings.php:1341
+#: admin/class-settings.php:1343
 msgid "Are you sure you want to FACTORY RESET the plugin? This cannot be undone."
 msgstr ""
 
-#: admin/class-settings.php:1341
+#: admin/class-settings.php:1343
 msgid "Factory Reset Plugin"
 msgstr ""
 
-#: admin/class-settings.php:1381
+#: admin/class-settings.php:1383
 msgid "No valid email address found for your account."
 msgstr ""
 
-#: admin/class-settings.php:1385
+#: admin/class-settings.php:1387
 msgid "Test Client"
 msgstr ""
 
-#: admin/class-settings.php:1388
+#: admin/class-settings.php:1390
 msgid "Test Ticket — email configuration check"
 msgstr ""
 
-#: admin/class-settings.php:1391
+#: admin/class-settings.php:1393
 msgid "This is a test message sent from Simple WP Helpdesk settings to verify email delivery."
 msgstr ""
 
 #. translators: %s: recipient email address
-#: admin/class-settings.php:1399
+#: admin/class-settings.php:1401
 #, php-format
 msgid "Test email sent to %s."
 msgstr ""
 
-#: admin/class-settings.php:1401
+#: admin/class-settings.php:1403
 msgid "Email dispatch failed. Check your server mail configuration."
 msgstr ""
 
-#: admin/class-settings.php:1424
+#: admin/class-settings.php:1426
 msgid "REST API keys"
 msgstr ""
 
-#: admin/class-settings.php:1426
+#: admin/class-settings.php:1428
 msgid "Scoped bearer tokens for the public /swh/v1 REST API. Use these for service-to-service integrations (CI, automation, third-party tools). For per-user access, prefer built-in WordPress Application Passwords."
 msgstr ""
 
-#: admin/class-settings.php:1428
+#: admin/class-settings.php:1430
 msgid "Learn more"
 msgstr ""
 
-#: admin/class-settings.php:1429
+#: admin/class-settings.php:1431
 #: admin/class-webhooks-ui.php:186
 msgid "(opens in a new tab)"
 msgstr ""
 
-#: admin/class-settings.php:1434
+#: admin/class-settings.php:1436
 msgid "Generate a new API key"
 msgstr ""
 
-#: admin/class-settings.php:1437
-#: admin/class-settings.php:1515
+#: admin/class-settings.php:1439
+#: admin/class-settings.php:1518
 #: admin/class-webhooks-ui.php:57
 #: admin/class-webhooks-ui.php:203
 #: admin/class-webhooks-ui.php:259
 msgid "Label"
 msgstr ""
 
-#: admin/class-settings.php:1468
+#: admin/class-settings.php:1470
 msgid "e.g. CI integration"
 msgstr ""
 
-#: admin/class-settings.php:1469
+#: admin/class-settings.php:1471
 msgid "Display name only — operators see this in the table below. Max 60 characters."
 msgstr ""
 
-#: admin/class-settings.php:1473
-#: admin/class-settings.php:1516
+#: admin/class-settings.php:1475
+#: admin/class-settings.php:1519
 msgid "Scope"
 msgstr ""
 
-#: admin/class-settings.php:1477
-#: admin/class-settings.php:1661
-#: admin/class-settings.php:1777
+#: admin/class-settings.php:1479
+#: admin/class-settings.php:1665
+#: admin/class-settings.php:1781
 msgid "Read"
 msgstr ""
 
-#: admin/class-settings.php:1477
+#: admin/class-settings.php:1479
 msgid "list and view tickets"
 msgstr ""
 
-#: admin/class-settings.php:1481
-#: admin/class-settings.php:1660
-#: admin/class-settings.php:1778
+#: admin/class-settings.php:1483
+#: admin/class-settings.php:1664
+#: admin/class-settings.php:1782
 msgid "Read + Write"
 msgstr ""
 
-#: admin/class-settings.php:1481
+#: admin/class-settings.php:1483
 msgid "also create, update, and post replies"
 msgstr ""
 
-#: admin/class-settings.php:1488
+#: admin/class-settings.php:1490
 msgid "Rate limit override (optional)"
 msgstr ""
 
-#: admin/class-settings.php:1500
+#: admin/class-settings.php:1502
 msgid "requests / minute"
 msgstr ""
 
-#: admin/class-settings.php:1501
+#: admin/class-settings.php:1503
 msgid "Leave blank to use the default (60 / min). Accepts 1 to 10000."
 msgstr ""
 
-#: admin/class-settings.php:1506
-#: admin/class-settings.php:1767
+#: admin/class-settings.php:1508
+#: admin/class-settings.php:1771
 msgid "Generate API key"
 msgstr ""
 
-#: admin/class-settings.php:1511
+#: admin/class-settings.php:1513
 msgid "Existing keys"
 msgstr ""
 
-#: admin/class-settings.php:1512
+#: admin/class-settings.php:1514
+msgid "API keys"
+msgstr ""
+
+#: admin/class-settings.php:1515
 msgid "Existing API keys"
 msgstr ""
 
-#: admin/class-settings.php:1517
+#: admin/class-settings.php:1520
 msgid "Prefix"
 msgstr ""
 
-#: admin/class-settings.php:1518
+#: admin/class-settings.php:1521
 msgid "Last used"
 msgstr ""
 
-#: admin/class-settings.php:1519
+#: admin/class-settings.php:1522
 msgid "Rate limit"
 msgstr ""
 
-#: admin/class-settings.php:1520
+#: admin/class-settings.php:1523
 msgid "Created"
 msgstr ""
 
-#: admin/class-settings.php:1530
-#: admin/class-settings.php:1783
+#: admin/class-settings.php:1533
+#: admin/class-settings.php:1787
 msgid "No API keys yet"
 msgstr ""
 
-#: admin/class-settings.php:1531
-#: admin/class-settings.php:1784
+#: admin/class-settings.php:1534
+#: admin/class-settings.php:1788
 msgid "Generate your first key above to start using the /swh/v1 REST API."
 msgstr ""
 
-#: admin/class-settings.php:1567
+#: admin/class-settings.php:1571
 msgid "This is the only time you will see this key. Copy it now — it cannot be recovered later."
 msgstr ""
 
-#: admin/class-settings.php:1570
+#: admin/class-settings.php:1574
 msgid "API key generated"
 msgstr ""
 
-#: admin/class-settings.php:1573
+#: admin/class-settings.php:1577
 msgid "Store this key in your password manager or secrets vault before closing this dialog. Once closed, only the hashed form is retained — there is no way to view it again."
 msgstr ""
 
-#: admin/class-settings.php:1577
-#: admin/class-settings.php:1584
+#: admin/class-settings.php:1581
+#: admin/class-settings.php:1588
 msgid "Generated API key (copy now — you will not see this again)"
 msgstr ""
 
-#: admin/class-settings.php:1590
-#: admin/class-settings.php:1762
+#: admin/class-settings.php:1594
+#: admin/class-settings.php:1766
 #: admin/class-webhooks-ui.php:101
 #: admin/class-webhooks-ui.php:321
 msgid "Copy"
 msgstr ""
 
-#: admin/class-settings.php:1597
+#: admin/class-settings.php:1601
 msgid "You haven't copied the key yet. Close anyway?"
 msgstr ""
 
-#: admin/class-settings.php:1599
-#: admin/class-settings.php:1632
+#: admin/class-settings.php:1603
+#: admin/class-settings.php:1636
 #: admin/class-webhooks-ui.php:252
 #: admin/class-webhooks-ui.php:328
 #: admin/class-webhooks-ui.php:345
@@ -1389,12 +1397,12 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-#: admin/class-settings.php:1600
+#: admin/class-settings.php:1604
 #: admin/class-webhooks-ui.php:329
 msgid "Close anyway"
 msgstr ""
 
-#: admin/class-settings.php:1605
+#: admin/class-settings.php:1609
 #: admin/class-webhooks-ui.php:333
 #: assets/dist/admin-inbox.js:5
 #: assets/dist/admin-inbox.js:9
@@ -1403,92 +1411,92 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: admin/class-settings.php:1621
+#: admin/class-settings.php:1625
 msgid "Revoke API key?"
 msgstr ""
 
 #. translators: %s: API key label, wrapped in <strong>.
-#: admin/class-settings.php:1626
+#: admin/class-settings.php:1630
 #, php-format
 msgid "Revoking %s will immediately disable any integration using it. This cannot be undone."
 msgstr ""
 
-#: admin/class-settings.php:1633
-#: admin/class-settings.php:1770
+#: admin/class-settings.php:1637
+#: admin/class-settings.php:1774
 msgid "Revoke key"
 msgstr ""
 
-#: admin/class-settings.php:1663
-#: admin/class-settings.php:1774
+#: admin/class-settings.php:1667
+#: admin/class-settings.php:1778
 msgid "default (60/min)"
 msgstr ""
 
 #. translators: %d: requests per minute.
 #. translators: %d is the rate-limit override.
-#: admin/class-settings.php:1666
-#: admin/class-settings.php:1776
+#: admin/class-settings.php:1670
+#: admin/class-settings.php:1780
 #, php-format
 msgid "%d / min"
 msgstr ""
 
-#: admin/class-settings.php:1675
-#: admin/class-settings.php:1773
+#: admin/class-settings.php:1679
+#: admin/class-settings.php:1777
 #: admin/class-webhooks-ui.php:63
 msgid "Never"
 msgstr ""
 
 #. translators: %s: revoked-at date string.
 #. translators: %s is the revoked-at date string.
-#: admin/class-settings.php:1691
-#: admin/class-settings.php:1772
+#: admin/class-settings.php:1695
+#: admin/class-settings.php:1776
 #, php-format
 msgid "Revoked %s"
 msgstr ""
 
 #. translators: %s: API key label.
 #. translators: %s is the API key label.
-#: admin/class-settings.php:1706
-#: admin/class-settings.php:1782
+#: admin/class-settings.php:1710
+#: admin/class-settings.php:1786
 #, php-format
 msgid "Revoke key %s"
 msgstr ""
 
-#: admin/class-settings.php:1711
-#: admin/class-settings.php:1769
+#: admin/class-settings.php:1715
+#: admin/class-settings.php:1773
 msgid "Revoke"
 msgstr ""
 
-#: admin/class-settings.php:1763
+#: admin/class-settings.php:1767
 #: admin/class-webhooks-ui.php:102
 msgid "Copied!"
 msgstr ""
 
-#: admin/class-settings.php:1764
+#: admin/class-settings.php:1768
 msgid "Copy failed — select the field and copy manually."
 msgstr ""
 
-#: admin/class-settings.php:1765
+#: admin/class-settings.php:1769
 msgid "API key copied to clipboard."
 msgstr ""
 
-#: admin/class-settings.php:1766
+#: admin/class-settings.php:1770
 msgid "Generating…"
 msgstr ""
 
-#: admin/class-settings.php:1768
+#: admin/class-settings.php:1772
 msgid "Revoking…"
 msgstr ""
 
-#: admin/class-settings.php:1780
+#: admin/class-settings.php:1784
 #: admin/class-webhooks-ui.php:117
 msgid "Something went wrong."
 msgstr ""
 
-#: admin/class-settings.php:1785
+#: admin/class-settings.php:1789
 msgid "API key generated successfully."
 msgstr ""
 
-#: admin/class-settings.php:1786
+#: admin/class-settings.php:1790
 msgid "API key revoked."
 msgstr ""
 

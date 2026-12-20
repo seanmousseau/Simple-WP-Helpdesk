@@ -253,6 +253,105 @@
 	color: #b32d2e;
 }
 
+// Dark rows (v4.2.3 #596). Classic dark/Midnight reuse the existing dark
+// surfaces; violet-dark takes its own tokens in theme-violet/components.scss.
+body.swh-admin-theme-dark:not(.swh-theme-violet) {
+	.swh-inbox,
+	.swh-inbox-list {
+		background: #0f172a;
+	}
+
+	.swh-inbox-row {
+		color: #f1f5f9;
+		border-bottom-color: #334155;
+
+		&:nth-child(even) {
+			background: #1e293b;
+		}
+
+		&:hover,
+		&.is-selected {
+			background: #1e3a5f;
+		}
+
+		&-id {
+			color: #93c5fd;
+		}
+
+		&-email {
+			color: #cbd5e1;
+		}
+
+		&-age {
+			color: #cbd5e1;
+		}
+	}
+
+	.swh-inbox-chips {
+		color: #cbd5e1;
+		border-bottom-color: #334155;
+	}
+
+	.swh-inbox-chip {
+		background: #334155;
+		color: #f1f5f9;
+	}
+
+	.swh-inbox-leftrail {
+		background: #1e293b;
+		border-right-color: #334155;
+
+		&-heading {
+			color: #cbd5e1;
+		}
+	}
+
+	.swh-inbox-view-link {
+		color: #cbd5e1;
+
+		&:hover {
+			background: #334155;
+			color: #f1f5f9;
+		}
+
+		&.is-active {
+			background: #0f172a;
+			color: #f1f5f9;
+			border-left-color: #93c5fd;
+		}
+	}
+
+	.swh-inbox-view-add {
+		color: #93c5fd;
+	}
+
+	.swh-inbox-view-default-toggle {
+		color: #cbd5e1;
+	}
+
+	.swh-inbox-row-check:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: 2px;
+	}
+
+	.swh-inbox-row:focus-visible,
+	.swh-inbox-view-link:focus-visible,
+	.swh-inbox-view-add:focus-visible,
+	.swh-inbox-view-default-toggle:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: -2px;
+	}
+
+	.swh-inbox-empty,
+	.swh-inbox-loading {
+		color: #cbd5e1;
+	}
+
+	.swh-inbox-error {
+		color: #fca5a5;
+	}
+}
+
 // Synthetic view chip — shown at top of LeftRail when drill-down from reports. v4.0.0 #359.
 .swh-inbox-synthetic-view {
 	margin: 8px 0;

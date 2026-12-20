@@ -248,8 +248,16 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 86 | webhooks_ssrf | security |
 | 87 | restrict_assigned_everywhere | security |
 | 90 | reports_csat_tile | slow |
+| 93 | admin_dark_contrast | slow |
+| 94 | portal_dark_contrast | slow |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
+
+### v4.2.3 sections 93–94 — computed contrast sweeps
+
+Sections 93 (admin) and 94 (portal) measure WCAG contrast from computed styles with `testing/scripts/contrast_helpers.py`: `contrast_ratio(page, selector, nth=, large=)` returns `(ratio, fg, effective_bg)` (walks ancestors to the first opaque `background-color`, compositing translucent layers; background images are ignored), `assert_contrast(...)` reports a named element with its measured values, and `sweep_contrast(...)` checks every visible text element in a scope. Text needs 4.5:1 (3:1 for large text, and for borders, icons and focus rings). The helper self-test on known pairs (white on `#767676` = 4.54 passes, `#777777` = 4.48 fails) runs unconditionally at the start of 93.
+
+Every named-element assertion is a hard check: a failure names the selector, both colours and the measured ratio. There is no known-failure gate. Run `pytest scripts/test_helpdesk_pw.py -k "test_93 or test_94"` to run just these sections.
 
 ### v4.1.0 sections 76–82 — REST surface
 

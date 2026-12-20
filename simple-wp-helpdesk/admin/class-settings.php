@@ -719,6 +719,7 @@ function swh_render_settings_page() {
 				);
 				$categories       = is_array( $categories ) ? $categories : array();
 				?>
+				<div class="swh-table-scroll" role="region" tabindex="0" aria-label="<?php esc_attr_e( 'Assignment rules', 'simple-wp-helpdesk' ); ?>">
 				<table class="widefat" id="swh-rules-table" style="margin-bottom:10px;" aria-label="<?php esc_attr_e( 'Auto-assignment rules', 'simple-wp-helpdesk' ); ?>">
 					<thead><tr>
 						<th scope="col"><?php esc_html_e( 'Category', 'simple-wp-helpdesk' ); ?></th>
@@ -765,6 +766,7 @@ function swh_render_settings_page() {
 					<?php endforeach; ?>
 					</tbody>
 				</table>
+				</div>
 				<button type="button" class="button" id="swh-add-rule"><?php esc_html_e( '+ Add Rule', 'simple-wp-helpdesk' ); ?></button>
 				<script>
 				(function() {
@@ -955,10 +957,10 @@ function swh_render_settings_page() {
 					<tr><th scope="row"><?php esc_html_e( 'Tech Replied (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reply_body', $defs, 'textarea' ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Status Changed (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_status_sub', $defs ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Status Changed (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_status_body', $defs, 'textarea' ); ?></td></tr>
-					<tr style="background:#f9f9f9;"><th scope="row"><?php esc_html_e( 'Reply + Status Change (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reply_status_sub', $defs ); ?></td></tr>
-					<tr style="background:#f9f9f9;"><th scope="row"><?php esc_html_e( 'Reply + Status Change (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reply_status_body', $defs, 'textarea' ); ?></td></tr>
-					<tr style="background:#e6f7ff;"><th scope="row"><?php esc_html_e( 'Ticket Resolved (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_resolved_sub', $defs ); ?></td></tr>
-					<tr style="background:#e6f7ff;"><th scope="row"><?php esc_html_e( 'Ticket Resolved (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_resolved_body', $defs, 'textarea' ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--muted"><th scope="row"><?php esc_html_e( 'Reply + Status Change (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reply_status_sub', $defs ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--muted"><th scope="row"><?php esc_html_e( 'Reply + Status Change (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reply_status_body', $defs, 'textarea' ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--info"><th scope="row"><?php esc_html_e( 'Ticket Resolved (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_resolved_sub', $defs ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--info"><th scope="row"><?php esc_html_e( 'Ticket Resolved (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_resolved_body', $defs, 'textarea' ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Ticket Re-opened (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reopen_sub', $defs ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Ticket Re-opened (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_reopen_body', $defs, 'textarea' ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Client Closed Ticket (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_user_closed_sub', $defs ); ?></td></tr>
@@ -980,10 +982,10 @@ function swh_render_settings_page() {
 					<tr><th scope="row"><?php esc_html_e( 'Ticket Re-opened (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_reopen_body', $defs, 'textarea' ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Client Closed Ticket (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_closed_sub', $defs ); ?></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Client Closed Ticket (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_closed_body', $defs, 'textarea' ); ?></td></tr>
-					<tr style="background:#e6f7ff;"><th scope="row"><?php esc_html_e( 'Ticket Assigned to You (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_assigned_sub', $defs ); ?></td></tr>
-					<tr style="background:#e6f7ff;"><th scope="row"><?php esc_html_e( 'Ticket Assigned to You (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_assigned_body', $defs, 'textarea' ); ?></td></tr>
-					<tr style="background:#fff3cd;"><th scope="row"><?php esc_html_e( 'SLA Breach Alert (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_sla_breach_sub', $defs ); ?></td></tr>
-					<tr style="background:#fff3cd;"><th scope="row"><?php esc_html_e( 'SLA Breach Alert (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_sla_breach_body', $defs, 'textarea' ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--info"><th scope="row"><?php esc_html_e( 'Ticket Assigned to You (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_assigned_sub', $defs ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--info"><th scope="row"><?php esc_html_e( 'Ticket Assigned to You (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_assigned_body', $defs, 'textarea' ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--warning"><th scope="row"><?php esc_html_e( 'SLA Breach Alert (Subject)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_sla_breach_sub', $defs ); ?></td></tr>
+					<tr class="swh-email-row swh-email-row--warning"><th scope="row"><?php esc_html_e( 'SLA Breach Alert (Body)', 'simple-wp-helpdesk' ); ?></th><td><?php swh_field( 'swh_em_admin_sla_breach_body', $defs, 'textarea' ); ?></td></tr>
 				</table>
 			</div>
 
@@ -1174,7 +1176,7 @@ function swh_render_settings_page() {
 				endif;
 				foreach ( $canned_responses as $canned_item ) :
 					?>
-					<li class="swh-canned-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;">
+					<li class="swh-canned-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;">
 						<div style="flex:1;">
 							<input type="text" name="swh_canned_titles[]" value="<?php echo esc_attr( is_array( $canned_item ) && isset( $canned_item['title'] ) && is_string( $canned_item['title'] ) ? $canned_item['title'] : '' ); ?>" class="regular-text" placeholder="<?php esc_attr_e( 'Response title…', 'simple-wp-helpdesk' ); ?>" aria-label="<?php esc_attr_e( 'Canned response title', 'simple-wp-helpdesk' ); ?>" style="width:100%; margin-bottom:6px;">
 							<textarea name="swh_canned_bodies[]" rows="3" class="large-text" aria-label="<?php esc_attr_e( 'Canned response body', 'simple-wp-helpdesk' ); ?>" style="width:100%;"><?php echo esc_textarea( is_array( $canned_item ) && isset( $canned_item['body'] ) && is_string( $canned_item['body'] ) ? $canned_item['body'] : '' ); ?></textarea>
@@ -1198,7 +1200,7 @@ function swh_render_settings_page() {
 				}
 				foreach ( $ticket_templates as $tmpl_item ) :
 					?>
-					<li class="swh-tmpl-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;">
+					<li class="swh-tmpl-item" role="listitem" style="display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;">
 						<div style="flex:1;">
 							<input type="text" name="swh_tmpl_labels[]" value="<?php echo esc_attr( is_array( $tmpl_item ) && isset( $tmpl_item['label'] ) && is_string( $tmpl_item['label'] ) ? $tmpl_item['label'] : '' ); ?>" class="regular-text" placeholder="<?php esc_attr_e( 'Request type label…', 'simple-wp-helpdesk' ); ?>" aria-label="<?php esc_attr_e( 'Template label', 'simple-wp-helpdesk' ); ?>" style="width:100%; margin-bottom:6px;">
 							<textarea name="swh_tmpl_bodies[]" rows="4" class="large-text" aria-label="<?php esc_attr_e( 'Template description', 'simple-wp-helpdesk' ); ?>" style="width:100%;" placeholder="<?php esc_attr_e( 'Description template text…', 'simple-wp-helpdesk' ); ?>"><?php echo esc_textarea( is_array( $tmpl_item ) && isset( $tmpl_item['body'] ) && is_string( $tmpl_item['body'] ) ? $tmpl_item['body'] : '' ); ?></textarea>
@@ -1223,7 +1225,7 @@ function swh_render_settings_page() {
 						var outer = document.createElement('li');
 						outer.className = 'swh-tmpl-item';
 						outer.setAttribute('role', 'listitem');
-						outer.style.cssText = 'display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;';
+						outer.style.cssText = 'display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;';
 						var inner = document.createElement('div');
 						inner.style.flex = '1';
 						var lbl = document.createElement('input');
@@ -1509,6 +1511,7 @@ function swh_render_api_keys_section(): void {
 		</div>
 
 		<h4 class="swh-api-keys-subheading"><?php esc_html_e( 'Existing keys', 'simple-wp-helpdesk' ); ?></h4>
+		<div class="swh-table-scroll" role="region" tabindex="0" aria-label="<?php esc_attr_e( 'API keys', 'simple-wp-helpdesk' ); ?>">
 		<table id="swh-api-keys-table" class="widefat striped swh-api-keys-table" aria-label="<?php esc_attr_e( 'Existing API keys', 'simple-wp-helpdesk' ); ?>">
 			<thead>
 				<tr>
@@ -1549,6 +1552,7 @@ function swh_render_api_keys_section(): void {
 				<?php endif; ?>
 			</tbody>
 		</table>
+		</div>
 	</fieldset>
 
 	<?php /* Shown-once secret modal (issue #365 UI half). Hidden by default. */ ?>

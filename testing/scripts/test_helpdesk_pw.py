@@ -42,7 +42,7 @@ from contextlib import contextmanager, suppress
 from urllib.parse import urlparse
 
 import pytest
-from playwright.sync_api import sync_playwright, Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright, Page, expect, TimeoutError as PlaywrightTimeoutError
 
 # Semantic selector helpers — see _selectors.py for the policy.
 from _selectors import (
@@ -7464,6 +7464,605 @@ def test_90_reports_csat_tile(page: Page):
         wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
 
 
+# ── v4.2.3 PR 4: dark mode and contrast sweeps (#596, #593) ──────────────────
+# Named-element contrast sweeps: every assertion is a hard check() that names
+# the selector, both colours and the measured ratio.
+
+import contrast_helpers as ch  # noqa: E402
+
+ch.configure(check, skip)
+
+_DARK_CANVAS = "#wpcontent"
+_SETTINGS_TABS = ("general", "routing", "portal", "emails", "messages",
+                  "spam", "integrations", "canned", "templates", "tools")
+_TEXT_SELECTORS = "label, legend, h2, h3, h4, th, td, .description, button, p, input, select, textarea, a.button, .swh-apikey-modal-warning"
+_CONTROL_SELECTORS = ("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]), select, textarea")
+
+
+def _set_swh_option(group: str, key: str, value: str) -> None:
+    wpcli(f"eval \"swh_set_option('{group}','{key}',{value});\"")
+
+
+def _get_flat_option(name: str) -> str:
+    return wpcli(f"option get {name}").strip()
+
+
+_TABS_WITH_CONTROLS = ("general", "routing", "portal", "emails", "messages", "spam", "integrations", "tools")
+
+
+def _luminance(rgb: str) -> float:
+    r, g, b = [int(float(x)) for x in re.findall(r"[\d.]+", rgb)[:3]]
+    f = lambda v: (v / 255 / 12.92) if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def _rgb_ratio(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _assert_focus_ring(page: Page, label: str, selector: str, nth: int) -> None:
+    """A focused control shows a >= 2px outline with >= 3:1 against canvas and control background."""
+    page.locator(selector).nth(nth).focus()
+    st = page.evaluate(
+        """([sel, n]) => { const el = document.querySelectorAll(sel)[n]; const cs = getComputedStyle(el);
+        return { c: cs.outlineColor, w: parseFloat(cs.outlineWidth), s: cs.outlineStyle, bg: cs.backgroundColor }; }""",
+        [selector, nth])
+    canvas = ch.canvas_background(page, "#wpcontent")
+    ok = st["s"] == "solid" and st["w"] >= 2
+    check(f"{label}: focused control has a >= 2px solid outline", ok, str(st))
+    if ok:
+        r1, r2 = _rgb_ratio(st["c"], canvas), _rgb_ratio(st["c"], st["bg"])
+        check(f"{label}: focus ring >= 3:1 on canvas and control background", r1 >= 3 and r2 >= 3,
+              f"{st['c']} vs canvas {canvas} = {r1:.2f}, vs control {st['bg']} = {r2:.2f}")
+
+
+def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
+    """Assert the admin named elements in one theme combination."""
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        _navigate_settings(page)
+        body = page.evaluate("document.body.className")
+        check(f"93 {tag}: body carries swh-admin-theme-dark", "swh-admin-theme-dark" in body, body)
+        ch.assert_contrast(page, f"93 {tag}: settings h1 on canvas", ".wrap h1")
+        ch.assert_contrast(page, f"93 {tag}: active tab label", '#swh-tabs [role="tab"][aria-selected="true"]')
+        ch.assert_contrast(page, f"93 {tag}: inactive tab label", '#swh-tabs [role="tab"][aria-selected="false"]')
+        for tab in _SETTINGS_TABS:
+            page.locator(f"#swh-tab-{tab}").click(force=True)
+            page.wait_for_timeout(150)
+            ch.sweep_contrast(page, f"93 {tag}: {tab} tab text", f"#tab-{tab}", _TEXT_SELECTORS)
+            # Form-control borders on every tab are UI components: 3:1. Every visible control is checked.
+            ctl = ", ".join(f"#tab-{tab} {c.strip()}" for c in _CONTROL_SELECTORS.split(","))
+            _visible = [i for i, v in enumerate(page.locator(ctl)
+                                                .evaluate_all("els => els.map(e => !!(e.offsetWidth || e.offsetHeight))")) if v]
+            if tab in _TABS_WITH_CONTROLS:
+                check(f"93 {tag}: {tab} tab has visible form controls", bool(_visible), f"{ctl!r} matched none visible")
+            for i in _visible:
+                ch.assert_contrast(page, f"93 {tag}: {tab} form-control border #{i}", ctl,
+                                   min_ratio=3.0, nth=i, prop="borderTopColor")
+            if tab in ("general", "routing") and _visible:
+                _assert_focus_ring(page, f"93 {tag}: {tab}", ctl, _visible[0])
+                btn = f"#tab-{tab} .button:not(.button-primary)"
+                if page.locator(btn).count():
+                    _assert_focus_ring(page, f"93 {tag}: {tab} button", btn, 0)
+            if tab == "emails":
+                # Hard checks: row headers inside the tinted rows keep readable text.
+                for kind in ("muted", "info", "warning"):
+                    sel = f"#tab-emails tr.swh-email-row--{kind} th"
+                    if ch.must_exist(page, f"93 {tag}: emails {kind} row header exists", sel):
+                        r, fg, bg = ch.contrast_ratio(page, sel)
+                        check(f"93 {tag}: emails {kind} row header >= 4.5:1", r >= 4.5,
+                              f"{fg} on {bg} = {r:.2f}")
+            if tab == "tools" and ch.must_exist(page, f"93 {tag}: tools danger zone paragraph exists",
+                                                "#tab-tools .swh-danger-zone p"):
+                r, fg, bg = ch.contrast_ratio(page, "#tab-tools .swh-danger-zone p")
+                check(f"93 {tag}: tools danger zone paragraph >= 4.5:1", r >= 4.5, f"{fg} on {bg} = {r:.2f}")
+            if tab == "integrations":
+                ch.assert_contrast(page, f"93 {tag}: 'Existing keys' heading",
+                                   ".swh-api-keys-subheading", nth=1)
+        # Dialog headings (API-key generate / revoke, webhook secret / confirm): the
+        # dialogs are hidden until used, so unhide them to read computed colours.
+        # The confirm heading is filled by JS at open time; give it text.
+        page.evaluate("""() => {
+            const c = document.querySelector('#swh-webhook-confirm-heading');
+            if (c && !c.textContent.trim()) c.textContent = 'Delete webhook';
+            document.querySelectorAll('.swh-apikey-modal').forEach(m => { m.hidden = false; m.style.display = 'block'; });
+        }""")
+        for sel, nm in (("#swh-apikey-modal .swh-apikey-modal-dialog h2", "API-key generate dialog h2"),
+                        ("#swh-apikey-revoke-modal .swh-apikey-modal-dialog h2", "API-key revoke dialog h2"),
+                        ("#swh-webhook-secret-modal .swh-apikey-modal-dialog h2", "webhook secret modal h2"),
+                        ("#swh-webhook-confirm-modal .swh-apikey-modal-dialog h2", "webhook confirm modal h2")):
+            if ch.must_exist(page, f"93 {tag}: {nm} exists", sel):
+                ch.assert_contrast(page, f"93 {tag}: {nm}", sel)
+        # Form-control borders are UI components: 3:1.
+        ch.must_exist(page, f"93 {tag}: general form controls exist", "#tab-general input[type=text], #tab-general select", min_count=3)
+        n = page.locator("#tab-general input[type=text], #tab-general select").count()
+        for i in range(min(n, 3)):
+            ch.assert_contrast(page, f"93 {tag}: general form-control border #{i}",
+                               "#tab-general input[type=text], #tab-general select",
+                               min_ratio=3.0, nth=i, prop="borderTopColor")
+        # Inbox rows (odd and even), v4.2.3 Task 4.4.
+        page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        ch.must_exist(page, f"93 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2)
+        rows = page.locator(".swh-inbox-row")
+        if rows.count() >= 2:
+            bgs = [ch.effective_background(page, ".swh-inbox-row", nth=i) for i in (0, 1)]
+            ch.report(f"93 {tag}: inbox rows are not white", "rgb(255, 255, 255)" not in bgs, f"row backgrounds {bgs}")
+            ch.report(f"93 {tag}: odd and even inbox rows differ", bgs[0] != bgs[1], f"row backgrounds {bgs}")
+            for i in (0, 1):
+                for part in ("title", "email", "age", "id"):
+                    ch.assert_contrast(page, f"93 {tag}: inbox row {i} {part}",
+                                       f".swh-inbox-row .swh-inbox-row-{part}", nth=i)
+            # Everything inside the inbox (chips row, sort, left rail, rows, states).
+            ch.sweep_contrast(page, f"93 {tag}: whole inbox text", ".swh-inbox",
+                              "*:not(.swh-inbox-view-default-toggle:not(.is-default))")
+            # Hover: text on the hovered row.
+            rows.nth(1).hover()
+            for part in ("title", "email", "age", "id"):
+                ch.assert_contrast(page, f"93 {tag}: hovered inbox row {part}",
+                                   f".swh-inbox-row .swh-inbox-row-{part}", nth=1)
+            # Keyboard focus rings: drawn on the row checkbox; >= 3:1 on the rail for a view link.
+            page.keyboard.press("Shift")
+            rows.nth(1).locator(".swh-inbox-row-check").focus()
+            style = page.evaluate("() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth; }")
+            ch.report(f"93 {tag}: inbox row checkbox focus ring drawn", not style.startswith("none"), f"outline {style}")
+            if ch.must_exist(page, f"93 {tag}: inbox view link exists", ".swh-inbox-view-link"):
+                page.locator(".swh-inbox-view-link").first.focus()
+                ch.assert_contrast(page, f"93 {tag}: inbox view link focus ring",
+                                   ".swh-inbox-view-link:focus-visible", min_ratio=3.0, prop="outlineColor")
+            # Selected row: tick the first row's checkbox, then wait for the class.
+            if ch.must_exist(page, f"93 {tag}: inbox row checkbox exists", ".swh-inbox-row .swh-inbox-row-check"):
+                rows.nth(0).locator(".swh-inbox-row-check").click()
+                selected_ok = True
+                try:
+                    expect(page.locator(".swh-inbox-row.is-selected").first).to_be_visible(timeout=5000)
+                except AssertionError:
+                    selected_ok = False
+                check(f"93 {tag}: selected inbox row exists after ticking the checkbox", selected_ok,
+                      "no .swh-inbox-row.is-selected within 5s")
+                if selected_ok:
+                    for part in ("title", "email", "age", "id"):
+                        ch.assert_contrast(page, f"93 {tag}: selected inbox row {part}",
+                                           f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
+
+
+@pytest.mark.slow
+def test_93_admin_dark_contrast(page: Page):
+    """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
+
+    The helper self-test runs first; the named-element sweeps are hard checks.
+    """
+    print("\n[93] Admin dark contrast (#596, #593)")
+
+    ch.selftest(page, check)
+
+    def _on(v: str) -> bool:
+        return v.strip().strip('"').lower() in ("1", "true", "yes", "on")
+
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+    ticket_id = ""
+    inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                       f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
+                 for n in (1, 2)]
+    for iid in inbox_ids:
+        if iid.isdigit():
+            wpcli(f"post meta update {iid} _ticket_status 'Open'")
+    try:
+        # Light theme canvas stays WordPress grey (hard check, passes today).
+        wpcli("option update swh_admin_theme light")
+        wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+        _set_swh_option("general", "use_violet_theme", "false")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            _navigate_settings(page)
+            bg = ch.canvas_background(page, "#wpcontent")
+            check("93 light: #wpcontent keeps rgb(240, 240, 241)", bg == "rgb(240, 240, 241)", bg)
+
+        # Dark canvas is limited to plugin screens.
+        wpcli("option update swh_admin_theme dark")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(f"{WP_ADMIN_URL}/index.php")
+            bg = ch.canvas_background(page, "#wpcontent")
+            check("93 canvas: /wp-admin/index.php keeps rgb(240, 240, 241) with admin theme dark",
+                  bg == "rgb(240, 240, 241)", bg)
+            _navigate_settings(page)
+            bg = ch.canvas_background(page, "#wpcontent")
+            ch.report("93 canvas: plugin settings screen gets the dark canvas rgb(15, 23, 42)",
+                      bg == "rgb(15, 23, 42)", f"#wpcontent background {bg}")
+
+        # Settings, tabs, dialogs, inbox in the three theme combinations.
+        _admin_contrast_combo(page, "classic-dark", "dark", "fresh", False)
+        _admin_contrast_combo(page, "midnight", "auto", "midnight", False)
+        _admin_contrast_combo(page, "violet-dark", "dark", "fresh", True)
+
+        # Classic ticket editor in dark: client, technician and internal-note bubbles.
+        raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                    "--post_title='CLAUDE-TEST-contrast-93' --post_author=1 --porcelain").strip()
+        if raw.isdigit():
+            ticket_id = raw
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            php = (
+                "foreach ( array( array('Client reply','_is_user_reply'), array('Tech reply',''), "
+                "array('Internal note','_is_internal_note') ) as $r ) { "
+                f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
+                "'comment_type' => 'helpdesk_reply', 'comment_author' => 'CLAUDE-TEST', 'comment_approved' => 1 ) ); "
+                "if ( $r[1] ) { update_comment_meta( $c, $r[1], 1 ); } }"
+            )
+            wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+            for tag, admin_theme, admin_color, violet in (
+                ("classic-dark", "dark", "fresh", False),
+                ("midnight", "auto", "midnight", False),
+                ("violet-dark", "dark", "fresh", True),
+            ):
+                wpcli(f"option update swh_admin_theme {admin_theme}")
+                wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                with as_user(page, ADMIN_USER, ADMIN_PASS):
+                    _navigate_ticket_editor(page, ticket_id)
+                    ch.assert_contrast(page, f"93 editor {tag}: h1.wp-heading-inline", "h1.wp-heading-inline")
+                    for i in range(page.locator(".postbox .hndle").count()):
+                        ch.assert_contrast(page, f"93 editor {tag}: metabox title #{i}", ".postbox .hndle", nth=i)
+                    for kind in ("user", "tech", "note"):
+                        sel = f".swh-bubble.swh-bubble-{kind}"
+                        if ch.must_exist(page, f"93 editor {tag}: {kind} bubble exists", sel):
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble text", sel)
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble meta", f"{sel} .swh-bubble-meta")
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
+        else:
+            check("93 editor: fixture ticket created", False, f"ticket create returned {raw!r}")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        for tid in [ticket_id, *inbox_ids]:
+            if tid.isdigit():
+                wpcli(f"post delete {tid} --force")
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
+
+
+def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bool, expect_dark: bool):
+    wpcli(f"option update swh_portal_theme {theme}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    page.emulate_media(color_scheme=device)
+    page.goto(f"{WP_SUBMIT_PAGE}?swh_ct={int(time.time() * 1000)}")
+    page.wait_for_load_state("load")
+    page.locator(".swh-helpdesk-wrapper").first.wait_for(timeout=10000)
+    bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+    if expect_dark:
+        want = "rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"
+        ch.report(f"94 {tag}: wrapper background is dark {want}", bg == want, f"got {bg}")
+    else:
+        ch.report(f"94 {tag}: wrapper stays light", bg != "rgb(15, 23, 42)" and bg != "rgb(10, 10, 10)", f"got {bg}")
+    ch.assert_contrast(page, f"94 {tag}: form label", ".swh-form-group label")
+    ch.assert_contrast(page, f"94 {tag}: input text", ".swh-form-group input[type=text], .swh-form-group input[type=email]")
+    ch.assert_contrast(page, f"94 {tag}: input border (3:1)",
+                       ".swh-form-group input[type=text], .swh-form-group input[type=email]",
+                       min_ratio=3.0, prop="borderTopColor")
+    ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
+    # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
+    toggle = page.locator("#swh-toggle-lookup")
+    if toggle.count() > 0:
+        toggle.click()
+        page.locator("#swh-lookup-form").wait_for(state="visible", timeout=5000)
+        ch.assert_contrast(page, f"94 {tag}: lookup label", "#swh-lookup-form label[for=swh-lookup-email]")
+        ch.assert_contrast(page, f"94 {tag}: lookup input text", "#swh-lookup-email")
+        ch.assert_contrast(page, f"94 {tag}: lookup input border (3:1)", "#swh-lookup-email",
+                           min_ratio=3.0, prop="borderTopColor")
+        ch.assert_contrast(page, f"94 {tag}: lookup toggle link", "#swh-toggle-lookup")
+    else:
+        check(f"94 {tag}: lookup toggle present", False, "#swh-toggle-lookup missing")
+
+
+@pytest.mark.slow
+def test_94_portal_dark_contrast(page: Page):
+    """v4.2.3 #596/#593 — computed WCAG contrast for the portal in dark themes.
+
+    Covers the submit form (Auto/Light/Dark x device colour scheme, classic and
+    violet), the v2 ticket view in dark, and the "My tickets" View buttons.
+    """
+    print("\n[94] Portal dark contrast (#596, #593)")
+
+    saved_theme = _get_flat_option("swh_portal_theme")
+    saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
+    csat_was = wpcli("eval \"$o = get_option('swh_settings_portal', array()); "
+                     "echo ( is_array( $o ) && array_key_exists( 'csat_enabled', $o ) ) ? var_export( $o['csat_enabled'], true ) : 'unset';\"").strip()
+    # The CSAT widget only renders when enabled; earlier sections may have turned it off.
+    wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+    ticket_id = ""
+    try:
+        for violet in (False, True):
+            v = "violet" if violet else "classic"
+            _portal_form_combo(page, f"{v} auto+dark device", "auto", "dark", violet, True)
+            _portal_form_combo(page, f"{v} auto+light device", "auto", "light", violet, False)
+            _portal_form_combo(page, f"{v} light on dark device", "light", "dark", violet, False)
+            _portal_form_combo(page, f"{v} dark on light device", "dark", "light", violet, True)
+
+        # Ticket view (v2) in dark, classic and violet.
+        _clear_rate_limits()
+        raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                    "--post_title='CLAUDE-TEST-contrast-94' --post_author=1 --porcelain").strip()
+        if raw.isdigit():
+            ticket_id = raw
+            wpcli(f"post meta update {ticket_id} _ticket_email {CLIENT1_EMAIL}")
+            wpcli(f"post meta update {ticket_id} _ticket_name 'CLAUDE-TEST Client'")
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            wpcli(f"post meta update {ticket_id} _ticket_token contrast94token")
+            wpcli(f"post meta update {ticket_id} _ticket_priority High")
+            php = (
+                "foreach ( array( array('Customer says hi','_is_user_reply'), array('Staff replies','') ) as $r ) { "
+                f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
+                "'comment_type' => 'helpdesk_reply', 'comment_author' => 'CLAUDE-TEST', 'comment_approved' => 1, "
+                "'user_id' => $r[1] ? 0 : 1 ) ); "
+                "if ( $r[1] ) { update_comment_meta( $c, $r[1], 1 ); } }"
+            )
+            wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+            link = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                wpcli("option update swh_portal_theme dark")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                page.emulate_media(color_scheme="dark")
+                page.goto(link)
+                try:
+                    portal_root(page).wait_for(timeout=10000)
+                except Exception:
+                    check(f"94 {v} ticket view: portal v2 wrapper renders", False, "portal v2 wrapper not rendered")
+                    continue
+                bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                ch.report(f"94 {v} ticket: dark wrapper background", bg == ("rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"), f"got {bg}")
+                ch.assert_contrast(page, f"94 {v} ticket: title", ".swh-portal-v2 h1, .swh-portal-v2 h2")
+                for author in ("customer", "staff"):
+                    sel = f'[data-message-author="{author}"] .swh-msg-bubble'
+                    if ch.must_exist(page, f"94 {v} ticket: {author} bubble exists", sel):
+                        ch.assert_contrast(page, f"94 {v} ticket: {author} bubble text", sel)
+                        if author == "staff":  # the customer bubble has no border
+                            ch.assert_contrast(page, f"94 {v} ticket: {author} bubble border (3:1)", sel,
+                                               min_ratio=3.0, prop="borderTopColor")
+                ch.must_exist(page, f"94 {v} ticket: priority pill exists", ".swh-pill-priority")
+                ch.assert_contrast(page, f"94 {v} ticket: priority pill", ".swh-pill-priority")
+                ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
+                                  ".swh-portal-v2",
+                                  "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-pill-status, "
+                                  ".swh-pill-priority, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-portal-v2-composer-error, "
+                                  ".swh-portal-v2-attachment-chip, .swh-alert, [class*=banner], [class*=csat] button, "
+                                  "[class*=csat] p")
+                # Closed ticket: CSAT widget and the composer-error banner (hidden until it fires).
+                wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                if ch.must_exist(page, f"94 {v} ticket: CSAT widget exists", "#swh-csat"):
+                    ch.assert_contrast(page, f"94 {v} ticket: CSAT prompt", "#swh-csat p strong")
+                    ch.assert_contrast(page, f"94 {v} ticket: CSAT skip link", "#swh-csat-skip")
+                    ch.sweep_contrast(page, f"94 {v} ticket: CSAT widget", "#swh-csat", "p, a, button, strong, div")
+                wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                page.evaluate("""() => { const c = document.querySelector('.swh-portal-v2-composer');
+                    if (c && !c.querySelector('.swh-portal-v2-composer-error')) { const e = document.createElement('p');
+                    e.className = 'swh-portal-v2-composer-error'; e.textContent = 'CLAUDE-TEST error'; c.appendChild(e); } }""")
+                ch.assert_contrast(page, f"94 {v} ticket: composer error banner", ".swh-portal-v2-composer-error")
+            # Auto on a dark device: the ticket view follows the device (no data-swh-theme).
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                wpcli("option update swh_portal_theme auto")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                page.emulate_media(color_scheme="dark")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                ch.report(f"94 {v} ticket auto on dark device: wrapper dark", bg == ("rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"), f"got {bg}")
+                for author in ("customer", "staff"):
+                    ch.assert_contrast(page, f"94 {v} ticket auto+dark: {author} bubble text", f'[data-message-author="{author}"] .swh-msg-bubble')
+                ch.assert_contrast(page, f"94 {v} ticket auto+dark: staff bubble border (3:1)", '[data-message-author="staff"] .swh-msg-bubble',
+                                   min_ratio=3.0, prop="borderTopColor")
+                ch.assert_contrast(page, f"94 {v} ticket auto+dark: priority pill", ".swh-pill-priority")
+                ch.sweep_contrast(page, f"94 {v} ticket auto+dark: whole ticket view", ".swh-portal-v2",
+                                  "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach")
+            # Pinned theme vs device scheme on the ticket view: wrapper surface only.
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                for theme, device, dark in (("light", "dark", False), ("dark", "light", True)):
+                    wpcli(f"option update swh_portal_theme {theme}")
+                    page.emulate_media(color_scheme=device)
+                    page.goto(link)
+                    portal_root(page).wait_for(timeout=10000)
+                    bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                    dark_bg = bg in ("rgb(15, 23, 42)", "rgb(10, 10, 10)")
+                    ch.report(f"94 {v} ticket {theme} on {device} device: wrapper {'dark' if dark else 'light'}", dark_bg == dark, f"got {bg}")
+        else:
+            check("94 ticket view: fixture ticket created", False, f"ticket create returned {raw!r}")
+
+        # "My tickets" View buttons, light and dark, classic and violet (Task 4.8).
+        if WP_PORTAL_PAGE and ticket_id:
+            admin_email = wpcli(f"user get {ADMIN_USER} --field=user_email").strip()
+            wpcli(f"post meta update {ticket_id} _ticket_email '{admin_email}'")
+            for violet in (False, True):
+                for device in ("light", "dark"):
+                    v = "violet" if violet else "classic"
+                    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                    wpcli(f"option update swh_portal_theme {'dark' if device == 'dark' else 'light'}")
+                    page.emulate_media(color_scheme=device)
+                    with as_user(page, ADMIN_USER, ADMIN_PASS):
+                        page.goto(WP_PORTAL_PAGE)
+                        page.wait_for_load_state("load")
+                        if ch.must_exist(page, f"94 my tickets {v} {device}: View button exists", "a.swh-btn"):
+                            ch.assert_contrast(page, f"94 my tickets {v} {device}: View button", "a.swh-btn")
+                            page.locator("a.swh-btn").first.hover()
+                            ch.assert_contrast(page, f"94 my tickets {v} {device}: View button hover", "a.swh-btn")
+                            ratio, ring, around = ch.focus_ring_contrast(page, "a.swh-btn")
+                            ch.report(f"94 my tickets {v} {device}: View button focus ring (3:1)", ratio >= 3.0,
+                                      f"outline {ring} on {around} = {ratio:.2f}:1 (need 3.0:1)")
+        else:
+            skip("94 my tickets", "no WP_PORTAL_PAGE configured or no fixture ticket")
+    finally:
+        page.emulate_media(color_scheme="no-preference")
+        if ticket_id:
+            wpcli(f"post delete {ticket_id} --force")
+        if csat_was == "unset":
+            wpcli("eval \"$o = get_option('swh_settings_portal', array()); unset( $o['csat_enabled'] ); update_option('swh_settings_portal', $o);\"")
+        else:
+            wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
+        wpcli(f"option update swh_portal_theme {saved_theme or 'auto'}")
+        _set_swh_option("general", "use_violet_theme", "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
+
+
+def _php_eval(php: str) -> str:
+    """Run PHP through `wp eval`, escaping for the shell the way wpcli() passes it."""
+    return wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+
+
+# The snapshot of the settings the section overwrites lives in this option inside WordPress, never on a
+# command line (it holds the existing API keys' bcrypt hashes).
+_REFLOW_SNAP_OPT = "swh_reflow_snapshot"
+_REFLOW_MARK = "CLAUDE-TEST-"
+
+_REFLOW_SNAPSHOT = (
+    "array( swh_get_option('integrations','api_keys',array()), swh_get_option('routing','assignment_rules',array()), "
+    "swh_get_option('tools','canned_responses',array()), swh_get_option('tools','ticket_templates',array()), "
+    "get_option('swh_webhook_subscriptions',array()) )"
+)
+
+# Counts of everything the seed creates, found by the CLAUDE-TEST- marker. Prints "keys,hooks,cats,canned,tmpl,rules".
+_REFLOW_COUNT_PHP = (
+    "$m = 'CLAUDE-TEST-'; "
+    "$k = count( array_filter( (array) swh_get_option('integrations','api_keys',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$h = count( array_filter( (array) get_option('swh_webhook_subscriptions',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$c = count( get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ) ); "
+    "$cr = count( array_filter( (array) swh_get_option('tools','canned_responses',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['title'] ?? '' ), $m ); } ) ); "
+    "$t = count( array_filter( (array) swh_get_option('tools','ticket_templates',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$ids = get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ); "
+    "$r = count( array_filter( (array) swh_get_option('routing','assignment_rules',array()), static function ( $e ) use ( $ids ) { return is_array( $e ) && in_array( (int) ( $e['category_term_id'] ?? 0 ), array_map( 'intval', (array) $ids ), true ); } ) ); "
+    "echo $k . ',' . $h . ',' . $c . ',' . $cr . ',' . $t . ',' . $r;"
+)
+
+
+def _reflow_counts() -> list:
+    raw = _php_eval(_REFLOW_COUNT_PHP).strip()
+    parts = raw.split(",")
+    if len(parts) != 6 or not all(x.isdigit() for x in parts):
+        raise AssertionError(f"could not read the reflow fixture counts: {raw!r}")
+    return [int(x) for x in parts]
+
+
+def _take_reflow_snapshot() -> None:
+    """Store the current settings in a WordPress option before any write. Hard failure if that did not happen."""
+    out = _php_eval(
+        "if ( false === get_option('" + _REFLOW_SNAP_OPT + "', false) ) { "
+        "update_option('" + _REFLOW_SNAP_OPT + "', base64_encode( serialize( " + _REFLOW_SNAPSHOT + " ) ), false); } "
+        "echo strlen( (string) get_option('" + _REFLOW_SNAP_OPT + "', '') ) > 0 ? 'SNAP-OK' : 'SNAP-EMPTY';"
+    )
+    if "SNAP-OK" not in out:
+        raise AssertionError(f"95 setup: could not snapshot the settings before seeding (got {out.strip()!r}); nothing seeded")
+
+
+def _seed_reflow_content() -> None:
+    """Seed long, realistic settings content so the tables have rows. Call _take_reflow_snapshot() first."""
+    long = _REFLOW_MARK + "unbroken-long-label-" * 2  # API key labels cap at 60 characters, index included
+    url = "https://hooks.example.com/" + "a-very-long-path-segment/" * 6 + "receive?token=" + "x" * 40
+    _php_eval(
+        "for ( $i = 0; $i < 4; $i++ ) { \\SWH\\Rest\\ApiKeys::generate( '" + long + "' . $i, $i % 2 ? 'write' : 'read', 120 + $i ); } "
+        "$cats = array(); for ( $i = 0; $i < 3; $i++ ) { $t = wp_insert_term( 'CLAUDE-TEST-reflow-cat-' . $i . '-' . str_repeat( 'long', 12 ), 'helpdesk_category' ); "
+        "if ( ! is_wp_error( $t ) ) { $cats[] = array( 'category_term_id' => $t['term_id'], 'assignee_user_id' => 1 ); } } "
+        "swh_set_option( 'routing', 'assignment_rules', $cats ); "
+        "$c = array(); $tm = array(); for ( $i = 0; $i < 4; $i++ ) { "
+        "$c[] = array( 'title' => 'CLAUDE-TEST-canned-' . str_repeat( 'long-title-', 8 ) . $i, 'body' => str_repeat( 'Body text with a verylongunbrokenwordthatkeepsgoing ', 12 ) ); "
+        "$tm[] = array( 'label' => 'CLAUDE-TEST-template-' . str_repeat( 'long-label-', 8 ) . $i, 'body' => str_repeat( 'https://example.com/' . str_repeat( 'segment/', 20 ) . ' ', 4 ) ); } "
+        "swh_set_option( 'tools', 'canned_responses', $c ); swh_set_option( 'tools', 'ticket_templates', $tm ); "
+        "for ( $i = 0; $i < 3; $i++ ) { \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-hook-' . $i . str_repeat( '-long', 8 ), '" + url + "', array( 'ticket.created' ), true ); }"
+    )
+    got = _reflow_counts()
+    if got != [4, 3, 3, 4, 4, 3]:
+        raise AssertionError(f"95 setup: fixture rows missing (keys, webhooks, categories, canned, templates, rules) = {got}, want [4, 3, 3, 4, 4, 3]")
+
+
+def _restore_reflow_content() -> None:
+    """Always remove what the seed created (by marker), then put the snapshot back when there is one."""
+    _php_eval(
+        "$m = 'CLAUDE-TEST-'; "
+        "$ids = get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ); "
+        "$ids = is_array( $ids ) ? array_map( 'intval', $ids ) : array(); "
+        "$f = static function ( $list, $key ) use ( $m ) { return array_values( array_filter( (array) $list, static function ( $e ) use ( $m, $key ) { return ! ( is_array( $e ) && 0 === strpos( (string) ( $e[ $key ] ?? '' ), $m ) ); } ) ); }; "
+        "swh_set_option( 'integrations', 'api_keys', $f( swh_get_option('integrations','api_keys',array()), 'label' ) ); "
+        "swh_set_option( 'tools', 'canned_responses', $f( swh_get_option('tools','canned_responses',array()), 'title' ) ); "
+        "swh_set_option( 'tools', 'ticket_templates', $f( swh_get_option('tools','ticket_templates',array()), 'label' ) ); "
+        "swh_set_option( 'routing', 'assignment_rules', array_values( array_filter( (array) swh_get_option('routing','assignment_rules',array()), static function ( $e ) use ( $ids ) { return ! ( is_array( $e ) && in_array( (int) ( $e['category_term_id'] ?? 0 ), $ids, true ) ); } ) ) ); "
+        "$subs = (array) get_option('swh_webhook_subscriptions',array()); "
+        "foreach ( $subs as $e ) { if ( is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ) ) { delete_option( 'swh_webhook_state_' . ( $e['id'] ?? '' ) ); delete_option( 'swh_webhook_slow_' . ( $e['id'] ?? '' ) ); } } "
+        "update_option( 'swh_webhook_subscriptions', $f( $subs, 'label' ) ); "
+        "foreach ( $ids as $t ) { wp_delete_term( $t, 'helpdesk_category' ); } "
+        "$snap = get_option('" + _REFLOW_SNAP_OPT + "', false); "
+        "if ( is_string( $snap ) && '' !== $snap ) { $s = unserialize( base64_decode( $snap ) ); if ( is_array( $s ) && 5 === count( $s ) ) { "
+        "swh_set_option( 'integrations', 'api_keys', $s[0] ); swh_set_option( 'routing', 'assignment_rules', $s[1] ); "
+        "swh_set_option( 'tools', 'canned_responses', $s[2] ); swh_set_option( 'tools', 'ticket_templates', $s[3] ); "
+        "update_option( 'swh_webhook_subscriptions', $s[4] ); } } "
+        "delete_option('" + _REFLOW_SNAP_OPT + "');"
+    )
+
+
+_OVERFLOW_JS = """() => {
+  const vw = document.documentElement.clientWidth, out = [];
+  document.querySelectorAll('#wpbody-content *').forEach(e => {
+    const r = e.getBoundingClientRect();
+    if (r.width && r.right > vw + 0.5) out.push({tag: e.tagName.toLowerCase(), id: e.id, cls: String(e.className).slice(0, 60), over: Math.round(r.right - vw)});
+  });
+  out.sort((a, b) => b.over - a.over);
+  return {sw: document.documentElement.scrollWidth - vw, widest: out.slice(0, 3)};
+}"""
+
+
+@pytest.mark.slow
+def test_95_settings_reflow_375(page: Page):
+    """v4.2.3 #593 — settings page does not scroll sideways at 375 px on any tab, light and classic-dark."""
+    print("\n[95] Settings reflow at 375 px (#593)")
+
+    def _on(v: str) -> bool:
+        return v.strip().strip('"').lower() in ("1", "true", "yes", "on")
+
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+    try:
+        _take_reflow_snapshot()
+        _seed_reflow_content()
+        for tag, admin_theme in (("light", "light"), ("classic-dark", "dark")):
+            wpcli(f"option update swh_admin_theme {admin_theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+            _set_swh_option("general", "use_violet_theme", "false")
+            with as_user(page, ADMIN_USER, ADMIN_PASS):
+                page.set_viewport_size({"width": 375, "height": 800})
+                _navigate_settings(page)
+                for tab in _SETTINGS_TABS:
+                    page.locator(f"#swh-tab-{tab}").click(force=True)
+                    page.wait_for_timeout(150)
+                    m = page.evaluate(_OVERFLOW_JS)
+                    print(f"      95 {tag} {tab}: scrollWidth overflow {m['sw']}px, widest {m['widest'][:1]}")
+                    ch.report(f"95 {tag}: {tab} tab does not scroll sideways at 375 px", m["sw"] <= 0,
+                              f"overflows by {m['sw']}px; widest {m['widest']}")
+                page.set_viewport_size({"width": 1280, "height": 800})
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _restore_reflow_content()
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
+        left = _reflow_counts()
+        snap_left = _php_eval("echo false === get_option('" + _REFLOW_SNAP_OPT + "', false) ? 'gone' : 'left';").strip()
+        check("95 cleanup: no CLAUDE-TEST- API keys, webhooks, reflow categories, canned replies, templates or rules remain",
+              left == [0, 0, 0, 0, 0, 0] and snap_left == "gone", f"counts {left}, snapshot {snap_left}")
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -7550,6 +8149,9 @@ SECTIONS = [
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
+    test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
+    test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
+    test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
     test_28_cleanup,                  # 28 — always last
 ]
 

@@ -386,6 +386,8 @@ relying on colour alone.
 `--swh-color-text`, `--swh-color-text-secondary`, `--swh-color-muted`,
 `--swh-color-primary`, `--swh-color-track`.
 
+**Settings form controls and buttons in admin dark (v4.2.3):** inside `.wrap`, `input`/`select`/`textarea` in `.swh-settings-group` and `.form-table` get `color-scheme: dark`, `--swh-color-bg-subtle` background, `--swh-color-text` text and a `--swh-color-text-secondary` border (the `border-input` token is only 2.4:1 on the canvas, so it cannot meet the 3:1 UI-border rule). Secondary `.button`s take `--swh-color-primary` for text and border; delete buttons use the literal `#fca5a5` (the value `swh-webhooks.css` already uses for its dark delete buttons) with the same hover/focus treatment; inputs, selects, textareas and buttons get a 2px `--swh-color-primary` focus outline with a 2px offset (WP's 1px box-shadow is about 2.9:1 there); `.widefat`/`.striped` tables take the page tokens. No new colours. Verified by `test_93` per tab.
+
 **A11y notes:**
 - All dark-mode mappings target WCAG-AA contrast or better against the
   paired `--swh-color-text` value. Don't introduce a new dark variant
@@ -395,6 +397,12 @@ relying on colour alone.
   0.01ms when the user requests reduced motion.
 
 ---
+
+**Portal v2 ticket view, dark (4.2.3).** `.swh-portal-v2` reads `--swh-surface-card`, `--swh-surface-elev`, `--swh-text-*`, `--swh-border`, `--swh-primary`; in dark these come from the `--swh-color-*` set via `:where()` (violet overrides win). New local tokens: `--swh-border-strong` (staff bubble border, 3:1), `--swh-warn-bg`/`--swh-warn-fg` (`.swh-pill-priority`) and `--swh-notice-bg`/`--swh-notice-fg` (composer-error banner); in light they fall back to `--swh-color-warning-bg`/`-text` (4.96:1). No new colours. Checked by `test_94`.
+
+**Portal anchor buttons, violet (4.2.3).** The violet link rule is `a:not(:where(.swh-btn))` (`:where()` keeps its specificity at 0,2,1 so the portal v2 `.swh-alert a` override still wins); `.swh-btn` anchors (the "My tickets" View buttons) take `--swh-primary` / `--swh-primary-fg`, with `--swh-primary-hover` on hover and focus, so the label always contrasts with its own fill in light and dark. Checked by `test_94`.
+
+**Inbox rows, dark (4.2.3).** `.swh-inbox-row` and its id, email and age cells change colour under `body.swh-admin-theme-dark` (classic and Midnight) and `.swh-theme-violet` tokens (violet dark). Contrast is checked by `test_93`. The chips row, left rail (view links, add, default toggle) and focus rings follow the same palette; test_93 sweeps the whole `.swh-inbox`.
 
 ## v4.1 primitives
 
