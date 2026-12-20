@@ -1390,7 +1390,11 @@ function swh_ajax_send_test_email() {
 		wp_send_json_error( array( 'message' => __( 'No valid email address found for your account.', 'simple-wp-helpdesk' ) ) );
 	}
 	$registry = swh_get_email_template_registry();
-	$slug     = isset( $_POST['template'] ) && is_string( $_POST['template'] ) ? sanitize_key( wp_unslash( $_POST['template'] ) ) : 'admin_new';
+	// Absent means the default; a present value that is not a string is as unknown as a bad slug.
+	$slug = 'admin_new';
+	if ( isset( $_POST['template'] ) ) {
+		$slug = is_string( $_POST['template'] ) ? sanitize_key( wp_unslash( $_POST['template'] ) ) : '';
+	}
 	if ( ! isset( $registry[ $slug ] ) ) {
 		wp_send_json_error( array( 'message' => __( 'Unknown email template.', 'simple-wp-helpdesk' ) ), 400 );
 	}

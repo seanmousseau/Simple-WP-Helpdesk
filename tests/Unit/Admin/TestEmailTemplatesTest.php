@@ -154,6 +154,18 @@ final class TestEmailTemplatesTest extends TestCase {
 		$this->assertSame( 'admin@example.test', $this->mails[0][2] );
 	}
 
+	public function testHandlerRejectsNonStringTemplate(): void {
+		$_POST = array(
+			'nonce'    => 'x',
+			'template' => array( 'user_lookup' ),
+		);
+		$stop  = $this->invoke();
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 400, $stop->status );
+		$this->assertSame( array(), $this->mails );
+	}
+
 	public function testHandlerDefaultsToAdminNew(): void {
 		$_POST = array( 'nonce' => 'x' );
 		$this->invoke();

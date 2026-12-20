@@ -179,6 +179,7 @@ class EmailTriggerInvariantTest extends SourceScanTestCase {
 		// Multiline-aware: same `s` flag pattern as extract_call_sites().
 		$pattern = '/(?<!function\s)swh_send_email\s*\(\s*[^,)]+?,\s*\$/s';
 		$findings = array();
+		$exempted = 0;
 		foreach ( $this->plugin_php_files() as $file ) {
 			$rel = ltrim( str_replace( $this->plugin_root(), '', $file ), '/' );
 			// The facade in src/Email/Mailer.php deliberately uses variable
@@ -195,15 +196,19 @@ class EmailTriggerInvariantTest extends SourceScanTestCase {
 			}
 			foreach ( $matches[0] as $whole ) {
 				$offset    = (int) $whole[1];
-				// The Send Test Email handler takes its keys from the whitelist
-				// registry (swh_get_email_template_registry), never from the request.
-				if ( str_contains( substr( $contents, $offset, 160 ), "\$registry[ \$slug ]['subject']" ) ) {
+				// The Send Test Email handler takes its keys from the whitelist registry
+				// (swh_get_email_template_registry), never from the request. Only that one
+				// call in the settings handler is exempt.
+				if ( 'admin/class-settings.php' === $rel
+					&& str_contains( substr( $contents, $offset, 160 ), "\$registry[ \$slug ]['subject']" ) ) {
+					++$exempted;
 					continue;
 				}
 				$lineno    = substr_count( $contents, "\n", 0, $offset ) + 1;
 				$findings[] = $rel . ':' . $lineno;
 			}
 		}
+		$this->assertSame( 1, $exempted, 'The registry-keyed test-email call in admin/class-settings.php must be the only exemption.' );
 		$this->assertSame(
 			array(),
 			$findings,
