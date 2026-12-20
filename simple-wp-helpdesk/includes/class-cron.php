@@ -516,6 +516,7 @@ function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool
  *
  * A failed trim or a failed write never removes the marker: the value written before the
  * purge (0) stays, so the row stays selectable and its files stay hidden from clients.
+ * A failed trim is logged once, by swh_keep_only_failed_files(); this function logs only a failed write.
  *
  * @since 4.2.2
  * @param string $type      `post` (a ticket) or `comment` (a reply).
@@ -526,13 +527,10 @@ function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool
  */
 function swh_defer_retention_row( string $type, int $id, bool $trimmed, int $ticket_id = 0 ): void {
 	$what = 'post' === $type ? 'ticket' : 'reply';
-	if ( ! $trimmed ) {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-		error_log( sprintf( 'Simple WP Helpdesk: the file list of %s %d (ticket %d) was not cut down; its marker stays.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
-	}
+	// A failed trim was logged by swh_keep_only_failed_files(); only the retry-time write is logged here.
 	if ( ! swh_mark_retention_row( $type, $id, time() + DAY_IN_SECONDS ) ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %s %d could not be stored; it is tried again on the next run.', $what, $id ) );
+		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %1$s %2$d (ticket %3$d) could not be stored; it is tried again on the next run.%4$s', $what, $id, 0 === $ticket_id ? $id : $ticket_id, $trimmed ? '' : ' Its file list is not cut either, so its files stay hidden from clients.' ) );
 	}
 }
 

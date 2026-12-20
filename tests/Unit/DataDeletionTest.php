@@ -1440,6 +1440,58 @@ final class DataDeletionTest extends TestCase {
 		$this->assertSame( range( 1, 10 ), $left, 'Rows 11 and 12 are cleared although ten rows ahead of them keep failing.' );
 	}
 
+	public function test_a_failed_trim_is_logged_once(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/gone.txt' ), $this->file( 'swh-helpdesk/stuck.txt' ) ) ) );
+		$this->stuck_files           = array( 'swh-helpdesk/stuck.txt' );
+		$this->post_meta_write_fails = true;
+		swh_purge_ticket_attachments( 1, 30 );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertSame( 1, substr_count( $log, 'cut down' ), 'One line for one failed trim.' );
+		$this->assertStringContainsString( 'ticket 1', $log );
+	}
+
+	public function test_a_reply_whose_file_cannot_be_deleted_is_parked_and_keeps_its_marker(): void {
+		$this->add_post( 1 );
+		$reply             = $this->add_reply( 1, self::OLD, array( $this->file( 'swh-helpdesk/stuck.txt' ) ) );
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$before            = time();
+		$this->assertFalse( swh_purge_next_reply_attachments( gmdate( 'Y-m-d H:i:s' ), 30 ) );
+		$marker = (int) $this->meta( 'comment', $reply, '_swh_retention_retry_after' );
+		$this->assertGreaterThanOrEqual( $before + DAY_IN_SECONDS - 5, $marker, 'Parked about a day ahead.' );
+		$this->assertLessThanOrEqual( time() + DAY_IN_SECONDS + 5, $marker );
+		$this->assertTrue( metadata_exists( 'comment', $reply, '_attachments' ), 'The reply keeps its list.' );
+		$this->assertStringContainsString( sprintf( 'reply %d (ticket 1) could not be deleted', $reply ), (string) file_get_contents( $this->log ) );
+	}
+
+	public function test_the_orphan_cursor_keeps_ticket_and_reply_positions_apart(): void {
+		// Eleven orphan markers per type behind a cursor of 40 (tickets) and 7 (replies); one before it.
+		foreach ( array( 30, ...range( 41, 51 ) ) as $meta_id ) {
+			$this->db->run( 'INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES (?, ?, ?, ?)', array( $meta_id, 100 + $meta_id, '_swh_retention_retry_after', '0' ) );
+		}
+		foreach ( array( 5, ...range( 8, 18 ) ) as $meta_id ) {
+			$this->db->run( 'INSERT INTO wp_commentmeta (meta_id, comment_id, meta_key, meta_value) VALUES (?, ?, ?, ?)', array( $meta_id, 200 + $meta_id, '_swh_retention_retry_after', '0' ) );
+		}
+		$this->transients['swh_orphan_marker_cursor'] = array(
+			'post'    => 40,
+			'comment' => 7,
+		);
+		swh_clear_orphan_retention_markers();
+		$this->assertTrue( metadata_exists( 'post', 130, '_swh_retention_retry_after' ), 'A ticket row before its cursor is not visited.' );
+		$this->assertTrue( metadata_exists( 'comment', 205, '_swh_retention_retry_after' ), 'A reply row before its cursor is not visited.' );
+		$this->assertFalse( metadata_exists( 'post', 141, '_swh_retention_retry_after' ) );
+		$this->assertFalse( metadata_exists( 'comment', 208, '_swh_retention_retry_after' ) );
+		$this->assertTrue( metadata_exists( 'post', 151, '_swh_retention_retry_after' ), 'Ten rows per run: the eleventh waits.' );
+		$this->assertTrue( metadata_exists( 'comment', 218, '_swh_retention_retry_after' ) );
+		$this->assertSame(
+			array(
+				'post'    => 50,
+				'comment' => 17,
+			),
+			$this->transients['swh_orphan_marker_cursor'],
+			'Each type writes back its own last id.'
+		);
+	}
+
 	public function test_a_trimmed_name_map_keeps_the_backslashes_of_the_names_left(): void {
 		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
 		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
