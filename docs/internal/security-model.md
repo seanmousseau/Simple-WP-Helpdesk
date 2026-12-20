@@ -73,8 +73,8 @@ Everything to the left of the box is untrusted. The bullet to the right of the b
 | Submit a ticket | none (anonymous) | nonce + antispam + rate limit |
 | View own ticket via portal | none (token-authenticated) | `hash_equals` on token + TTL |
 | Reply via portal | none (token-authenticated) | `hash_equals` + honeypot check (no CAPTCHA) + rate limit (per-action key) |
-| Close own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_close_*`) |
-| Reopen own ticket via portal | none (token-authenticated) | `hash_equals` + rate limit (`portal_reopen_*` — distinct from close so immediate reopen is not blocked) |
+| Close own ticket via portal | none (token-authenticated) | `hash_equals` + link expiry + rate limit (`portal_close_*`) + `swh_check_antispam( false )` (v2) + status guard (403 if already closed) |
+| Reopen own ticket via portal | none (token-authenticated) | `hash_equals` + link expiry + rate limit (`portal_reopen_*` — distinct from close so immediate reopen is not blocked) + `swh_check_antispam( false )` (v2) + status guard (403 if not Closed) |
 | Submit CSAT rating | none (nopriv AJAX) | nonce + ticket_id match |
 | View "My Tickets" dashboard | logged-in user | `wp_get_current_user()->user_email` equals `_ticket_email` of each shown ticket |
 | Edit a ticket (admin) | `edit_post` on the ticket | (optional) `routing/restrict_to_assigned = yes` (4.2.0+): a `technician` who is not an `administrator` gets `do_not_allow` for `read_post`, `edit_post` and `delete_post` on a ticket not assigned to them (`map_meta_cap`), and every staff ticket query is narrowed by `pre_get_posts` (see `includes/ticket-access.php`). Covers the classic list and edit screen, the inbox, palette, drawer, bulk actions and REST. Client portal queries (`swh_portal_query`) are exempt. |

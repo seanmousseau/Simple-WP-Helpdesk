@@ -730,6 +730,54 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertCount( 1, $this->events_of( 'insert' ) );
 	}
 
+	/** @dataProvider v2_status_actions */
+	public function test_v2_close_and_reopen_with_the_honeypot_filled_are_refused_and_release_the_lock( string $action, string $done, string $other ): void {
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = $other;
+		$end = $this->v2( $action, '', true );
+		$this->assertSame( array( 'die', 403, 'Anti-spam verification failed. Please try again.' ), array( $end->how, $end->status, $end->payload ) );
+		$this->assertSame( $other, $this->post_meta[ self::TICKET ]['_ticket_status'], 'A refused request changes nothing.' );
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
+		$this->assertSame( array(), $this->mails() );
+
+		$this->assertSame( 'redirect', $this->v2( $action )->how, 'The lock was released, so a real request goes through at once.' );
+		$this->assertSame( $done, $this->post_meta[ self::TICKET ]['_ticket_status'] );
+	}
+
+	public function test_v2_close_on_a_closed_ticket_is_refused(): void {
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Closed';
+		$end = $this->v2( 'close' );
+		$this->assertSame( array( 'die', 403, 'This ticket is already closed.' ), array( $end->how, $end->status, $end->payload ) );
+		$this->assertSame( array(), $this->events_of( 'insert' ), 'No second CLOSED marker.' );
+		$this->assertSame( array(), $this->mails() );
+
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Open';
+		$this->assertSame( 'redirect', $this->v2( 'close' )->how, 'The refusal released the lock.' );
+	}
+
+	public function test_v2_reopen_on_an_open_ticket_is_refused(): void {
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Open';
+		$end = $this->v2( 'reopen' );
+		$this->assertSame( array( 'die', 403, 'This ticket is not closed.' ), array( $end->how, $end->status, $end->payload ) );
+		$this->assertSame( 'Open', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertSame( array(), $this->events_of( 'insert' ), 'No RE-OPENED marker.' );
+		$this->assertSame( array(), $this->mails() );
+
+		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Closed';
+		$this->assertSame( 'redirect', $this->v2( 'reopen' )->how, 'The refusal released the lock.' );
+		$this->assertNotSame( 'Closed', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+	}
+
+	/** Pins the expiry check (already present) on close and reopen, beside the reply path. */
+	public function test_v2_close_and_reopen_with_an_expired_link_are_refused(): void {
+		$this->post_meta[ self::TICKET ]['_ticket_token_created'] = time() - 100 * 86400;
+		foreach ( array( 'close', 'reopen' ) as $action ) {
+			$end = $this->v2( $action );
+			$this->assertSame( array( 'die', 403, 'This link has expired. Please request a new link.' ), array( $end->how, $end->status, $end->payload ) );
+		}
+		$this->assertSame( 'Resolved', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assert_nothing_happened();
+	}
+
 	public function test_classic_form_without_a_valid_nonce_shows_an_error_and_keeps_no_lock(): void {
 		$html = $this->classic( array( 'swh_user_reply_submit' => '1', 'ticket_reply_text' => 'Important' ) );
 		$this->assertStringContainsString( 'nothing was sent', $html );

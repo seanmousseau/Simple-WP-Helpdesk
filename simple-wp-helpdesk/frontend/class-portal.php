@@ -928,6 +928,17 @@ function swh_handle_portal_v2_close() {
 		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
 	}
 
+	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		swh_release_rate_limit( 'portal_close_' . $ticket_id );
+		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// The double-click shortcut above covers a repeat; any other wrong-state request is refused.
+	if ( 0 === strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
+		swh_release_rate_limit( 'portal_close_' . $ticket_id );
+		swh_portal_v2_refuse( __( 'This ticket is already closed.', 'simple-wp-helpdesk' ), 403, $portal_url );
+	}
+
 	$ticket_name = swh_get_string_meta( $ticket_id, '_ticket_name' );
 	$meta_email  = swh_get_string_meta( $ticket_id, '_ticket_email' );
 
@@ -1012,6 +1023,17 @@ function swh_handle_portal_v2_reopen() {
 			exit;
 		}
 		swh_portal_v2_refuse( __( 'Please wait a moment before submitting again.', 'simple-wp-helpdesk' ), 429, $portal_url );
+	}
+
+	if ( swh_check_antispam( false ) ) { // No CAPTCHA: the client has a private ticket link.
+		swh_release_rate_limit( 'portal_reopen_' . $ticket_id );
+		swh_portal_v2_refuse( swh_get_string_option( 'swh_msg_err_spam', is_string( $defs['swh_msg_err_spam'] ) ? $defs['swh_msg_err_spam'] : '' ), 403, $portal_url );
+	}
+
+	// The double-click shortcut above covers a repeat; any other wrong-state request is refused.
+	if ( 0 !== strcasecmp( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_status ) ) {
+		swh_release_rate_limit( 'portal_reopen_' . $ticket_id );
+		swh_portal_v2_refuse( __( 'This ticket is not closed.', 'simple-wp-helpdesk' ), 403, $portal_url );
 	}
 
 	$reopened_status = swh_get_string_option( 'swh_reopened_status', is_string( $defs['swh_reopened_status'] ) ? $defs['swh_reopened_status'] : '' );

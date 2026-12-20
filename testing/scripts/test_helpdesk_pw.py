@@ -8664,6 +8664,60 @@ def test_97_portal_v2_guards(page: Page):
         check("97 guards: the refused reply leaves the ticket Closed", status == "Closed", status)
         replies = wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
         check("97 guards: the refused reply stored nothing", replies == "0", replies)
+
+        # Task 6.6: close and reopen run the anti-spam check, the expiry check and a status guard (403, no change).
+        # The method lives in the grouped bag swh_settings_tools; remember it and force the honeypot.
+        original_spam_method = _php_eval(
+            "$o = get_option( 'swh_settings_tools', array() ); echo isset( $o['spam_method'] ) ? $o['spam_method'] : '__unset__';"
+        ).strip()
+        _php_eval("$o = get_option( 'swh_settings_tools', array() ); $o['spam_method'] = 'honeypot'; update_option( 'swh_settings_tools', $o );")
+        guest = page.context.browser.new_context()
+
+        def post_action(action: str, **extra):
+            _clear_rate_limits()
+            form = {"action": action, "ticket_id": ticket_id, "token": token, "swh_portal_reply_nonce": nonce}
+            form.update(extra)
+            return guest.request.post(f"{WP_URL}/wp-admin/admin-post.php",
+                                      headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+                                      form=form, max_redirects=0)
+
+        def markers() -> str:
+            return wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
+
+        try:
+            r = post_action("swh_portal_close")
+            check("97 guards: close on a Closed ticket -> 403", r.status == 403 and "already closed" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            r = post_action("swh_portal_close", swh_website_url_hp="x")
+            check("97 guards: close with the honeypot filled -> 403", r.status == 403 and "Anti-spam" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            r = post_action("swh_portal_reopen", swh_website_url_hp="x")
+            check("97 guards: reopen with the honeypot filled -> 403", r.status == 403 and "Anti-spam" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: a spam-refused reopen leaves the ticket Closed", status == "Closed", status)
+
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            r = post_action("swh_portal_reopen")
+            check("97 guards: reopen on an Open ticket -> 403", r.status == 403 and "not closed" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: a refused reopen leaves the ticket Open", status == "Open", status)
+
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+            created = wpcli(f"post meta get {ticket_id} _ticket_token_created").strip()
+            try:
+                wpcli(f"post meta update {ticket_id} _ticket_token_created {int(time.time()) - 400 * 86400}")
+                for act in ("swh_portal_close", "swh_portal_reopen"):
+                    r = post_action(act)
+                    check(f"97 guards: {act} with an expired link -> 403", r.status == 403 and "expired" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            finally:
+                wpcli(f"post meta update {ticket_id} _ticket_token_created {created}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: refused close/reopen requests changed nothing", status == "Closed" and markers() == "0", f"{status}, {markers()} replies")
+        finally:
+            guest.close()
+            _php_eval(
+                "$o = get_option( 'swh_settings_tools', array() ); "
+                + ("unset( $o['spam_method'] ); " if original_spam_method == "__unset__" else f"$o['spam_method'] = '{original_spam_method}'; ")
+                + "update_option( 'swh_settings_tools', $o );"
+            )
     finally:
         page.set_viewport_size({"width": 1280, "height": 800})
         _remove_test_files(stored)

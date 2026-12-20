@@ -122,6 +122,7 @@ Without JavaScript, a fully saved reply redirects to the portal. Everything else
 
 ### Close
 
+- Portal v2 checks, in order: token and nonce, link expiry (403), the 30-second `portal_close_<ticket_id>` lock, `swh_check_antispam( false )` (403, `Anti-spam verification failed. Please try again.`), then the status. A close on an already-closed ticket is refused with 403 (`This ticket is already closed.`). Every refusal after the lock releases the lock. The one exception is the double-click shortcut: a second click inside the 30-second window on an already-closed ticket redirects to the portal.
 - Status → `swh_closed_status` via `swh_set_ticket_status()`.
 - Triggers the `swh_ticket_closed` action.
 - Adds a "TICKET CLOSED BY CLIENT" comment marked `_swh_status_marker = 1`. It fires `swh_ticket_replied`, does not mark the ticket unread and does not bump the version again.
@@ -130,6 +131,7 @@ Without JavaScript, a fully saved reply redirects to the portal. Everything else
 
 ### Reopen
 
+- Portal v2 runs the same checks as Close, with the key `portal_reopen_<ticket_id>`. A reopen on a ticket that is not Closed is refused with 403 (`This ticket is not closed.`); a double click inside the 30-second window on an already-open ticket redirects.
 - Status → `swh_reopened_status` (default `Open`) via `swh_set_ticket_status()`.
 - Triggers `swh_ticket_reopened`.
 - Optional text or files (classic form only) become a normal `helpdesk_reply` comment prefixed "TICKET RE-OPENED:". An empty reopen adds a comment marked `_swh_status_marker = 1` instead.
@@ -199,8 +201,10 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 | Close or reopen during rate-limit window (v2) | HTTP 429 message page. If the ticket already has the requested status, as after a double click, the client is redirected to the portal |
 | Classic form with a missing or expired nonce | Error asking the client to reload; nothing is done |
 | Reply on closed ticket | Reply form is replaced with the `.swh-portal-v2-closed` reopen notice; a reply posted anyway is refused (HTTP 409 in v2) before any file is stored, with no DB write, no email, and the key released |
-| Close on non-resolved ticket | Close button is not rendered; direct POST is rejected with a 403 |
-| Reopen on non-closed ticket | Reopen button is not rendered; direct POST is rejected with a 403 |
+| Close or reopen with the honeypot field filled (v2) | HTTP 403 `Anti-spam verification failed. Please try again.`; nothing changes; the key is released |
+| Close or reopen with an expired link (v2) | HTTP 403 `This link has expired. Please request a new link.`; nothing changes |
+| Close on an already-closed ticket (v2) | HTTP 403 `This ticket is already closed.`; no second marker, no email; the key is released |
+| Reopen on a ticket that is not Closed (v2) | HTTP 403 `This ticket is not closed.`; no marker, no email; the key is released |
 | Reply or reopen message cannot be saved | No `swh_ticket_replied` event and no success message. The client sees an error (HTTP 500 for a v2 reply) and can send again at once. Staff are sent the text by email, normally at most once per 30 seconds (best-effort, see above); while that limit is active no email is sent. The email carries the text and no file links. The uploaded files are always deleted, in the classic reply, the classic reopen and the v2 reply, whatever the email's result. A reply whose file links cannot be stored counts as not saved: the comment is deleted too |
 | Some files refused (size, count or type) | The reply is saved with the accepted files. The client is told how many files were refused and which limit applied |
 | CSAT submit with `swh_csat_enabled = false` | 404 from AJAX endpoint |

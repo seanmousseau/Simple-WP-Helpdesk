@@ -34,13 +34,13 @@ class RateLimitKeyInvariantTest extends SourceScanTestCase {
 		// Allow-list:
 		//   class-portal.php:777 — portal reply
 		//   class-portal.php:922 — portal close
-		//   class-portal.php:1008 — portal reopen
+		//   class-portal.php:1019 — portal reopen
 		// Lines shifted by +24 in v4.0.4 (#477) when the portal v2 wrapper added an
 		// unconditional CSAT render block; rate-limit semantics unchanged.
 		$allow = array(
 			'frontend/class-portal.php:777',
 			'frontend/class-portal.php:922',
-			'frontend/class-portal.php:1008',
+			'frontend/class-portal.php:1019',
 		);
 
 		$this->assertSourceMatchesAllowList(
