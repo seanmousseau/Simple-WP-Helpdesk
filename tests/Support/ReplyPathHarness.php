@@ -275,6 +275,8 @@ trait ReplyPathHarness {
 			'wp_mkdir_p'            => fn() => true,
 			'wp_upload_dir'         => fn() => $this->upload_dirs(),
 			'wp_get_upload_dir'     => fn() => $this->upload_dirs(),
+			// The file lookup (swh_file_search_dirs) asks; these suites are single-site.
+			'is_multisite'          => fn() => false,
 			// The URL comes from the plugin's real upload_dir filter callback.
 			'wp_handle_upload'      => function ( $file ) {
 				if ( 0 !== $file['error'] || ! str_ends_with( $file['name'], '.txt' ) ) {
