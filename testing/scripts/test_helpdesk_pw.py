@@ -9014,6 +9014,8 @@ def _ticket_files_permanent_delete_98():
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
+    mode_file = "/tmp/claude-test-98-folder-mode"
+    mode_recorded = False
     test_03_ticket_submission,        # 3  — submits ticket1 + ticket2
     test_04_admin_locate_ticket,      # 4  — locates both tickets
     test_05_portal_url,               # 5
@@ -9038,6 +9040,9 @@ SECTIONS = [
     test_24_portal_token_security,    # 24 — #200
     test_25_xss_escaping,             # 25 — #203
     test_26_subscriber_access_control,# 26 — #202
+        # The folder mode is recorded first and put back in `finally`, so the section leaves no mark.
+        check("98 delete: the folder mode is recorded", _upload_dir_exec(f"stat -c %a {folder} > {mode_file}"))
+        mode_recorded = True
     test_27_rate_limiting,            # 27 — rate limiting
     test_29_humanized_timestamps,     # 29 — #117
     test_34_my_tickets_dashboard,     # 34 — #111 (must run before test_33 closes the ticket)
@@ -9062,6 +9067,10 @@ SECTIONS = [
     test_51_unread_row_highlight,     # 51 — #102 row highlight
     test_52_email_test_button,        # 52 — #103 test email button
     test_53_ux_a11y,                  # 53 — v3.2.0 UX/a11y (#258–#275)
+        if mode_recorded:
+            restored = _upload_dir_exec(f'chmod "$(cat {mode_file})" {folder} && rm -f {mode_file}')
+            check("98 delete: the folder mode is restored", restored)
+            check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
     test_54_responsive,               # 54 — v3.3.0 responsive layout (#251)
     test_55_email_branding,           # 55 — v3.4.0 email branding (#317)
     test_56_dark_mode,                # 56 — v3.4.0 dark mode (#321)
