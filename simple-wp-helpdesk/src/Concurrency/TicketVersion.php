@@ -118,12 +118,14 @@ final class TicketVersion {
 	 * @return bool True when this call took the version.
 	 * @throws \RuntimeException When the database fails: that is not a conflict, so it is never false.
 	 */
-	public static function claim( int $ticket_id, int $expected ): bool {
-		$row = self::ready_row( $ticket_id );
-		if ( null === $row ) {
+	public static function claim( int $ticket_id, int $expected, ?int $meta_id = null ): bool {
+		if ( null === $meta_id ) {
+			$meta_id = self::prepare_row( $ticket_id );
+		}
+		if ( $meta_id < 1 ) {
 			return false; // The row vanished after it was seeded: nothing to take.
 		}
-		$changed = self::update( $ticket_id, $row['id'], true, $expected );
+		$changed = self::update( $ticket_id, $meta_id, true, $expected );
 		if ( false === $changed ) {
 			self::log( 'claim', $ticket_id );
 			throw new \RuntimeException( 'Ticket version claim failed.' );
@@ -131,9 +133,51 @@ final class TicketVersion {
 		if ( $changed < 1 ) {
 			return false;
 		}
+		// Two first seedings can leave two rows, and a lower id can commit after a higher one.
+		// If the row this claim raised is no longer the lowest, the claim landed on a duplicate: it loses.
+		$now = self::locate( $ticket_id );
+		if ( null !== $now && $now['id'] !== $meta_id ) {
+			self::delete_row( $ticket_id, $meta_id );
+			return false;
+		}
 		// The claim itself raised the version: code that bumps after a write skips it (claimed()).
 		self::$claimed[ $ticket_id ] = true;
 		return true;
+	}
+
+	/**
+	 * Makes sure the ticket has exactly one canonical version row and returns its meta_id.
+	 *
+	 * Seeds a missing row, deletes duplicates (every row above the lowest meta_id) and repairs a
+	 * corrupt value. A claim that is given this id skips all of that.
+	 *
+	 * @return int The canonical meta_id, or 0 when the row vanished right after it was seeded.
+	 * @throws \RuntimeException On a database error.
+	 */
+	public static function prepare_row( int $ticket_id ): int {
+		$row = self::ready_row( $ticket_id );
+		return null === $row ? 0 : $row['id'];
+	}
+
+	/**
+	 * Seeds version 1 for a new helpdesk ticket, whatever created it (hooked to wp_insert_post).
+	 *
+	 * A row that already exists (a creator that passed meta_input) is kept: the add is unique.
+	 *
+	 * @param int      $post_id Post ID.
+	 * @param \WP_Post $post    The post.
+	 * @param bool     $update  True when the post already existed.
+	 */
+	public static function seed_new_ticket( int $post_id, \WP_Post $post, bool $update ): void {
+		if ( $update || 'helpdesk_ticket' !== $post->post_type ) {
+			return;
+		}
+		try {
+			self::seed( $post_id );
+		} catch ( \RuntimeException $e ) {
+			// Already logged; the first claim or bump seeds the row again.
+			return;
+		}
 	}
 
 	/**
@@ -188,7 +232,7 @@ final class TicketVersion {
 	/**
 	 * Reads the canonical version row with one plain SELECT, which takes no locks.
 	 *
-	 * @return array{id:int, value:?string, more:bool}|null The lowest meta_id and its raw value (null for a NULL column); `more` is true when a second row exists (the duplicate-row signal Task 8.4 uses; nothing reads it yet). Null when the ticket has no row.
+	 * @return array{id:int, value:?string, more:bool}|null The lowest meta_id and its raw value (null for a NULL column); `more` is true when a second row exists (the duplicate-row signal prepare_row() acts on). Null when the ticket has no row.
 	 * @throws \RuntimeException On a database error.
 	 */
 	private static function locate( int $ticket_id ): ?array {
@@ -229,6 +273,10 @@ final class TicketVersion {
 				return null;
 			}
 		}
+		if ( $row['more'] ) {
+			// A seed race left duplicates: keep the lowest meta_id, so every process follows one counter.
+			self::delete_duplicates( $ticket_id, $row['id'] );
+		}
 		if ( ! self::is_canonical( $row['value'] ) ) {
 			// '0', '', NULL or text can never equal an expected version of at least 1 and breaks `+ 1`: rewrite it, keeping the number current() shows.
 			if ( self::repair( $ticket_id, $row ) >= 1 ) {
@@ -242,6 +290,38 @@ final class TicketVersion {
 			}
 		}
 		return $row;
+	}
+
+	/**
+	 * Deletes the duplicate rows above the canonical one (autocommit, outside any transaction).
+	 *
+	 * @param int $ticket_id Ticket post ID.
+	 * @param int $keep_id   The canonical (lowest) meta_id, which stays.
+	 * @throws \RuntimeException On a database error.
+	 */
+	private static function delete_duplicates( int $ticket_id, int $keep_id ): void {
+		global $wpdb;
+		self::clear_db_error();
+		$sql     = $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_id > %d", $ticket_id, self::META_KEY, $keep_id );
+		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+		$failed  = false === $changed || self::db_failed();
+		wp_cache_delete( $ticket_id, 'post_meta' );
+		if ( $failed ) {
+			self::log( 'duplicate removal', $ticket_id );
+			throw new \RuntimeException( 'Ticket version duplicate removal failed.' );
+		}
+	}
+
+	/** Deletes one version row by primary key. A failure is logged and left for the next prepare_row() to clean up. */
+	private static function delete_row( int $ticket_id, int $meta_id ): void {
+		global $wpdb;
+		self::clear_db_error();
+		$sql     = $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id = %d", $meta_id );
+		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+		wp_cache_delete( $ticket_id, 'post_meta' );
+		if ( false === $changed || self::db_failed() ) {
+			self::log( 'duplicate removal', $ticket_id );
+		}
 	}
 
 	/** True for a stored value of the form a claim can compare and add to: a whole number of 1 or more, no padding. */

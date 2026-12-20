@@ -39,6 +39,12 @@ final class InstallerUpgradeTest extends TestCase {
 	/** @var bool update_post_meta() returns false. */
 	public bool $meta_write_fails = false;
 
+	/** @var array<int, array{string, int}> every wp_schedule_single_event call: [ hook, timestamp ] */
+	private array $single_events = array();
+
+	/** @var int|false What the ticket version backfill INSERT returns. */
+	public $seed_result = 0;
+
 	/** @var string Scheduling this hook fails (wp_schedule_event returns false). */
 	private string $unschedulable = '';
 
@@ -56,6 +62,8 @@ final class InstallerUpgradeTest extends TestCase {
 		$this->backfill_fails   = false;
 		$this->scheduled        = array();
 		$this->schedule_calls   = array();
+		$this->single_events    = array();
+		$this->seed_result      = 0;
 		$this->added_caps       = array();
 		$this->meta             = array();
 		$this->orphans          = array();
@@ -80,6 +88,9 @@ final class InstallerUpgradeTest extends TestCase {
 			}
 			public function query( string $q ) {
 				$this->test->record_query( $q );
+				if ( str_starts_with( ltrim( $q ), 'INSERT INTO wp_postmeta' ) ) {
+					return $this->test->seed_result;
+				}
 				if ( str_starts_with( ltrim( $q ), 'DELETE FROM wp_postmeta' ) ) {
 					if ( $this->delete_fails ) {
 						return false;
@@ -122,6 +133,16 @@ final class InstallerUpgradeTest extends TestCase {
 						return false;
 					}
 					$this->schedule_calls[]  = array( $hook, $time );
+					$this->scheduled[ $hook ] = $time;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction(
+			'wp_schedule_single_event',
+			array(
+				'return' => function ( $time, $hook ) {
+					$this->single_events[]    = array( $hook, $time );
 					$this->scheduled[ $hook ] = $time;
 					return true;
 				},
@@ -241,6 +262,71 @@ final class InstallerUpgradeTest extends TestCase {
 		$this->assertCount( 3, array_unique( $hooks ) );
 		$this->assertNotContains( 'swh_sla_check_event', $hooks );
 		$this->assertSame( 12345, $this->scheduled['swh_sla_check_event'] );
+	}
+
+	/** An admin request only schedules the backfill: it never runs it (Review focus 5). */
+	public function test_no_admin_request_runs_the_backfill(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
+		$this->options->seed( 'swh_db_version', '99' );
+		$this->options->seed( 'swh_comment_type_v2', '1' );
+		$this->options->seed( 'swh_labels_repaired_v1', '1' );
+		$this->options->seed( 'swh_csat_cleanup_v1', '1' );
+
+		swh_run_upgrade_routine();
+		$this->new_request();
+		swh_run_upgrade_routine();
+
+		$this->assertCount( 1, $this->single_events, 'One event, not one per request.' );
+		$this->assertSame( 'swh_seed_missing_versions', $this->single_events[0][0] );
+		$this->assertSame( array(), array_filter( $this->queries, static fn( $q ) => str_starts_with( ltrim( $q ), 'INSERT INTO wp_postmeta' ) ), 'The routine never runs the backfill.' );
+	}
+
+	public function test_a_finished_backfill_is_not_scheduled_again(): void {
+		$this->options->seed( 'swh_db_version', '99' );
+		$this->options->seed( 'swh_comment_type_v2', '1' );
+		$this->options->seed( 'swh_version_seeded_v1', '1' );
+		swh_run_upgrade_routine();
+		$this->assertSame( array(), $this->single_events );
+	}
+
+	public function test_a_failed_backfill_leaves_the_flag_unset(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
+		$this->seed_result = false;
+		$before            = time();
+		swh_process_seed_missing_versions();
+		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
+		$this->assertCount( 1, $this->single_events, 'A failure runs again.' );
+		$this->assertGreaterThanOrEqual( $before + 60, $this->single_events[0][1] );
+
+		// A full batch means more may be left: no flag, one more run.
+		$this->scheduled = array();
+		$this->seed_result = 1000;
+		swh_process_seed_missing_versions();
+		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
+		$this->assertCount( 2, $this->single_events );
+
+		// A short batch finishes.
+		$this->scheduled = array();
+		$this->seed_result = 999;
+		swh_process_seed_missing_versions();
+		$this->assertSame( '1', $this->options->options['swh_version_seeded_v1'] ?? null );
+		$this->assertCount( 2, $this->single_events, 'Nothing scheduled after the last batch.' );
+	}
+
+	public function test_the_backfill_statement_is_one_limited_insert_select_of_missing_rows(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
+		$this->seed_result = 7;
+		$this->assertSame( 7, swh_seed_missing_versions( 25 ) );
+		$sql = array_values( array_filter( $this->queries, static fn( $q ) => str_starts_with( ltrim( $q ), 'INSERT INTO wp_postmeta' ) ) );
+		$this->assertCount( 1, $sql );
+		$this->assertStringContainsString( 'NOT EXISTS', $sql[0] );
+		$this->assertStringContainsString( 'ORDER BY p.ID LIMIT 25', $sql[0] );
+	}
+
+	public function test_the_seeding_flag_and_event_are_removed_on_uninstall_and_reset(): void {
+		$this->options->seed( 'swh_version_seeded_v1', '1' );
+		swh_delete_all_settings();
+		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
 	}
 
 	public function test_up_to_date_site_does_not_schedule_in_the_routine(): void {

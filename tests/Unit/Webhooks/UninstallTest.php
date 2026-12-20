@@ -145,10 +145,12 @@ final class UninstallTest extends TestCase {
 
 	public function test_uninstall_and_deactivation_clear_every_cron_event(): void {
 		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
-		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );
+		$this->store->seed( 'swh_version_seeded_v1', '1' );
+		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_seed_missing_versions', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );
 
 		swh_uninstall();
 		$this->assertEqualsCanonicalizing( $hooks, $this->cleared );
+		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->store->options, 'The ticket version flag goes with the other options.' );
 
 		$this->cleared = array();
 		swh_deactivate();

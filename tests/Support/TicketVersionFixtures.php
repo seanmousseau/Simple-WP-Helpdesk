@@ -110,9 +110,14 @@ trait TicketVersionFixtures {
 		$this->db->pdo->prepare( "UPDATE wp_postmeta SET meta_value = ? WHERE post_id = ? AND meta_key = '_swh_version'" )->execute( array( $value, $id ) );
 	}
 
-	/** Adds one more `_swh_version` row and returns its `meta_id`. */
-	private function add_version_row( int $id, string $value ): int {
-		return $this->db->seed( 'wp_postmeta', array( 'post_id' => $id, 'meta_key' => '_swh_version', 'meta_value' => $value ) );
+	/**
+	 * Adds one more `_swh_version` row and returns its `meta_id`.
+	 *
+	 * @param int|null $meta_id A fixed `meta_id`: a lower one than an existing row shows a duplicate that committed late.
+	 */
+	private function add_version_row( int $id, string $value, ?int $meta_id = null ): int {
+		$row = array( 'post_id' => $id, 'meta_key' => '_swh_version', 'meta_value' => $value );
+		return $this->db->seed( 'wp_postmeta', null === $meta_id ? $row : array( 'meta_id' => $meta_id ) + $row );
 	}
 
 	/** @return list<string> The values of the ticket's `_swh_version` rows, by `meta_id`. */

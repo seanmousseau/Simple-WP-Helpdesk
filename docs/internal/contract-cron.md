@@ -17,6 +17,7 @@ Four jobs are registered by `swh_ensure_cron_events()` (`simple-wp-helpdesk/incl
 | `swh_retention_attachments_event` | `time() + 3600` (+60 min) | `swh_process_retention_attachments()` | Deletes physical files older than N days |
 | `swh_sla_check_event` | `time() + 5400` (+90 min) | `swh_process_sla_check()` | Flags tickets exceeding SLA warn / breach thresholds |
 | `swh_webhook_dispatch` (v4.2.0) | Immediate, when a webhook is enabled | `SWH\Webhooks\Dispatcher::run()` | Sends queued webhook deliveries |
+| `swh_seed_missing_versions` (v4.2.3) | Single event, scheduled by `swh_run_upgrade_routine()` while `swh_version_seeded_v1` is unset | `swh_process_seed_missing_versions()` | Seeds `_swh_version` = 1 on tickets that have no row, 1,000 per run |
 
 The staggered offsets are deliberate. Don't change them without recomputing collisions.
 
@@ -188,6 +189,12 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
 
 **Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
+
+---
+
+## Ticket version backfill — `swh_seed_missing_versions` (v4.2.3, #630)
+
+A single event, not a recurring one. `swh_run_upgrade_routine()` schedules it (`time()`) on any admin request while the flag `swh_version_seeded_v1` is unset and no event is pending; no admin request runs the backfill itself. Each run calls `swh_seed_missing_versions( 1000 )`, one `INSERT ... SELECT` that gives `_swh_version` = `1` to up to 1,000 `helpdesk_ticket` posts without a row (lowest ID first). A batch that inserted 1,000 rows, or a database error (`false`), schedules the next run 60 seconds later and leaves the flag unset; a batch of fewer than 1,000 sets the flag and schedules nothing. Until it finishes, `TicketVersion` seeds a missing row on demand. A ticket seeded by both a claim and the backfill can get two rows; the next claim or bump reduces them to the lowest. Deactivation and uninstall clear the event; uninstall and factory reset delete the flag.
 
 ---
 

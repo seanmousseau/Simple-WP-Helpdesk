@@ -839,3 +839,60 @@ function swh_process_sla_check() {
 
 	delete_transient( $lock_key );
 }
+
+// ==============================================================================
+// FIRST SEEDING OF TICKET VERSIONS (4.2.3, #630)
+// ==============================================================================
+
+/**
+ * Seeds `_swh_version` = 1 on up to $batch helpdesk tickets that have no row, in one statement.
+ *
+ * Only tickets without a row get one, so a second run changes nothing. A ticket seeded at the
+ * same moment by a claim can end up with two rows: the next claim or bump reduces them to the
+ * lowest (`TicketVersion::prepare_row()`).
+ *
+ * @since 4.2.3
+ * @param int $batch Most rows to insert.
+ * @return int|false Rows inserted, or false on a database error.
+ */
+function swh_seed_missing_versions( int $batch = 1000 ) {
+	global $wpdb;
+	// wpdb::query() clears last_error itself, so an error read below belongs to this statement.
+	$inserted = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->prepare(
+			"INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value) SELECT p.ID, %s, %s FROM {$wpdb->posts} p WHERE p.post_type = %s AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key = %s ) ORDER BY p.ID LIMIT %d",
+			'_swh_version',
+			'1',
+			'helpdesk_ticket',
+			'_swh_version',
+			max( 1, $batch )
+		)
+	);
+	if ( false === $inserted || '' !== (string) $wpdb->last_error ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the cron event retries.
+		error_log( 'Simple WP Helpdesk: seeding ticket versions failed with a database error.' );
+		return false;
+	}
+	return (int) $inserted;
+}
+
+/**
+ * Cron callback: seeds one batch, then reschedules itself or finishes.
+ *
+ * A full batch (1000) or a database error schedules the next run 60 seconds later; a smaller
+ * batch means no ticket is left without a row, and sets the flag.
+ *
+ * @since 4.2.3
+ * @return void
+ */
+function swh_process_seed_missing_versions() {
+	$count = swh_seed_missing_versions( 1000 );
+	if ( false === $count || $count >= 1000 ) {
+		if ( ! wp_next_scheduled( 'swh_seed_missing_versions' ) ) {
+			wp_schedule_single_event( time() + 60, 'swh_seed_missing_versions' );
+		}
+		return;
+	}
+	update_option( 'swh_version_seeded_v1', '1' );
+}
+add_action( 'swh_seed_missing_versions', 'swh_process_seed_missing_versions' );

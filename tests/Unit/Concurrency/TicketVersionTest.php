@@ -207,7 +207,7 @@ final class TicketVersionTest extends TestCase {
 		$this->assertCount( 1, $updates );
 		$this->assertMatchesRegularExpression( "/^UPDATE wp_postmeta SET meta_value = meta_value \\+ 1 WHERE meta_id = \\d+ AND meta_value = '3'$/", $updates[0] );
 		$this->assertStringNotContainsStringIgnoringCase( 'SELECT', $updates[0] );
-		$this->assertCount( 1, $this->db->queries_like( 'SELECT meta_id, meta_value' ) );
+		$this->assertCount( 2, $this->db->queries_like( 'SELECT meta_id, meta_value' ), 'the row read, then the read that confirms the claim is on the lowest row' );
 
 		$this->db->queries = array();
 		TicketVersion::bump( 42 );
@@ -280,11 +280,11 @@ final class TicketVersionTest extends TestCase {
 		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
 	}
 
-	public function test_a_claim_on_an_existing_row_runs_one_select_and_one_update(): void {
+	public function test_a_claim_on_an_existing_row_runs_two_selects_and_one_update(): void {
 		$this->add_version_row( 42, '3' );
 		$this->db->queries = array();
 		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
-		$this->assertCount( 1, $this->db->queries_like( 'SELECT' ), 'one row read, no COUNT' );
+		$this->assertCount( 2, $this->db->queries_like( 'SELECT' ), 'the row read and the confirming read, no COUNT' );
 		$this->assertCount( 1, $this->db->queries_like( 'UPDATE' ) );
 		$this->assertStringContainsString( 'LIMIT 2', $this->db->queries_like( 'SELECT' )[0] );
 	}
@@ -387,5 +387,63 @@ final class TicketVersionTest extends TestCase {
 		$this->add_version_row( 42, 'abc' );
 		$this->assertSame( 1, TicketVersion::read( 42 ) );
 		$this->assertSame( '1', $this->stored_version() );
+	}
+
+	private function post( string $type ): \WP_Post {
+		return new \WP_Post( array( 'post_type' => $type ) );
+	}
+
+	public function test_a_new_ticket_gets_version_1_from_any_creator(): void {
+		TicketVersion::seed_new_ticket( 50, $this->post( 'helpdesk_ticket' ), false );
+		$this->assertSame( array( '1' ), $this->version_rows( 50 ) );
+
+		// A creator that already passed meta_input keeps its row; the seed adds no second one.
+		$this->add_version_row( 51, '1' );
+		TicketVersion::seed_new_ticket( 51, $this->post( 'helpdesk_ticket' ), false );
+		$this->assertSame( array( '1' ), $this->version_rows( 51 ) );
+
+		// Another post type, and an update of an existing ticket, get nothing.
+		TicketVersion::seed_new_ticket( 52, $this->post( 'post' ), false );
+		TicketVersion::seed_new_ticket( 53, $this->post( 'helpdesk_ticket' ), true );
+		$this->assertSame( array(), $this->version_rows( 52 ) );
+		$this->assertSame( array(), $this->version_rows( 53 ) );
+	}
+
+	public function test_duplicate_rows_are_reduced_to_the_lowest_before_a_claim(): void {
+		$lowest = $this->add_version_row( 42, '3' );
+		$this->add_version_row( 42, '9' );
+		$this->add_version_row( 42, '4' );
+		$this->add_version_row( 43, '8' );
+
+		$this->assertSame( $lowest, TicketVersion::prepare_row( 42 ) );
+		$this->assertSame( array( '3' ), $this->version_rows( 42 ) );
+		$this->assertSame( array( '8' ), $this->version_rows( 43 ), 'Another ticket is untouched.' );
+		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
+		$this->assertSame( array( '4' ), $this->version_rows( 42 ) );
+	}
+
+	/**
+	 * SQLite cannot show autoinc commit order, so the lower row is given an explicit meta_id here;
+	 * the real race (MySQL, innodb_autoinc_lock_mode=2) is the Task 8.8 concurrency test 9.
+	 */
+	public function test_a_claim_on_a_row_that_is_no_longer_canonical_loses_and_removes_it(): void {
+		$this->add_version_row( 42, '3', 50 );
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, 'UPDATE wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->add_version_row( 42, '3', 40 );
+			}
+		};
+		$this->assertFalse( TicketVersion::claim( 42, 3 ) );
+		$this->assertFalse( TicketVersion::claimed( 42 ), 'A lost claim is not a claim.' );
+		$this->assertSame( array( '3' ), $this->version_rows( 42 ), 'Only the lower row is left, and it was not raised.' );
+	}
+
+	public function test_a_claim_given_a_row_id_does_not_locate_the_row(): void {
+		$id = $this->add_version_row( 42, '3' );
+		$this->db->queries = array();
+		$this->assertTrue( TicketVersion::claim( 42, 3, $id ) );
+		$this->assertCount( 1, $this->db->queries_like( 'UPDATE wp_postmeta' ) );
+		$this->assertSame( '4', $this->stored_version() );
 	}
 }

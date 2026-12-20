@@ -144,6 +144,9 @@ add_action(
 	5
 );
 
+// Every new helpdesk ticket starts at version 1, whatever created it (4.2.3, #630).
+add_action( 'wp_insert_post', array( \SWH\Concurrency\TicketVersion::class, 'seed_new_ticket' ), 10, 3 );
+
 // Lifecycle hooks (must reference main plugin __FILE__).
 /** Runs on plugin activation: schedules cron events, registers CPT, seeds defaults. */
 register_activation_hook( __FILE__, 'swh_activate' );
