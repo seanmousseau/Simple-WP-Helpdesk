@@ -4138,9 +4138,17 @@ def _inbox_row_focus_combo(page: Page, tag: str, admin_theme: str, admin_color: 
             return
         if tag == "light":
             # A mouse click focuses the row but must not draw the ring (:focus-visible, not :focus).
-            page.locator(".swh-inbox-row").first.click()
+            # The drawer takes focus on open, so press the mouse down on the row without
+            # releasing it (no click, no drawer): focus lands on the row and must draw no ring.
+            first_row = page.locator(".swh-inbox-row").first
+            box = first_row.bounding_box()
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+            held = page.evaluate("() => document.activeElement === document.querySelector('.swh-inbox-row')")
             clicked = page.evaluate("() => getComputedStyle(document.querySelector('.swh-inbox-row')).outlineStyle")
-            check(f"62 {tag}: a mouse click on a row draws no outline", clicked == "none", f"outlineStyle {clicked!r}")
+            page.mouse.up()
+            check(f"62 {tag}: the row holds focus after a mouse press", held, "row is not document.activeElement")
+            check(f"62 {tag}: a mouse press on a row draws no outline", clicked == "none", f"outlineStyle {clicked!r}")
             page.reload()
             page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
         row = ".swh-inbox-row:focus-visible"
@@ -7923,6 +7931,125 @@ def test_91_palette_keyboard(page: Page):
         check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
 
 
+def test_92_drawer_focus(page: Page):
+    """v4.2.3 #596 — the ticket drawer takes focus, traps Tab and returns focus on close."""
+    print("\n[92] Drawer focus (#596)")
+    subject = "CLAUDE-TEST-drawer-focus-92 fixture"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("92 drawer: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+
+    def load_inbox():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        ticket_row(page, raw).wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+
+    def row_focused():
+        return ticket_row(page, raw).evaluate("el => el === document.activeElement")
+
+    def open_from_row():
+        ticket_row(page, raw).focus()
+        page.keyboard.press("Enter")
+        drawer(page).wait_for(timeout=5000)
+
+    def in_drawer():
+        return page.evaluate("() => !!document.activeElement && !!document.activeElement.closest('.swh-drawer')")
+
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            load_inbox()
+            open_from_row()
+            took = True
+            try:
+                page.wait_for_function("() => !!document.activeElement && !!document.activeElement.closest('.swh-drawer')",
+                                       timeout=5000)
+            except PlaywrightTimeoutError:
+                took = False
+            check("92 drawer: focus moves into the drawer on open", took)
+            drawer_heading = drawer(page).get_by_role("heading", level=2).filter(has_text=f"#{raw}")
+            drawer_heading.wait_for(timeout=8000)
+            check("92 drawer: focus stays in the drawer after the ticket loads", in_drawer())
+
+            # Tab trap: 30 forward presses never leave the dialog.
+            stayed = True
+            for _ in range(30):
+                page.keyboard.press("Tab")
+                if not in_drawer():
+                    stayed = False
+                    break
+            check("92 drawer: 30 Tab presses keep focus inside the dialog", stayed)
+            page.keyboard.press("Shift+Tab")
+            stayed = in_drawer()
+            for _ in range(30):
+                page.keyboard.press("Shift+Tab")
+                if not in_drawer():
+                    stayed = False
+                    break
+            check("92 drawer: Shift+Tab keeps focus inside the dialog", stayed)
+            # From the first control, Shift+Tab wraps to the last.
+            page.evaluate("""() => {
+                const d = document.querySelector('.swh-drawer');
+                const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+                [...d.querySelectorAll(sel)].filter(e => e.offsetParent !== null)[0].focus(); }""")
+            page.keyboard.press("Shift+Tab")
+            on_last = page.evaluate("""() => {
+                const d = document.querySelector('.swh-drawer');
+                const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+                const els = [...d.querySelectorAll(sel)].filter(e => e.offsetParent !== null);
+                return document.activeElement === els[els.length - 1]; }""")
+            check("92 drawer: Shift+Tab from the first control lands on the last", on_last)
+
+            # Esc returns focus to the opening row.
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: Esc returns focus to the ticket row", row_focused())
+
+            # The x button does the same.
+            open_from_row()
+            drawer(page).get_by_role("button", name="Close drawer").click()
+            page.wait_for_timeout(400)
+            check("92 drawer: x button closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: x button returns focus to the ticket row", row_focused())
+
+            # Palette-opened: opener is gone, so the row lookup applies.
+            page.keyboard.press("Control+k")
+            page.locator(".swh-palette-modal").wait_for(timeout=5000)
+            box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+            box.fill("drawer-focus-92")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            drawer(page).wait_for(timeout=5000)
+            page.wait_for_timeout(500)
+            check("92 drawer: Enter on a palette ticket leaves focus in the drawer, not the body", in_drawer())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc after a palette open returns focus to that ticket's row", row_focused())
+
+            # Esc with the palette open closes only the palette.
+            open_from_row()
+            page.keyboard.press("Control+k")
+            page.locator(".swh-palette-modal").wait_for(timeout=5000)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc with the palette open closes only the palette",
+                  page.locator(".swh-palette-modal").count() == 0 and drawer(page).count() == 1)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: a second Esc then closes the drawer", drawer(page).count() == 0)
+    finally:
+        wpcli(f"post delete {raw} --force")
+        left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-drawer-focus-92 --format=count").strip()
+        check("92 cleanup: no CLAUDE-TEST-drawer-focus-92 tickets remain", left == "0", f"left {left!r}")
+
+
 @pytest.mark.slow
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
@@ -8443,6 +8570,7 @@ SECTIONS = [
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
+    test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)

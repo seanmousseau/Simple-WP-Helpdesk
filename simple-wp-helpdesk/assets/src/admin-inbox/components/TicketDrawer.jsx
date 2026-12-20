@@ -1,5 +1,10 @@
 // components/TicketDrawer.jsx
-import { useEffect } from '@wordpress/element';
+import { useEffect, useRef } from '@wordpress/element';
+import {
+	useConstrainedTabbing,
+	useFocusReturn,
+	useMergeRefs,
+} from '@wordpress/compose';
 import { useSelect, useDispatch } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 import { SWH_DRAWER_STORE } from '../store/drawer';
@@ -10,9 +15,10 @@ import { Composer } from './Composer';
 import { ConflictBanner } from './ConflictBanner';
 
 export const TicketDrawer = () => {
-	const { isOpen, ticket, loading, error, conflict, draftBody } = useSelect(
+	const { isOpen, ticketId, ticket, loading, error, conflict, draftBody } = useSelect(
 		( s ) => ( {
 			isOpen: s( SWH_DRAWER_STORE ).isOpen(),
+			ticketId: s( SWH_DRAWER_STORE ).getTicketId(),
 			ticket: s( SWH_DRAWER_STORE ).getTicket(),
 			loading: s( SWH_DRAWER_STORE ).getLoading(),
 			error: s( SWH_DRAWER_STORE ).getError(),
@@ -22,6 +28,31 @@ export const TicketDrawer = () => {
 		[]
 	);
 	const { fetchTicket, close } = useDispatch( SWH_DRAWER_STORE );
+	const asideRef = useRef( null );
+	const openerRef = useRef( null );
+	const lastTicketIdRef = useRef( null );
+
+	// Runs when the drawer unmounts: opener if still attached, else the row
+	// for this ticket, else the first row, else the inbox root.
+	const returnFocus = () => {
+		const opener = openerRef.current;
+		const id = lastTicketIdRef.current;
+		const target =
+			( opener &&
+				opener !== document.body &&
+				opener.isConnected &&
+				opener ) ||
+			( id &&
+				document.querySelector(
+					`.swh-inbox-row[data-ticket-id="${ id }"]`
+				) ) ||
+			document.querySelector( '.swh-inbox-row' ) ||
+			document.getElementById( 'swh-inbox-root' );
+		target?.focus();
+	};
+	const focusReturnRef = useFocusReturn( returnFocus );
+	const trapRef = useConstrainedTabbing();
+	const drawerRef = useMergeRefs( [ asideRef, focusReturnRef, trapRef ] );
 
 	useEffect( () => {
 		// OPEN reducer presets loading:true, so a `!loading` guard would
@@ -32,43 +63,63 @@ export const TicketDrawer = () => {
 		}
 	}, [ isOpen ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
-	useEffect( () => {
-		const onKey = ( e ) => {
-			if ( e.key === 'Escape' && isOpen ) {
-				if ( draftBody ) {
-					// eslint-disable-next-line no-alert
-					const confirmed = window.confirm(
-						__( 'Discard draft?', 'simple-wp-helpdesk' )
-					);
-					if ( ! confirmed ) {
-						return;
-					}
-				}
-				close();
-			}
-		};
-		window.addEventListener( 'keydown', onKey );
-		return () => window.removeEventListener( 'keydown', onKey );
-	}, [ isOpen, draftBody ] ); // eslint-disable-line react-hooks/exhaustive-deps
-
-	if ( ! isOpen ) {
-		return null;
-	}
-
 	// Shared close handler: applies the draft-body guard before closing so that
-	// clicking the backdrop uses the same confirmation flow as pressing Escape.
+	// the backdrop, the Escape key and the x button share one confirmation flow.
 	const requestClose = () => {
 		if ( draftBody ) {
+			const before = document.activeElement;
 			// eslint-disable-next-line no-alert
 			const confirmed = window.confirm(
 				__( 'Discard draft?', 'simple-wp-helpdesk' )
 			);
 			if ( ! confirmed ) {
+				// Put focus back inside the drawer after the dialog.
+				const node = asideRef.current;
+				if ( node && before && node.contains( before ) ) {
+					before.focus();
+				} else if ( node ) {
+					node.focus();
+				}
 				return;
 			}
 		}
 		close();
 	};
+
+	useEffect( () => {
+		const onKey = ( e ) => {
+			if ( e.key !== 'Escape' || ! isOpen ) {
+				return;
+			}
+			// The palette sits above the drawer: its Escape closes only itself.
+			if (
+				e.defaultPrevented ||
+				document.querySelector( '.swh-palette-modal' )
+			) {
+				return;
+			}
+			requestClose();
+		};
+		window.addEventListener( 'keydown', onKey );
+		return () => window.removeEventListener( 'keydown', onKey );
+	}, [ isOpen, draftBody ] ); // eslint-disable-line react-hooks/exhaustive-deps
+
+	// Take focus once when the drawer opens (while it still says "Loading
+	// ticket…"); remember who had it so close can give it back.
+	useEffect( () => {
+		if ( isOpen ) {
+			openerRef.current = document.activeElement;
+			asideRef.current?.focus();
+		}
+	}, [ isOpen ] );
+
+	if ( isOpen ) {
+		lastTicketIdRef.current = ticketId;
+	}
+
+	if ( ! isOpen ) {
+		return null;
+	}
 
 	return (
 		// eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
@@ -81,6 +132,8 @@ export const TicketDrawer = () => {
 			} }
 		>
 			<aside
+				ref={ drawerRef }
+				tabIndex={ -1 }
 				className="swh-drawer"
 				role="dialog"
 				aria-modal="true"

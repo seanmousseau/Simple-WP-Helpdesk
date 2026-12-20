@@ -527,10 +527,10 @@ risk needing a token rewrite.
 
 ### `.swh-drawer` (quick-reply)
 
-**Status:** Not yet built.
-**Tracking issue:** [#350 — Quick-reply drawer from inbox preview](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)
-**Recommended base:** No `@wordpress/components` equivalent; closest is a custom slide-in panel. Likely needs to be built from scratch using token primitives — start from `--swh-shadow-lg`, `--swh-z-modal`, and reuse `.swh-panel-group` for sectioning.
-**Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
+**Status:** Shipped in v4.0 ([#350](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)); focus handling added in v4.2.3.
+**Source:** `assets/src/admin-inbox/components/TicketDrawer.jsx` and its children (`DrawerHeader`, `MetaRow`, `Thread`, `Composer`, `ConflictBanner`).
+**Shape:** `<aside class="swh-drawer" role="dialog" aria-modal="true" tabindex="-1">` inside a `.swh-drawer-backdrop`. No `@wordpress/components` base; it is a custom slide-in panel.
+**Focus:** `useConstrainedTabbing()` and `useFocusReturn()` from `@wordpress/compose` (merged with `useMergeRefs`). The dialog takes focus once on open, traps Tab, and gives focus back on close. See the "Inbox drawer" checklist in `accessibility.md`.
 
 ### `.swh-virtual-list` (inbox virtualization)
 

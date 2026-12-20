@@ -126,6 +126,10 @@ Error messages that appear without a page load use `role="alert"` on an element 
 
 - [x] The reply box has the accessible name "Reply", not only a placeholder.
 - [x] Errors use `role="alert"` and are cleared by the next successful action.
+- [x] (4.2.3) Initial focus: opening the drawer moves focus to the dialog itself (`tabIndex=-1`) once, while "Loading ticket…" shows. Focus is not moved again when the ticket finishes loading.
+- [x] (4.2.3) Trap: Tab and Shift+Tab stay inside the dialog (`useConstrainedTabbing`). The page behind is not made `inert` (older Safari lacks it); the trap is the mechanism.
+- [x] (4.2.3) Return: Esc, the backdrop, the x button and the store `CLOSE` action give focus back to the opener if it is still attached, else to the row for that ticket (`[data-ticket-id]`, looked up at close time), else the first row, else `#swh-inbox-root`. A palette-opened drawer takes the row path.
+- [x] (4.2.3) Esc order: Esc does not close the drawer while the command palette is open (the palette closes first). After a cancelled "Discard draft?" prompt, focus returns to the drawer. Section 92 checks all of it.
 
 #### Outbound webhooks section (Integrations tab, 4.2.0)
 
