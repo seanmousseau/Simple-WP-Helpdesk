@@ -28,6 +28,7 @@ starting from the next release after 1.8.
 
 - The command palette window follows the dark admin colour schemes.
 - Replies longer than 64 KB (65,535 bytes) are refused with a clear message in the admin, the portal, the inbox drawer and REST; an over-long inbound email is saved shortened with a note.
+- Updating to 4.2.3 removes a satisfaction rating left on a ticket that was reopened before this version, so it can be rated again after its next close.
 - A closed ticket can be rated once; reopening it allows a new rating after the next close.
 - Portal v2 close and reopen now run the anti-spam check and refuse a ticket that is already in the target state.
 - Permanently deleting or emptying the trash of tickets now deletes their uploaded files.
