@@ -127,7 +127,17 @@ Retention, the per-email delete, the purge, factory reset and uninstall all deci
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
+The same rules apply when a ticket is deleted for good outside the plugin's tools: *Delete permanently*, *Empty trash* and `wp post delete --force` (any `wp_delete_post()` with force). See "Delete permanently and Empty trash" below.
+
 `swh_delete_ticket_and_files()` plans every file and pre-1.0 item of the ticket and its replies before it deletes any. If a check fails with a database error, the tool stops and nothing of that ticket has been deleted. When a file cannot be deleted, the ticket is still deleted, the ticket ID (never the file name) is written to the PHP error log, and the function returns false; the settings page shows "Some files may remain". If `wp_delete_post()` does not return the post, the function throws. If `wp_delete_post()` fails after the files were deleted, the ticket stays listed with references to files that are gone; a retry finishes it. The cron jobs that delete only files keep the reference of a file that stayed and park the row for a day (see `contract-cron.md`).
+
+### Delete permanently and Empty trash
+
+*Since 4.2.3.* `swh_delete_files_before_ticket_delete()` runs on `before_delete_post` at priority 9 and deletes the files of a `helpdesk_ticket` post through `swh_delete_ticket_files()`, the first half of `swh_delete_ticket_and_files()`. Core runs the hook before it removes the post, its comments and its meta, so the attachment lists of the ticket and of every reply (internal notes too) can still be read. Only the helpers above delete: `swh_resolve_upload_url()`, `swh_is_ticket_file_in_use()` and the Media Library check. A file another ticket or reply lists stays; the ticket being deleted and its own replies do not count as users. Trashing runs `wp_trash_post`, never `before_delete_post`, so a trashed or restored ticket keeps its files.
+
+- `swh_delete_ticket_and_files()` stays the entry for Tools and cron. It deletes the files first, then marks the ticket (`swh_ticket_delete_in_progress()`, per ticket ID, cleared in `finally`) so that its own `wp_delete_post()` does not run the hook again. A failure cannot leave the mark set for the rest of the request.
+- A database error in the hook (`RuntimeException`) is logged with the ticket ID only and core's delete goes on. Nothing of that ticket has been deleted by then, so its files stay on disk for a manual clean-up.
+- A file that cannot be deleted is logged with the ticket ID only, and core's delete goes on.
 
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 

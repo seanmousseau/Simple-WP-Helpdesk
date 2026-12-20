@@ -82,6 +82,9 @@ final class DataDeletionTest extends TestCase {
 	/** When true, `wp_delete_post()` returns null, as when a hook cancels it. */
 	private bool $post_delete_returns_null = false;
 
+	/** When true, the `wp_delete_post()` stub runs the hook that core runs before it deletes a post. */
+	private bool $fire_delete_hook = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket', 'class-cron', 'class-installer' ) as $file ) {
@@ -137,6 +140,18 @@ final class DataDeletionTest extends TestCase {
 				}
 				if ( $this->post_delete_returns_null ) {
 					return null;
+				}
+				if ( $this->fire_delete_hook ) {
+					// Core runs this before it removes the post, its comments and its meta.
+					swh_delete_files_before_ticket_delete(
+						$id,
+						new \WP_Post(
+							array(
+								'ID'        => $id,
+								'post_type' => (string) $this->db->get_col( "SELECT post_type FROM wp_posts WHERE ID = $id" )[0],
+							)
+						)
+					);
 				}
 				$this->db->run( 'DELETE FROM wp_posts WHERE ID = ?', array( $id ) );
 				$this->db->run( 'DELETE FROM wp_postmeta WHERE post_id = ?', array( $id ) );
@@ -1577,6 +1592,93 @@ final class DataDeletionTest extends TestCase {
 		$this->post_delete_returns_null = true;
 		$this->expectException( \RuntimeException::class );
 		swh_delete_ticket_and_files( 1 );
+	}
+
+	public function test_wp_delete_post_on_a_ticket_deletes_its_files(): void {
+		$this->add( 1, 'trash' );
+		$this->add( 2, 'publish' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array( 2 ), $this->remaining() );
+		$this->assert_only_files_left( array( 2 ) );
+	}
+
+	public function test_the_hook_deletes_files_of_internal_notes_and_the_legacy_keys(): void {
+		$note = $this->file( 'swh-helpdesk/note.txt' );
+		$old  = $this->file( 'swh-helpdesk/old.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $old ) );
+		$id = $this->add_reply( 1, self::OLD, array( $note ) );
+		$this->set_meta( 'comment', $id, '_is_internal_note', '1' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_a_file_shared_with_another_ticket_stays_when_one_ticket_is_deleted(): void {
+		$shared = $this->file( 'swh-helpdesk/shared.txt' );
+		$own    = $this->file( 'swh-helpdesk/own.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $shared, $own ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachments' => array( $shared ) ) );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array( 'swh-helpdesk/shared.txt' ), $this->files_left() );
+		wp_delete_post( 2, true );
+		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_the_hook_is_registered_on_deleting_and_not_on_trashing(): void {
+		$source = (string) file_get_contents( SWH_PLUGIN_DIR . 'includes/class-ticket.php' );
+		$this->assertStringContainsString( "add_action( 'before_delete_post', 'swh_delete_files_before_ticket_delete', 9, 2 )", $source );
+		$this->assertStringNotContainsString( "'wp_trash_post', 'swh_delete", $source );
+	}
+
+	public function test_the_hook_does_not_run_twice_for_swh_delete_ticket_and_files(): void {
+		$this->add( 7, 'publish' );
+		$this->stuck_files      = array( 'swh-helpdesk/root7.txt' );
+		$this->fire_delete_hook = true;
+		swh_delete_ticket_and_files( 7 );
+		$this->assertSame( 1, substr_count( (string) file_get_contents( $this->log ), 'a file of ticket 7 could not be deleted' ) );
+		// The flag is gone once the call has ended: a later delete of another ticket runs the hook.
+		$this->add( 8, 'publish' );
+		wp_delete_post( 8, true );
+		$this->assertFalse( in_array( 'swh-helpdesk/root8.txt', $this->files_left(), true ) );
+	}
+
+	public function test_the_re_entry_flag_is_cleared_when_the_delete_fails(): void {
+		$this->add( 7, 'publish' );
+		$this->post_delete_returns_null = true;
+		try {
+			swh_delete_ticket_and_files( 7 );
+			$this->fail( 'The delete must throw.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'could not be deleted', $e->getMessage() );
+		}
+		$this->post_delete_returns_null = false;
+		$this->add( 8, 'publish' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 8, true );
+		$this->assertNotContains( 'swh-helpdesk/root8.txt', $this->files_left() );
+	}
+
+	public function test_a_database_error_in_the_hook_does_not_stop_the_delete(): void {
+		$this->add( 1, 'publish' );
+		$this->fire_delete_hook = true;
+		$this->db->fail_on      = "meta_key IN ('_ticket_attachments', '_ticket_attachment_url')";
+		$result                 = wp_delete_post( 1, true );
+		$this->db->fail_on      = '';
+		$this->assertInstanceOf( \WP_Post::class, $result );
+		$this->assertSame( array(), $this->remaining() );
+		$this->assert_only_files_left( array( 1 ) ); // Nothing was deleted: the files stay for a manual clean-up.
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'ticket 1', $log );
+		$this->assertStringNotContainsString( 'root1', $log );
+	}
+
+	public function test_a_hook_for_another_post_type_does_nothing(): void {
+		$this->add( 50, 'publish', 'client@example.com', 'page' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 50, true );
+		$this->assert_only_files_left( array( 50 ) );
 	}
 
 	public function test_proceed_returning_false_leaves_everything_as_it_was(): void {

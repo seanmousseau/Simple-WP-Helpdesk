@@ -150,6 +150,7 @@ The event never comes with a status-changed event: initial-create sites write th
 | Reply or note body over 64 KB (`SWH_REPLY_MAX_BYTES`, 65,535 bytes) | `swh_insert_helpdesk_reply()` returns `false` with `last_error['body']`, before any insert. Admin editor redirects with `swh_reply_failed=too_long` or `swh_note_failed=too_long`; REST v1 answers 400 `data.errors.body`; the drawer answers 400 `reply_too_long` without claiming the ticket version; the portal answers 400 and releases its rate-limit lock. The limit counts bytes, so non-Latin text reaches it sooner |
 | Submission with disallowed file type | Submission proceeds, file silently skipped |
 | Token expired on portal load | Lookup form rendered; focus moved to the email field |
+| Ticket deleted for good (*Delete permanently*, *Empty trash*, `wp post delete --force`) | `before_delete_post` (priority 9) deletes the ticket's and its replies' files first; a file another ticket lists stays. Trashing does not delete files. A database error is logged with the ticket ID and the delete goes on, leaving the files. See `contract-file-uploads.md` |
 | `swh_set_ticket_status` called with current status | No-op; no hooks fired |
 | `wp_insert_post` fails inside `swh_create_ticket` | Rolls back any pre-inserted meta; user sees error |
 

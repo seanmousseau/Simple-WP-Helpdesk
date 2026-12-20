@@ -21,6 +21,7 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- Deleting a ticket for good (Delete permanently, Empty Trash, `wp post delete --force`) now deletes its files and those of its replies and notes. Before, only the plugin's own delete tools did, so emptying the trash left the files on disk. A file that another ticket still lists stays, and trashing a ticket keeps its files.
 - In the command palette, Enter opens the highlighted result and the arrow keys move through the list.
 - Inbox ticket rows show a visible focus ring.
 - The ticket drawer takes keyboard focus when it opens, keeps Tab inside it and returns focus to the row when it closes.

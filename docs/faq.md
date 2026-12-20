@@ -105,6 +105,10 @@ All of these follow the range you pick on the range bar. The dashboard always re
 
 SLA warn / breach thresholds are configurable in **Settings → General**. Breached tickets are highlighted in the ticket list with a colored badge, and a daily digest email summarizes breaches.
 
+### Are ticket files deleted when I delete a ticket?
+
+When you delete a ticket for good (**Delete permanently**, **Empty Trash**, or `wp post delete --force`), its files and the files of its replies and internal notes are deleted from the uploads folder with it. A file that another ticket still lists stays until the last of them is gone, and files from the Media Library stay. Moving a ticket to the Trash does not delete anything: restore it and the files are still there. If a database error stops the file check, the ticket is still deleted and the files stay in `wp-content/uploads/swh-helpdesk/`; the PHP error log names the ticket number, and you remove the files yourself.
+
 ### Can I merge duplicate tickets?
 
 Yes. Open the source ticket → scroll to the **Merge Ticket** section → enter the target ticket ID → click **Merge**. All replies move to the target; the source ticket is closed with a breadcrumb comment on both sides.

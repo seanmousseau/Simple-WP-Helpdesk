@@ -8896,7 +8896,7 @@ def test_99_reply_length_limit(page: Page):
 def test_98_ticket_files_lifecycle(page: Page):
     """v4.2.3 PR 6 — ticket files: an old file is still found in a folder added through swh_file_search_dirs (Task 6.8).
 
-    Tasks 6.9 and 6.13 add the permanent-delete and merged-name checks here.
+    Task 6.9 adds permanent delete; Task 6.13 adds the merged-name checks here.
     """
     print("\n[98] Ticket files lifecycle (uploads-folder fallback)")
 
@@ -8952,6 +8952,63 @@ def test_98_ticket_files_lifecycle(page: Page):
         if ticket_id.isdigit():
             wpcli(f"post delete {ticket_id} --force")
         _clear_rate_limits()
+
+    _ticket_files_permanent_delete_98()
+
+
+def _ticket_files_permanent_delete_98():
+    """Task 6.9: deleting a ticket for good (wp post delete --force) deletes its files; trashing does not."""
+    folder = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    own, reply, shared, other = (f"claude-test-98-{n}-0123456789abcdef.txt" for n in ("own", "reply", "shared", "other"))
+    first = second = ""
+
+    def on_disk(n):
+        return _upload_dir_exec(f"test -f {folder}/{n}")
+
+    try:
+        first = _make_ticket_with_file("CLAUDE-TEST-files-98 delete one", own, "claude test 98 own")
+        second = _make_ticket_with_file("CLAUDE-TEST-files-98 delete two", other, "claude test 98 other")
+        check("98 delete: both fixture tickets exist", first.isdigit() and second.isdigit(), f"{first!r} {second!r}")
+        if not (first.isdigit() and second.isdigit()):
+            return
+        for n, body in ((reply, "claude test 98 reply"), (shared, "claude test 98 shared")):
+            check(f"98 delete: {n} written", _write_upload_file(n, body))
+        # The first ticket also has a file on a reply and one that the second ticket lists too.
+        code = (
+            '$u = wp_get_upload_dir();'
+            f' $c = wp_insert_comment( array( "comment_post_ID" => {first}, "comment_type" => "helpdesk_reply", "comment_content" => "CLAUDE-TEST-98 reply" ) );'
+            f' add_comment_meta( $c, "_attachments", array( $u["baseurl"] . "/swh-helpdesk/{reply}" ) );'
+            f' foreach ( array( {first}, {second} ) as $t ) {{ $a = (array) get_post_meta( $t, "_ticket_attachments", true );'
+            f' $a[] = $u["baseurl"] . "/swh-helpdesk/{shared}"; update_post_meta( $t, "_ticket_attachments", $a ); }}'
+        )
+        wpcli(f"eval '{code}'")
+
+        # WP-CLI runs as another user than the web server (the files belong to the web server's user):
+        # let it unlink the test files, as the web server itself could.
+        check("98 delete: test files can be removed by WP-CLI", _upload_dir_exec(f"chmod 777 {folder} && chmod 666 {folder}/claude-test-98-*"))
+
+        # Trash and restore keep every file.
+        wpcli(f"eval 'wp_trash_post( {first} );'")
+        check("98 delete: a trashed ticket keeps its file", on_disk(own))
+        wpcli(f"eval 'wp_untrash_post( {first} );'")
+        check("98 delete: a restored ticket keeps its file", on_disk(own) and on_disk(reply))
+
+        # Delete for good.
+        wpcli(f"post delete {first} --force")
+        check("98 delete: the ticket is gone", wpcli(f"post get {first} --field=ID") == "")
+        check("98 delete: its own file is deleted", not on_disk(own))
+        check("98 delete: the file of its reply is deleted", not on_disk(reply))
+        check("98 delete: a file the second ticket also lists stays", on_disk(shared))
+        check("98 delete: the second ticket's own file is untouched", on_disk(other))
+
+        wpcli(f"post delete {second} --force")
+        check("98 delete: the last ticket that listed a shared file takes it along", not on_disk(shared))
+        check("98 delete: the second ticket's file is deleted with it", not on_disk(other))
+    finally:
+        for t in (first, second):
+            if t.isdigit():
+                wpcli(f"post delete {t} --force")
+        _remove_test_files(own, reply, shared, other)
 
 
 SECTIONS = [

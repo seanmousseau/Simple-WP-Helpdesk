@@ -118,6 +118,10 @@ If a client submits a duplicate ticket, you can merge it into the original:
 3. Enter the **Target Ticket ID** (the ticket to keep all replies on).
 4. Click **Merge**. All replies and attachments from the source ticket are moved to the target; the source ticket is then closed.
 
+### Deleting Tickets
+
+**Trash** keeps a ticket and its files; **Restore** brings it back with its files. **Delete Permanently** and **Empty Trash** delete the ticket together with its files and those of its replies and notes. A file that another ticket still lists stays until that ticket is gone too.
+
 ### Reporting Dashboard
 
 Go to **Tickets → Reports** to view the reporting dashboard:

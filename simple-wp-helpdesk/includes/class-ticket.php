@@ -1435,24 +1435,24 @@ function swh_find_client_ticket_ids( string $email ): array {
 }
 
 /**
- * Permanently deletes a ticket post and all associated files (main and reply attachments).
+ * Deletes the files of a ticket and of its replies (internal notes too), and changes nothing else.
  *
  * Works in every post status. Handles both the current multi-URL meta format and
  * legacy single-URL meta keys. A file that another ticket or reply uses stays; see
- * swh_plan_ticket_file_deletion().
+ * swh_plan_ticket_file_deletion(). The ticket itself does not count as a user of its files.
  *
  * Every file and legacy item is planned first, so that a database error changes
- * nothing. Then `$proceed` gets the last word, then the files go, then the ticket.
+ * nothing. Then `$proceed` gets the last word, then the files go.
  *
+ * @since 4.2.3
  * @param int           $ticket_id The ticket post ID.
  * @param callable|null $proceed   Called after planning and before the first deletion. When it
- *                                 returns false, nothing is deleted and the result is true.
- * @return bool False when an attachment list was damaged or a file could not be deleted, so that
- *              files may remain. The ticket is deleted anyway.
- * @throws RuntimeException When the database fails or the ticket cannot be deleted. Nothing
- *                          is deleted when this happens while planning.
+ *                                 returns false, nothing is deleted and the result is null.
+ * @return bool|null False when an attachment list was damaged or a file could not be deleted, so
+ *                   that files may remain. Null when `$proceed` stopped the delete.
+ * @throws RuntimeException When the database fails. Nothing is deleted when this happens.
  */
-function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): bool {
+function swh_delete_ticket_files( int $ticket_id, ?callable $proceed = null ): ?bool {
 	global $wpdb;
 	$except = array(
 		'ticket'     => $ticket_id,
@@ -1479,7 +1479,7 @@ function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): b
 		}
 	}
 	if ( null !== $proceed && false === $proceed() ) {
-		return true;
+		return null;
 	}
 	$left = $damaged;
 	foreach ( array_keys( $paths ) as $path ) {
@@ -1488,21 +1488,101 @@ function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): b
 		if ( file_exists( $path ) ) {
 			$left = true;
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the settings notice points to this log. Ticket ID only.
-			error_log( sprintf( 'Simple WP Helpdesk: a file of ticket %d could not be deleted. Check the uploads folder.', (int) $ticket_id ) );
+			error_log( sprintf( 'Simple WP Helpdesk: a file of ticket %d could not be deleted. Check the uploads folder.', $ticket_id ) );
 		}
 	}
 	foreach ( $legacy as $item_id ) {
 		if ( ! wp_delete_attachment( $item_id, true ) ) {
 			$left = true;
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the settings notice points to this log. IDs only.
-			error_log( sprintf( 'Simple WP Helpdesk: Media Library item %d of ticket %d could not be deleted.', $item_id, (int) $ticket_id ) );
+			error_log( sprintf( 'Simple WP Helpdesk: Media Library item %d of ticket %d could not be deleted.', $item_id, $ticket_id ) );
 		}
-	}
-	if ( ! ( wp_delete_post( $ticket_id, true ) instanceof WP_Post ) ) {
-		throw new RuntimeException( sprintf( 'Ticket %d could not be deleted.', (int) $ticket_id ) );
 	}
 	return ! $left;
 }
+
+/**
+ * Tells whether swh_delete_ticket_and_files() is deleting a ticket right now, or marks it so.
+ *
+ * Scoped to one ticket ID, so that a failure cannot leave other tickets of the request unhandled.
+ *
+ * @since 4.2.3
+ * @param int       $ticket_id Ticket post ID.
+ * @param bool|null $set       True to mark the ticket, false to clear the mark, null to only read it.
+ * @return bool Whether the ticket is marked.
+ */
+function swh_ticket_delete_in_progress( int $ticket_id, ?bool $set = null ): bool {
+	static $active = array();
+	if ( true === $set ) {
+		$active[ $ticket_id ] = true;
+	} elseif ( false === $set ) {
+		unset( $active[ $ticket_id ] );
+	}
+	return isset( $active[ $ticket_id ] );
+}
+
+/**
+ * Permanently deletes a ticket post and all associated files (main and reply attachments).
+ *
+ * See swh_delete_ticket_files() for which files go. Then the ticket is deleted.
+ *
+ * @param int           $ticket_id The ticket post ID.
+ * @param callable|null $proceed   Called after planning and before the first deletion. When it
+ *                                 returns false, nothing is deleted and the result is true.
+ * @return bool False when an attachment list was damaged or a file could not be deleted, so that
+ *              files may remain. The ticket is deleted anyway.
+ * @throws RuntimeException When the database fails or the ticket cannot be deleted. Nothing
+ *                          is deleted when this happens while planning.
+ */
+function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): bool {
+	$ticket_id = (int) $ticket_id;
+	$clean     = swh_delete_ticket_files( $ticket_id, $proceed );
+	if ( null === $clean ) {
+		return true;
+	}
+	// The files are gone: core's delete must not look for them again.
+	swh_ticket_delete_in_progress( $ticket_id, true );
+	try {
+		$deleted = wp_delete_post( $ticket_id, true );
+	} finally {
+		swh_ticket_delete_in_progress( $ticket_id, false );
+	}
+	if ( ! ( $deleted instanceof WP_Post ) ) {
+		throw new RuntimeException( sprintf( 'Ticket %d could not be deleted.', (int) $ticket_id ) );
+	}
+	return $clean;
+}
+
+/**
+ * Deletes the files of a ticket that is being deleted for good (Delete permanently, Empty trash,
+ * `wp post delete --force`, any other call of `wp_delete_post()` with force).
+ *
+ * Runs before core removes the post, so the attachment lists of the ticket and of every reply
+ * (internal notes too) can still be read. Trashing does not run this hook: the files stay until
+ * the ticket is deleted for good. A database error is logged with the ticket ID only and core's
+ * delete goes on; the files then stay for a manual clean-up.
+ *
+ * @since 4.2.3
+ * @param int     $post_id Post ID.
+ * @param WP_Post $post    The post that is about to be deleted.
+ * @return void
+ */
+function swh_delete_files_before_ticket_delete( $post_id, $post ): void {
+	if ( ! ( $post instanceof WP_Post ) || 'helpdesk_ticket' !== $post->post_type ) {
+		return;
+	}
+	$ticket_id = (int) $post_id;
+	if ( swh_ticket_delete_in_progress( $ticket_id ) ) {
+		return;
+	}
+	try {
+		swh_delete_ticket_files( $ticket_id );
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional. Ticket ID only.
+		error_log( sprintf( 'Simple WP Helpdesk: the files of ticket %d could not be checked before it was deleted. Check the uploads folder.', $ticket_id ) );
+	}
+}
+add_action( 'before_delete_post', 'swh_delete_files_before_ticket_delete', 9, 2 );
 
 /**
  * Excludes helpdesk reply comments from standard WordPress comment queries.
