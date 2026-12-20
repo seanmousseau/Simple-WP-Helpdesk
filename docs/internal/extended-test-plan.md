@@ -344,6 +344,11 @@ Tick each tab below:
 - **Expect:** Both `wp option get swh_settings_<group>` AND `wp option get swh_<key>` return the new value — `swh_set_option()` mirrors writes to the legacy flat option for back-compat. Reads in `swh_get_string_option()` rely on this mirror.
 - **Why this matters:** If the mirror is broken, runtime reads (e.g., the inbound webhook auth) would silently use stale data even though the UI shows the new value.
 
+### 6.10 — Send Test Email picker (4.2.3)
+
+- **Do:** In Settings > Email Templates, pick each of the 16 templates in turn in the Send Test Email picker and send it to your own address.
+- **Expect:** 16 sample emails arrive, each with the subject and body of the chosen template.
+
 - [ ] Section 6 complete.
 
 ---
@@ -380,6 +385,12 @@ Tick each tab below:
 - **Do:** Walk the ten settings tabs, the inbox, the ticket editor, the portal submit form and the portal ticket view, in classic dark and violet dark. Then open Settings at 375 px wide with several API keys, rules, webhooks, canned replies and templates saved.
 - **Expect:** dark sweep: ten settings tabs, inbox, editor, portal form and ticket view, classic and violet. Everything is readable, and the settings page never scrolls sideways; the API keys table scrolls inside its own labelled region.
 - **Verify:** Playwright sections 93, 94 and 95 cover the computed contrast and the reflow; this step is the eye check.
+
+### 7.6 — Inbox and legacy list indicators (4.2.3)
+
+- **Do:** Make one unread ticket with an overdue SLA, and one read ticket close to its SLA. Open the inbox, then the legacy list (`?legacy=1`).
+- **Expect:** The unread row shows a dot with hidden text "Unread". The SLA rows show a "SLA breach" or "SLA warning" pill. The legacy list shows the same indicators.
+- **Verify:** Playwright section 96 covers the inbox; the legacy list is the eye check.
 
 - [ ] Section 7 complete.
 
@@ -443,12 +454,19 @@ curl -sS -D - "$SITE/wp-json/swh/v1/tickets?per_page=5&priority=Medium" \
 - **Expect:** Valid JSON with top-level `openapi`, `info`, `paths` fields.
 - **Do:** WP-admin → Tools → Helpdesk API Reference.
 - **Expect:** Redoc viewer renders the full spec. No CDN warnings in the DevTools network tab — every request resolves against the WP host.
+- **Do (4.2.3):** Reload the page with the network tab recording and save the list of hosts.
+- **Expect:** No third-party host appears, and no web font is fetched. The only exception is WordPress-core Gravatar, if an avatar shows.
 
 ### 8.5.5 — Revoke the key
 
 - **Do:** Back in Settings → Integrations → REST API keys, click Revoke on the smoke key.
 - **Expect:** Row shows "Revoked …" state.
 - **Verify:** Repeat the curl from 8.5.2 — must return HTTP 401 `swh_rest_auth_invalid`.
+
+### 8.5.6 — Delete a revoked key (4.2.3)
+
+- **Do:** Next to the revoked smoke key click Delete, then confirm in the "Delete key permanently?" dialog.
+- **Expect:** Only revoked rows offer Delete. The row disappears and stays gone after a reload.
 
 - [ ] Section 8.5 complete.
 
@@ -501,6 +519,12 @@ Unit tests fake the database. This step checks a real update from an old release
 
 - **Do:** On a disposable site, set `swh_retention_attachments_days` to 30. Give a ticket older than that a cut-off `_ticket_attachments` value, run `wp eval 'swh_process_retention_attachments();'`, then open Tools > Site Health.
 - **Expect:** The Status tab shows "Helpdesk attachment lists" under recommended improvements, with an edit link for the ticket and the text about the `uploads/swh-helpdesk` folder.
+
+### 8.7.4 — Old CSAT ratings on updated sites (v4.2.3)
+
+- **Do:** On a disposable site that has a renamed closed status, restore a snapshot with a rating on a reopened ticket and a rating on a ticket in the renamed closed status. Update to 4.2.3 and open any admin page.
+- **Expect:** The rating on the reopened ticket is gone. The rating on the ticket in the renamed closed status is kept.
+- **Verify:** `tests/Integration/Installer/StaleCsatCleanupTest.php` covers the same cases.
 
 - [ ] Section 8.7 complete.
 
