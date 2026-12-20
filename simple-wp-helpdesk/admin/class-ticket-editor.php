@@ -506,12 +506,12 @@ add_action( 'save_post_helpdesk_ticket', 'swh_save_ticket_data', 10, 3 );
  * The values remembered by `swh_capture_ticket_before_save()`, by ticket ID.
  *
  * @since 4.2.0
- * @return array<int, array{fields: array<string, mixed>, version: int}>
+ * @return array<int, array{fields: array<string, mixed>, bumps: int}>
  */
 function swh_ticket_save_states(): array {
 	$states = $GLOBALS['swh_ticket_save_state'] ?? array();
 	// phpcs:ignore Generic.Commenting.DocComment.MissingShort -- Type hint for static analysis.
-	/** @var array<int, array{fields: array<string, mixed>, version: int}> $states */
+	/** @var array<int, array{fields: array<string, mixed>, bumps: int}> $states */
 	return is_array( $states ) ? $states : array();
 }
 
@@ -552,8 +552,8 @@ function swh_capture_ticket_before_save( $post_id ) {
 		swh_ticket_save_states(),
 		array(
 			$post_id => array(
-				'fields'  => swh_ticket_fields_snapshot( $post_id ),
-				'version' => \SWH\Concurrency\TicketVersion::current( $post_id ),
+				'fields' => swh_ticket_fields_snapshot( $post_id ),
+				'bumps'  => \SWH\Concurrency\TicketVersion::bumps_so_far( $post_id ),
 			),
 		)
 	);
@@ -580,7 +580,7 @@ function swh_finish_ticket_save( $post_id ) {
 	if ( null === $state || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || wp_is_post_revision( $post_id ) ) {
 		return;
 	}
-	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['version'] );
+	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['bumps'] );
 }
 add_action( 'save_post_helpdesk_ticket', 'swh_finish_ticket_save', 99, 1 );
 /**

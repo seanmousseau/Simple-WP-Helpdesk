@@ -365,18 +365,20 @@ if ( ! function_exists( 'swh_bump_version_if_fields_changed' ) ) {
 	 * Raise the ticket version once when a stored field really changed.
 	 *
 	 * `swh_set_ticket_status()` already bumps on a status change, so nothing is
-	 * added when the version has moved since `$version_before` was read, nor when the
-	 * request claimed the version (the claim raised it). A save
-	 * that stored the same values changes nothing and keeps the version.
+	 * added when this request has bumped the ticket since `$bumps_before` was read
+	 * (`TicketVersion::bumps_so_far()`), nor when the request claimed the version (the
+	 * claim raised it). Another process raising the version meanwhile does not
+	 * count: this request still owes its own bump. A save that stored the same
+	 * values changes nothing and keeps the version.
 	 *
 	 * @since 4.2.0
 	 *
 	 * @param int                 $ticket_id      Ticket post ID.
 	 * @param array<string,mixed> $before         Snapshot taken before the update.
-	 * @param int                 $version_before Version read before the update.
+	 * @param int                 $bumps_before   `TicketVersion::bumps_so_far()` read before the update.
 	 * @return bool True when this call raised the version.
 	 */
-	function swh_bump_version_if_fields_changed( int $ticket_id, array $before, int $version_before ): bool {
+	function swh_bump_version_if_fields_changed( int $ticket_id, array $before, int $bumps_before ): bool {
 		// A claimed request raised the version when it won the claim: never a second time.
 		if ( \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
 			return false;
@@ -384,7 +386,8 @@ if ( ! function_exists( 'swh_bump_version_if_fields_changed' ) ) {
 		if ( swh_ticket_fields_snapshot( $ticket_id ) === $before ) {
 			return false;
 		}
-		if ( \SWH\Concurrency\TicketVersion::current( $ticket_id ) !== $version_before ) {
+		// This request already bumped (swh_set_ticket_status() inside the update): never a second time.
+		if ( \SWH\Concurrency\TicketVersion::bumps_so_far( $ticket_id ) > $bumps_before ) {
 			return false;
 		}
 		\SWH\Concurrency\TicketVersion::bump( $ticket_id );

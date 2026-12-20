@@ -367,8 +367,8 @@ class TicketController extends WP_REST_Controller {
 		// context-neutral helper. Single mutation choke point for all callers
 		// (admin save, internal REST, public REST v1).
 		// One bump per request, and only when a stored value really changed (tags included).
-		$fields_before  = swh_ticket_fields_snapshot( $id );
-		$version_before = TicketVersion::current( $id );
+		$fields_before = swh_ticket_fields_snapshot( $id );
+		$bumps_before  = TicketVersion::bumps_so_far( $id );
 		if ( ! empty( $_field_patch ) ) {
 			swh_update_ticket_fields(
 				$id,
@@ -390,7 +390,7 @@ class TicketController extends WP_REST_Controller {
 			wp_set_post_terms( $id, $tags, 'helpdesk_category', false );
 		}
 		// swh_set_ticket_status() bumps inside; the helper adds nothing then.
-		swh_bump_version_if_fields_changed( $id, $fields_before, $version_before );
+		swh_bump_version_if_fields_changed( $id, $fields_before, $bumps_before );
 
 		return $this->get_item( $request );
 	}

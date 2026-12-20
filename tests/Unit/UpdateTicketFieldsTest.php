@@ -355,4 +355,49 @@ final class UpdateTicketFieldsTest extends TestCase {
 		$reads = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'SELECT meta_id, meta_value' ) );
 		$this->assertCount( 1, $reads );
 	}
+
+	/** A bump by another process between this save's snapshot and its bump must not make it skip its own. */
+	public function test_an_unversioned_save_still_bumps_when_another_process_raised_the_version_meanwhile(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
+		foreach ( array( '_ticket_priority', '_ticket_email', '_ticket_name', '_ticket_cc_emails' ) as $key ) {
+			WP_Mock::userFunction( 'get_post_meta', array( 'args' => array( 42, $key, true ), 'return' => '' ) );
+		}
+		$increments       = 0;
+		$GLOBALS['wpdb']  = new VersionWpdb( function () use ( &$increments ): int {
+			++$increments;
+			return 1;
+		} );
+		$before           = swh_ticket_fields_snapshot( 42 );
+		$before['status'] = 'Closed'; // The save changed the status from Closed to Open.
+		$bumps_before     = \SWH\Concurrency\TicketVersion::bumps_so_far( 42 );
+		// Another process raises the version just before this request's own bump.
+		$GLOBALS['wpdb']->before_query = function () use ( &$increments ): void {
+			++$increments;
+		};
+
+		$this->assertTrue( swh_bump_version_if_fields_changed( 42, $before, $bumps_before ) );
+		$this->assertSame( 2, $increments, 'The other process raised the version once and this request once.' );
+		$this->assertSame( $bumps_before + 1, \SWH\Concurrency\TicketVersion::bumps_so_far( 42 ) );
+	}
+
+	/** swh_set_ticket_status() bumps inside the save: the unversioned helper must not bump a second time. */
+	public function test_a_status_change_bumps_once_not_twice_for_an_unversioned_save(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
+		foreach ( array( '_ticket_priority', '_ticket_email', '_ticket_name', '_ticket_cc_emails' ) as $key ) {
+			WP_Mock::userFunction( 'get_post_meta', array( 'args' => array( 42, $key, true ), 'return' => '' ) );
+		}
+		$before       = array( 'status' => 'Closed' ) + swh_ticket_fields_snapshot( 42 ); // Differs from the stored 'Open'.
+		$bumps_before = \SWH\Concurrency\TicketVersion::bumps_so_far( 42 );
+
+		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
+		$this->assertFalse( swh_bump_version_if_fields_changed( 42, $before, $bumps_before ) );
+
+		$updates = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'UPDATE' ) );
+		$this->assertCount( 1, $updates );
+		$this->assertSame( $bumps_before + 1, \SWH\Concurrency\TicketVersion::bumps_so_far( 42 ) );
+	}
 }

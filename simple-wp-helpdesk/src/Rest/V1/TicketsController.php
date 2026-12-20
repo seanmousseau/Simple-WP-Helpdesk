@@ -501,9 +501,9 @@ final class TicketsController extends WP_REST_Controller {
 			return $response;
 		}
 
-		$before         = swh_ticket_fields_snapshot( $id );
-		$version_before = TicketVersion::current( $id );
-		$result         = swh_update_ticket_fields( $id, $fields, $this->context_for( $request ) );
+		$before       = swh_ticket_fields_snapshot( $id );
+		$bumps_before = TicketVersion::bumps_so_far( $id );
+		$result       = swh_update_ticket_fields( $id, $fields, $this->context_for( $request ) );
 
 		// A stored change must move the version, or a client holding the old one would
 		// pass the next check; a request that stored the same values must not. A status
@@ -511,7 +511,7 @@ final class TicketsController extends WP_REST_Controller {
 		// raised it when it won the claim (the helper then adds nothing). This also covers a
 		// partial patch: the helper writes the valid fields before it reports the invalid
 		// ones, and an unannounced write would defeat the check.
-		swh_bump_version_if_fields_changed( $id, $before, $version_before );
+		swh_bump_version_if_fields_changed( $id, $before, $bumps_before );
 
 		if ( ! $result['ok'] ) {
 			return $this->validation_error( $result['errors'] );

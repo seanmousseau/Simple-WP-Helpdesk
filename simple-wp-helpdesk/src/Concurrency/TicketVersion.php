@@ -19,7 +19,9 @@ use function wp_cache_delete;
  *
  * A request that won a claim has already raised the version, so the helpers
  * that bump after a write (status change, reply, field snapshot) skip their own
- * bump when claimed() is true: one request raises the version once.
+ * bump when claimed() is true: one request raises the version once. A request
+ * with no claim counts its own bumps (bumps_so_far()), so it skips a bump only
+ * when it already made one itself, never because another process raised the version.
  *
  * Every user-visible ticket mutation MUST bump or claim (invariant #18).
  *
@@ -37,6 +39,17 @@ final class TicketVersion {
 	 */
 	private static array $claimed = array();
 
+	/**
+	 * How many times this request has raised each ticket's version with bump(), by ticket ID.
+	 *
+	 * Only a bump whose UPDATE changed a row counts. An unversioned writer compares this count
+	 * before and after its own writes: it never reads the version for that, because another
+	 * process may raise the version at any moment.
+	 *
+	 * @var array<int,int>
+	 */
+	private static array $bumps = array();
+
 	/** True when this request won a claim on the ticket, so it has already raised the version once. */
 	public static function claimed( int $ticket_id ): bool {
 		return isset( self::$claimed[ $ticket_id ] );
@@ -47,9 +60,15 @@ final class TicketVersion {
 		unset( self::$claimed[ $ticket_id ] );
 	}
 
-	/** Forgets this request's claims. A real request ends instead; tests and long-running workers call it. */
+	/** How many bumps this request has made on the ticket (not other processes' bumps, not claims). */
+	public static function bumps_so_far( int $ticket_id ): int {
+		return self::$bumps[ $ticket_id ] ?? 0;
+	}
+
+	/** Forgets this request's claims and bump counts. A real request ends instead; tests and long-running workers call it. */
 	public static function forget_claims(): void {
 		self::$claimed = array();
+		self::$bumps   = array();
 	}
 
 	public static function current( int $ticket_id ): int {
@@ -124,8 +143,13 @@ final class TicketVersion {
 	public static function bump( int $ticket_id ): int {
 		try {
 			$row = self::ready_row( $ticket_id );
-			if ( null !== $row && false === self::update( $ticket_id, $row['id'], false, 0 ) ) {
-				self::log( 'bump', $ticket_id );
+			if ( null !== $row ) {
+				$changed = self::update( $ticket_id, $row['id'], false, 0 );
+				if ( false === $changed ) {
+					self::log( 'bump', $ticket_id );
+				} elseif ( $changed >= 1 ) {
+					self::$bumps[ $ticket_id ] = self::bumps_so_far( $ticket_id ) + 1;
+				}
 			}
 		} catch ( \RuntimeException $e ) {
 			// Already logged where it was thrown; a bump never throws.
