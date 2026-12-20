@@ -164,7 +164,7 @@ final class TicketVersion {
 	/**
 	 * Reads the canonical version row with one plain SELECT, which takes no locks.
 	 *
-	 * @return array{id:int, value:string, more:bool}|null The lowest meta_id and its value; `more` is true when a second row exists. Null when the ticket has no row.
+	 * @return array{id:int, value:?string, more:bool}|null The lowest meta_id and its raw value (null for a NULL column); `more` is true when a second row exists (the duplicate-row signal Task 8.4 uses; nothing reads it yet). Null when the ticket has no row.
 	 * @throws \RuntimeException On a database error.
 	 */
 	private static function locate( int $ticket_id ): ?array {
@@ -185,7 +185,7 @@ final class TicketVersion {
 		}
 		return array(
 			'id'    => (int) ( $first->meta_id ?? 0 ),
-			'value' => (string) ( $first->meta_value ?? '' ),
+			'value' => isset( $first->meta_value ) ? (string) $first->meta_value : null,
 			'more'  => isset( $rows[1] ),
 		);
 	}
@@ -193,7 +193,7 @@ final class TicketVersion {
 	/**
 	 * The canonical row, seeded when missing and repaired when corrupt: one SELECT on the usual path.
 	 *
-	 * @return array{id:int, value:string, more:bool}|null Null only when the row vanished right after it was seeded.
+	 * @return array{id:int, value:?string, more:bool}|null Null only when the row vanished right after it was seeded.
 	 * @throws \RuntimeException On a database error.
 	 */
 	private static function ready_row( int $ticket_id ): ?array {
@@ -205,18 +205,24 @@ final class TicketVersion {
 				return null;
 			}
 		}
-		if ( 1 !== preg_match( '/\A[1-9][0-9]*\z/', $row['value'] ) ) {
-			// '0', '' or text can never equal an expected version of at least 1 and breaks `+ 1`: reset it to 1.
-			self::repair( $ticket_id, $row );
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; a corrupt version is worth a trace. ID only, never the value.
-			error_log( 'Simple WP Helpdesk: ticket version repair reset a corrupt value (ticket ' . $ticket_id . ').' );
+		if ( ! self::is_canonical( $row['value'] ) ) {
+			// '0', '', NULL or text can never equal an expected version of at least 1 and breaks `+ 1`: rewrite it, keeping the number current() shows.
+			if ( self::repair( $ticket_id, $row ) >= 1 ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; a corrupt version is worth a trace. ID only, never the value.
+				error_log( 'Simple WP Helpdesk: ticket version repair reset a corrupt value (ticket ' . $ticket_id . ').' );
+			}
 			$row = self::locate( $ticket_id );
-			if ( null === $row || 1 !== preg_match( '/\A[1-9][0-9]*\z/', $row['value'] ) ) {
+			if ( null === $row || ! self::is_canonical( $row['value'] ) ) {
 				self::log( 'repair', $ticket_id );
 				throw new \RuntimeException( 'Ticket version repair failed.' );
 			}
 		}
 		return $row;
+	}
+
+	/** True for a stored value of the form a claim can compare and add to: a whole number of 1 or more, no padding. */
+	private static function is_canonical( ?string $value ): bool {
+		return null !== $value && 1 === preg_match( '/\A[1-9][0-9]*\z/', $value );
 	}
 
 	/**
@@ -238,16 +244,26 @@ final class TicketVersion {
 	}
 
 	/**
-	 * Resets a corrupt value to 1, but only while it still holds what was read: another process that wrote first keeps its value.
+	 * Rewrites a corrupt value, but only while it still holds what was read: another process that wrote first keeps its value.
 	 *
-	 * @param int                                    $ticket_id Ticket post ID.
-	 * @param array{id:int, value:string, more:bool} $row       The corrupt row.
+	 * A numeric but non-canonical value ('05', '5.5', ' 5') keeps its number, as current() shows it, so the
+	 * version never moves backwards; anything else becomes 1.
+	 *
+	 * @param int                                     $ticket_id Ticket post ID.
+	 * @param array{id:int, value:?string, more:bool} $row       The corrupt row.
+	 * @return int Rows changed: 0 means another process wrote first.
 	 * @throws \RuntimeException On a database error.
 	 */
-	private static function repair( int $ticket_id, array $row ): void {
+	private static function repair( int $ticket_id, array $row ): int {
 		global $wpdb;
 		self::clear_db_error();
-		$sql     = $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = '1' WHERE meta_id = %d AND meta_value = %s", $row['id'], $row['value'] );
+		$value  = $row['value'];
+		$target = null !== $value && is_numeric( trim( $value ) ) ? max( 1, (int) trim( $value ) ) : 1;
+		if ( null === $value ) {
+			$sql = $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND meta_value IS NULL", (string) $target, $row['id'] );
+		} else {
+			$sql = $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND meta_value = %s", (string) $target, $row['id'], $value );
+		}
 		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
 		$failed  = false === $changed || self::db_failed();
 		wp_cache_delete( $ticket_id, 'post_meta' );
@@ -255,6 +271,7 @@ final class TicketVersion {
 			self::log( 'repair', $ticket_id );
 			throw new \RuntimeException( 'Ticket version repair failed.' );
 		}
+		return (int) $changed;
 	}
 
 	/**

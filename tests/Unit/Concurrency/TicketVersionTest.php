@@ -312,7 +312,7 @@ final class TicketVersionTest extends TestCase {
 
 	public function test_a_repair_that_fails_is_a_database_error_not_a_conflict(): void {
 		$this->add_version_row( 42, '0' );
-		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, "UPDATE wp_postmeta SET meta_value = '1'" );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value = \'' );
 		$thrown          = false;
 		try {
 			TicketVersion::claim( 42, 1 );
@@ -329,12 +329,13 @@ final class TicketVersionTest extends TestCase {
 	public function test_a_concurrent_repair_by_another_process_is_not_overwritten(): void {
 		$this->add_version_row( 42, '0' );
 		$this->db->before_query = function ( string $sql ): void {
-			if ( str_starts_with( $sql, "UPDATE wp_postmeta SET meta_value = '1'" ) ) {
+			if ( str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value = \'' ) ) {
 				$this->db->before_query = null;
 				$this->set_version_raw( 42, '5' );
 			}
 		};
 		$this->assertSame( 5, TicketVersion::read( 42 ), 'the repair matched nothing and used what the other process wrote' );
+		$this->assertSame( '', $this->log(), 'A repair that changed no row is not logged.' );
 		$this->assertSame( '5', $this->stored_version() );
 		$this->assertTrue( TicketVersion::claim( 42, 5 ) );
 		$this->assertSame( '6', $this->stored_version() );
@@ -360,5 +361,31 @@ final class TicketVersionTest extends TestCase {
 		$this->add_version_row( 42, '7' ); // Another process writes the row; this cache does not see it.
 		$this->assertTrue( TicketVersion::check( 42, 7 ) );
 		$this->assertFalse( TicketVersion::check( 42, 1 ) );
+	}
+
+	public function test_a_null_version_is_repaired_and_can_be_claimed_with_1(): void {
+		$this->add_version_row( 42, '' );
+		$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = NULL WHERE post_id = 42 AND meta_key = '_swh_version'" );
+		$this->assertTrue( TicketVersion::claim( 42, 1 ) );
+		$this->assertSame( '2', $this->stored_version() );
+	}
+
+	public function test_a_padded_version_keeps_its_number_so_the_version_never_moves_backwards(): void {
+		foreach ( array( '05', '5.5', ' 5' ) as $raw ) {
+			TicketVersion::forget_claims();
+			$this->delete_version_row();
+			$this->add_version_row( 42, $raw );
+			$this->assertSame( 5, TicketVersion::current( 42 ), "current() shows 5 for '$raw'" );
+			$this->assertFalse( TicketVersion::claim( 42, 1 ), "a stale claim(1) loses for '$raw'" );
+			$this->assertSame( '5', $this->stored_version(), "repaired to 5 for '$raw'" );
+			$this->assertTrue( TicketVersion::claim( 42, 5 ) );
+			$this->assertSame( '6', $this->stored_version() );
+		}
+	}
+
+	public function test_text_is_repaired_to_1(): void {
+		$this->add_version_row( 42, 'abc' );
+		$this->assertSame( 1, TicketVersion::read( 42 ) );
+		$this->assertSame( '1', $this->stored_version() );
 	}
 }

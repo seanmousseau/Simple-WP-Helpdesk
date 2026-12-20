@@ -144,7 +144,7 @@ Locked code enum (also defined as `SWH\Rest\Errors` class constants):
 | `swh_rest_not_found` | 404 | Resource lookup failed |
 | `swh_rest_validation_failed` | 400 | Schema / input validation failure |
 | `swh_rest_version_conflict` | 409 | `expected_version` on a PATCH no longer matches the ticket (v4.2.0). `data.current_version` carries the live version. |
-| `swh_rest_server_error` | 500 | The ticket version could not be claimed because of a database error (v4.2.2, #590). Nothing was changed; retry. Never a conflict. |
+| `swh_rest_server_error` | 500 | The ticket version could not be claimed or, for an empty patch, read because of a database error (v4.2.2, #590). Nothing was changed; retry. Never a conflict. |
 
 ### Endpoints
 
@@ -224,7 +224,7 @@ Optional: `body`, `requester_name`, `priority`, `status`, `assignee`, `category`
 | 400 | `swh_rest_validation_failed` | Required field missing / unknown enum value / role check fails. Field keys are in `data.errors`. |
 | 404 | `swh_rest_not_found` | Ticket ID unknown or post type mismatch. |
 | 409 | `swh_rest_version_conflict` | PATCH `expected_version` is stale. `data.current_version` is the live version. |
-| 500 | `swh_rest_server_error` | PATCH with `expected_version`: the version could not be claimed (database error). Nothing was written. The inbox drawer answers `version_unavailable` instead. |
+| 500 | `swh_rest_server_error` | PATCH with `expected_version`: the version could not be claimed or, for an empty patch, read (database error). Nothing was written. The inbox drawer answers `version_unavailable` instead. |
 
 #### `swh/v1/tickets/{id}/replies` — Replies subcollection (Phase 4, #363)
 
