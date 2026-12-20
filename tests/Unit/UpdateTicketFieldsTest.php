@@ -37,6 +37,9 @@ final class UpdateTicketFieldsTest extends TestCase {
 	/** @var mixed */
 	private $previous_wpdb;
 
+	/** @var array<int,int> Stored `_swh_version` by ticket ID; a ticket not listed reads '0'. */
+	private array $versions = array();
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 
@@ -80,7 +83,7 @@ final class UpdateTicketFieldsTest extends TestCase {
 		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 		WP_Mock::userFunction( 'get_post_meta', array(
 			'args'   => array( \WP_Mock\Functions::type( 'int' ), '_swh_version', true ),
-			'return' => '0',
+			'return' => fn( int $id ) => (string) ( $this->versions[ $id ] ?? '0' ),
 		) );
 	}
 
@@ -356,29 +359,49 @@ final class UpdateTicketFieldsTest extends TestCase {
 		$this->assertCount( 1, $reads );
 	}
 
-	/** A bump by another process between this save's snapshot and its bump must not make it skip its own. */
+	/** Another process raising the version between this save's snapshot and its bump must not make it skip its own. */
 	public function test_an_unversioned_save_still_bumps_when_another_process_raised_the_version_meanwhile(): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
 		foreach ( array( '_ticket_priority', '_ticket_email', '_ticket_name', '_ticket_cc_emails' ) as $key ) {
 			WP_Mock::userFunction( 'get_post_meta', array( 'args' => array( 42, $key, true ), 'return' => '' ) );
 		}
-		$increments       = 0;
-		$GLOBALS['wpdb']  = new VersionWpdb( function () use ( &$increments ): int {
-			++$increments;
+		$this->versions[42] = 5;
+		$GLOBALS['wpdb']    = new VersionWpdb( function ( int $id ): int {
+			++$this->versions[ $id ];
 			return 1;
 		} );
 		$before           = swh_ticket_fields_snapshot( 42 );
 		$before['status'] = 'Closed'; // The save changed the status from Closed to Open.
 		$bumps_before     = \SWH\Concurrency\TicketVersion::bumps_so_far( 42 );
-		// Another process raises the version just before this request's own bump.
-		$GLOBALS['wpdb']->before_query = function () use ( &$increments ): void {
-			++$increments;
-		};
+		\SWH\Concurrency\TicketVersion::current( 42 ); // What a version comparison would have captured.
+
+		++$this->versions[42]; // Another process raises the version before the helper decides.
 
 		$this->assertTrue( swh_bump_version_if_fields_changed( 42, $before, $bumps_before ) );
-		$this->assertSame( 2, $increments, 'The other process raised the version once and this request once.' );
-		$this->assertSame( $bumps_before + 1, \SWH\Concurrency\TicketVersion::bumps_so_far( 42 ) );
+		$this->assertSame( 7, $this->versions[42], 'The other process raised the version once and this request once.' );
+	}
+
+	/** A bump that failed on a database error is not counted, so the helper retries it. */
+	public function test_a_failed_status_bump_is_not_counted_so_the_helper_bumps_again(): void {
+		$this->stub_ticket( 42 );
+		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
+		foreach ( array( '_ticket_priority', '_ticket_email', '_ticket_name', '_ticket_cc_emails' ) as $key ) {
+			WP_Mock::userFunction( 'get_post_meta', array( 'args' => array( 42, $key, true ), 'return' => '' ) );
+		}
+		$before       = array( 'status' => 'Closed' ) + swh_ticket_fields_snapshot( 42 );
+		$bumps_before = \SWH\Concurrency\TicketVersion::bumps_so_far( 42 );
+		$GLOBALS['wpdb']->before_query = function (): void {
+			$GLOBALS['wpdb']->fails = true; // The status bump's UPDATE fails.
+		};
+
+		swh_update_ticket_fields( 42, array( 'status' => 'Resolved' ) );
+		$this->assertSame( $bumps_before, \SWH\Concurrency\TicketVersion::bumps_so_far( 42 ), 'A failed bump is not counted.' );
+
+		$GLOBALS['wpdb']->fails = false;
+		$this->assertTrue( swh_bump_version_if_fields_changed( 42, $before, $bumps_before ) );
 	}
 
 	/** swh_set_ticket_status() bumps inside the save: the unversioned helper must not bump a second time. */
