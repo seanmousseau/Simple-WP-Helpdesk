@@ -176,4 +176,18 @@ final class InternalNoteFlagTest extends TestCase {
 	private function meta_events_for_ticket( int $ticket_id ): array {
 		return array_values( array_filter( $this->events, fn( $e ) => in_array( $e[0], array( 'post_meta', 'delete_post_meta' ), true ) && $ticket_id === $e[1] ) );
 	}
+
+	/** A note longer than a comment can hold is cut to the limit, at a character boundary, and still written. */
+	public function test_retention_note_is_cut_to_the_limit(): void {
+		$this->boot();
+
+		swh_add_retention_note( 80, str_repeat( "\u{1F600}", 17000 ) );
+
+		$inserted = $this->events_of( 'insert' );
+		$this->assertCount( 1, $inserted, 'The note is still written.' );
+		$content = $inserted[0][2]['comment_content'];
+		$this->assertLessThanOrEqual( 65535, strlen( $content ) );
+		$this->assertGreaterThan( 65000, strlen( $content ) );
+		$this->assertTrue( mb_check_encoding( $content, 'UTF-8' ), 'No character is split.' );
+	}
 }

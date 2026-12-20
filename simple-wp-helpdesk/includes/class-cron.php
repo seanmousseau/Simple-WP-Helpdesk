@@ -572,6 +572,8 @@ function swh_mark_retention_row( string $type, int $id, int $value ): bool {
  * @return void
  */
 function swh_add_retention_note( int $ticket_id, string $text ): void {
+	// A note longer than a comment can hold is cut (never splitting a character) rather than lost.
+	$text       = swh_utf8_cut( $text, SWH_REPLY_MAX_BYTES );
 	$comment_id = wp_insert_comment(
 		array(
 			'comment_post_ID'  => $ticket_id,

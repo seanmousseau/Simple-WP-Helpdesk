@@ -340,14 +340,31 @@ function swh_handle_inbound_email( $request ) {
 	// name when present, falling back to the bare address; never the
 	// ticket-level _ticket_name (which would mis-attribute CC replies).
 	$author_name = '' !== $from_name ? $from_name : $from;
-	$comment_id  = wp_insert_comment(
-		array(
-			'comment_post_ID'      => $ticket_id,
-			'comment_author'       => sanitize_text_field( $author_name ),
-			'comment_author_email' => $from,
-			'comment_content'      => wp_kses_post( $clean_body ),
-			'comment_approved'     => 1,
-			'comment_type'         => 'helpdesk_reply',
+	// Measured after kses, which can grow the body: what is stored must fit a comment.
+	$stored_body = wp_kses_post( $clean_body );
+	if ( swh_reply_too_long( $stored_body ) ) {
+		$note = "\n\n" . sprintf(
+			/* translators: %s: size in bytes of the original email body */
+			__( '[Message shortened: the original was %s bytes, and only the first part is shown.]', 'simple-wp-helpdesk' ),
+			(string) strlen( $stored_body )
+		);
+		// The email is kept, shortened, rather than lost; staff are notified as for any reply.
+		$stored_body = swh_utf8_cut( $stored_body, max( 0, SWH_REPLY_MAX_BYTES - strlen( $note ) ) ) . $note;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin an email was shortened.
+		error_log( sprintf( 'Simple WP Helpdesk: an inbound email on ticket %d was over the length limit and was shortened.', (int) $ticket_id ) );
+	}
+	// wp_insert_comment() expects slashed data and removes one level, which would eat every
+	// backslash of the email; slash the arguments once.
+	$comment_id = wp_insert_comment(
+		wp_slash(
+			array(
+				'comment_post_ID'      => $ticket_id,
+				'comment_author'       => sanitize_text_field( $author_name ),
+				'comment_author_email' => $from,
+				'comment_content'      => $stored_body,
+				'comment_approved'     => 1,
+				'comment_type'         => 'helpdesk_reply',
+			)
 		)
 	);
 	if ( ! $comment_id ) {

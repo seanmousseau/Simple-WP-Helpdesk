@@ -57,10 +57,10 @@ HTML payloads are ignored — only the plain-text body is consumed.
 6. **Sender pinning.** `hash_equals( strtolower($_ticket_email), strtolower($from) )`. Mismatch → `200 {success:false, error:"sender_mismatch"}`.
 7. **Strip quoted reply lines** (lines starting with `>`).
 8. **Reject empty body** → `200 {success:false, error:"empty_body"}`.
-9. **Insert comment.** `wp_insert_comment` with `comment_type='helpdesk_reply'`, author name = display name or address, content `wp_kses_post`-filtered.
+9. **Insert comment.** `wp_insert_comment` with `comment_type='helpdesk_reply'`, author name = display name or address, content `wp_kses_post`-filtered. A body over `SWH_REPLY_MAX_BYTES` (65 535 bytes, measured after kses) is kept, not refused: it is cut with `swh_utf8_cut()` (no multi-byte character is split) and ends with the note `[Message shortened: the original was N bytes, and only the first part is shown.]`, so the stored content fits the limit. The ticket ID is logged (never the body or the sender), and steps 10-14 run as for any reply. The args are passed through `wp_slash()` once, because core removes one level of backslashes.
 10. **Update meta.** `_is_user_reply = 1` on the comment; `_swh_unread = 1` on the ticket; bump `TicketVersion`; clear `swh_unread_count` transient.
 11. **Fire** `swh_ticket_replied( $ticket_id, $comment_id, false )`.
-12. **Auto-reopen** if the ticket was in the configured Resolved or Closed status. Reopen via `swh_set_ticket_status()` — same hooks fire as a UI-driven reopen.
+12. **Auto-reopen** if the ticket was in the configured Resolved or Closed status (unlike the portal, an inbound email reopens a Closed or Resolved ticket). Reopen via `swh_set_ticket_status()` — same hooks fire as a UI-driven reopen.
 13. **Send admin notification.** `swh_send_email( admin, 'swh_em_admin_reply_*', … )` — **no watcher Cc** (admin-only by design).
 14. Return `200 {success:true}`.
 
