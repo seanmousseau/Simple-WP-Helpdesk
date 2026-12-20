@@ -81,6 +81,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `editor-closed` | Ticket editor, Closed ticket |
 | `merge-ui` | Ticket editor with the Merge panel open |
 | `reports` | Reports page, all five KPI cards (including Satisfaction (CSAT)) loaded, both charts painted |
+| `palette-open` | Tickets list with the command palette open (Ctrl/Cmd+K) and a query typed: window, input, placeholder, group headings, rows and the active row. Capture light, classic dark and violet dark (v4.2.3) |
 
 ### Portal (frontend)
 

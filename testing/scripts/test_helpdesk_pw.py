@@ -8298,7 +8298,7 @@ def test_91_palette_keyboard(page: Page):
             page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
             page.wait_for_timeout(300)
             m, r = outline_ratio()
-            check("91 palette outline, dark admin theme (modal itself stays light): >= 3:1 on its background",
+            check("91 palette outline, dark admin theme: >= 3:1 on its background",
                   m["w"] == "2px" and r >= 3.0, f"{m} ratio {r:.2f}")
     finally:
         page.remove_listener("console", _on_console)
@@ -8459,6 +8459,55 @@ def test_92_drawer_focus(page: Page):
         check("92 cleanup: no CLAUDE-TEST-drawer-focus-92 tickets remain", left == "0", f"left {left!r}")
 
 
+def _palette_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool, dark: bool):
+    """v4.2.3 Task 7.7 — the command palette window in one admin scheme (test_93)."""
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+        page.keyboard.press("Control+k")
+        page.locator(".swh-palette-modal").wait_for(timeout=5000)
+        box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+        box.fill("CLAUDE-TEST-contrast-93")
+        page.locator(".swh-palette-item[role=option]").first.wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+        frame = ".swh-palette-modal"
+        bg = ch.effective_background(page, frame)
+        lum = _luminance(bg)
+        ch.report(f"93 palette {tag}: window background is {'dark' if dark else 'light'}",
+                  (lum < 0.1) if dark else (lum > 0.8), f"{frame} background {bg} (luminance {lum:.3f})")
+        ch.assert_contrast(page, f"93 palette {tag}: input text", ".swh-palette-modal input")
+        box.fill("")
+        ph = page.evaluate(
+            "() => { const i = document.querySelector('.swh-palette-modal input');"
+            " const c = getComputedStyle(i, '::placeholder');"
+            " return { c: c.color, o: c.opacity, bg: getComputedStyle(i).backgroundColor }; }")
+        ch.report(f"93 palette {tag}: placeholder >= 4.5:1", _rgb_ratio(ph["c"], ph["bg"]) >= 4.5 and float(ph["o"]) == 1.0,
+                  f"placeholder {ph['c']} opacity {ph['o']} on {ph['bg']} = {_rgb_ratio(ph['c'], ph['bg']):.2f}:1")
+        box.fill("CLAUDE-TEST-contrast-93")
+        page.locator(".swh-palette-item[role=option]").first.wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+        ch.assert_contrast(page, f"93 palette {tag}: group heading", ".swh-palette-group-label")
+        ch.assert_contrast(page, f"93 palette {tag}: row text", ".swh-palette-item .swh-palette-title")
+        ch.assert_contrast(page, f"93 palette {tag}: row id", ".swh-palette-id")
+        ch.assert_contrast(page, f"93 palette {tag}: row meta", ".swh-palette-meta")
+        ch.assert_contrast(page, f"93 palette {tag}: active row text",
+                           ".swh-palette-item[aria-selected=true] .swh-palette-title")
+        ch.assert_contrast(page, f"93 palette {tag}: footer text", ".swh-palette-footer")
+        ratio, ring, around = ch.focus_ring_contrast(page, ".swh-palette-item[aria-selected=true]")
+        ch.report(f"93 palette {tag}: active row ring >= 3:1", ratio >= 3.0, f"ring {ring} on {around} = {ratio:.2f}:1")
+        ch.sweep_contrast(page, f"93 palette {tag}: whole window", ".swh-palette-modal",
+                          "label, input, button, span, strong, div")
+        # No-results text.
+        box.fill("zzzzqqqq-no-such-thing")
+        page.wait_for_timeout(800)
+        ch.sweep_contrast(page, f"93 palette {tag}: no-results state", ".swh-palette-modal", "div, span")
+        page.keyboard.press("Escape")
+
+
 @pytest.mark.slow
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
@@ -8484,6 +8533,7 @@ def test_93_admin_dark_contrast(page: Page):
     for iid in inbox_ids:
         if iid.isdigit():
             wpcli(f"post meta update {iid} _ticket_status 'Open'")
+            wpcli(f"post meta update {iid} _swh_last_activity_at {int(time.time())}")  # the palette search needs it
     try:
         # Light theme canvas stays WordPress grey (hard check, passes today).
         wpcli("option update swh_admin_theme light")
@@ -8510,6 +8560,12 @@ def test_93_admin_dark_contrast(page: Page):
         _admin_contrast_combo(page, "classic-dark", "dark", "fresh", False)
         _admin_contrast_combo(page, "midnight", "auto", "midnight", False)
         _admin_contrast_combo(page, "violet-dark", "dark", "fresh", True)
+
+        # v4.2.3 Task 7.7: the command palette window follows the admin scheme.
+        _palette_contrast_combo(page, "light", "light", "fresh", False, False)
+        _palette_contrast_combo(page, "classic-dark", "dark", "fresh", False, True)
+        _palette_contrast_combo(page, "midnight", "auto", "midnight", False, True)
+        _palette_contrast_combo(page, "violet-dark", "dark", "fresh", True, True)
 
         # Classic ticket editor in dark: client, technician and internal-note bubbles.
         raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "

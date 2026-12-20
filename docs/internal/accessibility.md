@@ -187,6 +187,7 @@ ARIA 1.2 combobox with a listbox popup. Focus stays in the input; the selected o
 - [x] Keys in the input: `ArrowDown` / `ArrowUp` move the selection and wrap; `Home` / `End` jump to the first / last; `Enter` runs the selected result (ignored with no results or while a bulk command is running); `Esc` closes (handled by `Modal`).
 - [x] The selection resets to the first result when the query or the ticket list changes, and scrolls into view (`block: 'nearest'`).
 - [x] The selected option has a 2 px inset outline as well as a background change, so it does not rely on colour. Section 91 asserts the outline is at least 3:1 against the option background in the light and dark admin themes.
+- [x] The window follows the dark admin schemes (classic dark, Midnight, violet dark). Section 93 asserts input text, placeholder, group heading, row, id, meta, active row and footer text at 4.5:1, the active-row ring at 3:1, and a dark window background in each scheme.
 - [x] Mouse behaviour is unchanged: clicking an option runs it; moving the pointer over one moves the selection there.
 
 #### Admin dark canvas (4.2.3)
