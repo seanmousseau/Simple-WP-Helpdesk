@@ -2082,6 +2082,23 @@ def test_33_csat_prompt(page: Page):
         portal_root(page).wait_for(timeout=10_000)
         check("CSAT once: closing again shows the widget again", page.locator("#swh-csat").is_visible())
 
+        # A busy reply (503) is shown in a live region and the stars stay clickable.
+        busy = "Please try again in a moment."
+        page.route("**/admin-ajax.php", lambda route: route.fulfill(
+            status=503, content_type="application/json",
+            body=json.dumps({"success": False, "data": {"message": busy}}))
+            if "swh_submit_csat" in (route.request.post_data or "") else route.continue_())
+        page.locator('.swh-csat-star[data-rating="3"]').click()
+        err = page.locator("#swh-csat .swh-csat-error")
+        with suppress(PlaywrightTimeoutError):
+            err.wait_for(timeout=4000)
+        check("CSAT busy: the 503 message is visible", err.count() == 1 and err.is_visible() and busy in err.inner_text(),
+              err.all_inner_texts() if err.count() else "no message")
+        check("CSAT busy: the message is an alert region", err.count() == 1 and err.get_attribute("role") == "alert")
+        check("CSAT busy: the widget stays and the stars are clickable",
+              page.locator("#swh-csat").is_visible() and page.locator('.swh-csat-star[data-rating="3"]').is_enabled())
+        page.unroute("**/admin-ajax.php")
+
     # ── Security boundary: invalid nonce and out-of-range ratings ────────────
 
     if ticket_id:
