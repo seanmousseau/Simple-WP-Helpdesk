@@ -102,11 +102,11 @@ class TicketVersionSeedTest extends DbTestCase {
 			wp_clear_scheduled_hook( 'swh_seed_missing_versions' ); // WP-Cron removes a single event before it runs it.
 			swh_process_seed_missing_versions();
 			++$runs;
-			$expect_more = $runs < (int) ceil( $missing / 1000 );
+			$expect_more = $runs < intdiv( $missing, 1000 ) + 1;
 			$this->assertSame( $expect_more, false !== wp_next_scheduled( 'swh_seed_missing_versions' ), "After run $runs" );
 			$this->assertSame( ! $expect_more ? '1' : false, get_option( 'swh_version_seeded_v1' ), "Flag after run $runs" );
 		}
-		$this->assertSame( (int) ceil( $missing / 1000 ), $runs );
+		$this->assertSame( intdiv( $missing, 1000 ) + 1, $runs, 'A last batch that is exactly full needs one more run to find nothing.' );
 		$this->assertSame( 0, $this->missing() );
 		$this->assertSame( array( '7' ), $this->version_rows( $ids[0] ), 'An existing row is not touched, and no second one is added.' );
 		$this->assertSame( array( '1' ), $this->version_rows( $ids[1] ) );
@@ -141,8 +141,9 @@ class TicketVersionSeedTest extends DbTestCase {
 		foreach ( array( '3', '9', '4' ) as $value ) {
 			$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $id, 'meta_key' => TicketVersion::META_KEY, 'meta_value' => $value ) );
 		}
-		$this->assertTrue( TicketVersion::claim( $id, 3 ) );
-		$this->assertSame( array( '4' ), $this->version_rows( $id ) );
+		$this->assertFalse( TicketVersion::claim( $id, 3 ), 'The highest version (9) is kept, so 3 is stale.' );
+		$this->assertTrue( TicketVersion::claim( $id, 9 ) );
+		$this->assertSame( array( '10' ), $this->version_rows( $id ) );
 	}
 
 	public function test_a_claim_on_a_row_that_is_no_longer_canonical_loses_and_removes_it(): void {
@@ -160,5 +161,24 @@ class TicketVersionSeedTest extends DbTestCase {
 		);
 		$this->assertFalse( TicketVersion::claim( $id, 3 ) );
 		$this->assertSame( array( '3' ), $this->version_rows( $id ) );
+	}
+
+	public function test_a_late_lower_row_never_throws_away_a_won_version(): void {
+		global $wpdb;
+		$id   = $this->bulk_tickets( 1 )[0];
+		$base = 100 + (int) $wpdb->get_var( "SELECT COALESCE( MAX( meta_id ), 0 ) FROM {$wpdb->postmeta}" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- No input.
+		// The higher row won a claim (1 to 2) before the lower row, from a slower seeder, committed with '1'.
+		$wpdb->insert( $wpdb->postmeta, array( 'meta_id' => $base + 1, 'post_id' => $id, 'meta_key' => TicketVersion::META_KEY, 'meta_value' => '2' ) );
+		$this->interleave(
+			'/^SELECT meta_id, meta_value FROM .*postmeta/i',
+			function () use ( $id, $base ): void {
+				$mysqli = $this->connection( 'late-seed' );
+				$mysqli->query( sprintf( "INSERT INTO %s (meta_id, post_id, meta_key, meta_value) VALUES (%d, %d, '%s', '1')", $GLOBALS['wpdb']->postmeta, $base, $id, TicketVersion::META_KEY ) );
+			}
+		);
+		$this->assertFalse( TicketVersion::claim( $id, 1 ), 'The stale reader must lose.' );
+		wp_cache_delete( $id, 'post_meta' );
+		$this->assertSame( array( '2' ), $this->version_rows( $id ), 'The won version survives, in one row.' );
+		$this->assertTrue( TicketVersion::claim( $id, 2 ) );
 	}
 }

@@ -10,7 +10,8 @@ use function wp_cache_delete;
 /**
  * Optimistic-concurrency version counter for helpdesk tickets.
  *
- * Wraps _swh_version post meta. Every change is ONE UPDATE (after one plain read of the row), so two
+ * Wraps _swh_version post meta. Every change is ONE UPDATE (after one plain read of the row; a claim reads
+ * once more afterwards to confirm it landed on the lowest row), so two
  * requests cannot both pass a check and then both write (#590):
  *
  * - claim() is the compare-and-set: the version moves from the one the caller
@@ -105,7 +106,8 @@ final class TicketVersion {
 	}
 
 	/**
-	 * Moves the version from $expected to $expected + 1 in one UPDATE (after one plain read of the row).
+	 * Moves the version from $expected to $expected + 1 in one UPDATE (after one plain read of the row, and
+	 * followed by one read that confirms the UPDATE landed on the lowest row).
 	 *
 	 * The WHERE clause holds the expected value, so the decision is the
 	 * database's, never a cached read. True when at least one row changed.
@@ -274,8 +276,12 @@ final class TicketVersion {
 			}
 		}
 		if ( $row['more'] ) {
-			// A seed race left duplicates: keep the lowest meta_id, so every process follows one counter.
-			self::delete_duplicates( $ticket_id, $row['id'] );
+			// A seed race left duplicates: keep the lowest meta_id (carrying the highest version), so every process follows one counter.
+			self::reduce_duplicates( $ticket_id );
+			$row = self::locate( $ticket_id );
+			if ( null === $row ) {
+				return null;
+			}
 		}
 		if ( ! self::is_canonical( $row['value'] ) ) {
 			// '0', '', NULL or text can never equal an expected version of at least 1 and breaks `+ 1`: rewrite it, keeping the number current() shows.
@@ -293,23 +299,101 @@ final class TicketVersion {
 	}
 
 	/**
-	 * Deletes the duplicate rows above the canonical one (autocommit, outside any transaction).
+	 * Reduces the ticket's version rows to the lowest meta_id without ever lowering the version.
+	 *
+	 * A higher row can already hold a won claim (its seeder committed first, a lower id committed
+	 * late), so deleting it blindly would throw that version away. Each try reads every row, first
+	 * raises the canonical row to the highest canonical value with a compare-and-set, then deletes
+	 * each duplicate only while it still holds the value read (autocommit, no transaction). A guarded
+	 * statement that changes nothing means another process wrote meanwhile: read again. After 3
+	 * tries it throws, so a caller never uses a ticket whose rows it could not reconcile.
 	 *
 	 * @param int $ticket_id Ticket post ID.
-	 * @param int $keep_id   The canonical (lowest) meta_id, which stays.
+	 * @throws \RuntimeException On a database error, or when the rows keep changing.
+	 */
+	private static function reduce_duplicates( int $ticket_id ): void {
+		global $wpdb;
+		for ( $try = 0; $try < 3; $try++ ) {
+			self::clear_db_error();
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC", $ticket_id, self::META_KEY ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared inline.
+			if ( self::db_failed() || ! is_array( $rows ) ) {
+				self::dedupe_failed( $ticket_id );
+			}
+			if ( count( $rows ) < 2 ) {
+				return;
+			}
+			$list = array();
+			foreach ( $rows as $row ) {
+				if ( is_object( $row ) ) {
+					$list[] = array(
+						'id'    => (int) ( $row->meta_id ?? 0 ),
+						'value' => isset( $row->meta_value ) ? (string) $row->meta_value : null,
+					);
+				}
+			}
+			$keep  = array_shift( $list );
+			$best  = null !== $keep && self::is_canonical( $keep['value'] ) ? (int) $keep['value'] : 0;
+			$raise = null;
+			foreach ( $list as $other ) {
+				if ( self::is_canonical( $other['value'] ) && (int) $other['value'] > $best ) {
+					$best  = (int) $other['value'];
+					$raise = (string) $best;
+				}
+			}
+			$settled = null !== $keep;
+			if ( $settled && null !== $raise && 1 > self::guarded_write( $ticket_id, 'UPDATE', $keep['id'], $keep['value'], $raise ) ) {
+				$settled = false;
+			}
+			foreach ( $settled ? $list : array() as $other ) {
+				if ( 1 > self::guarded_write( $ticket_id, 'DELETE', $other['id'], $other['value'], '' ) ) {
+					$settled = false;
+				}
+			}
+			wp_cache_delete( $ticket_id, 'post_meta' );
+			if ( $settled ) {
+				return;
+			}
+		}
+		self::dedupe_failed( $ticket_id );
+	}
+
+	/**
+	 * One UPDATE (to $new) or DELETE of a version row by primary key, only while it still holds $value.
+	 *
+	 * @param int         $ticket_id Ticket post ID.
+	 * @param string      $kind      'UPDATE' or 'DELETE'.
+	 * @param int         $meta_id   The row.
+	 * @param string|null $value     The value read; null matches a NULL column.
+	 * @param string      $target    The value an UPDATE writes (unused by a DELETE).
+	 * @return int Rows changed (0: another process wrote first).
 	 * @throws \RuntimeException On a database error.
 	 */
-	private static function delete_duplicates( int $ticket_id, int $keep_id ): void {
+	private static function guarded_write( int $ticket_id, string $kind, int $meta_id, ?string $value, string $target ): int {
 		global $wpdb;
 		self::clear_db_error();
-		$sql     = $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_id > %d", $ticket_id, self::META_KEY, $keep_id );
-		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
-		$failed  = false === $changed || self::db_failed();
-		wp_cache_delete( $ticket_id, 'post_meta' );
-		if ( $failed ) {
-			self::log( 'duplicate removal', $ticket_id );
-			throw new \RuntimeException( 'Ticket version duplicate removal failed.' );
+		$guard = null === $value ? 'meta_value IS NULL' : $wpdb->prepare( 'meta_value = %s', $value );
+		if ( 'UPDATE' === $kind ) {
+			$sql = $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND ", $target, $meta_id ) . $guard;
+		} else {
+			$sql = $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id = %d AND ", $meta_id ) . $guard;
 		}
+		$changed = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+		if ( false === $changed || self::db_failed() ) {
+			self::dedupe_failed( $ticket_id );
+		}
+		return (int) $changed;
+	}
+
+	/**
+	 * Logs the ticket ID and throws: the rows could not be reconciled.
+	 *
+	 * @param int $ticket_id Ticket post ID.
+	 * @return never
+	 * @throws \RuntimeException Always.
+	 */
+	private static function dedupe_failed( int $ticket_id ): void {
+		self::log( 'dedupe', $ticket_id );
+		throw new \RuntimeException( 'Ticket version dedupe failed.' );
 	}
 
 	/** Deletes one version row by primary key. A failure is logged and left for the next prepare_row() to clean up. */

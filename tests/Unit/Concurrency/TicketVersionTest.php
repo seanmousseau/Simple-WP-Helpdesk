@@ -416,10 +416,11 @@ final class TicketVersionTest extends TestCase {
 		$this->add_version_row( 43, '8' );
 
 		$this->assertSame( $lowest, TicketVersion::prepare_row( 42 ) );
-		$this->assertSame( array( '3' ), $this->version_rows( 42 ) );
+		$this->assertSame( array( '9' ), $this->version_rows( 42 ), 'One row, carrying the highest version.' );
 		$this->assertSame( array( '8' ), $this->version_rows( 43 ), 'Another ticket is untouched.' );
-		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
-		$this->assertSame( array( '4' ), $this->version_rows( 42 ) );
+		$this->assertFalse( TicketVersion::claim( 42, 3 ) );
+		$this->assertTrue( TicketVersion::claim( 42, 9 ) );
+		$this->assertSame( array( '10' ), $this->version_rows( 42 ) );
 	}
 
 	/**
@@ -445,5 +446,48 @@ final class TicketVersionTest extends TestCase {
 		$this->assertTrue( TicketVersion::claim( 42, 3, $id ) );
 		$this->assertCount( 1, $this->db->queries_like( 'UPDATE wp_postmeta' ) );
 		$this->assertSame( '4', $this->stored_version() );
+	}
+
+	public function test_a_late_lower_row_never_throws_away_a_won_version(): void {
+		// Row 10 committed late with '1'; row 11 was seeded first and already won a claim (1 to 2).
+		$this->add_version_row( 42, '1', 10 );
+		$this->add_version_row( 42, '2', 11 );
+
+		$this->assertSame( 10, TicketVersion::prepare_row( 42 ) );
+		$this->assertSame( array( '2' ), $this->version_rows( 42 ), 'One row, and the version did not go back.' );
+		$this->assertFalse( TicketVersion::claim( 42, 1 ), 'The stale reader loses: no second winner.' );
+		$this->assertTrue( TicketVersion::claim( 42, 2 ) );
+		$this->assertSame( array( '3' ), $this->version_rows( 42 ) );
+	}
+
+	public function test_a_duplicate_that_changes_while_it_is_reduced_is_read_again(): void {
+		$this->add_version_row( 42, '1', 10 );
+		$this->add_version_row( 42, '2', 11 );
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, 'DELETE FROM wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = '5' WHERE meta_id = 11" ); // Another process claimed on it.
+			}
+		};
+		TicketVersion::prepare_row( 42 );
+		$this->assertSame( array( '5' ), $this->version_rows( 42 ), 'The newer value is kept, not deleted.' );
+	}
+
+	public function test_rows_that_keep_changing_are_a_logged_database_error_not_a_guess(): void {
+		$this->add_version_row( 42, '1', 10 );
+		$this->add_version_row( 42, '2', 11 );
+		$n                      = 2;
+		$this->db->before_query = function ( string $sql ) use ( &$n ): void {
+			if ( str_starts_with( $sql, 'DELETE FROM wp_postmeta' ) ) {
+				$this->db->pdo->exec( 'UPDATE wp_postmeta SET meta_value = ' . ( ++$n + 10 ) . ' WHERE meta_id = 11' );
+			}
+		};
+		try {
+			TicketVersion::prepare_row( 42 );
+			$this->fail( 'Expected an exception.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'dedupe', $this->log() );
+			$this->assertStringContainsString( '(ticket 42)', $this->log() );
+		}
 	}
 }

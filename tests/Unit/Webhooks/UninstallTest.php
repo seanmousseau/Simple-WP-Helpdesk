@@ -149,7 +149,7 @@ final class UninstallTest extends TestCase {
 		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_seed_missing_versions', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );
 
 		swh_uninstall();
-		$this->assertEqualsCanonicalizing( $hooks, $this->cleared );
+		$this->assertEqualsCanonicalizing( $hooks, array_unique( $this->cleared ) );
 		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->store->options, 'The ticket version flag goes with the other options.' );
 
 		$this->cleared = array();

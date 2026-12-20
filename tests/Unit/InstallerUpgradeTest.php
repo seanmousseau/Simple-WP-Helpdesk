@@ -45,6 +45,12 @@ final class InstallerUpgradeTest extends TestCase {
 	/** @var int|false What the ticket version backfill INSERT returns. */
 	public $seed_result = 0;
 
+	/** @var list<int> The tickets the backfill SELECT finds without a version row. */
+	public array $seed_ids = array();
+
+	/** @var bool The backfill SELECT fails. */
+	public bool $seed_select_fails = false;
+
 	/** @var string Scheduling this hook fails (wp_schedule_event returns false). */
 	private string $unschedulable = '';
 
@@ -64,6 +70,8 @@ final class InstallerUpgradeTest extends TestCase {
 		$this->schedule_calls   = array();
 		$this->single_events    = array();
 		$this->seed_result      = 0;
+		$this->seed_ids         = array();
+		$this->seed_select_fails = false;
 		$this->added_caps       = array();
 		$this->meta             = array();
 		$this->orphans          = array();
@@ -102,7 +110,12 @@ final class InstallerUpgradeTest extends TestCase {
 			public function esc_like( string $t ): string {
 				return $t;
 			}
-			public function get_col() {
+			public function get_col( string $q = '' ) {
+				if ( str_contains( $q, 'NOT EXISTS' ) ) {
+					$this->test->record_query( $q );
+					$this->last_error = $this->test->seed_select_fails ? 'Lookup failed' : '';
+					return $this->test->seed_select_fails ? array() : $this->test->seed_ids;
+				}
 				return array();
 			}
 			public function get_results( string $q ) {
@@ -291,42 +304,74 @@ final class InstallerUpgradeTest extends TestCase {
 
 	public function test_a_failed_backfill_leaves_the_flag_unset(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
-		$this->seed_result = false;
-		$before            = time();
+		$before = time();
+
+		// The SELECT fails.
+		$this->seed_select_fails = true;
 		swh_process_seed_missing_versions();
 		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
 		$this->assertCount( 1, $this->single_events, 'A failure runs again.' );
 		$this->assertGreaterThanOrEqual( $before + 60, $this->single_events[0][1] );
 
-		// A full batch means more may be left: no flag, one more run.
-		$this->scheduled = array();
-		$this->seed_result = 1000;
+		// The INSERT fails.
+		$this->scheduled         = array();
+		$this->seed_select_fails = false;
+		$this->seed_ids          = array( 5, 6 );
+		$this->seed_result       = false;
 		swh_process_seed_missing_versions();
 		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
 		$this->assertCount( 2, $this->single_events );
 
+		// A full batch means more may be left: no flag, one more run.
+		$this->scheduled   = array();
+		$this->seed_ids    = range( 1, 1000 );
+		$this->seed_result = 1000;
+		swh_process_seed_missing_versions();
+		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
+		$this->assertCount( 3, $this->single_events );
+
 		// A short batch finishes.
 		$this->scheduled = array();
-		$this->seed_result = 999;
+		$this->seed_ids  = range( 1, 999 );
 		swh_process_seed_missing_versions();
 		$this->assertSame( '1', $this->options->options['swh_version_seeded_v1'] ?? null );
-		$this->assertCount( 2, $this->single_events, 'Nothing scheduled after the last batch.' );
+		$this->assertCount( 3, $this->single_events, 'Nothing scheduled after the last batch.' );
 	}
 
-	public function test_the_backfill_statement_is_one_limited_insert_select_of_missing_rows(): void {
+	public function test_the_backfill_reads_first_and_then_inserts_the_found_ids_in_one_statement(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
-		$this->seed_result = 7;
-		$this->assertSame( 7, swh_seed_missing_versions( 25 ) );
-		$sql = array_values( array_filter( $this->queries, static fn( $q ) => str_starts_with( ltrim( $q ), 'INSERT INTO wp_postmeta' ) ) );
-		$this->assertCount( 1, $sql );
-		$this->assertStringContainsString( 'NOT EXISTS', $sql[0] );
-		$this->assertStringContainsString( 'ORDER BY p.ID LIMIT 25', $sql[0] );
+		$this->seed_ids = array( 7, 9, 12 );
+		$this->assertSame( 3, swh_seed_missing_versions( 25 ) );
+		$this->assertCount( 2, $this->queries );
+		$this->assertStringStartsWith( 'SELECT p.ID', $this->queries[0] );
+		$this->assertStringContainsString( 'NOT EXISTS', $this->queries[0] );
+		$this->assertStringContainsString( 'ORDER BY p.ID LIMIT 25', $this->queries[0] );
+		$this->assertStringStartsWith( 'INSERT INTO wp_postmeta', $this->queries[1] );
+		$this->assertStringNotContainsString( 'SELECT', $this->queries[1], 'The insert reads nothing.' );
+		$this->assertSame( 3, substr_count( $this->queries[1], '_swh_version' ) );
+
+		$this->queries  = array();
+		$this->seed_ids = array();
+		$this->assertSame( 0, swh_seed_missing_versions( 25 ) );
+		$this->assertCount( 1, $this->queries, 'Nothing found, nothing inserted.' );
 	}
 
 	public function test_the_seeding_flag_and_event_are_removed_on_uninstall_and_reset(): void {
+		$cleared = array();
+		WP_Mock::userFunction(
+			'wp_clear_scheduled_hook',
+			array(
+				'return' => function ( $hook ) use ( &$cleared ) {
+					$cleared[] = $hook;
+					return 0;
+				},
+			)
+		);
 		$this->options->seed( 'swh_version_seeded_v1', '1' );
+		// swh_delete_all_settings() is what a factory reset and the uninstall both call.
 		swh_delete_all_settings();
 		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->options->options );
+		$this->assertContains( 'swh_seed_missing_versions', $cleared, 'A reset must not leave the backfill event behind.' );
 	}
 
 	public function test_up_to_date_site_does_not_schedule_in_the_routine(): void {

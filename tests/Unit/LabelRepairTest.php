@@ -172,6 +172,7 @@ final class LabelRepairTest extends TestCase {
 			)
 		);
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => 1 ) );
+		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => 0 ) );
 		WP_Mock::userFunction( 'wp_mail', array( 'return' => $this->fail_mail() ) );
 	}
 
