@@ -1638,6 +1638,29 @@ function swh_render_api_keys_section(): void {
 			</div>
 		</div>
 	</div>
+
+	<?php /* Delete confirmation modal. Reused for every delete click; revoked keys only. */ ?>
+	<div
+		id="swh-apikey-delete-modal"
+		class="swh-apikey-modal swh-apikey-modal--delete"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="swh-apikey-delete-heading"
+		aria-describedby="swh-apikey-delete-desc"
+		hidden>
+		<div class="swh-apikey-modal-backdrop" data-swh-apikey-backdrop></div>
+		<div class="swh-apikey-modal-dialog" role="document">
+			<h2 id="swh-apikey-delete-heading"><?php esc_html_e( 'Delete key permanently?', 'simple-wp-helpdesk' ); ?></h2>
+			<p id="swh-apikey-delete-desc">
+				<strong id="swh-apikey-delete-target-label"></strong>
+				<?php esc_html_e( 'This removes the record. It cannot be undone.', 'simple-wp-helpdesk' ); ?>
+			</p>
+			<div class="swh-apikey-modal-footer">
+				<button type="button" class="button" id="swh-apikey-delete-cancel"><?php esc_html_e( 'Cancel', 'simple-wp-helpdesk' ); ?></button>
+				<button type="button" class="button button-link-delete" id="swh-apikey-delete-confirm"><?php esc_html_e( 'Delete', 'simple-wp-helpdesk' ); ?></button>
+			</div>
+		</div>
+	</div>
 	<?php
 }
 
@@ -1697,6 +1720,14 @@ function swh_render_api_key_row( array $entry ): void {
 					);
 					?>
 				</span>
+				<button
+					type="button"
+					class="button button-link-delete swh-api-key-delete-btn"
+					data-swh-apikey-id="<?php echo esc_attr( $id ); ?>"
+					data-swh-apikey-label="<?php echo esc_attr( $label ); ?>"
+					aria-label="<?php echo esc_attr( sprintf( /* translators: %s: API key label. */ __( 'Delete revoked key %s', 'simple-wp-helpdesk' ), $label ) ); ?>">
+					<?php esc_html_e( 'Delete', 'simple-wp-helpdesk' ); ?>
+				</button>
 			<?php else : ?>
 				<button
 					type="button"
@@ -1788,6 +1819,11 @@ function swh_api_keys_enqueue( $hook ): void {
 				'noKeysDesc'       => __( 'Generate your first key above to start using the /swh/v1 REST API.', 'simple-wp-helpdesk' ),
 				'generated'        => __( 'API key generated successfully.', 'simple-wp-helpdesk' ),
 				'revoked'          => __( 'API key revoked.', 'simple-wp-helpdesk' ),
+				'delete'           => __( 'Delete', 'simple-wp-helpdesk' ),
+				'deleting'         => __( 'Deleting…', 'simple-wp-helpdesk' ),
+				/* translators: %s is the API key label. */
+				'deleteAria'       => __( 'Delete revoked key %s', 'simple-wp-helpdesk' ),
+				'deleted'          => __( 'API key deleted.', 'simple-wp-helpdesk' ),
 			),
 		)
 	);

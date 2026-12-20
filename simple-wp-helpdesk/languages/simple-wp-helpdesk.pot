@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T15:29:37+00:00\n"
+"POT-Creation-Date: 2026-12-20T16:06:47+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -266,7 +266,7 @@ msgid "Failed to send test email."
 msgstr ""
 
 #: admin/class-settings.php:92
-#: admin/class-settings.php:1783
+#: admin/class-settings.php:1814
 #: admin/class-ticket-editor.php:382
 #: admin/class-webhooks-ui.php:116
 msgid "Network error. Please try again."
@@ -507,7 +507,7 @@ msgstr ""
 
 #: admin/class-settings.php:627
 #: admin/class-ticket-editor.php:330
-#: admin/class-ticket-list.php:154
+#: admin/class-ticket-list.php:163
 #: assets/dist/admin-inbox.js:5
 #: assets/src/admin-inbox/components/MetaRow.jsx:69
 msgid "Unassigned"
@@ -1286,8 +1286,8 @@ msgid "Scope"
 msgstr ""
 
 #: admin/class-settings.php:1479
-#: admin/class-settings.php:1665
-#: admin/class-settings.php:1781
+#: admin/class-settings.php:1688
+#: admin/class-settings.php:1812
 msgid "Read"
 msgstr ""
 
@@ -1296,8 +1296,8 @@ msgid "list and view tickets"
 msgstr ""
 
 #: admin/class-settings.php:1483
-#: admin/class-settings.php:1664
-#: admin/class-settings.php:1782
+#: admin/class-settings.php:1687
+#: admin/class-settings.php:1813
 msgid "Read + Write"
 msgstr ""
 
@@ -1318,7 +1318,7 @@ msgid "Leave blank to use the default (60 / min). Accepts 1 to 10000."
 msgstr ""
 
 #: admin/class-settings.php:1508
-#: admin/class-settings.php:1771
+#: admin/class-settings.php:1802
 msgid "Generate API key"
 msgstr ""
 
@@ -1351,12 +1351,12 @@ msgid "Created"
 msgstr ""
 
 #: admin/class-settings.php:1533
-#: admin/class-settings.php:1787
+#: admin/class-settings.php:1818
 msgid "No API keys yet"
 msgstr ""
 
 #: admin/class-settings.php:1534
-#: admin/class-settings.php:1788
+#: admin/class-settings.php:1819
 msgid "Generate your first key above to start using the /swh/v1 REST API."
 msgstr ""
 
@@ -1378,7 +1378,7 @@ msgid "Generated API key (copy now — you will not see this again)"
 msgstr ""
 
 #: admin/class-settings.php:1594
-#: admin/class-settings.php:1766
+#: admin/class-settings.php:1797
 #: admin/class-webhooks-ui.php:101
 #: admin/class-webhooks-ui.php:321
 msgid "Copy"
@@ -1390,6 +1390,7 @@ msgstr ""
 
 #: admin/class-settings.php:1603
 #: admin/class-settings.php:1636
+#: admin/class-settings.php:1659
 #: admin/class-webhooks-ui.php:252
 #: admin/class-webhooks-ui.php:328
 #: admin/class-webhooks-ui.php:345
@@ -1422,82 +1423,118 @@ msgid "Revoking %s will immediately disable any integration using it. This canno
 msgstr ""
 
 #: admin/class-settings.php:1637
-#: admin/class-settings.php:1774
+#: admin/class-settings.php:1805
 msgid "Revoke key"
 msgstr ""
 
-#: admin/class-settings.php:1667
-#: admin/class-settings.php:1778
+#: admin/class-settings.php:1653
+msgid "Delete key permanently?"
+msgstr ""
+
+#: admin/class-settings.php:1656
+msgid "This removes the record. It cannot be undone."
+msgstr ""
+
+#. translators: %s: API key label.
+#: admin/class-settings.php:1660
+#: admin/class-settings.php:1729
+#: admin/class-settings.php:1822
+#: admin/class-webhooks-ui.php:70
+#: assets/dist/admin-inbox.js:1
+#: assets/dist/views-settings.js:1
+#: assets/src/admin-inbox/components/ViewManager.jsx:174
+#: assets/src/views-settings/ViewsSettingsPage.jsx:128
+msgid "Delete"
+msgstr ""
+
+#: admin/class-settings.php:1690
+#: admin/class-settings.php:1809
 msgid "default (60/min)"
 msgstr ""
 
 #. translators: %d: requests per minute.
 #. translators: %d is the rate-limit override.
-#: admin/class-settings.php:1670
-#: admin/class-settings.php:1780
+#: admin/class-settings.php:1693
+#: admin/class-settings.php:1811
 #, php-format
 msgid "%d / min"
 msgstr ""
 
-#: admin/class-settings.php:1679
-#: admin/class-settings.php:1777
+#: admin/class-settings.php:1702
+#: admin/class-settings.php:1808
 #: admin/class-webhooks-ui.php:63
 msgid "Never"
 msgstr ""
 
 #. translators: %s: revoked-at date string.
 #. translators: %s is the revoked-at date string.
-#: admin/class-settings.php:1695
-#: admin/class-settings.php:1776
+#: admin/class-settings.php:1718
+#: admin/class-settings.php:1807
 #, php-format
 msgid "Revoked %s"
 msgstr ""
 
 #. translators: %s: API key label.
 #. translators: %s is the API key label.
-#: admin/class-settings.php:1710
-#: admin/class-settings.php:1786
+#: admin/class-settings.php:1728
+#: admin/class-settings.php:1825
+#, php-format
+msgid "Delete revoked key %s"
+msgstr ""
+
+#. translators: %s: API key label.
+#. translators: %s is the API key label.
+#: admin/class-settings.php:1741
+#: admin/class-settings.php:1817
 #, php-format
 msgid "Revoke key %s"
 msgstr ""
 
-#: admin/class-settings.php:1715
-#: admin/class-settings.php:1773
+#: admin/class-settings.php:1746
+#: admin/class-settings.php:1804
 msgid "Revoke"
 msgstr ""
 
-#: admin/class-settings.php:1767
+#: admin/class-settings.php:1798
 #: admin/class-webhooks-ui.php:102
 msgid "Copied!"
 msgstr ""
 
-#: admin/class-settings.php:1768
+#: admin/class-settings.php:1799
 msgid "Copy failed — select the field and copy manually."
 msgstr ""
 
-#: admin/class-settings.php:1769
+#: admin/class-settings.php:1800
 msgid "API key copied to clipboard."
 msgstr ""
 
-#: admin/class-settings.php:1770
+#: admin/class-settings.php:1801
 msgid "Generating…"
 msgstr ""
 
-#: admin/class-settings.php:1772
+#: admin/class-settings.php:1803
 msgid "Revoking…"
 msgstr ""
 
-#: admin/class-settings.php:1784
+#: admin/class-settings.php:1815
 #: admin/class-webhooks-ui.php:117
 msgid "Something went wrong."
 msgstr ""
 
-#: admin/class-settings.php:1789
+#: admin/class-settings.php:1820
 msgid "API key generated successfully."
 msgstr ""
 
-#: admin/class-settings.php:1790
+#: admin/class-settings.php:1821
 msgid "API key revoked."
+msgstr ""
+
+#: admin/class-settings.php:1823
+msgid "Deleting…"
+msgstr ""
+
+#: admin/class-settings.php:1826
+msgid "API key deleted."
 msgstr ""
 
 #: admin/class-site-health.php:29
@@ -1825,42 +1862,60 @@ msgstr ""
 msgid "Assigned To"
 msgstr ""
 
-#: admin/class-ticket-list.php:152
+#: admin/class-ticket-list.php:143
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/TicketRow.jsx:101
+msgid "Unread"
+msgstr ""
+
+#: admin/class-ticket-list.php:148
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/TicketRow.jsx:26
+msgid "SLA breach"
+msgstr ""
+
+#: admin/class-ticket-list.php:150
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/TicketRow.jsx:27
+msgid "SLA warning"
+msgstr ""
+
+#: admin/class-ticket-list.php:161
 #: src/Admin/WebhooksAjax.php:755
 msgid "Unknown"
 msgstr ""
 
-#: admin/class-ticket-list.php:288
+#: admin/class-ticket-list.php:297
 msgid "You are not assigned to this ticket."
 msgstr ""
 
 #. translators: %s: ticket status label
-#: admin/class-ticket-list.php:368
+#: admin/class-ticket-list.php:377
 #, php-format
 msgid "Set Status: %s"
 msgstr ""
 
 #. translators: 1: number of tickets updated, 2: new status label
-#: admin/class-ticket-list.php:454
+#: admin/class-ticket-list.php:463
 #, php-format
 msgid "%1$s ticket(s) updated to status: %2$s"
 msgstr ""
 
-#: admin/class-ticket-list.php:480
+#: admin/class-ticket-list.php:489
 msgid "All Statuses"
 msgstr ""
 
-#: admin/class-ticket-list.php:496
+#: admin/class-ticket-list.php:505
 #: includes/class-installer.php:648
 msgid "All Categories"
 msgstr ""
 
-#: admin/class-ticket-list.php:510
+#: admin/class-ticket-list.php:519
 msgid "All Priorities"
 msgstr ""
 
 #. translators: %d: number of tickets with unread client replies
-#: admin/class-ticket-list.php:605
+#: admin/class-ticket-list.php:614
 #, php-format
 msgid "%d ticket with unread client reply"
 msgid_plural "%d tickets with unread client replies"
@@ -1948,14 +2003,6 @@ msgstr ""
 
 #: admin/class-webhooks-ui.php:69
 msgid "New secret"
-msgstr ""
-
-#: admin/class-webhooks-ui.php:70
-#: assets/dist/admin-inbox.js:1
-#: assets/dist/views-settings.js:1
-#: assets/src/admin-inbox/components/ViewManager.jsx:174
-#: assets/src/views-settings/ViewsSettingsPage.jsx:128
-msgid "Delete"
 msgstr ""
 
 #. translators: %s: webhook label.
@@ -3153,44 +3200,49 @@ msgstr ""
 msgid "Route"
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:84
+#: src/Admin/ApiKeysAjax.php:86
 msgid "Label is required."
 msgstr ""
 
 #. translators: %d: Maximum label length.
-#: src/Admin/ApiKeysAjax.php:90
+#: src/Admin/ApiKeysAjax.php:92
 #, php-format
 msgid "Label must be %d characters or fewer."
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:96
+#: src/Admin/ApiKeysAjax.php:98
 msgid "Scope must be \"read\" or \"write\"."
 msgstr ""
 
 #. translators: 1: minimum rate limit, 2: maximum rate limit.
-#: src/Admin/ApiKeysAjax.php:102
+#: src/Admin/ApiKeysAjax.php:104
 #, php-format
 msgid "Rate limit must be between %1$d and %2$d, or blank for the default."
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:112
+#: src/Admin/ApiKeysAjax.php:114
 msgid "Could not generate API key."
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:135
+#: src/Admin/ApiKeysAjax.php:137
+#: src/Admin/ApiKeysAjax.php:160
 msgid "Invalid key id."
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:140
+#: src/Admin/ApiKeysAjax.php:142
 msgid "Could not revoke key — it may already be revoked or no longer exist."
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:153
+#: src/Admin/ApiKeysAjax.php:164
+msgid "Only revoked keys can be deleted."
+msgstr ""
+
+#: src/Admin/ApiKeysAjax.php:177
 #: src/Admin/WebhooksAjax.php:865
 msgid "Security check failed."
 msgstr ""
 
-#: src/Admin/ApiKeysAjax.php:156
+#: src/Admin/ApiKeysAjax.php:180
 msgid "You do not have permission to manage API keys."
 msgstr ""
 
@@ -3668,21 +3720,6 @@ msgstr ""
 #: assets/src/admin-inbox/components/TicketRow.jsx:77
 #, js-format
 msgid "Select ticket #%d"
-msgstr ""
-
-#: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/TicketRow.jsx:101
-msgid "Unread"
-msgstr ""
-
-#: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/TicketRow.jsx:26
-msgid "SLA breach"
-msgstr ""
-
-#: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/TicketRow.jsx:27
-msgid "SLA warning"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5

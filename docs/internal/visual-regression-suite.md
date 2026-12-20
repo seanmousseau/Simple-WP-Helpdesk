@@ -56,6 +56,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `06-antispam-recaptcha-enterprise` | Settings → Anti-Spam (reCAPTCHA Enterprise) | Threshold row visible |
 | `06-antispam-turnstile` | Settings → Anti-Spam (Turnstile) | — |
 | `07-integrations` | Settings → Integrations | Inbound webhook URL + secret, API keys, outbound webhooks section |
+| `07-apikeys-revoked` | Settings → Integrations → API keys (v4.2.3) | One active key and one revoked key. Only the revoked row shows **Delete**. Also capture the "Delete key permanently?" dialog. Light and classic dark |
 | `07-webhooks-table` | Settings → Integrations → Outbound webhooks | At least two webhooks: one enabled, one paused |
 | `07-webhooks-log` | Same, Deliveries open on one webhook | Delivered, failed and queued rows visible |
 | `07-webhooks-secret` | Same, after saving a new webhook | Shown-once secret dialog. The secret is real: mask or crop it before the image is saved, keep the visual output folder out of version control, and delete the test webhook or choose **New secret** after the capture |

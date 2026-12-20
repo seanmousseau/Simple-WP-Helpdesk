@@ -6063,6 +6063,66 @@ def test_75_integrations_tab(page: Page):
     check("integrations tab #472: inbound_secret no longer on Email Templates tab",
           page.locator('#tab-emails input[name="swh_inbound_secret"]').count() == 0)
 
+    # v4.2.3: revoked API keys can be deleted; active keys cannot.
+    from rest_helpers import create_api_key, revoke_all_test_keys
+    key = create_api_key(page, scope="read", label="test_75_delete_key")
+    kid = key["id"]
+    row = page.locator(f"tr[data-swh-apikey-id='{kid}']")
+    check("75 api keys: active key has no Delete button",
+          row.locator(".swh-api-key-delete-btn").count() == 0)
+
+    # Server refuses an active key regardless of the UI.
+    nonce = page.evaluate("window.swhApiKeys && window.swhApiKeys.nonce")
+    refused = page.evaluate(
+        """async ([id, nonce]) => {
+            const r = await fetch(swhApiKeys.ajaxUrl, {
+                method: 'POST', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: new URLSearchParams({action: 'swh_api_key_delete', _nonce: nonce, id: id}),
+            });
+            const j = await r.json();
+            return {status: r.status, code: j.data && j.data.code};
+        }""",
+        [kid, nonce],
+    )
+    check("75 api keys: direct AJAX delete of an active key -> 400",
+          refused["status"] == 400 and refused["code"] == "swh_apikey_delete_failed",
+          f"got {refused}")
+    check("75 api keys: active key row survives the refused delete", row.count() == 1)
+
+    row.locator(".swh-api-key-revoke-btn").click()
+    page.wait_for_selector("#swh-apikey-revoke-modal", state="visible", timeout=3000)
+    page.click("#swh-apikey-revoke-confirm")
+    page.wait_for_selector("#swh-apikey-revoke-modal", state="hidden", timeout=3000)
+    delete_btn = row.locator(".swh-api-key-delete-btn")
+    check("75 api keys: revoked row shows a Delete button", delete_btn.count() == 1)
+    check("75 api keys: only the revoked row has Delete",
+          page.locator(".swh-api-key-row:not(.swh-api-key-row--revoked) .swh-api-key-delete-btn").count() == 0)
+
+    # Modal is keyboard accessible: opens with focus inside, Esc closes and
+    # focus returns to the opener.
+    delete_btn.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="visible", timeout=3000)
+    page.wait_for_timeout(200)
+    check("75 api keys: delete modal moves focus to Cancel",
+          page.evaluate("document.activeElement && document.activeElement.id") == "swh-apikey-delete-cancel")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="hidden", timeout=3000)
+    check("75 api keys: Esc returns focus to the Delete button",
+          page.evaluate("document.activeElement.classList.contains('swh-api-key-delete-btn')"))
+    check("75 api keys: Esc left the row in place", row.count() == 1)
+
+    delete_btn.click()
+    page.wait_for_selector("#swh-apikey-delete-modal", state="visible", timeout=3000)
+    page.click("#swh-apikey-delete-confirm")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="hidden", timeout=3000)
+    check("75 api keys: confirmed delete removes the row", row.count() == 0)
+    if page.locator("tr[data-swh-apikey-id]").count() == 0:
+        check("75 api keys: emptied table shows the 'No API keys yet' row",
+              page.locator(".swh-api-keys-empty-row").count() == 1)
+    revoke_all_test_keys(page)
+
     screenshot(page, "75_integrations_tab")
     wp_logout(page)
 
