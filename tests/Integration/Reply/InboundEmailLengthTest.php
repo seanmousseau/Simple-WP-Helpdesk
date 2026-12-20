@@ -25,6 +25,9 @@ class InboundEmailLengthTest extends DbTestCase {
 	/** @var list<string> Subjects of the mails wp_mail() was asked to send. */
 	private array $mails = array();
 
+	/** @var list<string> Bodies of those mails. */
+	private array $bodies = array();
+
 	/** @var string */
 	private string $previous_error_log = '';
 
@@ -34,11 +37,13 @@ class InboundEmailLengthTest extends DbTestCase {
 		$this->previous_error_log = (string) ini_get( 'error_log' );
 		ini_set( 'error_log', '/dev/null' );
 		update_option( 'swh_inbound_secret', 'CLAUDE-TEST-secret' );
-		$this->mails = array();
+		$this->mails  = array();
+		$this->bodies = array();
 		add_filter(
 			'pre_wp_mail',
 			function ( $short, $atts ) {
-				$this->mails[] = (string) $atts['subject'];
+				$this->mails[]  = (string) $atts['subject'];
+				$this->bodies[] = (string) $atts['message'];
 				return true;
 			},
 			10,
@@ -96,6 +101,9 @@ class InboundEmailLengthTest extends DbTestCase {
 		$this->assertStringStartsWith( 'aaaa', $stored );
 		$this->assertCount( 1, $this->mails, 'Staff are notified once.' );
 		$this->assertSame( 'Open', get_post_meta( $ticket, '_ticket_status', true ), 'The ticket reopens as for a normal reply.' );
+		$this->assertCount( 1, $this->bodies );
+		$this->assertStringContainsString( '[Message shortened: the original was 70001', $this->bodies[0], 'Staff are told the message was shortened.' );
+		$this->assertLessThan( 70001, strlen( $this->bodies[0] ), 'The mail is bounded, not the full original.' );
 	}
 
 	public function test_a_body_at_the_limit_is_saved_whole(): void {
@@ -104,6 +112,9 @@ class InboundEmailLengthTest extends DbTestCase {
 		$this->receive( str_repeat( 'a', 65535 ) );
 
 		$this->assertSame( str_repeat( 'a', 65535 ), $this->stored( $ticket ) );
+		$this->assertCount( 1, $this->bodies );
+		$this->assertStringNotContainsString( 'Message shortened', $this->bodies[0] );
+		$this->assertStringContainsString( str_repeat( 'a', 65535 ), $this->bodies[0], 'The mail carries the whole message.' );
 	}
 
 	public function test_the_cut_never_splits_a_utf8_character(): void {
