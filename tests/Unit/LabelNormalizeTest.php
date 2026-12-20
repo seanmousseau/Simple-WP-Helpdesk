@@ -37,6 +37,7 @@ final class LabelNormalizeTest extends TestCase {
 			'german'             => array( 'Überfällig', 'überfällig' ),
 			'french'             => array( 'Élevée', 'élevée' ),
 			'greek capitals ending in sigma' => array( 'ΚΛΕΙΣΤΟΣ', 'κλειστοσ' ),
+			'both sigma forms in one label' => array( 'ΣΤΟΣ  ß-ΚΛΕΙΣΤΟΣ', 'στοσ_ß_κλειστοσ' ),
 			'empty'              => array( '', '' ),
 			'invalid utf-8'      => array( "clos\xE9d", '' ),
 		);

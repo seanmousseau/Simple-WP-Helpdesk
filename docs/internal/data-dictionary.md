@@ -131,7 +131,7 @@ Per-user data stored in `wp_usermeta`.
 | `swh_hidden_global_views` | array | List of global view ids the user has hidden from their left rail. Managed via `ViewsRepository::set_hidden_for_user()`. | `edit_posts` (self) | 4.0.0 (#352) |
 | `swh_default_view` | string | The view id the user opens by default. | `edit_posts` (self) | 4.0.0 |
 
-**Removed by:** uninstall (when delete-on-uninstall is on), for every user, with `delete_metadata( 'user', 0, $key, '', true )` on each of the three keys (4.2.3). The keys carry no site prefix, so on multisite they are network-wide and one call covers all users. The factory reset keeps them: they are user data. Ticket categories (the `helpdesk_category` terms) are removed by uninstall the same way and kept by the factory reset.
+**Removed by:** uninstall (when delete-on-uninstall is on), for every user, with `delete_metadata( 'user', 0, $key, '', true )` on each of the three keys (4.2.3). The keys carry no site prefix, so on multisite the view meta keys are network-wide and one call covers all users. The factory reset keeps them: they are user data. Ticket categories (the `helpdesk_category` terms) are removed by uninstall the same way and kept by the factory reset. On multisite, category terms belong to one site, so uninstall removes only the current site's.
 
 ## Options
 

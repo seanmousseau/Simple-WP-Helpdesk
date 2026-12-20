@@ -15,7 +15,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
 | Integration (wp-phpunit) | `make test-integration` (`tests/Integration/`) | Real WordPress on a real MySQL/MariaDB: REST permission callbacks, real queries, and race tests on `DbTestCase` (`interleave()` for deterministic races, `run_pair()` for two concurrent processes). Not in the per-push gate. Setup and the race-test guide: `tests/Integration/README.md`. | seconds, plus the installer |
-| Playwright E2E | `make e2e` / `make e2e-docker` | 87 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
+| Playwright E2E | `make e2e` / `make e2e-docker` | 94 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
 `make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
@@ -158,7 +158,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 
 ## Playwright test taxonomy
 
-87 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
+94 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
 
 | # | Name | Marks |
 |---|------|-------|
@@ -250,6 +250,10 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 90 | reports_csat_tile | slow |
 | 93 | admin_dark_contrast | slow |
 | 94 | portal_dark_contrast | slow |
+| 95 | settings_reflow_375 | |
+| 97 | portal_v2_guards | |
+| 98 | ticket_files_lifecycle | |
+| 99 | reply_length_limit | |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
 
@@ -258,6 +262,14 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 Sections 93 (admin) and 94 (portal) measure WCAG contrast from computed styles with `testing/scripts/contrast_helpers.py`: `contrast_ratio(page, selector, nth=, large=)` returns `(ratio, fg, effective_bg)` (walks ancestors to the first opaque `background-color`, compositing translucent layers; background images are ignored), `assert_contrast(...)` reports a named element with its measured values, and `sweep_contrast(...)` checks every visible text element in a scope. Text needs 4.5:1 (3:1 for large text, and for borders, icons and focus rings). The helper self-test on known pairs (white on `#767676` = 4.54 passes, `#777777` = 4.48 fails) runs unconditionally at the start of 93.
 
 Every named-element assertion is a hard check: a failure names the selector, both colours and the measured ratio. There is no known-failure gate. Run `pytest scripts/test_helpdesk_pw.py -k "test_93 or test_94"` to run just these sections.
+
+### v4.2.3 sections 97–99 — portal, ticket files, reply limit
+
+- **97 portal v2 guards:** a reply to a Closed ticket is refused (409); at 375 px the attachment chip fits, downloads under its original name and the closed notice and stored rating do not scroll sideways; portal v2 close and reopen refuse a wrong-state request, a filled honeypot and an expired link with 403 and change nothing.
+- **98 ticket files lifecycle:** a link still downloads after the uploads folder moves when a `swh_file_search_dirs` folder holds it (a wrong token stays 403, a foreign name 404); trashing keeps a ticket's files, deleting it for good deletes its own and its replies' files and keeps a file another ticket still lists; a merged source's old link keeps the original name.
+- **99 reply length and Site Health:** a 70,000-byte reply is refused on REST v1 (400, `data.errors.body`), in the admin editor, the portal and the classic reopen, and exactly 65,535 bytes is stored with backslashes intact; a damaged attachment list shows in Site Health with the ticket's edit link.
+
+Run `pytest scripts/test_helpdesk_pw.py -k "test_97 or test_98 or test_99"` to run just these sections.
 
 ### v4.1.0 sections 76–82 — REST surface
 

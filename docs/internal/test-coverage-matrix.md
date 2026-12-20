@@ -440,3 +440,21 @@ Each 4.2.2 fix has a PHPUnit test next to its code. The release-level checks:
 | Webhook delivery result is settled under a renewed claim; a pause mark is re-read before sending (#587, #623) | N/A | N/A | ✓ `DeliveriesTest::test_a_reclaim_before_settle_writes_anything_keeps_the_reclaim_result`, `test_a_sweep_between_settle_and_its_meta_write_finds_a_fresh_claim_and_keeps_the_result`, `test_settle_takes_the_claim_again_under_a_new_time`; `DispatcherTest::test_a_pause_and_resume_after_the_claim_is_not_sent` | N/A | N/A |
 | Webhook pause mark survives settle; events stored across a pause and resume are dropped (#587, #623) | N/A | N/A | ✓ `DeliveriesTest::test_a_pause_mark_written_during_settle_is_not_overwritten_and_the_row_is_not_requeued`; `DispatcherTest::test_an_event_stored_across_a_pause_and_resume_is_not_sent`, `test_a_queued_delivery_older_than_resumed_at_fails_paused`, `test_a_delivery_created_in_the_same_second_as_the_resume_is_sent`, `test_resuming_notes_the_time_and_an_active_webhook_keeps_its_old_events` | N/A | N/A |
 | Webhook small fixes: bulk pause, orphan meta sweep, resend outcome, Referer case (#587, #623) | N/A | N/A | ✓ `DeliveriesTest::test_pausing_with_1000_queued_deliveries_uses_few_queries`, `test_fail_queued_stores_the_reason_before_it_changes_the_status`, `test_orphan_delivery_meta_is_swept`; `WebhooksAjaxTest::test_a_resend_whose_copy_cron_already_failed_with_http_400_reports_success_not_paused`; `TransportTest::test_a_lower_case_referer_header_from_a_filter_is_removed` | N/A | N/A |
+
+## Appendix — v4.2.3 portal, tickets and files (PR 6)
+
+Each fix has a PHPUnit test next to its code; the browser-visible ones are in Playwright sections 97, 98 and 99. The E2E section count is now 94 (`SECTIONS` in `testing/scripts/test_helpdesk_pw.py`).
+
+| Surface | L1 | L2 | L3 | L4 | L5 |
+|---|---|---|---|---|---|
+| Reply over 64 KB refused in the admin, portal, inbox drawer and REST; an over-long inbound email is saved shortened (#593) | N/A | ✓ `RepliesControllerTest`, `TicketControllerTest` | ✓ `InsertHelpdeskReplyTest`; integration `ReplyLengthTest`, `ReplyBackslashTest`, `InboundEmailLengthTest` | ✓ test_99 | N/A |
+| Portal v2 attachment chips and the Closed-ticket Reopen notice (#596) | N/A | N/A | ✓ `PortalV2RenderTest` | ✓ test_97 (375 px) | N/A |
+| Portal v2 close and reopen: anti-spam, wrong-state and expired-link refusals | ✓ `RateLimitKeyInvariantTest`, `TokenComparisonInvariantTest` | N/A | ✓ `PortalReplyPathsTest` | ✓ test_97 | N/A |
+| A closed ticket is rated once; reopening clears the rating; the CSAT tile skips merged tickets | N/A | N/A | ✓ `CsatAjaxTest`; integration `CsatOnceTest` | P test_33, test_90 | N/A |
+| Ticket files found after the uploads folder moved or the site became multisite (`swh_file_search_dirs`) | ✓ `FileProxyInvariantTest` | N/A | ✓ `FileAccessTest` | ✓ test_98 | N/A |
+| Permanent delete and emptying the trash delete ticket files | N/A | N/A | ✓ `DataDeletionTest`; integration `PermanentDeleteTest` | ✓ test_98 | N/A |
+| Damaged attachment list shown in Site Health | N/A | N/A | ✓ `SiteHealthTest`, `DataDeletionTest` | ✓ test_99 | N/A |
+| Uninstall removes personal views and ticket categories | N/A | N/A | ✓ `DataDeletionTest` | N/A | N/A |
+| Merge keeps reply and note HTML; a merged source's file link keeps its original name | N/A | N/A | ✓ `MergeTicketsTest` | ✓ test_98 | N/A |
+| Greek labels ending in sigma match whatever the case | N/A | N/A | ✓ `LabelNormalizeTest`, `LabelRepairTest` | N/A | N/A |
+| Retention logs a failed trim once; a reply is parked; the orphan cursor keeps ticket and reply positions apart | N/A | N/A | ✓ `DataDeletionTest::test_a_failed_trim_is_logged_once`, `test_a_reply_whose_file_cannot_be_deleted_is_parked_and_keeps_its_marker`, `test_the_orphan_cursor_keeps_ticket_and_reply_positions_apart` | N/A | N/A |
