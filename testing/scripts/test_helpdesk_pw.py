@@ -2909,6 +2909,44 @@ def test_43_ticket_merge(page: Page):
         _remove_test_files(merge_file)
 
 
+def _legacy_indicator_checks(page: Page, tag: str, ticket_id, *, sla: str = "", unread: bool = False) -> None:
+    """Legacy list (?legacy=1) status cell: SLA badge and "Unread" marker text, contrast in light and classic-dark.
+
+    sla is "breach", "warn" or "" (none); unread says whether the Unread marker must show.
+    """
+    saved_theme = _get_flat_option("swh_admin_theme")
+    saved_color = wpcli(f"user meta get {ADMIN_USER} admin_color").strip()
+    row = f"#the-list tr.post-{ticket_id}"
+    try:
+        for combo, theme in (("light", "light"), ("classic-dark", "dark")):
+            wpcli(f"option update swh_admin_theme {theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+            _navigate_admin_list(page)
+            if not page.locator(row).count():
+                page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&legacy=1&s={ticket_id}")
+                page.wait_for_selector("#the-list, .no-items")
+            cell = page.locator(f"{row} td.column-ticket_status")
+            text = cell.inner_text() if cell.count() else ""
+            full = cell.text_content() if cell.count() else ""
+            want = {"breach": "SLA breach", "warn": "SLA warning"}.get(sla)
+            check(f"{tag} legacy list {combo}: status cell shows {want or 'no SLA badge'}",
+                  (want in text) if want else ("SLA" not in text), f"cell text: {text!r}")
+            check(f"{tag} legacy list {combo}: Unread text {'present' if unread else 'absent'}",
+                  ("Unread" in (full or "")) == unread, f"cell textContent: {full!r}")
+            if want:
+                ch.assert_contrast(page, f"{tag} legacy list {combo}: SLA badge text >= 4.5:1",
+                                   f"{row} .swh-badge-sla-{sla}")
+            if unread:
+                dot = ch.effective_background(page, f"{row} .swh-unread-dot")
+                canvas = ch.effective_background(page, f"{row} td.column-ticket_status")
+                r = _rgb_ratio(dot, canvas)
+                check(f"{tag} legacy list {combo}: unread dot >= 3:1 against the row", r >= 3,
+                      f"{dot} on {canvas} = {r:.2f}")
+    finally:
+        wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved_color or 'fresh'}")
+
+
 def test_44_sla_breach_detection(page: Page):
     print("\n[44] SLA Breach Detection — hourly cron, _ticket_sla_status (#128)")
 
@@ -2968,6 +3006,12 @@ def test_44_sla_breach_detection(page: Page):
               "swh-sla-breach" in row_classes,
               f"row classes: {row_classes!r}")
         screenshot(page, "54_sla_breach_row")
+        _legacy_indicator_checks(page, "sla breach", sla_ticket_id, sla="breach")
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status warn")
+        _legacy_indicator_checks(page, "sla warn", sla_ticket_id, sla="warn")
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status ''")
+        _legacy_indicator_checks(page, "sla none", sla_ticket_id)
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status breach")
 
         # Q10: warning time not earlier than breach time -> notice on the settings screen.
         settings_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-settings"
@@ -3530,6 +3574,8 @@ def test_50_unread_badge(page: Page):
               f"badge text: {badge_text!r}")
 
     screenshot(page, "60_unread_badge_visible")
+    wpcli(f"post meta update {ticket_id} _ticket_sla_status ''")
+    _legacy_indicator_checks(page, "unread badge", ticket_id, unread=True)
 
     # Open the ticket in the editor — this should clear the unread flag.
     _navigate_ticket_editor(page, ticket_id)
@@ -3576,6 +3622,9 @@ def test_51_unread_row_highlight(page: Page):
           f"row classes: {row_class!r}")
 
     screenshot(page, "62_unread_row_highlighted")
+
+    wpcli(f"post meta update {ticket_id} _ticket_sla_status ''")
+    _legacy_indicator_checks(page, "unread highlight", ticket_id, unread=True)
 
     # Open the ticket to clear the flag.
     _navigate_ticket_editor(page, ticket_id)

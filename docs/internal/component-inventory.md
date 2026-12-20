@@ -406,6 +406,8 @@ relying on colour alone.
 
 **Inbox row indicators (4.2.3).** An unread row (`.is-unread`) has a dot (`.swh-inbox-row-unread-dot`, 8 px, `--swh-primary`, light blue in classic dark) before the title with a visually hidden "Unread" (`.screen-reader-text`), and a bold title (`.swh-inbox-row-title-text`, which truncates while the dot and pill keep their size). An SLA state shows a pill `swh-badge swh-badge-sla-warn|breach` with the words "SLA warning" or "SLA breach". `swh-shared.css` is not loaded on the inbox page, so `admin-inbox/style.scss` gives the pill its own shape and colour pair (the shared `--swh-color-*` tokens, with the same values as fallbacks). `test_96` checks the pill text at 4.5:1 and the dot at 3:1 in light, classic dark and violet dark.
 
+**Legacy list indicators (4.2.3).** The `ticket_status` cell of the `WP_List_Table` list shows `.swh-unread-dot` (8 px, `--swh-color-primary`, `aria-hidden`) followed by a visually hidden "Unread" when `_swh_unread` is `1`, then the status badge, then `swh-badge swh-badge-sla-warn|breach` ("SLA warning" or "SLA breach") from `_ticket_sla_status`. Rows `.swh-sla-warn` and `.swh-sla-breach` get a 3 px left border in `--swh-color-warning` or `--swh-color-danger` (`swh-rtl.css` flips it to the right). The shared `.swh-badge` styles load on this page, so no new badge CSS.
+
 ## v4.1 primitives
 
 ### Report change chip (`.swh-report-delta`)

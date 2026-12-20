@@ -118,6 +118,7 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `settings/07-webhooks-table`, `settings/07-webhooks-log` and `settings/07-webhooks-secret` (also the violet theme)
 - every settings tab (`settings/01-general` to `settings/10-tools`), in classic dark, Midnight and violet dark: text, form controls, buttons, "Existing keys" heading, API-key and webhook dialogs (v4.2.3)
 - `admin/inbox-unread-sla` (4.2.3): the new inbox with one unread row carrying an "SLA breach" pill and one read row with "SLA warning", in light, classic dark and violet dark: dot, bold title and pill text readable
+- `admin/legacy-list-unread-sla` (4.2.3): the legacy list (`?legacy=1`) with one unread row, one "SLA breach" row and one "SLA warning" row, in light and classic dark: dot, badge text and left border readable; RTL shows the border on the right
 - `admin/inbox-light` (capture `inbox-dark`), and `admin/inbox-violet-dark` (4.2.3): odd, even and selected rows readable
 - `admin/editor-open` (capture `editor-open-dark`), in classic dark, Midnight and violet dark (4.2.3): heading, metabox titles, client / technician / note bubbles with meta and timestamp readable
 - `portal/submit-form` (capture `submit-form-dark`)

@@ -134,6 +134,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 
 - [x] A row and its checkbox show a 2px solid focus ring when reached with the keyboard (`:focus-visible`), in light, classic dark, Midnight and violet light and dark. The ring is inset (`outline-offset: -2px`), so the list's `overflow` cannot clip it. It is `#005fcc` in light (the rule reads `--swh-color-focus`, which is not defined on the inbox page, so the fallback applies), `#93c5fd` in classic dark and `--swh-primary` in violet, each at least 3:1 against the row, including the hovered and selected rows. Section 62 checks it.
 - [x] (4.2.3) Unread and SLA state never ride on colour alone. An unread row has a dot with visually hidden text "Unread" and a bold title; the SLA pill says "SLA warning" or "SLA breach". Pill text is at least 4.5:1 and the dot at least 3:1 against the row in light, classic dark and violet dark. `test_96` checks it.
+- [x] (4.2.3) The legacy list (`?legacy=1`) status cell carries the same signals: `swh-unread-dot` (aria-hidden) plus visually hidden "Unread", and `swh-badge swh-badge-sla-warn|breach` reading "SLA warning" or "SLA breach". Rows `swh-sla-warn` and `swh-sla-breach` add a token left border as a secondary cue only. Badge text is at least 4.5:1 and the dot at least 3:1 in light and classic dark. `test_44`, `test_50` and `test_51` check it.
 
 #### Inbox drawer (`.swh-drawer`)
 

@@ -139,7 +139,16 @@ function swh_ticket_column_content( $column, $post_id ) {
 		case 'ticket_status':
 			$status      = swh_get_string_meta( $post_id, '_ticket_status' );
 			$status_slug = sanitize_title( $status );
+			if ( '1' === swh_get_string_meta( $post_id, '_swh_unread' ) ) {
+				echo '<span class="swh-unread-dot" aria-hidden="true"></span><span class="screen-reader-text">' . esc_html__( 'Unread', 'simple-wp-helpdesk' ) . '</span> ';
+			}
 			echo '<span class="swh-badge swh-badge-' . esc_attr( $status_slug ) . '">' . esc_html( $status ) . '</span>';
+			$sla = swh_get_string_meta( $post_id, '_ticket_sla_status' );
+			if ( 'breach' === $sla ) {
+				echo ' <span class="swh-badge swh-badge-sla-breach">' . esc_html__( 'SLA breach', 'simple-wp-helpdesk' ) . '</span>';
+			} elseif ( 'warn' === $sla ) {
+				echo ' <span class="swh-badge swh-badge-sla-warn">' . esc_html__( 'SLA warning', 'simple-wp-helpdesk' ) . '</span>';
+			}
 			break;
 		case 'ticket_priority':
 			$priority = swh_get_string_meta( $post_id, '_ticket_priority' );
