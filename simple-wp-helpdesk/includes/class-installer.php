@@ -474,19 +474,24 @@ function swh_uninstall() {
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
 	// Remove upload protection files and directory.
 	// Paths are derived entirely from wp_get_upload_dir() + hardcoded suffixes — not user input.
-	$upload_dir   = wp_get_upload_dir();
-	$swh_dir      = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk';
-	$real_swh_dir = realpath( $swh_dir );
-	// Decide from what is on disk, not from this call alone: a retry after a partial failure
-	// starts with $files_left false, but the file that could not be deleted is still there.
-	if ( $real_swh_dir && swh_uploads_folder_has_files( $real_swh_dir ) ) {
-		$files_left = true;
-	}
-	if ( $real_swh_dir && $files_left ) {
-		// A file could not be deleted. Without these two files the folder would be open to the web.
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
-		error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
-	} elseif ( $real_swh_dir ) {
+	// Every folder a ticket file can be in (see swh_file_search_dirs()), so none is left half-open.
+	foreach ( swh_file_search_dirs() as $uploads_base ) {
+		$real_swh_dir = realpath( trailingslashit( $uploads_base ) . 'swh-helpdesk' );
+		if ( ! $real_swh_dir ) {
+			continue;
+		}
+		// Decide from what is on disk, not from this call alone: a retry after a partial failure
+		// starts with $files_left false, but the file that could not be deleted is still there.
+		$folder_has_files = swh_uploads_folder_has_files( $real_swh_dir );
+		if ( $folder_has_files ) {
+			$files_left = true;
+		}
+		if ( $folder_has_files || $files_left ) {
+			// A file could not be deleted. Without these two files the folder would be open to the web.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
+			error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
+			continue;
+		}
 		$htaccess = $real_swh_dir . DIRECTORY_SEPARATOR . '.htaccess';
 		$index    = $real_swh_dir . DIRECTORY_SEPARATOR . 'index.php';
 		// Confirm files are within the expected directory before removing.

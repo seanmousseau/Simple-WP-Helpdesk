@@ -168,6 +168,19 @@ Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are n
 
 > ⚠️ Anyone who can manage webhooks can make your server send requests to these hosts. Add only hosts you control.
 
+### `swh_file_search_dirs`
+
+*Since 4.2.3.* Add an uploads folder where older ticket files can still be found, for example after you moved the uploads folder.
+
+```php
+add_filter( 'swh_file_search_dirs', function( array $dirs ): array {
+    $dirs[] = '/var/www/old-uploads'; // Holds a swh-helpdesk/ folder.
+    return $dirs;
+} );
+```
+
+**Parameters:** `$dirs` (array) — uploads folders, the current one first. Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that folder. A later folder is used only when the file does not exist in the earlier ones.
+
 ---
 
 ## Actions

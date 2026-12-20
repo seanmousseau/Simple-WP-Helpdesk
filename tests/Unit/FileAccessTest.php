@@ -41,6 +41,13 @@ final class FileAccessTest extends TestCase {
 
 	private string $saved_error_log = '';
 
+	/** Uploads folder that wp_get_upload_dir() reports now (the main site's inside switch_to_blog). */
+	private string $uploads_in_use = '';
+
+	private string $main_uploads = '';
+
+	private bool $multisite = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		require_once __DIR__ . '/_csat_absint_stub.php';
@@ -52,6 +59,9 @@ final class FileAccessTest extends TestCase {
 		$GLOBALS['wpdb']  = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-fileaccess-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
+		$this->uploads_in_use = $this->uploads;
+		$this->main_uploads   = $this->uploads . '-main';
+		$this->multisite      = false;
 		$this->staff      = false;
 		$this->token_days = 90;
 		$this->restricted = false;
@@ -85,10 +95,21 @@ final class FileAccessTest extends TestCase {
 			'get_post_field'      => fn( $f, $id ) => 0,
 			'maybe_unserialize'   => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			'wp_get_upload_dir'   => fn() => array(
-				'basedir' => $this->uploads,
+				'basedir' => $this->uploads_in_use,
 				'baseurl' => 'https://example.com/up',
 			),
 			'trailingslashit'     => fn( $s ) => rtrim( $s, '/' ) . '/',
+			'is_multisite'        => fn() => $this->multisite,
+			'get_main_site_id'    => fn() => 1,
+			'get_current_blog_id' => fn() => 2,
+			'switch_to_blog'      => function ( $id ) {
+				$this->uploads_in_use = $this->main_uploads;
+				return true;
+			},
+			'restore_current_blog' => function () {
+				$this->uploads_in_use = $this->uploads;
+				return true;
+			},
 			'__'                  => fn( $s ) => $s,
 			'get_comments'        => fn( $args = array() ) => array_keys( array_filter( $this->comment_meta, fn( $m ) => isset( $m['_swh_reply_orignames'] ) ) ),
 			'get_comment_meta'    => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
@@ -98,6 +119,7 @@ final class FileAccessTest extends TestCase {
 		}
 		$this->saved_error_log = (string) ini_get( 'error_log' );
 		ini_set( 'error_log', $this->uploads . '.log' );
+		swh_file_search_dirs( true );
 	}
 
 	protected function tearDown(): void {
@@ -114,6 +136,87 @@ final class FileAccessTest extends TestCase {
 		@rmdir( $this->uploads . '/swh-helpdesk' );
 		@rmdir( $this->uploads );
 		@unlink( $this->uploads . '.log' );
+		$this->remove_tree( $this->main_uploads );
+		$this->remove_tree( WP_CONTENT_DIR );
+		$this->remove_tree( $this->uploads . '-outside' );
+	}
+
+	private function remove_tree( string $dir ): void {
+		if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+			return;
+		}
+		foreach ( scandir( $dir ) ?: array() as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$path = $dir . '/' . $entry;
+			is_dir( $path ) && ! is_link( $path ) ? $this->remove_tree( $path ) : unlink( $path );
+		}
+		rmdir( $dir );
+	}
+
+	private function put( string $uploads, string $name, string $content ): string {
+		is_dir( $uploads . '/swh-helpdesk' ) || mkdir( $uploads . '/swh-helpdesk', 0755, true );
+		file_put_contents( $uploads . '/swh-helpdesk/' . $name, $content );
+		return (string) realpath( $uploads . '/swh-helpdesk/' . $name );
+	}
+
+	private function allowed_ticket(): void {
+		$this->ticket( 5, 'tok', array( '_ticket_attachments' => array( 'https://example.com/up/swh-helpdesk/old.txt' ) ) );
+	}
+
+	public function test_a_file_left_in_the_default_uploads_folder_is_found_after_the_uploads_folder_was_renamed(): void {
+		$real = $this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'x' );
+		$this->allowed_ticket();
+		swh_file_search_dirs( true );
+		$r = swh_resolve_file_request( 5, 'old.txt', 'tok' );
+		$this->assertSame( 200, $r['status'] );
+		$this->assertSame( $real, $r['path'] );
+	}
+
+	public function test_a_file_in_the_main_site_folder_is_found_for_a_subsite(): void {
+		$real = $this->put( $this->main_uploads, 'old.txt', 'x' );
+		$this->allowed_ticket();
+		$this->multisite = true;
+		swh_file_search_dirs( true );
+		$r = swh_resolve_file_request( 5, 'old.txt', 'tok' );
+		$this->assertSame( 200, $r['status'] );
+		$this->assertSame( $real, $r['path'] );
+	}
+
+	public function test_the_current_folder_wins_when_the_name_exists_in_both(): void {
+		$current = $this->put( $this->uploads, 'old.txt', 'new' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'old' );
+		swh_file_search_dirs( true );
+		$this->assertSame( $current, swh_locate_plugin_file( 'old.txt' ) );
+	}
+
+	public function test_a_candidate_folder_that_is_a_symlink_out_of_the_tree_is_refused(): void {
+		$outside = $this->uploads . '-outside';
+		mkdir( $outside, 0755, true );
+		file_put_contents( $outside . '/secret.txt', 'secret' );
+		// The current folder has a link to a file outside the tree; the fallback has a real copy.
+		symlink( $outside . '/secret.txt', $this->uploads . '/swh-helpdesk/old.txt' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'copy' );
+		swh_file_search_dirs( true );
+		// The link exists, so the fallback is not consulted (and the link is refused).
+		$this->assertSame( '', swh_locate_plugin_file( 'old.txt' ) );
+	}
+
+	public function test_a_name_that_is_not_a_bare_file_name_is_never_located(): void {
+		$this->put( $this->uploads, 'a.txt', 'x' );
+		foreach ( array( '', '.', '..', '../a.txt', 'sub/a.txt', 'sub\\a.txt', "a.txt\0" ) as $name ) {
+			$this->assertSame( '', swh_locate_plugin_file( $name ), json_encode( $name ) );
+		}
+	}
+
+	public function test_the_filter_can_add_a_folder(): void {
+		$extra = $this->uploads . '-extra';
+		$real  = $this->put( $extra, 'old.txt', 'x' );
+		\WP_Mock::onFilter( 'swh_file_search_dirs' )->with( array( $this->uploads, WP_CONTENT_DIR . '/uploads' ) )->reply( array( $this->uploads, $extra ) );
+		swh_file_search_dirs( true );
+		$this->assertSame( $real, swh_locate_plugin_file( 'old.txt' ) );
+		$this->remove_tree( $extra );
 	}
 
 	private function ticket( int $id, string $token = 'tok', array $meta = array() ): void {

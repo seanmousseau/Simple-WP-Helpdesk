@@ -96,6 +96,7 @@ final class DataDeletionTest extends TestCase {
 		$this->log = $this->uploads . '.log';
 		ini_set( 'error_log', $this->log );
 
+		WP_Mock::userFunction( 'is_multisite', array( 'return' => false ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
@@ -226,6 +227,7 @@ final class DataDeletionTest extends TestCase {
 		foreach ( $stubs as $name => $callback ) {
 			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
 		}
+		swh_file_search_dirs( true );
 	}
 
 	protected function tearDown(): void {
@@ -625,6 +627,23 @@ final class DataDeletionTest extends TestCase {
 		$this->run_retention( 'attachments' );
 		$this->assertCount( 11, $this->remaining(), 'This job deletes files, never tickets.' );
 		$this->assert_only_files_left( array( 20, 50, 51 ) );
+	}
+
+	public function test_retention_deletes_a_file_that_lives_in_a_fallback_folder(): void {
+		$fallback = WP_CONTENT_DIR . '/uploads/swh-helpdesk';
+		mkdir( $fallback, 0755, true );
+		touch( $fallback . '/moved.txt' );
+		swh_file_search_dirs( true );
+		$this->add_post( 1, self::OLD, array( '_ticket_email' => 'a@example.com', '_ticket_attachments' => array( self::URL . 'swh-helpdesk/moved.txt' ) ), '', 'helpdesk_ticket', 'publish' );
+		$this->run_retention( 'attachments' );
+		$this->assertFileDoesNotExist( $fallback . '/moved.txt', 'The file in the fallback folder is deleted with its ticket.' );
+		// Nothing outside the tree is touched by the same list.
+		foreach ( swh_file_search_dirs() as $dir ) {
+			$this->assertDirectoryExists( $dir );
+		}
+		rmdir( $fallback );
+		rmdir( WP_CONTENT_DIR . '/uploads' );
+		rmdir( WP_CONTENT_DIR );
 	}
 
 	/** Tickets merged by an earlier version both list the file. */

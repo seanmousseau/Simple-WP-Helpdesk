@@ -144,6 +144,12 @@ If you write the receiving service, read [Receiving webhooks](developer/webhooks
 
 ---
 
+## Old attachments say "File not found" after I moved the uploads folder or went multisite
+
+The plugin looks for ticket files in the current uploads folder, then in `wp-content/uploads` and, on multisite, in the main site's uploads folder and `wp-content/blogs.dir/<id>/files`. If the files are somewhere else, add that folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. The folder must contain a `swh-helpdesk/` folder with the files. Files are served only from inside it.
+
+---
+
 ## Rate limiting is blocking legitimate users
 
 The default cooldown is 30 seconds per action per IP. Clients who reply again too soon see "Please wait a moment before submitting again." and can resend after that. On sites behind a load balancer or CDN that sends a shared IP, all users may share one rate limit bucket.

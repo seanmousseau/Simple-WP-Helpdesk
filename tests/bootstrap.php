@@ -24,6 +24,8 @@ define( 'MINUTE_IN_SECONDS', 60 );
 define( 'SWH_PLUGIN_DIR', dirname( __DIR__ ) . '/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_URL', 'https://example.com/wp-content/plugins/simple-wp-helpdesk/' );
 define( 'SWH_PLUGIN_FILE', SWH_PLUGIN_DIR . 'simple-wp-helpdesk.php' );
+// A content folder of its own, so the uploads-folder fallbacks can be tested on disk.
+define( 'WP_CONTENT_DIR', sys_get_temp_dir() . '/swh-wp-content-' . getmypid() );
 define( 'SWH_VERSION', '4.2.2' );
 define( 'SWH_REPLY_MAX_BYTES', 65535 );
 

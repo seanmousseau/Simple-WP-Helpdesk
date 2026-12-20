@@ -82,6 +82,7 @@ Enumerated from `grep -rn "apply_filters(\s*['\"]swh_" simple-wp-helpdesk/`:
 | `swh_email_headers` | `(string[] $headers, string $to, string $subject) -> string[]` | Add or replace email headers. Canonical place to add Reply-To, BCC, or X-* headers. | pre-3.0 | 4.0 (removal target: 5.0) | `includes/class-email.php` |
 | `swh_sla_open_statuses` | `(string[] $statuses) -> string[]` | Statuses considered "open" by the SLA cron. | post-3.0 | — | `includes/class-cron.php` |
 | `swh_webhook_allowed_hosts` | `(string[] $hosts) -> string[]` | Hosts that outbound webhooks may reach over HTTP or at a private address. Exact match, default empty. See `security-model.md`. | 4.2.0 | — | `src/Webhooks/UrlGuard.php` |
+| `swh_file_search_dirs` | `(string[] $dirs) -> string[]` | Uploads folders searched for ticket files, current one first. Each must hold a `swh-helpdesk/` folder; files are served only from inside it. See `contract-file-uploads.md`. | 4.2.3 | — | `includes/class-ticket.php` |
 
 **Webhook storage (4.2.1, #586):** no hook changed. `swh_webhook_failed` does not fire for a failure that could not be stored (a `queue_full` refusal that cannot be saved removes the delivery instead). `Deliveries` methods now return `bool` or throw `RuntimeException` codes on database errors; see `contract-cron.md`.
 

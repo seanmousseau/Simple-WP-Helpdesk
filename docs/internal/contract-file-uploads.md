@@ -135,6 +135,20 @@ An attachment list that cannot be read (for example after a plain search and rep
 
 ---
 
+## Where files are looked up
+
+*Since 4.2.3.* After the uploads folder was renamed or moved, or a site became multisite, older files can still sit in another uploads folder. `swh_file_search_dirs()` lists the folders, once per request: (1) the current `wp_get_upload_dir()['basedir']`; (2) on multisite, the main site's uploads folder and `wp-content/blogs.dir/<blog id>/files`; (3) `wp-content/uploads`; (4) anything added through the `swh_file_search_dirs` filter. Folders that do not exist and duplicates (by `realpath()`) are dropped.
+
+`swh_locate_plugin_file( $name )` decides where an already authorised name lives. It runs after the access decision (`swh_ticket_has_file()` by name, token, expiry, internal-note and parked rules), which is unchanged.
+
+1. The name must be a bare file name: no path separator, no `..`, no NUL, and `basename()` leaves it unchanged. Anything else is refused before the filesystem is touched.
+2. Folders are tried in list order. A later folder is consulted only when the path does not exist in the earlier ones. A path that exists but resolves outside its `swh-helpdesk/` folder (a link out of the tree) is refused and the search stops.
+3. The `realpath()` of the file must be inside the `realpath()` of that folder's `swh-helpdesk/` (`swh_file_is_inside()`).
+
+The same list is used by the file fingerprint, by `swh_resolve_upload_url()` (so retention, permanent delete and the REST reply delete find a file in a fallback folder) and by the uninstall clean-up of the folder guard files. Fallback folders are searched only for the plugin's own `swh-helpdesk/` files, never for a Media Library file.
+
+---
+
 ## Path safety
 
 The single most-attacked surface in any file-serving plugin. Hard rules:

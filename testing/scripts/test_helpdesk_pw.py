@@ -8893,6 +8893,67 @@ def test_99_reply_length_limit(page: Page):
         _clear_rate_limits()
 
 
+def test_98_ticket_files_lifecycle(page: Page):
+    """v4.2.3 PR 6 — ticket files: an old file is still found in a folder added through swh_file_search_dirs (Task 6.8).
+
+    Tasks 6.9 and 6.13 add the permanent-delete and merged-name checks here.
+    """
+    print("\n[98] Ticket files lifecycle (uploads-folder fallback)")
+
+    uploads = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    moved_root = f"{WP_PATH}/wp-content/claude-test-98-moved"
+    mu_file = f"{WP_PATH}/wp-content/mu-plugins/claude-test-98-search-dirs.php"
+    name = "claude-test-98-0123456789abcdef.txt"
+    ticket_id = ""
+    moved = False
+    try:
+        ticket_id = _make_ticket_with_file("CLAUDE-TEST-files-98 fixture", name, "claude test 98")
+        check("98 files: fixture ticket with a stored file", ticket_id.isdigit(), f"got {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        link = _file_link(ticket_id, name)
+        check("98 files: the client link is built", "swh_file=" in link, link)
+        wp_logout(page)
+        _clear_rate_limits()
+        check("98 files: the client link downloads before the move", _anon_status(page, link) == 200)
+
+        # Move the folder out of the uploads folder: the link no longer finds it.
+        check("98 files: folder moved away", _upload_dir_exec(f"mkdir -p {moved_root} && mv {uploads} {moved_root}/swh-helpdesk"))
+        moved = True
+        _clear_rate_limits()
+        check("98 files: a moved folder nobody told about gives 404", _anon_status(page, link) == 404)
+
+        # Tell the plugin where it went, through a must-use plugin.
+        snippet = (
+            "<?php add_filter( 'swh_file_search_dirs', function ( $d ) { $d[] = '" + moved_root + "'; return $d; } );"
+        )
+        check("98 files: search-dirs snippet written", _upload_dir_exec(
+            f"mkdir -p {WP_PATH}/wp-content/mu-plugins && cat > {mu_file} <<'PHPEOF'\n{snippet}\nPHPEOF"))
+        _clear_rate_limits()
+        ctx = page.context.browser.new_context()
+        try:
+            r = ctx.request.get(link)
+            check("98 files: the client link downloads from the added folder", r.status == 200, f"HTTP {r.status}")
+            check("98 files: the content is the stored file", "claude test 98" in r.text(), r.text()[:80])
+        finally:
+            ctx.close()
+        # The access decision is unchanged: a wrong token still gets 403, an unlisted name 404.
+        bad = link.replace("token=", "token=x")
+        check("98 files: a wrong token is still refused (403)", _anon_status(page, bad) == 403)
+        other = link.replace(name, "claude-test-98-other.txt")
+        check("98 files: a name the ticket does not own is still 404", _anon_status(page, other) == 404)
+    finally:
+        _upload_dir_exec(f"rm -f {mu_file}")
+        if moved:
+            _upload_dir_exec(f"mv {moved_root}/swh-helpdesk {uploads} && rmdir {moved_root}")
+        restored = _upload_dir_exec(f"test -f {uploads}/{name} && test ! -e {mu_file} && test ! -e {moved_root}")
+        check("98 files: the folder is restored and the snippet removed", restored)
+        _remove_test_files(name)
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -8985,6 +9046,7 @@ SECTIONS = [
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
     test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
+    test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593); Task 6.10 adds the Site Health checks
     test_28_cleanup,                  # 28 — always last
 ]

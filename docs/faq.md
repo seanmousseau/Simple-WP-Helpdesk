@@ -140,6 +140,10 @@ The shortcodes `[submit_ticket]` and `[helpdesk_portal]` work in any block-edito
 
 The ticket editor in the admin is currently the classic post editor, not Gutenberg. This is intentional — Gutenberg's autosave and revision behaviors don't fit the helpdesk-reply pattern well.
 
+### I moved my uploads folder or turned the site into a multisite. Are old ticket files lost?
+
+No. The plugin also looks in the default `wp-content/uploads` folder and, on multisite, in the main site's uploads folder and `wp-content/blogs.dir`. For any other place, add the folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. Access rules do not change: a link still needs a valid token.
+
 ### Can I integrate with Slack / Teams / Discord / Zapier?
 
 Not natively: there are no built-in Slack, Microsoft Teams, Discord or Zapier integrations, and none are planned. Connect them through what the plugin already provides:

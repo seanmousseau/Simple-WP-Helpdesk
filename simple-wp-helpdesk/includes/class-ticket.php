@@ -50,6 +50,95 @@ function swh_file_is_inside( string $real_path, string $real_dir ): bool {
 }
 
 /**
+ * Lists the uploads folders that may hold the plugin's `swh-helpdesk/` folder, best first.
+ *
+ * The current uploads folder comes first. After the uploads folder was renamed, or the site
+ * became multisite, older files can still be in the main site's folder, in
+ * `wp-content/blogs.dir/<id>/files` or in `wp-content/uploads`. The list is built once per
+ * request. Folders that do not exist are left out, and so are duplicates (compared by realpath).
+ * Only decides WHERE an already authorised file lives; it never grants access.
+ *
+ * @since 4.2.3
+ * @param bool $refresh True to build the list again (tests, or after the uploads folder moved).
+ * @return string[] Real paths of the uploads folders.
+ */
+function swh_file_search_dirs( bool $refresh = false ): array {
+	static $cache = null;
+	static $for   = '';
+	$base         = (string) wp_get_upload_dir()['basedir'];
+	// Built once per request; built again only if the current uploads folder is another one now.
+	if ( null !== $cache && ! $refresh && $for === $base ) {
+		return $cache;
+	}
+	$dirs    = array( $base );
+	$content = defined( 'WP_CONTENT_DIR' ) ? rtrim( (string) WP_CONTENT_DIR, '/\\' ) : '';
+	if ( is_multisite() ) {
+		$main = (int) get_main_site_id();
+		if ( get_current_blog_id() !== $main ) {
+			switch_to_blog( $main );
+			$dirs[] = (string) wp_get_upload_dir()['basedir'];
+			restore_current_blog();
+		}
+		if ( '' !== $content ) {
+			$dirs[] = $content . '/blogs.dir/' . get_current_blog_id() . '/files';
+		}
+	}
+	if ( '' !== $content ) {
+		$dirs[] = $content . '/uploads';
+	}
+	/**
+	 * Filters the uploads folders searched for ticket files.
+	 *
+	 * Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that
+	 * folder, whichever folder it is found in.
+	 *
+	 * @since 4.2.3
+	 * @param string[] $dirs Uploads folders, the current one first.
+	 */
+	$dirs  = apply_filters( 'swh_file_search_dirs', $dirs );
+	$found = array();
+	foreach ( is_array( $dirs ) ? $dirs : array() as $dir ) {
+		$real = is_string( $dir ) && '' !== $dir ? realpath( $dir ) : false;
+		if ( false !== $real && ! in_array( $real, $found, true ) ) {
+			$found[] = $real;
+		}
+	}
+	$for   = $base;
+	$cache = $found;
+	return $cache;
+}
+
+/**
+ * Finds where a ticket file lives on disk.
+ *
+ * Call only after the access decision (swh_ticket_has_file(), token, expiry) was made. The name
+ * must be a bare file name. Folders are tried in the order of swh_file_search_dirs(); a later
+ * folder is consulted only when the file does not exist in the earlier ones. A file that exists
+ * but resolves outside its `swh-helpdesk/` folder (a link out of the tree) is refused, and the
+ * search stops there.
+ *
+ * @since 4.2.3
+ * @param string $name File name in `swh-helpdesk/`.
+ * @return string Real path of the file, or '' when it is not found or not allowed.
+ */
+function swh_locate_plugin_file( string $name ): string {
+	if ( '' === $name || '.' === $name || '..' === $name || basename( $name ) !== $name
+		|| str_contains( $name, '/' ) || str_contains( $name, '\\' ) || str_contains( $name, chr( 0 ) ) ) {
+		return '';
+	}
+	foreach ( swh_file_search_dirs() as $dir ) {
+		$candidate = $dir . '/swh-helpdesk/' . $name;
+		// Looked up on disk first: PHP's realpath cache can still hold a path that has moved away.
+		if ( ! file_exists( $candidate ) && ! is_link( $candidate ) ) {
+			continue; // Not in this folder: try the next.
+		}
+		$real = realpath( $candidate );
+		return false !== $real && swh_file_is_inside( $real, (string) realpath( $dir . '/swh-helpdesk' ) ) ? $real : '';
+	}
+	return '';
+}
+
+/**
  * Lists the response headers for a served attachment, in the order they are sent.
  *
  * Cache-Control and nosniff come first. The file is private: a shared cache or the browser
@@ -183,9 +272,8 @@ function swh_file_fingerprint( string $name ): string {
 	if ( '' === $name || basename( $name ) !== $name || str_contains( $name, '\\' ) || '..' === $name ) {
 		return '';
 	}
-	$path = (string) realpath( trailingslashit( wp_get_upload_dir()['basedir'] ) . 'swh-helpdesk/' . $name );
-	$dir  = (string) realpath( wp_get_upload_dir()['basedir'] . '/swh-helpdesk' );
-	if ( ! swh_file_is_inside( $path, $dir ) ) {
+	$path = swh_locate_plugin_file( $name );
+	if ( '' === $path ) {
 		return '';
 	}
 	$hash = sha1_file( $path );
@@ -457,14 +545,10 @@ function swh_resolve_file_request( int $ticket_id, string $filename, string $tok
 		}
 	}
 
-	// Resolve file path within the protected upload directory.
-	$upload_dir = wp_get_upload_dir();
-	$file_path  = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk/' . $filename;
-
-	// Path traversal prevention.
-	$real_path    = (string) realpath( $file_path );
-	$expected_dir = (string) realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! swh_file_is_inside( $real_path, $expected_dir ) ) {
+	// Where the file lives is decided only now, for a name the checks above allowed.
+	// Path traversal prevention: swh_locate_plugin_file() uses realpath() and the folder boundary.
+	$real_path = swh_locate_plugin_file( $filename );
+	if ( '' === $real_path ) {
 		return $deny( 404, __( 'File not found.', 'simple-wp-helpdesk' ) );
 	}
 	return array(
@@ -509,10 +593,16 @@ function swh_serve_file() {
 	}
 	// The decision already checked the path. Checked again here, next to the read,
 	// so that a change in the decision code can never serve a file from outside the folder.
-	$upload_dir   = wp_get_upload_dir();
-	$real_path    = (string) realpath( $decision['path'] );
-	$expected_dir = (string) realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! swh_file_is_inside( $real_path, $expected_dir ) ) {
+	$real_path = (string) realpath( $decision['path'] );
+	$inside    = false;
+	foreach ( swh_file_search_dirs() as $search_dir ) {
+		$expected_dir = (string) realpath( $search_dir . '/swh-helpdesk' );
+		if ( swh_file_is_inside( $real_path, $expected_dir ) ) {
+			$inside = true;
+			break;
+		}
+	}
+	if ( ! $inside ) {
 		wp_die( esc_html__( 'File not found.', 'simple-wp-helpdesk' ), 404 );
 	}
 
@@ -918,20 +1008,29 @@ function swh_upload_url_to_relative_path( string $url, string $base_url ): strin
 function swh_resolve_upload_url( string $url ): ?array {
 	$upload_dir = wp_get_upload_dir();
 	$relative   = swh_upload_url_to_relative_path( $url, $upload_dir['baseurl'] );
-	$path       = '' === $relative ? false : realpath( $upload_dir['basedir'] . '/' . $relative );
-	if ( false === $path || ! is_file( $path ) ) {
+	if ( '' === $relative ) {
 		return null;
 	}
-	// The plugin's folder first: it may be a link to a place outside the uploads folder.
-	foreach ( array( 'swh-helpdesk/', '' ) as $folder ) {
-		$real = realpath( $upload_dir['basedir'] . '/' . $folder );
-		if ( false !== $real && swh_file_is_inside( $path, $real ) ) {
-			return array(
-				'path'   => $path,
-				'name'   => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
-				'stored' => $relative,
-			);
+	// Only the plugin's own folder is searched in the other uploads folders; anything else
+	// (a Media Library file) is looked for in the current one alone.
+	$dirs = str_starts_with( $relative, 'swh-helpdesk/' ) ? swh_file_search_dirs() : array( (string) $upload_dir['basedir'] );
+	foreach ( $dirs as $dir ) {
+		$path = realpath( $dir . '/' . $relative );
+		if ( false === $path || ! is_file( $path ) ) {
+			continue; // Not in this folder: try the next.
 		}
+		// The plugin's folder first: it may be a link to a place outside the uploads folder.
+		foreach ( array( 'swh-helpdesk/', '' ) as $folder ) {
+			$real = realpath( $dir . '/' . $folder );
+			if ( false !== $real && swh_file_is_inside( $path, $real ) ) {
+				return array(
+					'path'   => $path,
+					'name'   => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
+					'stored' => $relative,
+				);
+			}
+		}
+		return null; // Found, but outside the allowed folders.
 	}
 	return null;
 }
