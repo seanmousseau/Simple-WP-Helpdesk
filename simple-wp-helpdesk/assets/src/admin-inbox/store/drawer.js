@@ -81,7 +81,7 @@ const actions = {
 				} );
 				// The row's unread dot clears on success, even when the
 				// drawer has since moved to another ticket.
-				if ( patch && patch.mark_read ) {
+				if ( true === patch?.mark_read ) {
 					registry.dispatch( SWH_INBOX_STORE ).markRowRead( patchedForId );
 				}
 				if ( select.getTicketId() !== patchedForId ) {

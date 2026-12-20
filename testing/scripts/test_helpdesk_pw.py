@@ -8738,16 +8738,6 @@ def _reply_count_99(ticket_id: str) -> str:
 
 
 @pytest.mark.slow
-def _rgb_ratio(a: str, b: str) -> float:
-    """WCAG contrast ratio between two opaque rgb() strings."""
-    def lum(c: str) -> float:
-        vals = [int(float(x)) / 255 for x in re.findall(r"[\d.]+", c)[:3]]
-        lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
-        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
-    hi, lo = sorted((lum(a), lum(b)), reverse=True)
-    return (hi + 0.05) / (lo + 0.05)
-
-
 def test_96_inbox_indicators(page: Page):
     """v4.2.3 #596 — the new inbox shows unread and SLA indicators, readable in every scheme."""
     print("\n[96] Inbox unread + SLA indicators (#596)")
@@ -8845,6 +8835,7 @@ def test_96_inbox_indicators(page: Page):
         check("96 cleanup: no CLAUDE-TEST-inbox-indicators-96 tickets remain", left == "0", f"left {left!r}")
 
 
+@pytest.mark.slow
 def test_97_portal_v2_guards(page: Page):
     """v4.2.3 PR 6 — portal v2: a reply to a Closed ticket is refused (409), and a chip fits and downloads at 375 px.
 
