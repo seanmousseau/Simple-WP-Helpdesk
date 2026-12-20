@@ -121,7 +121,7 @@ final class DataDeletionTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
-			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, $value ),
+			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, wp_unslash( $value ) ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
 				unset( $this->stale_meta[ $group . ':' . $id ] );
@@ -130,7 +130,7 @@ final class DataDeletionTest extends TestCase {
 			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . '_meta:' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
 			'delete_post_meta'        => fn( $id, $key ) => ! ( $this->key_delete_fails && str_starts_with( $key, '_ticket_attachment' ) ) && ! ( '_swh_retention_retry_after' === $key && in_array( $id, $this->stuck_markers, true ) ) && $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
-			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, $value ),
+			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, wp_unslash( $value ) ),
 			'delete_comment_meta'     => fn( $id, $key ) => $this->delete_meta( 'comment', $id, $key ),
 			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			// No clean-up may rewrite a reply.
@@ -1438,6 +1438,26 @@ final class DataDeletionTest extends TestCase {
 		swh_clear_orphan_retention_markers();
 		$left = array_map( 'intval', $this->db->get_col( "SELECT post_id FROM wp_postmeta WHERE meta_key = '_swh_retention_retry_after' ORDER BY post_id" ) );
 		$this->assertSame( range( 1, 10 ), $left, 'Rows 11 and 12 are cleared although ten rows ahead of them keep failing.' );
+	}
+
+	public function test_a_trimmed_name_map_keeps_the_backslashes_of_the_names_left(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_attachments'       => array( $gone, $stuck ),
+				'_swh_attachment_orignames' => array(
+					$gone  => 'C:\\temp\\gone.txt',
+					$stuck => 'C:\\temp\\stuck.txt',
+				),
+			)
+		); // phpcs:ignore Universal.Arrays.MixedKeyedUnkeyedArray
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$this->run_retention( 'attachments' );
+		// The write goes through core's unslash (stubbed in update_post_meta).
+		$this->assertSame( array( $stuck => 'C:\\temp\\stuck.txt' ), $this->meta( 'post', 1, '_swh_attachment_orignames' ) );
 	}
 
 	public function test_a_parked_ticket_keeps_only_the_files_that_are_still_there(): void {

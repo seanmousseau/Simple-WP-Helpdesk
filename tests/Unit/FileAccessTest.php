@@ -601,6 +601,7 @@ final class FileAccessTest extends TestCase {
 
 	public function test_a_merged_source_link_never_offers_the_label_of_an_internal_note_of_the_target(): void {
 		$this->merged_pair();
+		$this->reply( 22, 31, array(), true );
 		$this->comment_meta[31] = array(
 			'_swh_reply_orignames' => array( $this->url( 'r.pdf' ) => 'Secret note name.pdf' ),
 			'_is_internal_note'    => '1',
