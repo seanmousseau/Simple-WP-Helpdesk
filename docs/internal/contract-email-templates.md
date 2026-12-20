@@ -29,6 +29,14 @@ swh_send_email(
 
 ---
 
+## Test send (4.2.3)
+
+`swh_get_email_template_registry()` (in `includes/helpers.php`) maps each of the 16 template slugs to a translatable label and its `swh_em_<slug>_sub` / `swh_em_<slug>_body` option keys. It is the whitelist for the Settings → Email Templates "Send Test Email" picker. `swh_get_email_test_data( $slug )` returns fake sample data for every placeholder a default template uses (example.test addresses, `ticket_links`, `sla_count`, `sla_list`, `target_ticket_id`, `target_ticket_url`).
+
+`swh_ajax_send_test_email()` checks the nonce and `manage_options` first, then reads `template`, runs `sanitize_key()` on it and refuses a slug not in the registry (400). It sends through `swh_send_email()` only, and only to the current user's email address; the request never names the recipient. The sample uses the saved template text. A new template needs a registry entry, or `TestEmailTemplatesTest::testRegistryCoversEveryDefaultTemplate` fails.
+
+---
+
 ## Template surface
 
 ### Where templates live

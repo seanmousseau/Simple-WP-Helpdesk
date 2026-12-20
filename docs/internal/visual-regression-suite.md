@@ -48,6 +48,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 |---|---|---|
 | `01-general` | Settings → General | Defaults, no in-progress edits |
 | `02-routing` | Settings → Assignment & Routing | At least one auto-assignment rule visible |
+| `02-routing-empty` | Settings → Assignment & Routing (v4.2.3) | No rules saved: "No rules configured" shows. Then click **+ Add Rule**: the empty state is gone and one new unsaved row shows. Light and classic dark |
 | `03-portal` | Settings → Portal | CSAT enabled, Auto theme |
 | `04-emails` | Settings → Email Templates | First template expanded |
 | `05-messages` | Settings → Messages | All keys visible |
@@ -56,6 +57,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `06-antispam-recaptcha-enterprise` | Settings → Anti-Spam (reCAPTCHA Enterprise) | Threshold row visible |
 | `06-antispam-turnstile` | Settings → Anti-Spam (Turnstile) | — |
 | `07-integrations` | Settings → Integrations | Inbound webhook URL + secret, API keys, outbound webhooks section |
+| `07-apikeys-revoked` | Settings → Integrations → API keys (v4.2.3) | One active key and one revoked key. Only the revoked row shows **Delete**. Also capture the "Delete key permanently?" dialog. Light and classic dark |
 | `07-webhooks-table` | Settings → Integrations → Outbound webhooks | At least two webhooks: one enabled, one paused |
 | `07-webhooks-log` | Same, Deliveries open on one webhook | Delivered, failed and queued rows visible |
 | `07-webhooks-secret` | Same, after saving a new webhook | Shown-once secret dialog. The secret is real: mask or crop it before the image is saved, keep the visual output folder out of version control, and delete the test webhook or choose **New secret** after the capture |
@@ -79,6 +81,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `editor-closed` | Ticket editor, Closed ticket |
 | `merge-ui` | Ticket editor with the Merge panel open |
 | `reports` | Reports page, all five KPI cards (including Satisfaction (CSAT)) loaded, both charts painted |
+| `palette-open` | Tickets list with the command palette open (Ctrl/Cmd+K) and a query typed: window, input, placeholder, group headings, rows and the active row. Capture light, classic dark and violet dark (v4.2.3) |
 
 ### Portal (frontend)
 
@@ -98,7 +101,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 
 ### Email rendering
 
-For each, send via the **Send Test Email** button (Settings → Email Templates) and capture:
+For each, pick the template in the **Template** list, send it with the **Send Test Email** button (Settings → Email Templates) and capture. Every one of the 16 emails can be sent this way (4.2.3):
 
 | Slug | Template | Capture |
 |---|---|---|
@@ -117,6 +120,8 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `settings/07-integrations`
 - `settings/07-webhooks-table`, `settings/07-webhooks-log` and `settings/07-webhooks-secret` (also the violet theme)
 - every settings tab (`settings/01-general` to `settings/10-tools`), in classic dark, Midnight and violet dark: text, form controls, buttons, "Existing keys" heading, API-key and webhook dialogs (v4.2.3)
+- `admin/inbox-unread-sla` (4.2.3): the new inbox with one unread row carrying an "SLA breach" pill and one read row with "SLA warning", in light, classic dark and violet dark: dot, bold title and pill text readable
+- `admin/legacy-list-unread-sla` (4.2.3): the legacy list (`?legacy=1`) with one unread row, one "SLA breach" row and one "SLA warning" row, in light and classic dark: dot, badge text and left border readable; RTL shows the border on the right
 - `admin/inbox-light` (capture `inbox-dark`), and `admin/inbox-violet-dark` (4.2.3): odd, even and selected rows readable
 - `admin/editor-open` (capture `editor-open-dark`), in classic dark, Midnight and violet dark (4.2.3): heading, metabox titles, client / technician / note bubbles with meta and timestamp readable
 - `portal/submit-form` (capture `submit-form-dark`)
@@ -162,7 +167,7 @@ The capture itself is scripted via the Playwright MCP. Pseudo-flow:
    b. browser_evaluate — hide cache/admin notices; ensure dark-mode toggles are set
    c. browser_take_screenshot — save under releases/vX.Y.Z/visual/<group>/<slug>.png
 4. For dark-mode rows: set portal/admin theme, repeat capture loop.
-5. For email rows: navigate to Settings → Email Templates → Send Test Email → MailHog → capture rendered email.
+5. For email rows: navigate to Settings → Email Templates → pick the template → Send Test Email → MailHog → capture rendered email.
 ```
 
 The diff step is intentionally human — automated pixel diffing would block on noise. The whole point of this suite is to put eyes on the output.

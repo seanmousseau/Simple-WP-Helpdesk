@@ -38,6 +38,9 @@
 	/** Currently-targeted revoke entry. */
 	var revokeTarget = { id: null, label: null, opener: null };
 
+	/** Currently-targeted delete entry. */
+	var deleteTarget = { id: null, label: null, opener: null };
+
 	/** DOM refs — resolved on DOMContentLoaded. */
 	var refs = {};
 
@@ -173,6 +176,50 @@
 	// ---------------------------------------------------------------------
 
 	/**
+	 * Build the Delete button shown on a revoked row.
+	 *
+	 * @param {string} id
+	 * @param {string} label
+	 * @returns {HTMLButtonElement}
+	 */
+	function buildDeleteBtn( id, label ) {
+		return el( 'button', {
+			type:                    'button',
+			className:               'button button-link-delete swh-api-key-delete-btn',
+			'data-swh-apikey-id':    id,
+			'data-swh-apikey-label': label,
+			'aria-label':            format( i18n.deleteAria, label ),
+		}, i18n.delete );
+	}
+
+	/**
+	 * Build the "No API keys yet" row, matching the server-rendered one.
+	 *
+	 * @returns {HTMLTableRowElement}
+	 */
+	function buildEmptyRow() {
+		var svgNs = 'http://www.w3.org/2000/svg';
+		var svg   = document.createElementNS( svgNs, 'svg' );
+		svg.setAttribute( 'class', 'swh-empty-state-icon' );
+		svg.setAttribute( 'viewBox', '0 0 24 24' );
+		svg.setAttribute( 'aria-hidden', 'true' );
+		var path = document.createElementNS( svgNs, 'path' );
+		path.setAttribute( 'd', 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z' );
+		svg.appendChild( path );
+
+		var box = el( 'div', { className: 'swh-empty-state' } );
+		box.appendChild( svg );
+		box.appendChild( el( 'p', { className: 'swh-empty-state-title' }, i18n.noKeysTitle ) );
+		box.appendChild( el( 'p', { className: 'swh-empty-state-desc' }, i18n.noKeysDesc ) );
+
+		var td = el( 'td', { colspan: '7' } );
+		td.appendChild( box );
+		var tr = el( 'tr', { className: 'swh-api-keys-empty-row' } );
+		tr.appendChild( td );
+		return tr;
+	}
+
+	/**
 	 * Build a row Element matching the server-rendered structure. Uses
 	 * createElement + textContent throughout — no innerHTML.
 	 *
@@ -206,6 +253,7 @@
 			actionsCell.appendChild(
 				el( 'span', { className: 'swh-api-key-revoked-label' }, format( i18n.revokedAt, formatDate( entry.revoked_at ) ) )
 			);
+			actionsCell.appendChild( buildDeleteBtn( entry.id, entry.label ) );
 		} else {
 			actionsCell.appendChild(
 				el( 'button', {
@@ -410,6 +458,38 @@
 	}
 
 	// ---------------------------------------------------------------------
+	// Modal: delete confirmation (revoked keys only)
+	// ---------------------------------------------------------------------
+
+	function openDeleteModal( id, label, opener ) {
+		deleteTarget.id     = id;
+		deleteTarget.label  = label;
+		deleteTarget.opener = opener;
+		refs.deleteTargetLabel.textContent = label;
+		refs.deleteModal.hidden = false;
+		document.body.classList.add( 'swh-apikey-modal-open' );
+		window.requestAnimationFrame( function () {
+			refs.deleteCancel.focus();
+		} );
+	}
+
+	/**
+	 * Close the delete modal and return focus. When the opener row was removed
+	 * (a successful delete) focus falls back to the Generate button.
+	 */
+	function closeDeleteModal() {
+		refs.deleteModal.hidden = true;
+		document.body.classList.remove( 'swh-apikey-modal-open' );
+		var opener = deleteTarget.opener;
+		deleteTarget = { id: null, label: null, opener: null };
+		if ( opener && document.body.contains( opener ) && typeof opener.focus === 'function' ) {
+			opener.focus();
+		} else if ( refs.generateBtn ) {
+			refs.generateBtn.focus();
+		}
+	}
+
+	// ---------------------------------------------------------------------
 	// Submit handlers
 	// ---------------------------------------------------------------------
 
@@ -479,6 +559,7 @@
 			// class. Rebuilding via buildRow() with placeholder zero values
 			// would wipe the user's view of when the key was last used / when
 			// it was created.
+			var revokedLabel = revokeTarget.label;
 			var existing = refs.tbody.querySelector( 'tr[data-swh-apikey-id="' + id.replace( /"/g, '' ) + '"]' );
 			if ( existing ) {
 				existing.className = 'swh-api-key-row swh-api-key-row--revoked';
@@ -490,6 +571,7 @@
 					actionsCell.appendChild(
 						el( 'span', { className: 'swh-api-key-revoked-label' }, format( i18n.revokedAt, formatDate( res.body.data.revoked_at ) ) )
 					);
+					actionsCell.appendChild( buildDeleteBtn( id, revokedLabel ) );
 				}
 			}
 			showSuccess( i18n.revoked );
@@ -499,6 +581,41 @@
 			refs.revokeConfirm.textContent = i18n.revokeKey;
 			showError( i18n.networkError );
 			closeRevokeModal();
+		} );
+	}
+
+	function onDeleteConfirmed() {
+		var id = deleteTarget.id;
+		if ( ! id ) {
+			return;
+		}
+		refs.deleteConfirm.disabled = true;
+		refs.deleteConfirm.textContent = i18n.deleting;
+
+		ajax( 'swh_api_key_delete', { id: id } ).then( function ( res ) {
+			refs.deleteConfirm.disabled = false;
+			refs.deleteConfirm.textContent = i18n.delete;
+
+			if ( ! res.ok || ! res.body || ! res.body.success ) {
+				var msg = ( res.body && res.body.data && res.body.data.message ) || i18n.genericError;
+				showError( msg );
+				closeDeleteModal();
+				return;
+			}
+			var existing = refs.tbody.querySelector( 'tr[data-swh-apikey-id="' + id.replace( /"/g, '' ) + '"]' );
+			if ( existing ) {
+				existing.parentNode.removeChild( existing );
+			}
+			if ( ! refs.tbody.querySelector( 'tr[data-swh-apikey-id]' ) ) {
+				refs.tbody.appendChild( buildEmptyRow() );
+			}
+			showSuccess( i18n.deleted );
+			closeDeleteModal();
+		} ).catch( function () {
+			refs.deleteConfirm.disabled = false;
+			refs.deleteConfirm.textContent = i18n.delete;
+			showError( i18n.networkError );
+			closeDeleteModal();
 		} );
 	}
 
@@ -525,6 +642,10 @@
 		refs.revokeTargetLabel = document.getElementById( 'swh-apikey-revoke-target-label' );
 		refs.revokeCancel      = document.getElementById( 'swh-apikey-revoke-cancel' );
 		refs.revokeConfirm     = document.getElementById( 'swh-apikey-revoke-confirm' );
+		refs.deleteModal       = document.getElementById( 'swh-apikey-delete-modal' );
+		refs.deleteTargetLabel = document.getElementById( 'swh-apikey-delete-target-label' );
+		refs.deleteCancel      = document.getElementById( 'swh-apikey-delete-cancel' );
+		refs.deleteConfirm     = document.getElementById( 'swh-apikey-delete-confirm' );
 
 		if ( ! refs.section || ! refs.generateBtn ) {
 			return;
@@ -552,6 +673,27 @@
 			refs.revokeModal.querySelectorAll( '[data-swh-apikey-backdrop]' ),
 			function ( node ) { node.addEventListener( 'click', closeRevokeModal ); }
 		);
+
+		// Delete modal wiring.
+		refs.deleteCancel.addEventListener( 'click', closeDeleteModal );
+		refs.deleteConfirm.addEventListener( 'click', onDeleteConfirmed );
+		Array.prototype.forEach.call(
+			refs.deleteModal.querySelectorAll( '[data-swh-apikey-backdrop]' ),
+			function ( node ) { node.addEventListener( 'click', closeDeleteModal ); }
+		);
+
+		// Delegated delete-button click.
+		refs.tbody.addEventListener( 'click', function ( ev ) {
+			var btn = ev.target.closest && ev.target.closest( '.swh-api-key-delete-btn' );
+			if ( ! btn ) {
+				return;
+			}
+			openDeleteModal(
+				btn.getAttribute( 'data-swh-apikey-id' ),
+				btn.getAttribute( 'data-swh-apikey-label' ),
+				btn
+			);
+		} );
 
 		// Delegated revoke-button click.
 		refs.tbody.addEventListener( 'click', function ( ev ) {
@@ -587,6 +729,15 @@
 					return;
 				}
 				trapTab( ev, [ refs.revokeCancel, refs.revokeConfirm ] );
+				return;
+			}
+			if ( ! refs.deleteModal.hidden ) {
+				if ( ev.key === 'Escape' ) {
+					ev.preventDefault();
+					closeDeleteModal();
+					return;
+				}
+				trapTab( ev, [ refs.deleteCancel, refs.deleteConfirm ] );
 			}
 		} );
 	}

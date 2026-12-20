@@ -404,6 +404,10 @@ relying on colour alone.
 
 **Inbox rows, dark (4.2.3).** `.swh-inbox-row` and its id, email and age cells change colour under `body.swh-admin-theme-dark` (classic and Midnight) and `.swh-theme-violet` tokens (violet dark). Contrast is checked by `test_93`. The chips row, left rail (view links, add, default toggle) and focus rings follow the same palette; test_93 sweeps the whole `.swh-inbox`.
 
+**Inbox row indicators (4.2.3).** An unread row (`.is-unread`) has a dot (`.swh-inbox-row-unread-dot`, 8 px, `--swh-primary`, light blue in classic dark) before the title with a visually hidden "Unread" (`.screen-reader-text`), and a bold title (`.swh-inbox-row-title-text`, which truncates while the dot and pill keep their size). An SLA state shows a pill `swh-badge swh-badge-sla-warn|breach` with the words "SLA warning" or "SLA breach". `swh-shared.css` is not loaded on the inbox page, so `admin-inbox/style.scss` gives the pill its own shape and colour pair (the shared `--swh-color-*` tokens, with the same values as fallbacks). `test_96` checks the pill text at 4.5:1 and the dot at 3:1 in light, classic dark and violet dark.
+
+**Legacy list indicators (4.2.3).** The `ticket_status` cell of the `WP_List_Table` list shows `.swh-unread-dot` (8 px, `--swh-color-primary`, `aria-hidden`) followed by a visually hidden "Unread" when `_swh_unread` is `1`, then the status badge, then `swh-badge swh-badge-sla-warn|breach` ("SLA warning" or "SLA breach") from `_ticket_sla_status`. Rows `.swh-sla-warn` and `.swh-sla-breach` get a 3 px left border in `--swh-color-warning` or `--swh-color-danger` (`swh-rtl.css` flips it to the right). The shared `.swh-badge` styles load on this page, so no new badge CSS.
+
 ## v4.1 primitives
 
 ### Report change chip (`.swh-report-delta`)
@@ -553,6 +557,7 @@ risk needing a token rewrite.
 **Source:** `assets/src/admin-inbox/components/CommandPalette.jsx`, `palette.scss`.
 **Built on:** `@wordpress/components` `Modal` and `TextControl`. The input is the combobox, the results are a `role="listbox"` of `.swh-palette-item` buttons (`role="option"`, `tabIndex={-1}`). One ordered `items` list (bulk commands, tickets, views) drives both click and keyboard, so they cannot drift apart.
 **State:** the selected option is `aria-selected="true"` and gets a hover-coloured background plus a 2 px inset outline (a non-colour cue). Violet recolours both.
+**Dark schemes (4.2.3):** the `Modal` renders in a portal under `<body>`, outside `#swh-inbox-root`, so the dark rules hang off the body class (`body.swh-admin-theme-dark:not(.swh-theme-violet)` in `palette.scss` for classic dark and Midnight; `.swh-theme-violet.swh-admin-theme-dark` in `theme-violet/components.scss`, which reads the `--swh-surface-*`, `--swh-text-*`, `--swh-border` tokens). They colour the window frame (`.swh-palette-modal.components-modal__frame`), input, placeholder, group labels, rows (hover, selected, primary), id and meta text, loading text and footer, using the same values as the inbox rows. No new tokens. The light muted grey changed from `#787c82` to `#646970` (4.2:1 became 5.7:1 on white). Checked by `test_93` in light, classic dark, Midnight and violet dark.
 **Keys and ARIA:** see the "Command palette" checklist in `accessibility.md`.
 
 ### `.swh-tabs` (saved views)

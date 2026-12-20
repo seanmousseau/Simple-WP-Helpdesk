@@ -111,7 +111,7 @@ The v4.1.0 REST surface introduces operator-issued API keys as a second-class au
 
 **Scopes.** Two scopes are defined: `read` and `write`. `write` implies `read`. Phase 2's permission helper rejects scope mismatches with `swh_rest_scope_insufficient` (HTTP 403). There is intentionally no "client" or "owner" scope — see plan §14 / open question #6.
 
-**Revocation.** `ApiKeys::revoke( $id )` is permanent — `revoked_at` is set and never cleared. `find_by_plaintext()` returns `null` for revoked entries so the request fails closed at `permission_callback`. There is no unrevoke path.
+**Revocation.** `ApiKeys::revoke( $id )` is permanent — `revoked_at` is set and never cleared. `find_by_plaintext()` returns `null` for revoked entries so the request fails closed at `permission_callback`. There is no unrevoke path. **Deletion (4.2.3).** `ApiKeys::delete( $id )` removes only an entry whose `revoked_at` is set; it returns false for an active or unknown id, so a forged request cannot delete a live key. The `swh_api_key_delete` handler runs the same `assert_request()` as the other key endpoints (nonce `swh_api_keys`, then `manage_options`) before it reads the id, and never returns or logs a hash. The access log stores a key's id and label as plain values, so deleting a key does not break log rows.
 
 **Write-rate-limiting.** `ApiKeys::touch_last_used()` is internally rate-limited to once per 5 minutes per key via a `swh_apikey_touch_<id>` transient guard, preventing write amplification when a single key drives high-RPS traffic.
 
@@ -301,6 +301,10 @@ Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for
 - **The site's own public address** is allowed. A service that listens there and trusts the server's IP can be reached.
 - **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, adds its own hook after ours, or sets a cURL option that is not listed above, is outside this boundary.
 - **DNS lookups** use PHP's resolver and are not covered by the 10-second limit.
+
+## No third-party runtime fetches
+
+The plugin's own assets request nothing from another host. The API reference page uses the vendored Redoc bundle with its Redocly logo replaced by an inline `data:` image (`bin/patch-redoc.sh`) and system font stacks, so no CDN, Google Font or logo request leaves the browser. `ApiReferencePageTest` checks the bundle; e2e section 82 records every request the page makes. WordPress core's own admin-bar avatar (Gravatar) is outside the plugin.
 
 ## Explicit non-threats
 

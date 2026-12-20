@@ -25,6 +25,10 @@ Usage:
         --to "$WP_TESTING_TECH_EMAIL_1" \\
         --subject-contains "assigned"
 
+Note (4.2.3): Settings -> Email Templates "Send Test Email" has a template picker, so any of
+the 16 emails can be sent to the admin address and checked here, e.g. pass
+--subject-contains "Your Open Tickets" for the lookup template.
+
 Exit codes:
     0  PASS (matching message arrived within timeout)
     1  FAIL (timeout — no matching message)

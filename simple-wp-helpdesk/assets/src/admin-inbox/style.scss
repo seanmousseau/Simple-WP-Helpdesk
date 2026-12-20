@@ -226,9 +226,51 @@
 
 	&-title {
 		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	// The text truncates; the dot and the SLA pill keep their size beside it.
+	&-title-text {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		min-width: 0;
+	}
+
+	&.is-unread &-title-text {
+		font-weight: 700;
+	}
+
+	// Unread dot (v4.2.3 #596). Token colour: --swh-primary in violet, a fixed light blue on classic dark.
+	&-unread-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var( --swh-primary, #2271b1 );
+	}
+
+	// SLA pill. The shared .swh-badge stylesheet is not loaded on the inbox page, so the pill carries its own shape and a self-contained colour pair.
+	.swh-badge {
+		flex: none;
+		padding: 2px 8px;
+		border-radius: 9999px;
+		font-size: 11px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.swh-badge-sla-warn {
+		background: var( --swh-color-warning-bg, #fff3cd );
+		color: var( --swh-color-warning-text, #856404 );
+	}
+
+	.swh-badge-sla-breach {
+		background: var( --swh-color-danger, #dc3232 );
+		color: var( --swh-color-on-solid, #fff );
 	}
 
 	&-email {
@@ -283,6 +325,10 @@ body.swh-admin-theme-dark:not(.swh-theme-violet) {
 
 		&-id {
 			color: #93c5fd;
+		}
+
+		&-unread-dot {
+			background: #93c5fd;
 		}
 
 		&-email {

@@ -727,15 +727,13 @@ function swh_render_settings_page() {
 						<th scope="col"><span class="screen-reader-text"><?php esc_html_e( 'Actions', 'simple-wp-helpdesk' ); ?></span></th>
 					</tr></thead>
 					<tbody id="swh-rules-body">
-					<?php if ( empty( $assignment_rules ) ) : ?>
-						<tr id="swh-rules-empty"><td colspan="3">
+						<tr id="swh-rules-empty"<?php echo empty( $assignment_rules ) ? '' : ' hidden'; ?>><td colspan="3">
 							<div class="swh-empty-state">
 								<svg class="swh-empty-state-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
 								<p class="swh-empty-state-title"><?php esc_html_e( 'No rules configured', 'simple-wp-helpdesk' ); ?></p>
 								<p class="swh-empty-state-desc"><?php esc_html_e( 'Tickets will use the default assignee.', 'simple-wp-helpdesk' ); ?></p>
 							</div>
 						</td></tr>
-					<?php endif; ?>
 					<?php foreach ( $assignment_rules as $rule_index => $rule ) : ?>
 						<?php
 						$rule      = is_array( $rule ) ? $rule : array();
@@ -847,11 +845,15 @@ function swh_render_settings_page() {
 						tr.appendChild( tdCat );
 						tr.appendChild( tdUser );
 						tr.appendChild( tdBtn );
+						document.getElementById( 'swh-rules-empty' ).hidden = true;
 						tbody.appendChild( tr );
 					} );
 					document.getElementById( 'swh-rules-body' ).addEventListener( 'click', function( e ) {
 						if ( e.target && e.target.classList.contains( 'swh-remove-rule' ) ) {
 							e.target.closest( 'tr' ).remove();
+							if ( ! document.querySelector( '#swh-rules-body tr.swh-rule-item' ) ) {
+								document.getElementById( 'swh-rules-empty' ).hidden = false;
+							}
 						}
 					} );
 				}());
@@ -921,9 +923,15 @@ function swh_render_settings_page() {
 
 			<div id="tab-emails" class="swh-tab-content" role="tabpanel" aria-labelledby="swh-tab-emails" tabindex="0" style="display:none;">
 				<p>
+					<label for="swh-test-email-template"><?php esc_html_e( 'Template', 'simple-wp-helpdesk' ); ?></label>
+					<select id="swh-test-email-template" aria-describedby="swh-test-email-help">
+						<?php foreach ( swh_get_email_template_registry() as $swh_tpl_slug => $swh_tpl ) : ?>
+							<option value="<?php echo esc_attr( $swh_tpl_slug ); ?>" <?php selected( $swh_tpl_slug, 'admin_new' ); ?>><?php echo esc_html( $swh_tpl['label'] ); ?></option>
+						<?php endforeach; ?>
+					</select>
 					<button type="button" id="swh-test-email-btn" class="button"><?php esc_html_e( 'Send Test Email', 'simple-wp-helpdesk' ); ?></button>
 					<span id="swh-test-email-msg" style="margin-left:10px; font-size:13px;" aria-live="polite"></span>
-					<span class="description" style="display:block; margin-top:4px; font-size:12px;"><?php esc_html_e( 'Sends a sample "New Ticket" email to your account email address to verify your email settings.', 'simple-wp-helpdesk' ); ?></span>
+					<span id="swh-test-email-help" class="description" style="display:block; margin-top:4px; font-size:12px;"><?php esc_html_e( 'Sends a sample of the selected email to your account email address. Save your changes first: the sample uses the saved text.', 'simple-wp-helpdesk' ); ?></span>
 				</p>
 				<hr>
 				<table class="form-table">
@@ -1359,9 +1367,10 @@ add_action( 'wp_ajax_swh_send_test_email', 'swh_ajax_send_test_email' );
 /**
  * Handles the AJAX "Send Test Email" request from the Settings → Email Templates tab.
  *
- * Sends a sample "New Ticket" notification to the requesting admin's own email address
- * (falls back to the site admin_email option) so the current administrator can verify
- * their email configuration is working.
+ * Sends a sample of the template named by the `template` POST field (a slug from
+ * swh_get_email_template_registry(); default `admin_new`) to the requesting admin's own
+ * email address (falls back to the site admin_email option) so the current administrator
+ * can verify their email configuration is working. The recipient is never read from the request.
  *
  * @since 3.1.0
  * @return void
@@ -1382,20 +1391,18 @@ function swh_ajax_send_test_email() {
 	if ( ! is_email( $admin_email ) ) {
 		wp_send_json_error( array( 'message' => __( 'No valid email address found for your account.', 'simple-wp-helpdesk' ) ) );
 	}
-	$defs      = swh_get_defaults();
-	$test_data = array(
-		'name'           => __( 'Test Client', 'simple-wp-helpdesk' ),
-		'email'          => $admin_email,
-		'ticket_id'      => 'TKT-0001',
-		'title'          => __( 'Test Ticket — email configuration check', 'simple-wp-helpdesk' ),
-		'status'         => swh_get_string_option( 'swh_default_status', is_string( $defs['swh_default_status'] ) ? $defs['swh_default_status'] : 'Open' ),
-		'priority'       => swh_get_string_option( 'swh_default_priority', is_string( $defs['swh_default_priority'] ) ? $defs['swh_default_priority'] : 'Medium' ),
-		'message'        => __( 'This is a test message sent from Simple WP Helpdesk settings to verify email delivery.', 'simple-wp-helpdesk' ),
-		'ticket_url'     => home_url( '/' ),
-		'admin_url'      => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
-		'autoclose_days' => swh_get_int_option( 'swh_autoclose_days', 3 ),
-	);
-	$result    = swh_send_email( $admin_email, 'swh_em_admin_new_sub', 'swh_em_admin_new_body', $test_data );
+	$registry = swh_get_email_template_registry();
+	// Absent means the default; a present value that is not a string is as unknown as a bad slug.
+	$slug = 'admin_new';
+	if ( isset( $_POST['template'] ) ) {
+		$slug = is_string( $_POST['template'] ) ? sanitize_key( wp_unslash( $_POST['template'] ) ) : '';
+	}
+	if ( ! isset( $registry[ $slug ] ) ) {
+		wp_send_json_error( array( 'message' => __( 'Unknown email template.', 'simple-wp-helpdesk' ) ), 400 );
+	}
+	$test_data          = swh_get_email_test_data( $slug );
+	$test_data['email'] = $admin_email;
+	$result             = swh_send_email( $admin_email, $registry[ $slug ]['subject'], $registry[ $slug ]['body'], $test_data );
 	if ( $result ) {
 		/* translators: %s: recipient email address */
 		wp_send_json_success( array( 'message' => sprintf( __( 'Test email sent to %s.', 'simple-wp-helpdesk' ), $admin_email ) ) );
@@ -1638,6 +1645,29 @@ function swh_render_api_keys_section(): void {
 			</div>
 		</div>
 	</div>
+
+	<?php /* Delete confirmation modal. Reused for every delete click; revoked keys only. */ ?>
+	<div
+		id="swh-apikey-delete-modal"
+		class="swh-apikey-modal swh-apikey-modal--delete"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="swh-apikey-delete-heading"
+		aria-describedby="swh-apikey-delete-desc"
+		hidden>
+		<div class="swh-apikey-modal-backdrop" data-swh-apikey-backdrop></div>
+		<div class="swh-apikey-modal-dialog" role="document">
+			<h2 id="swh-apikey-delete-heading"><?php esc_html_e( 'Delete key permanently?', 'simple-wp-helpdesk' ); ?></h2>
+			<p id="swh-apikey-delete-desc">
+				<strong id="swh-apikey-delete-target-label"></strong>
+				<?php esc_html_e( 'This removes the record. It cannot be undone.', 'simple-wp-helpdesk' ); ?>
+			</p>
+			<div class="swh-apikey-modal-footer">
+				<button type="button" class="button" id="swh-apikey-delete-cancel"><?php esc_html_e( 'Cancel', 'simple-wp-helpdesk' ); ?></button>
+				<button type="button" class="button button-link-delete" id="swh-apikey-delete-confirm"><?php esc_html_e( 'Delete', 'simple-wp-helpdesk' ); ?></button>
+			</div>
+		</div>
+	</div>
 	<?php
 }
 
@@ -1697,6 +1727,14 @@ function swh_render_api_key_row( array $entry ): void {
 					);
 					?>
 				</span>
+				<button
+					type="button"
+					class="button button-link-delete swh-api-key-delete-btn"
+					data-swh-apikey-id="<?php echo esc_attr( $id ); ?>"
+					data-swh-apikey-label="<?php echo esc_attr( $label ); ?>"
+					aria-label="<?php echo esc_attr( sprintf( /* translators: %s: API key label. */ __( 'Delete revoked key %s', 'simple-wp-helpdesk' ), $label ) ); ?>">
+					<?php esc_html_e( 'Delete', 'simple-wp-helpdesk' ); ?>
+				</button>
 			<?php else : ?>
 				<button
 					type="button"
@@ -1788,6 +1826,11 @@ function swh_api_keys_enqueue( $hook ): void {
 				'noKeysDesc'       => __( 'Generate your first key above to start using the /swh/v1 REST API.', 'simple-wp-helpdesk' ),
 				'generated'        => __( 'API key generated successfully.', 'simple-wp-helpdesk' ),
 				'revoked'          => __( 'API key revoked.', 'simple-wp-helpdesk' ),
+				'delete'           => __( 'Delete', 'simple-wp-helpdesk' ),
+				'deleting'         => __( 'Deleting…', 'simple-wp-helpdesk' ),
+				/* translators: %s is the API key label. */
+				'deleteAria'       => __( 'Delete revoked key %s', 'simple-wp-helpdesk' ),
+				'deleted'          => __( 'API key deleted.', 'simple-wp-helpdesk' ),
 			),
 		)
 	);

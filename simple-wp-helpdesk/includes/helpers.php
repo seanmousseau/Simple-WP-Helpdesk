@@ -131,6 +131,81 @@ function swh_get_defaults() {
 }
 
 /**
+ * Returns the email templates the "Send Test Email" picker can send.
+ *
+ * Maps a template slug to its label and the option keys that hold its subject and body.
+ * The slug is the only value the test-email handler accepts from the request, and this
+ * registry is the whitelist that turns it into option keys.
+ *
+ * @since 4.2.3
+ * @return array<string, array{label: string, subject: string, body: string}> Slug => label and option-key pair.
+ */
+function swh_get_email_template_registry(): array {
+	$labels   = array(
+		'user_new'          => __( 'Client: ticket received', 'simple-wp-helpdesk' ),
+		'user_reply'        => __( 'Client: new reply', 'simple-wp-helpdesk' ),
+		'user_status'       => __( 'Client: status updated', 'simple-wp-helpdesk' ),
+		'user_reply_status' => __( 'Client: reply and status updated', 'simple-wp-helpdesk' ),
+		'user_resolved'     => __( 'Client: ticket resolved', 'simple-wp-helpdesk' ),
+		'user_reopen'       => __( 'Client: ticket re-opened', 'simple-wp-helpdesk' ),
+		'user_autoclose'    => __( 'Client: ticket auto-closed', 'simple-wp-helpdesk' ),
+		'user_closed'       => __( 'Client: ticket closed', 'simple-wp-helpdesk' ),
+		'user_lookup'       => __( 'Client: ticket lookup links', 'simple-wp-helpdesk' ),
+		'user_merged'       => __( 'Client: ticket merged', 'simple-wp-helpdesk' ),
+		'admin_new'         => __( 'Admin: new ticket', 'simple-wp-helpdesk' ),
+		'admin_reply'       => __( 'Admin: client reply', 'simple-wp-helpdesk' ),
+		'admin_reopen'      => __( 'Admin: ticket re-opened by client', 'simple-wp-helpdesk' ),
+		'admin_closed'      => __( 'Admin: ticket closed by client', 'simple-wp-helpdesk' ),
+		'admin_sla_breach'  => __( 'Admin: SLA breach alert', 'simple-wp-helpdesk' ),
+		'assigned'          => __( 'Staff: ticket assigned', 'simple-wp-helpdesk' ),
+	);
+	$registry = array();
+	foreach ( $labels as $slug => $label ) {
+		$registry[ $slug ] = array(
+			'label'   => $label,
+			'subject' => 'swh_em_' . $slug . '_sub',
+			'body'    => 'swh_em_' . $slug . '_body',
+		);
+	}
+	return $registry;
+}
+
+/**
+ * Returns the fake ticket data the test email fills a template with.
+ *
+ * Covers every placeholder any default template uses. All values are sample data
+ * (example.com / example.test addresses); nothing is read from a real ticket. The
+ * `email` key is left for the caller, which sets it to the recipient.
+ *
+ * @since 4.2.3
+ * @param string $slug Template slug from {@see swh_get_email_template_registry()}.
+ * @return array<string, string> Placeholder => sample value; empty for an unknown slug.
+ */
+function swh_get_email_test_data( string $slug ): array {
+	if ( ! isset( swh_get_email_template_registry()[ $slug ] ) ) {
+		return array();
+	}
+	$defs = swh_get_defaults();
+	return array(
+		'name'              => __( 'Test Client', 'simple-wp-helpdesk' ),
+		'email'             => '',
+		'ticket_id'         => 'TKT-0001',
+		'title'             => __( 'Test Ticket — email configuration check', 'simple-wp-helpdesk' ),
+		'status'            => swh_get_string_option( 'swh_default_status', is_string( $defs['swh_default_status'] ) ? $defs['swh_default_status'] : 'Open' ),
+		'priority'          => swh_get_string_option( 'swh_default_priority', is_string( $defs['swh_default_priority'] ) ? $defs['swh_default_priority'] : 'Medium' ),
+		'message'           => __( 'This is a test message sent from Simple WP Helpdesk settings to verify email delivery.', 'simple-wp-helpdesk' ),
+		'ticket_url'        => home_url( '/' ),
+		'admin_url'         => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
+		'autoclose_days'    => (string) swh_get_int_option( 'swh_autoclose_days', 3 ),
+		'ticket_links'      => "https://example.test/support/?ticket=TKT-0001\nhttps://example.test/support/?ticket=TKT-0002",
+		'sla_count'         => '2',
+		'sla_list'          => "TKT-0001 — Test Ticket one (overdue 3h)\nTKT-0002 — Test Ticket two (overdue 1h)",
+		'target_ticket_id'  => 'TKT-0002',
+		'target_ticket_url' => home_url( '/' ),
+	);
+}
+
+/**
  * Read a SWH setting from grouped storage.
  *
  * Reads `swh_settings_<group>` (an array option introduced in v4.0.0 #356)

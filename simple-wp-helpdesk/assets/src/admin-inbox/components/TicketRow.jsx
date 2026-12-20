@@ -20,6 +20,12 @@ const fmtAge = ( ts ) => {
 	return `${ Math.floor( diff / 86400 ) }d`;
 };
 
+// SLA pill text. Words as well as colour, so the state never rides on colour alone.
+const slaLabel = ( sla ) =>
+	'breach' === sla
+		? __( 'SLA breach', 'simple-wp-helpdesk' )
+		: __( 'SLA warning', 'simple-wp-helpdesk' );
+
 export const TicketRow = ( { ticket } ) => {
 	const selected = useSelect(
 		( s ) => s( SWH_INBOX_STORE ).getSelectedIds().includes( ticket.id ),
@@ -49,7 +55,9 @@ export const TicketRow = ( { ticket } ) => {
 
 	return (
 		<div
-			className={ `swh-inbox-row${ selected ? ' is-selected' : '' }` }
+			className={ `swh-inbox-row${ selected ? ' is-selected' : '' }${
+				ticket.unread ? ' is-unread' : ''
+			}` }
 			data-ticket-id={ ticket.id }
 			onClick={ openEditor }
 			onKeyDown={ handleRowKeyDown }
@@ -83,7 +91,27 @@ export const TicketRow = ( { ticket } ) => {
 				#{ ticket.id }
 			</span>
 			<span className="swh-inbox-row-title" role="cell">
-				{ ticket.title }
+				{ ticket.unread && (
+					<>
+						<span
+							className="swh-inbox-row-unread-dot"
+							aria-hidden="true"
+						/>
+						<span className="screen-reader-text">
+							{ __( 'Unread', 'simple-wp-helpdesk' ) }
+						</span>
+					</>
+				) }
+				<span className="swh-inbox-row-title-text">
+					{ ticket.title }
+				</span>
+				{ ( 'warn' === ticket.sla || 'breach' === ticket.sla ) && (
+					<span
+						className={ `swh-badge swh-badge-sla-${ ticket.sla }` }
+					>
+						{ slaLabel( ticket.sla ) }
+					</span>
+				) }
 			</span>
 			<span className="swh-inbox-row-email" role="cell">
 				{ ticket.email }

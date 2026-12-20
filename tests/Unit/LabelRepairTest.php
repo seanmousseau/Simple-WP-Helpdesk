@@ -342,6 +342,12 @@ final class LabelRepairTest extends TestCase {
 		$this->assertSame( 'Closed', $this->value( 1 ) );
 	}
 
+	public function test_uninstall_and_factory_reset_remove_the_csat_cleanup_flag(): void {
+		$this->options->seed( 'swh_csat_cleanup_v1', '1' );
+		swh_delete_all_settings();
+		$this->assertArrayNotHasKey( 'swh_csat_cleanup_v1', $this->options->options );
+	}
+
 	public function test_uninstall_and_factory_reset_remove_the_flag(): void {
 		$this->options->seed( 'swh_labels_repaired_v1', '1' );
 		swh_delete_all_settings();

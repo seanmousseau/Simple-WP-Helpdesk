@@ -198,6 +198,98 @@ function swh_deactivate() {
  */
 add_action( 'admin_init', 'swh_run_upgrade_routine' );
 /**
+ * Removes old satisfaction ratings from tickets that are not closed (4.2.3, one time).
+ *
+ * Before 4.2.3 a reopen did not clear `_ticket_csat`, so a rated ticket that was
+ * reopened still held its old rating: at its next close the portal showed it and
+ * refused a new one, and Reports kept counting it. The maintainer approved deleting
+ * those ratings once. The deletion is permanent.
+ *
+ * Only `_ticket_csat` of `helpdesk_ticket` posts whose stored `_ticket_status` is
+ * positively one of the configured statuses and not a closed status is touched. A
+ * status that is not in the configured list (an old label from before a rename, an
+ * unknown value) and the default "Closed" keep their rating, as do all closed
+ * tickets, merged-away sources included. Labels are compared with BINARY, exactly,
+ * not by column collation; the stored form was repaired in 4.2.0. Only rows the rule
+ * deletes are selected, so kept tickets never refill a batch. At most `$batch`
+ * tickets are handled per call, each cleared with `delete_post_meta()` so the meta
+ * cache stays right.
+ *
+ * @since 4.2.3
+ * @param int $batch Most tickets to clear in one call.
+ * @return bool True when no matching ticket is left; false when more remain, a delete failed or after a database error (try again on the next request).
+ */
+function swh_cleanup_stale_csat( int $batch = 500 ): bool {
+	global $wpdb;
+	$batch  = max( 1, $batch );
+	$defs   = swh_get_defaults();
+	$closed = swh_get_option( 'general', 'closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed' );
+	$closed = is_array( $closed ) ? $closed : array( is_scalar( $closed ) ? (string) $closed : 'Closed' );
+	$closed = array_values( array_filter( array_map( static fn( $label ): string => is_scalar( $label ) ? (string) $label : '', $closed ), static fn( string $label ): bool => '' !== $label ) );
+	if ( array() === $closed ) {
+		return false; // No closed status to compare with: delete nothing.
+	}
+	$closed[]    = 'Closed';
+	$closed_norm = array_map( 'swh_normalize_label', $closed ); // Case and separators ignored: excluding more is the safe direction.
+	$labels      = array();
+	foreach ( swh_get_statuses() as $label ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( swh_normalize_label( $label ), $closed_norm, true ) ) {
+			$labels[ $label ] = $label;
+		}
+	}
+	$labels = array_values( $labels );
+	if ( array() === $labels ) {
+		return true; // No configured open status: nothing to delete.
+	}
+	$marks = implode( ', ', array_fill( 0, count( $labels ), 'BINARY %s' ) );
+	$in    = $wpdb->prepare( "BINARY s.meta_value IN ( {$marks} )", ...$labels ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
+	try {
+		$ids = swh_deletion_query(
+			(string) $wpdb->prepare(
+				"SELECT DISTINCT c.post_id FROM {$wpdb->postmeta} c INNER JOIN {$wpdb->posts} p ON p.ID = c.post_id INNER JOIN {$wpdb->postmeta} s ON s.post_id = c.post_id WHERE p.post_type = 'helpdesk_ticket' AND c.meta_key = %s AND s.meta_key = %s AND " . $in . ' ORDER BY c.post_id LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $in is itself prepared.
+				'_ticket_csat',
+				'_ticket_status',
+				$batch
+			)
+		);
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+		error_log( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings failed and will be tried again.' );
+		return false;
+	}
+	$failed = 0;
+	foreach ( $ids as $id ) {
+		if ( (int) $id <= 0 || ! delete_post_meta( (int) $id, '_ticket_csat' ) ) {
+			++$failed;
+		}
+	}
+	if ( $failed > 0 ) {
+		// One batch per call, so a batch that cannot delete stops for this request.
+		// After five failing passes the clean-up gives up and sets the flag, so a
+		// permanent failure does not retry on every admin request forever. A database
+		// error on the SELECT above is transient and is not counted.
+		$seen   = get_option( 'swh_csat_cleanup_failures', 0 );
+		$passes = ( is_numeric( $seen ) ? (int) $seen : 0 ) + 1;
+		if ( $passes >= 5 ) {
+			delete_option( 'swh_csat_cleanup_failures' );
+			update_option( 'swh_csat_cleanup_v1', '1' );
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+			error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings gave up, %d ratings left.', $failed ) );
+			return true;
+		}
+		update_option( 'swh_csat_cleanup_failures', $passes );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+		error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings could not remove %d rating(s) and will be tried again.', $failed ) );
+		return false;
+	}
+	if ( count( $ids ) < $batch ) {
+		delete_option( 'swh_csat_cleanup_failures' );
+		return true;
+	}
+	return false;
+}
+
+/**
  * Runs database upgrade routines and option migrations when the plugin version advances.
  *
  * Hooked to admin_init so it runs automatically after updates. Also called directly
@@ -211,6 +303,14 @@ function swh_run_upgrade_routine() {
 	// the next request, and the gate would already be closed.
 	if ( ! get_option( 'swh_labels_repaired_v1' ) && swh_repair_stored_ticket_labels() ) {
 		update_option( 'swh_labels_repaired_v1', '1' );
+	}
+
+	// One-time removal of old ratings from tickets that are not closed (4.2.3).
+	// Before the version gate for the same reason: a clean-up that failed or has
+	// more tickets left than one batch is continued on the next admin request.
+	// Only after the label repair above finished: it compares exact stored labels.
+	if ( get_option( 'swh_labels_repaired_v1' ) && ! get_option( 'swh_csat_cleanup_v1' ) && swh_cleanup_stale_csat() ) {
+		update_option( 'swh_csat_cleanup_v1', '1' );
 	}
 
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.
@@ -379,7 +479,7 @@ function swh_delete_all_settings(): bool {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
 	$sentinel = new stdClass();
-	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_damaged_attachment_lists' ) );
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_csat_cleanup_failures', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
 	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
 	// copy goes before the group, and the group stays if the flat copy does.

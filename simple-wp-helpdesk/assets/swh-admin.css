@@ -54,6 +54,26 @@ button.nav-tab:focus {
 	font-weight: 600;
 }
 
+/* Ticket list status cell: unread dot (v4.2.3, matches the inbox row). */
+.swh-unread-dot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	margin-inline-end: 6px;
+	border-radius: 50%;
+	background: var( --swh-color-primary );
+	vertical-align: middle;
+}
+
+/* Ticket list rows: SLA state, token left border (the badge in the status cell carries the text). */
+.swh-sla-warn {
+	border-left: 3px solid var( --swh-color-warning );
+}
+
+.swh-sla-breach {
+	border-left: 3px solid var( --swh-color-danger );
+}
+
 .swh-ticket-uid {
 	font-size: 16px;
 	font-weight: bold;

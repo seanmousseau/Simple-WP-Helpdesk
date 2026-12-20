@@ -2909,6 +2909,44 @@ def test_43_ticket_merge(page: Page):
         _remove_test_files(merge_file)
 
 
+def _legacy_indicator_checks(page: Page, tag: str, ticket_id, *, sla: str = "", unread: bool = False) -> None:
+    """Legacy list (?legacy=1) status cell: SLA badge and "Unread" marker text, contrast in light and classic-dark.
+
+    sla is "breach", "warn" or "" (none); unread says whether the Unread marker must show.
+    """
+    saved_theme = _get_flat_option("swh_admin_theme")
+    saved_color = wpcli(f"user meta get {ADMIN_USER} admin_color").strip()
+    row = f"#the-list tr.post-{ticket_id}"
+    try:
+        for combo, theme in (("light", "light"), ("classic-dark", "dark")):
+            wpcli(f"option update swh_admin_theme {theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+            _navigate_admin_list(page)
+            if not page.locator(row).count():
+                page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&legacy=1&s={ticket_id}")
+                page.wait_for_selector("#the-list, .no-items")
+            cell = page.locator(f"{row} td.column-ticket_status")
+            text = cell.inner_text() if cell.count() else ""
+            full = cell.text_content() if cell.count() else ""
+            want = {"breach": "SLA breach", "warn": "SLA warning"}.get(sla)
+            check(f"{tag} legacy list {combo}: status cell shows {want or 'no SLA badge'}",
+                  (want in text) if want else ("SLA" not in text), f"cell text: {text!r}")
+            check(f"{tag} legacy list {combo}: Unread text {'present' if unread else 'absent'}",
+                  ("Unread" in (full or "")) == unread, f"cell textContent: {full!r}")
+            if want:
+                ch.assert_contrast(page, f"{tag} legacy list {combo}: SLA badge text >= 4.5:1",
+                                   f"{row} .swh-badge-sla-{sla}")
+            if unread:
+                dot = ch.effective_background(page, f"{row} .swh-unread-dot")
+                canvas = ch.effective_background(page, f"{row} td.column-ticket_status")
+                r = _rgb_ratio(dot, canvas)
+                check(f"{tag} legacy list {combo}: unread dot >= 3:1 against the row", r >= 3,
+                      f"{dot} on {canvas} = {r:.2f}")
+    finally:
+        wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved_color or 'fresh'}")
+
+
 def test_44_sla_breach_detection(page: Page):
     print("\n[44] SLA Breach Detection — hourly cron, _ticket_sla_status (#128)")
 
@@ -2968,6 +3006,12 @@ def test_44_sla_breach_detection(page: Page):
               "swh-sla-breach" in row_classes,
               f"row classes: {row_classes!r}")
         screenshot(page, "54_sla_breach_row")
+        _legacy_indicator_checks(page, "sla breach", sla_ticket_id, sla="breach")
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status warn")
+        _legacy_indicator_checks(page, "sla warn", sla_ticket_id, sla="warn")
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status ''")
+        _legacy_indicator_checks(page, "sla none", sla_ticket_id)
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status breach")
 
         # Q10: warning time not earlier than breach time -> notice on the settings screen.
         settings_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-settings"
@@ -3015,6 +3059,39 @@ def test_45_assignment_rules(page: Page):
         state['test_category_name'] = cat_name
 
     term_id = state['test_category_term_id']
+
+    # ── Empty state follows the rows (v4.2.3) ─────────────────────────────────
+    # With no rules saved the empty state shows. Adding a row hides it, removing
+    # the row brings it back. With a saved rule it is hidden on load.
+
+    wpcli("eval \"swh_set_option( 'routing', 'assignment_rules', array() );\"")
+    _navigate_settings(page)
+    page.locator('#swh-tab-routing').click()
+    page.wait_for_selector('#swh-add-rule')
+    empty_row = page.locator('#swh-rules-empty')
+    check("assignment rules: empty state shows with no rules",
+          empty_row.is_visible(), "#swh-rules-empty not visible with no rules")
+    page.locator('#swh-add-rule').click()
+    check("assignment rules: empty state is hidden beside a new unsaved rule",
+          not empty_row.is_visible()
+          and page.locator('#swh-rules-body > tr.swh-rule-item').count() == 1,
+          "empty state still visible or rule row count != 1 after Add Rule")
+    page.locator('#swh-rules-body .swh-remove-rule').first.click()
+    check("assignment rules: empty state returns when the new rule is removed",
+          empty_row.is_visible()
+          and page.locator('#swh-rules-body > tr.swh-rule-item').count() == 0,
+          "empty state not visible after removing the only rule")
+    wpcli(
+        "eval \"swh_set_option( 'routing', 'assignment_rules', "
+        f"array( array( 'category_term_id' => {term_id}, 'assignee_user_id' => {admin_id} ) ) );\"")
+    _navigate_settings(page)
+    page.locator('#swh-tab-routing').click()
+    page.wait_for_selector('#swh-add-rule')
+    check("assignment rules: empty state is hidden on load with a saved rule",
+          page.locator('#swh-rules-empty').count() == 1
+          and not page.locator('#swh-rules-empty').is_visible(),
+          "#swh-rules-empty missing or visible with a saved rule")
+    wpcli("eval \"swh_set_option( 'routing', 'assignment_rules', array() );\"")
 
     # ── Save an assignment rule in Settings → Routing tab ─────────────────────
 
@@ -3530,6 +3607,8 @@ def test_50_unread_badge(page: Page):
               f"badge text: {badge_text!r}")
 
     screenshot(page, "60_unread_badge_visible")
+    wpcli(f"post meta update {ticket_id} _ticket_sla_status ''")
+    _legacy_indicator_checks(page, "unread badge", ticket_id, unread=True)
 
     # Open the ticket in the editor — this should clear the unread flag.
     _navigate_ticket_editor(page, ticket_id)
@@ -3576,6 +3655,9 @@ def test_51_unread_row_highlight(page: Page):
           f"row classes: {row_class!r}")
 
     screenshot(page, "62_unread_row_highlighted")
+
+    wpcli(f"post meta update {ticket_id} _ticket_sla_status ''")
+    _legacy_indicator_checks(page, "unread highlight", ticket_id, unread=True)
 
     # Open the ticket to clear the flag.
     _navigate_ticket_editor(page, ticket_id)
@@ -3651,6 +3733,31 @@ def test_52_email_test_button(page: Page):
         current_admin_email = wpcli(f"user get {ADMIN_USER} --field=user_email 2>/dev/null").strip()
         if current_admin_email:
             expect_email(current_admin_email, "Test email from Send Test Email button (Settings → Email Templates)")
+
+    # v4.2.3: the picker covers every email. Pick the lookup template and send it.
+    picker = page.locator('#swh-test-email-template')
+    check("email test button: template picker lists all 16 emails and defaults to admin_new",
+          picker.count() == 1 and picker.locator('option').count() == 16
+          and picker.input_value() == 'admin_new',
+          f"options: {picker.locator('option').count() if picker.count() else 'no select'}")
+    if picker.count() == 1:
+        picker.select_option('user_lookup')
+        with page.expect_request(
+                lambda r: 'admin-ajax.php' in r.url and 'swh_send_test_email' in (r.post_data or '')) as req_info:
+            btn.click()
+        sent_body = req_info.value.post_data or ''
+        check("email test button: request carries the selected template",
+              'template=user_lookup' in sent_body, f"post data: {sent_body!r}")
+        page.wait_for_function(
+            "() => { "
+            "var b = document.getElementById('swh-test-email-btn'); "
+            "var el = document.getElementById('swh-test-email-msg'); "
+            "return b && !b.disabled && el && el.textContent.trim().length > 0; }",
+            timeout=10000
+        )
+        lookup_msg = msg.inner_text().strip()
+        check("email test button: lookup template reports success",
+              '@' in lookup_msg or 'sent' in lookup_msg.lower(), f"message: {lookup_msg!r}")
 
 
 # ── v3.2.0 UX / A11y / DX verifications ──────────────────────────────────────
@@ -4547,6 +4654,29 @@ def test_65_inbox_renders_and_switches_views(page: Page):
     ).count()
     check("inbox #349: list/empty/loading/error present", states > 0,
           f"count={states}")
+
+    # v4.2.3 #596: a row with unread + SLA breach meta shows both indicators.
+    ind = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                "--post_title='CLAUDE-TEST-inbox-indicators-65' --post_author=1 --porcelain").strip()
+    if ind.isdigit():
+        try:
+            wpcli(f"post meta update {ind} _ticket_status 'Open'")
+            wpcli(f"post meta update {ind} _swh_last_activity_at {int(time.time())}")
+            wpcli(f"post meta update {ind} _swh_unread 1")
+            wpcli(f"post meta update {ind} _ticket_sla_status breach")
+            page.reload()
+            with suppress(PlaywrightTimeoutError):
+                ticket_row(page, ind).wait_for(timeout=10000)
+            row = ticket_row(page, ind)
+            check("inbox v4.2.3: row shows the 'SLA breach' pill",
+                  row.count() > 0 and row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("inbox v4.2.3: unread row has the unread dot and hidden 'Unread' text",
+                  row.count() > 0 and row.locator(".swh-inbox-row-unread-dot").count() == 1
+                  and row.get_by_text("Unread", exact=True).count() == 1)
+        finally:
+            wpcli(f"post delete {ind} --force")
+    else:
+        check("inbox v4.2.3: indicator fixture created", False, f"wp post create returned {ind!r}")
 
     wp_logout(page)
 
@@ -5991,6 +6121,66 @@ def test_75_integrations_tab(page: Page):
     check("integrations tab #472: inbound_secret no longer on Email Templates tab",
           page.locator('#tab-emails input[name="swh_inbound_secret"]').count() == 0)
 
+    # v4.2.3: revoked API keys can be deleted; active keys cannot.
+    from rest_helpers import create_api_key, revoke_all_test_keys
+    key = create_api_key(page, scope="read", label="test_75_delete_key")
+    kid = key["id"]
+    row = page.locator(f"tr[data-swh-apikey-id='{kid}']")
+    check("75 api keys: active key has no Delete button",
+          row.locator(".swh-api-key-delete-btn").count() == 0)
+
+    # Server refuses an active key regardless of the UI.
+    nonce = page.evaluate("window.swhApiKeys && window.swhApiKeys.nonce")
+    refused = page.evaluate(
+        """async ([id, nonce]) => {
+            const r = await fetch(swhApiKeys.ajaxUrl, {
+                method: 'POST', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: new URLSearchParams({action: 'swh_api_key_delete', _nonce: nonce, id: id}),
+            });
+            const j = await r.json();
+            return {status: r.status, code: j.data && j.data.code};
+        }""",
+        [kid, nonce],
+    )
+    check("75 api keys: direct AJAX delete of an active key -> 400",
+          refused["status"] == 400 and refused["code"] == "swh_apikey_delete_failed",
+          f"got {refused}")
+    check("75 api keys: active key row survives the refused delete", row.count() == 1)
+
+    row.locator(".swh-api-key-revoke-btn").click()
+    page.wait_for_selector("#swh-apikey-revoke-modal", state="visible", timeout=3000)
+    page.click("#swh-apikey-revoke-confirm")
+    page.wait_for_selector("#swh-apikey-revoke-modal", state="hidden", timeout=3000)
+    delete_btn = row.locator(".swh-api-key-delete-btn")
+    check("75 api keys: revoked row shows a Delete button", delete_btn.count() == 1)
+    check("75 api keys: only the revoked row has Delete",
+          page.locator(".swh-api-key-row:not(.swh-api-key-row--revoked) .swh-api-key-delete-btn").count() == 0)
+
+    # Modal is keyboard accessible: opens with focus inside, Esc closes and
+    # focus returns to the opener.
+    delete_btn.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="visible", timeout=3000)
+    page.wait_for_timeout(200)
+    check("75 api keys: delete modal moves focus to Cancel",
+          page.evaluate("document.activeElement && document.activeElement.id") == "swh-apikey-delete-cancel")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="hidden", timeout=3000)
+    check("75 api keys: Esc returns focus to the Delete button",
+          page.evaluate("document.activeElement.classList.contains('swh-api-key-delete-btn')"))
+    check("75 api keys: Esc left the row in place", row.count() == 1)
+
+    delete_btn.click()
+    page.wait_for_selector("#swh-apikey-delete-modal", state="visible", timeout=3000)
+    page.click("#swh-apikey-delete-confirm")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="hidden", timeout=3000)
+    check("75 api keys: confirmed delete removes the row", row.count() == 0)
+    if page.locator("tr[data-swh-apikey-id]").count() == 0:
+        check("75 api keys: emptied table shows the 'No API keys yet' row",
+              page.locator(".swh-api-keys-empty-row").count() == 1)
+    revoke_all_test_keys(page)
+
     screenshot(page, "75_integrations_tab")
     wp_logout(page)
 
@@ -6626,6 +6816,15 @@ def test_82_rest_openapi(page: Page):
 
     # ── Admin Redoc page — Tools → Helpdesk API Reference ───────────────
     wp_login(page, ADMIN_USER, ADMIN_PASS)
+    # Record every request the page makes, failed ones included (the browser may
+    # have no internet), so a third-party URL is caught even when it cannot load.
+    seen_hosts = set()
+
+    def _on_request(req):
+        if not req.url.startswith(("data:", "blob:")):
+            seen_hosts.add(urlparse(req.url).hostname or "")
+
+    page.on("request", _on_request)
     page.goto(f"{WP_ADMIN_URL}/tools.php?page=swh-api-reference")
     page.wait_for_load_state("load")
 
@@ -6640,6 +6839,13 @@ def test_82_rest_openapi(page: Page):
         rendered_online = False
     check("82 openapi: admin Redoc page renders (online)", rendered_online,
           "Redoc viewer never appeared on Tools page")
+    page.wait_for_timeout(1500)  # let late font/logo requests start
+    page.remove_listener("request", _on_request)
+    site_host = urlparse(WP_URL).hostname
+    # WordPress core's admin-bar avatar comes from Gravatar; that is not the plugin's request.
+    third_party = sorted(h for h in seen_hosts if h != site_host and not (h == "gravatar.com" or h.endswith(".gravatar.com")))
+    check("82 openapi: the API reference page makes no third-party requests (#596)",
+          not third_party, f"third-party hosts: {third_party}")
 
     # ── No-CDN invariant (issue #368 AC #3): vendored bundle only ───────
     # A full offline reload of wp-admin would also fail the wp-admin shell
@@ -6648,8 +6854,7 @@ def test_82_rest_openapi(page: Page):
     # confirm Redoc still hydrates. This proves the Redoc bundle is served
     # from the plugin (vendored) — not from cdn.jsdelivr.net or unpkg.
     if rendered_online:
-        from urllib.parse import urlparse
-        same_origin = urlparse(WP_URL).hostname
+        same_origin = site_host
 
         def _block_offsite(route):
             try:
@@ -8093,7 +8298,7 @@ def test_91_palette_keyboard(page: Page):
             page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
             page.wait_for_timeout(300)
             m, r = outline_ratio()
-            check("91 palette outline, dark admin theme (modal itself stays light): >= 3:1 on its background",
+            check("91 palette outline, dark admin theme: >= 3:1 on its background",
                   m["w"] == "2px" and r >= 3.0, f"{m} ratio {r:.2f}")
     finally:
         page.remove_listener("console", _on_console)
@@ -8254,6 +8459,55 @@ def test_92_drawer_focus(page: Page):
         check("92 cleanup: no CLAUDE-TEST-drawer-focus-92 tickets remain", left == "0", f"left {left!r}")
 
 
+def _palette_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool, dark: bool):
+    """v4.2.3 Task 7.7 — the command palette window in one admin scheme (test_93)."""
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+        page.keyboard.press("Control+k")
+        page.locator(".swh-palette-modal").wait_for(timeout=5000)
+        box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+        box.fill("CLAUDE-TEST-contrast-93")
+        page.locator(".swh-palette-item[role=option]").first.wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+        frame = ".swh-palette-modal"
+        bg = ch.effective_background(page, frame)
+        lum = _luminance(bg)
+        ch.report(f"93 palette {tag}: window background is {'dark' if dark else 'light'}",
+                  (lum < 0.1) if dark else (lum > 0.8), f"{frame} background {bg} (luminance {lum:.3f})")
+        ch.assert_contrast(page, f"93 palette {tag}: input text", ".swh-palette-modal input")
+        box.fill("")
+        ph = page.evaluate(
+            "() => { const i = document.querySelector('.swh-palette-modal input');"
+            " const c = getComputedStyle(i, '::placeholder');"
+            " return { c: c.color, o: c.opacity, bg: getComputedStyle(i).backgroundColor }; }")
+        ch.report(f"93 palette {tag}: placeholder >= 4.5:1", _rgb_ratio(ph["c"], ph["bg"]) >= 4.5 and float(ph["o"]) == 1.0,
+                  f"placeholder {ph['c']} opacity {ph['o']} on {ph['bg']} = {_rgb_ratio(ph['c'], ph['bg']):.2f}:1")
+        box.fill("CLAUDE-TEST-contrast-93")
+        page.locator(".swh-palette-item[role=option]").first.wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+        ch.assert_contrast(page, f"93 palette {tag}: group heading", ".swh-palette-group-label")
+        ch.assert_contrast(page, f"93 palette {tag}: row text", ".swh-palette-item .swh-palette-title")
+        ch.assert_contrast(page, f"93 palette {tag}: row id", ".swh-palette-id")
+        ch.assert_contrast(page, f"93 palette {tag}: row meta", ".swh-palette-meta")
+        ch.assert_contrast(page, f"93 palette {tag}: active row text",
+                           ".swh-palette-item[aria-selected=true] .swh-palette-title")
+        ch.assert_contrast(page, f"93 palette {tag}: footer text", ".swh-palette-footer")
+        ratio, ring, around = ch.focus_ring_contrast(page, ".swh-palette-item[aria-selected=true]")
+        ch.report(f"93 palette {tag}: active row ring >= 3:1", ratio >= 3.0, f"ring {ring} on {around} = {ratio:.2f}:1")
+        ch.sweep_contrast(page, f"93 palette {tag}: whole window", ".swh-palette-modal",
+                          "label, input, button, span, strong, div")
+        # No-results text.
+        box.fill("zzzzqqqq-no-such-thing")
+        page.wait_for_timeout(800)
+        ch.sweep_contrast(page, f"93 palette {tag}: no-results state", ".swh-palette-modal", "div, span")
+        page.keyboard.press("Escape")
+
+
 @pytest.mark.slow
 def test_93_admin_dark_contrast(page: Page):
     """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
@@ -8279,6 +8533,7 @@ def test_93_admin_dark_contrast(page: Page):
     for iid in inbox_ids:
         if iid.isdigit():
             wpcli(f"post meta update {iid} _ticket_status 'Open'")
+            wpcli(f"post meta update {iid} _swh_last_activity_at {int(time.time())}")  # the palette search needs it
     try:
         # Light theme canvas stays WordPress grey (hard check, passes today).
         wpcli("option update swh_admin_theme light")
@@ -8305,6 +8560,12 @@ def test_93_admin_dark_contrast(page: Page):
         _admin_contrast_combo(page, "classic-dark", "dark", "fresh", False)
         _admin_contrast_combo(page, "midnight", "auto", "midnight", False)
         _admin_contrast_combo(page, "violet-dark", "dark", "fresh", True)
+
+        # v4.2.3 Task 7.7: the command palette window follows the admin scheme.
+        _palette_contrast_combo(page, "light", "light", "fresh", False, False)
+        _palette_contrast_combo(page, "classic-dark", "dark", "fresh", False, True)
+        _palette_contrast_combo(page, "midnight", "auto", "midnight", False, True)
+        _palette_contrast_combo(page, "violet-dark", "dark", "fresh", True, True)
 
         # Classic ticket editor in dark: client, technician and internal-note bubbles.
         raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
@@ -8712,6 +8973,104 @@ def test_95_settings_reflow_375(page: Page):
 
 def _reply_count_99(ticket_id: str) -> str:
     return wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) );'").strip()
+
+
+@pytest.mark.slow
+def test_96_inbox_indicators(page: Page):
+    """v4.2.3 #596 — the new inbox shows unread and SLA indicators, readable in every scheme."""
+    print("\n[96] Inbox unread + SLA indicators (#596)")
+    subject = "CLAUDE-TEST-inbox-indicators-96"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("96 inbox: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    wpcli(f"post meta update {raw} _swh_unread 1")
+    wpcli(f"post meta update {raw} _ticket_sla_status breach")
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+
+    def load_inbox():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        ticket_row(page, raw).wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+
+    row_sel = f'[data-ticket-id="{raw}"]'
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            load_inbox()
+            row = ticket_row(page, raw)
+            check("96 inbox: row shows 'SLA breach'", row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("96 inbox: unread row shows the unread dot", row.locator(".swh-inbox-row-unread-dot").count() == 1)
+            check("96 inbox: the dot has hidden 'Unread' text for assistive tech",
+                  row.locator(".screen-reader-text", has_text="Unread").count() == 1)
+            weight = row.locator(".swh-inbox-row-title-text").evaluate("e => getComputedStyle(e).fontWeight")
+            check("96 inbox: unread title is bold", int(weight) >= 600, f"font-weight {weight}")
+
+            # Opening the drawer marks the ticket read (after the delay); the dot goes without a reload.
+            row.click()
+            drawer(page).wait_for(timeout=5000)
+            cleared = True
+            try:
+                page.wait_for_function(
+                    "(id) => !document.querySelector('[data-ticket-id=\"' + id + '\"] .swh-inbox-row-unread-dot')",
+                    arg=raw, timeout=8000)
+            except PlaywrightTimeoutError:
+                cleared = False
+            check("96 inbox: the unread dot is gone from the row after the drawer marks it read", cleared)
+            check("96 inbox: the SLA pill stays after mark-read", row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("96 inbox: server cleared _swh_unread",
+                  wpcli(f"post meta get {raw} _swh_unread").strip() in ("", "0"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+
+            wpcli(f"post meta update {raw} _ticket_sla_status warn")
+            load_inbox()
+            check("96 inbox: row shows 'SLA warning'",
+                  ticket_row(page, raw).get_by_text("SLA warning", exact=True).count() == 1)
+            check("96 inbox: a read ticket has no unread dot",
+                  ticket_row(page, raw).locator(".swh-inbox-row-unread-dot").count() == 0)
+            wpcli(f"post meta update {raw} _ticket_sla_status bogus")
+            load_inbox()
+            check("96 inbox: an unknown SLA value shows no pill",
+                  ticket_row(page, raw).locator(".swh-badge").count() == 0)
+
+        # Contrast in light, classic dark and violet dark: pill text >= 4.5:1, dot >= 3:1.
+        for tag, admin_theme, admin_color, violet in (
+            ("light", "light", "fresh", False),
+            ("classic-dark", "dark", "fresh", False),
+            ("violet-dark", "dark", "fresh", True),
+        ):
+            wpcli(f"option update swh_admin_theme {admin_theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+            _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+            wpcli(f"post meta update {raw} _swh_unread 1")
+            with as_user(page, ADMIN_USER, ADMIN_PASS):
+                for sla, label in (("breach", "SLA breach"), ("warn", "SLA warning")):
+                    wpcli(f"post meta update {raw} _ticket_sla_status {sla}")
+                    load_inbox()
+                    ch.assert_contrast(page, f"96 {tag}: '{label}' pill text", f"{row_sel} .swh-badge")
+                ch.assert_contrast(page, f"96 {tag}: unread title text", f"{row_sel} .swh-inbox-row-title-text")
+                ch.assert_contrast(page, f"96 {tag}: row id text", f"{row_sel} .swh-inbox-row-id")
+                dot = page.locator(f"{row_sel} .swh-inbox-row-unread-dot").evaluate("e => getComputedStyle(e).backgroundColor")
+                row_bg = ch.effective_background(page, row_sel)
+                ratio = _rgb_ratio(dot, row_bg)
+                ch.report(f"96 {tag}: unread dot >= 3:1 against the row", ratio >= 3.0,
+                          f"dot {dot} on {row_bg} = {ratio:.2f}:1 (need 3.0:1)")
+    finally:
+        wpcli(f"post delete {raw} --force")
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'auto'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if saved["violet"] == "true" else "false")
+        left = wpcli(f"post list --post_type=helpdesk_ticket --s={subject} --format=count").strip()
+        check("96 cleanup: no CLAUDE-TEST-inbox-indicators-96 tickets remain", left == "0", f"left {left!r}")
 
 
 @pytest.mark.slow
@@ -9238,6 +9597,7 @@ SECTIONS = [
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
+    test_96_inbox_indicators,                  # 96 — v4.2.3 inbox unread + SLA indicators (#596)
     test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)

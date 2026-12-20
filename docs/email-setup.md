@@ -101,7 +101,7 @@ After a week or two of monitoring reports without surprises, you can tighten to 
 In SWH:
 
 1. Go to **Tickets → Settings → Email Templates**.
-2. Click **Send Test Email**.
+2. Pick a **Template** (it starts on the new-ticket email to staff) and click **Send Test Email**. Save your changes first: the sample uses the saved text.
 3. Check your inbox.
 
 The test email goes to your WordPress admin's account email. If it doesn't arrive:

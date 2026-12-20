@@ -276,6 +276,33 @@ final class ApiKeysTest extends TestCase {
 		$this->assertFalse( ApiKeys::revoke( $id ), 'revocation is permanent — second call is a no-op' );
 	}
 
+	// --- delete() ---
+
+	public function testDeleteRemovesRevokedKey(): void {
+		$keep    = ApiKeys::generate( 'Keep me', 'read' );
+		$doomed  = ApiKeys::generate( 'Delete me', 'read' );
+		$this->assertTrue( ApiKeys::revoke( $doomed['entry']['id'] ) );
+
+		$this->assertTrue( ApiKeys::delete( $doomed['entry']['id'] ) );
+
+		$ids = array_column( ApiKeys::all(), 'id' );
+		$this->assertSame( array( $keep['entry']['id'] ), $ids );
+	}
+
+	public function testDeleteRefusesActiveKey(): void {
+		$generated = ApiKeys::generate( 'CI integration', 'read' );
+
+		$this->assertFalse( ApiKeys::delete( $generated['entry']['id'] ) );
+		$this->assertCount( 1, ApiKeys::all(), 'an active key must survive a delete attempt' );
+	}
+
+	public function testDeleteUnknownIdReturnsFalse(): void {
+		ApiKeys::generate( 'CI integration', 'read' );
+
+		$this->assertFalse( ApiKeys::delete( 'k_does_not_exist' ) );
+		$this->assertCount( 1, ApiKeys::all() );
+	}
+
 	// --- touch_last_used() ---
 
 	public function test_touch_last_used_writes_first_time(): void {

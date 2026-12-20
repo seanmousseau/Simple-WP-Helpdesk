@@ -35,6 +35,8 @@ The page lives under **Tickets → Settings** (capability: `manage_options`).
 | Templates | `tab-templates` | `tools` |
 | Tools | `tab-tools` | `tools` |
 
+**Send Test Email picker (4.2.3).** The top of the Email Templates tab has `<select id="swh-test-email-template">` (default `admin_new`), filled from `swh_get_email_template_registry()`. The Send Test Email button posts `template` with the nonce to `swh_send_test_email`. The sample uses the saved text, so the help text asks to save first. See `contract-email-templates.md` → Test send.
+
 **Label collision (4.2.1, #599).** `swh_find_label_collision()` checks the statuses and priorities lists on save. If two entries have the same `swh_normalize_label()`, that list is not saved (the earlier value stays), the other settings are, and the redirect carries `swh_notice=label_collision` with the two labels. `swh_render_settings_notices()` shows an error notice naming the pair. The inbox drawer also lists such a label once.
 
 **SLA order notice (4.2.1).** On the General tab, `swh_render_sla_order_notice()` prints `<p class="description swh-sla-order-notice" role="status">` under the SLA fields when both thresholds are above 0 and the warning hours are not less than the breach hours. The hourly check skips warnings in that case. Nothing blocks the save.
@@ -53,14 +55,15 @@ A small number of sub-keys live inside grouped settings bags but are **never** w
 
 ### API Keys section (Integrations tab)
 
-Lives inside `tab-integrations` and is rendered by `swh_render_api_keys_section()` in `admin/class-settings.php`. The section is **outside** the freeform main settings form — it never POSTs to `swh_handle_settings_save()`. All mutation goes through two admin-AJAX endpoints handled by `SWH\Admin\ApiKeysAjax`:
+Lives inside `tab-integrations` and is rendered by `swh_render_api_keys_section()` in `admin/class-settings.php`. The section is **outside** the freeform main settings form — it never POSTs to `swh_handle_settings_save()`. All mutation goes through three admin-AJAX endpoints handled by `SWH\Admin\ApiKeysAjax`:
 
 | Endpoint (`action=`) | Method | Gate | Body | Success payload |
 |---|---|---|---|---|
 | `swh_api_key_generate` | POST | `check_ajax_referer( 'swh_api_keys', '_nonce' )` + `manage_options` | `label` (1–60), `scope` (`read`\|`write`), `rate_limit` (blank or 1–10000) | `{ plaintext, entry }` — `entry.hash` is stripped by `ApiKeys::generate()` |
 | `swh_api_key_revoke` | POST | same gate | `id` matching `^k_<uuid>$` | `{ revoked_at: int }` |
+| `swh_api_key_delete` (4.2.3) | POST | same gate | `id` matching `^k_<uuid>$`; the key must already be revoked | `{ deleted: true }` |
 
-Locked error envelope: `{ code, message[, field] }`. Codes: `swh_apikey_bad_nonce`, `swh_apikey_forbidden`, `swh_apikey_label_required`, `swh_apikey_label_too_long`, `swh_apikey_scope_invalid`, `swh_apikey_rate_limit_out_of_range`, `swh_apikey_id_invalid`, `swh_apikey_revoke_failed`, `swh_apikey_generate_failed`.
+Locked error envelope: `{ code, message[, field] }`. Codes: `swh_apikey_bad_nonce`, `swh_apikey_forbidden`, `swh_apikey_label_required`, `swh_apikey_label_too_long`, `swh_apikey_scope_invalid`, `swh_apikey_rate_limit_out_of_range`, `swh_apikey_id_invalid`, `swh_apikey_revoke_failed`, `swh_apikey_delete_failed` (400, "Only revoked keys can be deleted."), `swh_apikey_generate_failed`.
 
 The shared nonce action is `swh_api_keys` (constant: `\SWH\Admin\ApiKeysAjax::NONCE_ACTION`). The nonce field name in the POST body is `_nonce` (constant: `\SWH\Admin\ApiKeysAjax::NONCE_FIELD`). Both are localized to the page via `wp_localize_script` on the `swhApiKeys` global.
 
@@ -69,7 +72,7 @@ The shared nonce action is `swh_api_keys` (constant: `\SWH\Admin\ApiKeysAjax::NO
 - The plaintext key is returned ONLY in the `swh_api_key_generate` AJAX response body. It is never server-rendered into any page.
 - The browser holds the plaintext in a closure-scoped variable + the modal's readonly input value, and only while the modal is open. Both are wiped on close.
 - No write to `localStorage` / `sessionStorage` / `window`.
-- Revocation is permanent — `ApiKeys::revoke()` sets `revoked_at` and the row is greyed-out in the table. There is no unrevoke endpoint.
+- Revocation is permanent — `ApiKeys::revoke()` sets `revoked_at` and the row is greyed-out in the table. There is no unrevoke endpoint. From 4.2.3 a revoked row also shows a **Delete** button (`.swh-api-key-delete-btn`, confirmation modal `#swh-apikey-delete-modal`, same keyboard behaviour as the revoke modal) that calls `swh_api_key_delete` through `ApiKeys::delete()`. The server refuses an active key whatever the UI offers. When the last row is deleted the JS re-inserts the "No API keys yet" row. Revoke and delete are unlocked read-modify-write updates of the options row: two administrators acting at the same moment can overwrite each other's change. This is accepted, as for revoke.
 
 **Asset enqueue:** `swh-api-keys.css` + `swh-api-keys.js` (vanilla, no build) load via `swh_api_keys_enqueue()` on hook `helpdesk_ticket_page_swh-settings` only, gated again on `manage_options`. Modal pattern is the **"Shown-once secret modal"** in `component-inventory.md`.
 

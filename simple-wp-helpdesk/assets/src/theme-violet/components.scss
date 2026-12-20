@@ -124,6 +124,29 @@
 }
 .swh-theme-violet .swh-palette-id { color: var(--swh-primary); }
 
+/* Palette in violet-dark (v4.2.3 Task 7.7): the portal sits under <body>, which carries the tokens. */
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-modal.components-modal__frame {
+    background: var(--swh-surface-card);
+    color: var(--swh-text-body);
+}
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-modal .components-text-control__input {
+    background: var(--swh-surface-elev);
+    color: var(--swh-text-strong);
+    border-bottom-color: var(--swh-border);
+    &::placeholder { color: var(--swh-text-muted); opacity: 1; }
+}
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-group { border-bottom-color: var(--swh-border); }
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-group-label,
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-meta,
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-loading { color: var(--swh-text-muted); }
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-item { color: var(--swh-text-body); }
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-item:focus { outline-color: var(--swh-primary); }
+.swh-theme-violet.swh-admin-theme-dark .swh-palette-footer {
+    background: var(--swh-surface-elev);
+    border-top-color: var(--swh-border);
+    color: var(--swh-text-muted);
+}
+
 /* Bulk bar */
 .swh-theme-violet .swh-bulk-bar {
     background: var(--swh-primary-soft-bg);
