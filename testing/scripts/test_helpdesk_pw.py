@@ -4136,6 +4136,13 @@ def _inbox_row_focus_combo(page: Page, tag: str, admin_theme: str, admin_color: 
             page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
         if not ch.must_exist(page, f"62 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2):
             return
+        if tag == "light":
+            # A mouse click focuses the row but must not draw the ring (:focus-visible, not :focus).
+            page.locator(".swh-inbox-row").first.click()
+            clicked = page.evaluate("() => getComputedStyle(document.querySelector('.swh-inbox-row')).outlineStyle")
+            check(f"62 {tag}: a mouse click on a row draws no outline", clicked == "none", f"outlineStyle {clicked!r}")
+            page.reload()
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
         row = ".swh-inbox-row:focus-visible"
         chk = ".swh-inbox-row-check:focus-visible"
         # At rest, reached with Tab: the row, then its checkbox.

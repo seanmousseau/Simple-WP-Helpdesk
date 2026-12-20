@@ -120,7 +120,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 
 #### Inbox rows (`.swh-inbox-row`, 4.2.3)
 
-- [x] A row and its checkbox show a 2px solid focus ring when reached with the keyboard (`:focus-visible`), in light, classic dark, Midnight and violet light and dark. The ring is inset (`outline-offset: -2px`), so the list's `overflow` cannot clip it. It uses `--swh-color-focus` in light, `#93c5fd` in classic dark and `--swh-primary` in violet, each at least 3:1 against the row, including the hovered and selected rows. Section 62 checks it.
+- [x] A row and its checkbox show a 2px solid focus ring when reached with the keyboard (`:focus-visible`), in light, classic dark, Midnight and violet light and dark. The ring is inset (`outline-offset: -2px`), so the list's `overflow` cannot clip it. It is `#005fcc` in light (the rule reads `--swh-color-focus`, which is not defined on the inbox page, so the fallback applies), `#93c5fd` in classic dark and `--swh-primary` in violet, each at least 3:1 against the row, including the hovered and selected rows. Section 62 checks it.
 
 #### Inbox drawer (`.swh-drawer`)
 
