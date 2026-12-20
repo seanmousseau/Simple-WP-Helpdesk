@@ -160,7 +160,7 @@ class TicketVersionSeedTest extends DbTestCase {
 			}
 		);
 		$this->assertFalse( TicketVersion::claim( $id, 3 ) );
-		$this->assertSame( array( '3' ), $this->version_rows( $id ) );
+		$this->assertSame( array( '4' ), $this->version_rows( $id ), 'One row, carrying the raised version.' );
 	}
 
 	public function test_a_late_lower_row_never_throws_away_a_won_version(): void {

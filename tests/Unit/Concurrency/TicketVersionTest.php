@@ -437,7 +437,7 @@ final class TicketVersionTest extends TestCase {
 		};
 		$this->assertFalse( TicketVersion::claim( 42, 3 ) );
 		$this->assertFalse( TicketVersion::claimed( 42 ), 'A lost claim is not a claim.' );
-		$this->assertSame( array( '3' ), $this->version_rows( 42 ), 'Only the lower row is left, and it was not raised.' );
+		$this->assertSame( array( '4' ), $this->version_rows( 42 ), 'Only the lower row is left; it took the higher version, so nothing goes back.' );
 	}
 
 	public function test_a_claim_given_a_row_id_does_not_locate_the_row(): void {
@@ -489,5 +489,28 @@ final class TicketVersionTest extends TestCase {
 			$this->assertStringContainsString( 'dedupe', $this->log() );
 			$this->assertStringContainsString( '(ticket 42)', $this->log() );
 		}
+	}
+
+	public function test_a_claim_that_loses_on_a_duplicate_never_deletes_a_higher_version(): void {
+		// A seeded row 11 and won 1 to 2; E reads it as canonical, then a late row 10 ('1') commits before E's UPDATE.
+		$this->add_version_row( 42, '2', 11 );
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, 'UPDATE wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->add_version_row( 42, '1', 10 );
+			}
+		};
+		$this->assertFalse( TicketVersion::claim( 42, 2 ), 'E landed on a duplicate: it loses.' );
+		$rows = $this->version_rows( 42 );
+		$this->assertCount( 1, $rows );
+		$this->assertGreaterThanOrEqual( 3, (int) $rows[0], 'The raised version survives; it never goes back to 1.' );
+		$this->assertFalse( TicketVersion::claim( 42, 1 ), 'A stale reader still loses.' );
+	}
+
+	public function test_a_padded_lowest_row_keeps_its_number_against_a_smaller_duplicate(): void {
+		$this->add_version_row( 42, '05', 10 );
+		$this->add_version_row( 42, '3', 11 );
+		TicketVersion::prepare_row( 42 );
+		$this->assertSame( array( '5' ), $this->version_rows( 42 ) );
 	}
 }

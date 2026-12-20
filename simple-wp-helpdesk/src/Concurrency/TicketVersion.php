@@ -139,7 +139,8 @@ final class TicketVersion {
 		// If the row this claim raised is no longer the lowest, the claim landed on a duplicate: it loses.
 		$now = self::locate( $ticket_id );
 		if ( null !== $now && $now['id'] !== $meta_id ) {
-			self::delete_row( $ticket_id, $meta_id );
+			// Never delete this row blindly: it may hold a higher version than the lower row that just appeared.
+			self::reduce_duplicates( $ticket_id );
 			return false;
 		}
 		// The claim itself raised the version: code that bumps after a write skips it (claimed()).
@@ -332,11 +333,12 @@ final class TicketVersion {
 				}
 			}
 			$keep  = array_shift( $list );
-			$best  = null !== $keep && self::is_canonical( $keep['value'] ) ? (int) $keep['value'] : 0;
+			$best  = null !== $keep ? self::number_of( $keep['value'] ) : 0;
 			$raise = null;
 			foreach ( $list as $other ) {
-				if ( self::is_canonical( $other['value'] ) && (int) $other['value'] > $best ) {
-					$best  = (int) $other['value'];
+				$number = self::number_of( $other['value'] );
+				if ( $number > $best ) {
+					$best  = $number;
 					$raise = (string) $best;
 				}
 			}
@@ -396,16 +398,9 @@ final class TicketVersion {
 		throw new \RuntimeException( 'Ticket version dedupe failed.' );
 	}
 
-	/** Deletes one version row by primary key. A failure is logged and left for the next prepare_row() to clean up. */
-	private static function delete_row( int $ticket_id, int $meta_id ): void {
-		global $wpdb;
-		self::clear_db_error();
-		$sql     = $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id = %d", $meta_id );
-		$changed = is_string( $sql ) ? $wpdb->query( $sql ) : false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
-		wp_cache_delete( $ticket_id, 'post_meta' );
-		if ( false === $changed || self::db_failed() ) {
-			self::log( 'duplicate removal', $ticket_id );
-		}
+	/** The number a stored value stands for, as repair() and current() read it: 0 for NULL or text, otherwise at least 1. */
+	private static function number_of( ?string $value ): int {
+		return null !== $value && is_numeric( trim( $value ) ) ? max( 1, (int) trim( $value ) ) : 0;
 	}
 
 	/** True for a stored value of the form a claim can compare and add to: a whole number of 1 or more, no padding. */
