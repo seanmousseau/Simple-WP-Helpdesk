@@ -404,6 +404,8 @@ relying on colour alone.
 
 **Inbox rows, dark (4.2.3).** `.swh-inbox-row` and its id, email and age cells change colour under `body.swh-admin-theme-dark` (classic and Midnight) and `.swh-theme-violet` tokens (violet dark). Contrast is checked by `test_93`. The chips row, left rail (view links, add, default toggle) and focus rings follow the same palette; test_93 sweeps the whole `.swh-inbox`.
 
+**Inbox row indicators (4.2.3).** An unread row (`.is-unread`) has a dot (`.swh-inbox-row-unread-dot`, 8 px, `--swh-primary`, light blue in classic dark) before the title with a visually hidden "Unread" (`.screen-reader-text`), and a bold title (`.swh-inbox-row-title-text`, which truncates while the dot and pill keep their size). An SLA state shows a pill `swh-badge swh-badge-sla-warn|breach` with the words "SLA warning" or "SLA breach". `swh-shared.css` is not loaded on the inbox page, so `admin-inbox/style.scss` gives the pill its own shape and colour pair (the shared `--swh-color-*` tokens, with the same values as fallbacks). `test_96` checks the pill text at 4.5:1 and the dot at 3:1 in light, classic dark and violet dark.
+
 ## v4.1 primitives
 
 ### Report change chip (`.swh-report-delta`)

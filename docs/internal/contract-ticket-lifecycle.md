@@ -25,6 +25,8 @@ The lifecycle of a ticket from submission through resolution, closure, reopening
 | Attachment IDs | `wp_postmeta._ticket_attachments` | Serialized array of attachment post IDs |
 | Unread flag | `wp_postmeta._swh_unread` | `'1'` when client has replied since last admin view |
 
+The new inbox reads the flag, and `_ticket_sla_status`, without writing either: the row shows an unread dot (with the hidden text "Unread") and a bold title when `_swh_unread` is `'1'`, and an "SLA warning" or "SLA breach" pill for `warn` or `breach`. `_swh_unread` stays owned by `swh_insert_helpdesk_reply()` and the editor. When the drawer's `mark_read` PATCH succeeds, the inbox store clears `unread` on the cached row, so the dot goes without a refetch.
+
 Full meta catalog: `data-dictionary.md`.
 
 ---

@@ -325,6 +325,7 @@ class InboxController extends WP_REST_Controller {
 		if ( ! $post ) {
 			return null;
 		}
+		$sla = swh_get_string_meta( $id, '_ticket_sla_status' );
 		return array(
 			'id'            => $id,
 			'title'         => $post->post_title,
@@ -334,6 +335,10 @@ class InboxController extends WP_REST_Controller {
 			'email'         => swh_get_string_meta( $id, '_ticket_email' ),
 			'last_activity' => swh_get_int_meta( $id, '_swh_last_activity_at' ),
 			'version'       => TicketVersion::current( $id ),
+			// Read-only indicators (v4.2.3): `_swh_unread` stays owned by swh_insert_helpdesk_reply()
+			// and the editor; both reads come from the post-meta cache the fields above already primed.
+			'unread'        => '1' === swh_get_string_meta( $id, '_swh_unread' ),
+			'sla'           => in_array( $sla, array( 'warn', 'breach' ), true ) ? $sla : '',
 		);
 	}
 }

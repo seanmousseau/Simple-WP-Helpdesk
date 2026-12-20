@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T12:30:54+00:00\n"
+"POT-Creation-Date: 2026-12-20T15:29:37+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -1595,7 +1595,7 @@ msgstr ""
 
 #. translators: followed by a list of priority values
 #: admin/class-ticket-editor.php:284
-#: frontend/class-shortcode.php:361
+#: frontend/class-shortcode.php:360
 #: assets/dist/admin-inbox.js:3
 #: assets/src/admin-inbox/components/FilterChips.jsx:25
 msgid "Priority:"
@@ -2350,7 +2350,7 @@ msgstr ""
 #: frontend/class-portal.php:1029
 #: frontend/class-portal.php:1127
 #: frontend/class-shortcode.php:163
-#: frontend/class-shortcode.php:297
+#: frontend/class-shortcode.php:296
 msgid "Please wait a moment before submitting again."
 msgstr ""
 
@@ -2505,45 +2505,45 @@ msgid "Enter your email address to receive links to your open tickets."
 msgstr ""
 
 #: frontend/class-portal.php:1193
-#: frontend/class-shortcode.php:469
+#: frontend/class-shortcode.php:468
 msgid "Your Email Address:"
 msgstr ""
 
 #: frontend/class-portal.php:1197
-#: frontend/class-shortcode.php:424
-#: frontend/class-shortcode.php:473
+#: frontend/class-shortcode.php:423
+#: frontend/class-shortcode.php:472
 msgid "Leave this empty"
 msgstr ""
 
 #: frontend/class-portal.php:1200
-#: frontend/class-shortcode.php:476
+#: frontend/class-shortcode.php:475
 msgid "Send My Ticket Links"
 msgstr ""
 
 #. translators: %d: maximum number of files allowed
 #: frontend/class-shortcode.php:85
-#: frontend/class-shortcode.php:543
+#: frontend/class-shortcode.php:542
 #, php-format
 msgid "You may only attach up to %d file(s) per upload."
 msgstr ""
 
 #. translators: %s: file name
 #: frontend/class-shortcode.php:87
-#: frontend/class-shortcode.php:545
+#: frontend/class-shortcode.php:544
 #, php-format
 msgid "File \"%s\" has an invalid type."
 msgstr ""
 
 #. translators: 1: file name, 2: max file size in MB
 #: frontend/class-shortcode.php:89
-#: frontend/class-shortcode.php:547
+#: frontend/class-shortcode.php:546
 #, php-format
 msgid "File \"%1$s\" exceeds the %2$dMB size limit."
 msgstr ""
 
 #. translators: shown as first option in the Request Type dropdown
 #: frontend/class-shortcode.php:91
-#: frontend/class-shortcode.php:373
+#: frontend/class-shortcode.php:372
 msgid "— Select a request type —"
 msgstr ""
 
@@ -2556,12 +2556,12 @@ msgid "Upload failed. Please try again."
 msgstr ""
 
 #: frontend/class-shortcode.php:94
-#: frontend/class-shortcode.php:459
+#: frontend/class-shortcode.php:458
 msgid "Submit Ticket"
 msgstr ""
 
 #. translators: 1: number of skipped files, 2: upload size limit in MB
-#: frontend/class-shortcode.php:274
+#: frontend/class-shortcode.php:273
 #: includes/class-ticket.php:968
 #, php-format
 msgid "%1$d file was not uploaded because it exceeds the %2$dMB size limit."
@@ -2569,53 +2569,53 @@ msgid_plural "%1$d files were not uploaded because they exceed the %2$dMB size l
 msgstr[0] ""
 msgstr[1] ""
 
-#: frontend/class-shortcode.php:280
+#: frontend/class-shortcode.php:279
 msgid "Sorry, there was a problem saving your ticket. Please try again."
 msgstr ""
 
-#: frontend/class-shortcode.php:348
+#: frontend/class-shortcode.php:347
 msgid "Submit a Support Ticket"
 msgstr ""
 
-#: frontend/class-shortcode.php:352
+#: frontend/class-shortcode.php:351
 msgid "Your Name:"
 msgstr ""
 
-#: frontend/class-shortcode.php:356
+#: frontend/class-shortcode.php:355
 msgid "Your Email:"
 msgstr ""
 
-#: frontend/class-shortcode.php:371
+#: frontend/class-shortcode.php:370
 msgid "Request Type (Optional):"
 msgstr ""
 
-#: frontend/class-shortcode.php:391
+#: frontend/class-shortcode.php:390
 msgid "Category:"
 msgstr ""
 
-#: frontend/class-shortcode.php:393
+#: frontend/class-shortcode.php:392
 msgid "— Select a category —"
 msgstr ""
 
-#: frontend/class-shortcode.php:404
+#: frontend/class-shortcode.php:403
 msgid "Problem Summary (Title):"
 msgstr ""
 
-#: frontend/class-shortcode.php:408
+#: frontend/class-shortcode.php:407
 msgid "Problem Description:"
 msgstr ""
 
-#: frontend/class-shortcode.php:412
+#: frontend/class-shortcode.php:411
 msgid "Attachments (Optional):"
 msgstr ""
 
 #. translators: 1: max upload size in MB, 2: max file count
-#: frontend/class-shortcode.php:417
+#: frontend/class-shortcode.php:416
 #, php-format
 msgid "Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT. Max size: %1$sMB. Max files: %2$s."
 msgstr ""
 
-#: frontend/class-shortcode.php:464
+#: frontend/class-shortcode.php:463
 msgid "Already submitted a ticket? Resend my ticket links"
 msgstr ""
 
@@ -2708,7 +2708,7 @@ msgstr ""
 msgid "Attachments of the reply from %1$s automatically purged (older than %2$d days)."
 msgstr ""
 
-#: includes/class-cron.php:583
+#: includes/class-cron.php:581
 msgid "System Maintenance"
 msgstr ""
 
@@ -2866,7 +2866,7 @@ msgstr ""
 msgid "This ticket has already been rated."
 msgstr ""
 
-#: includes/helpers.php:1309
+#: includes/helpers.php:1311
 msgid "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
 msgstr ""
 
@@ -3665,9 +3665,24 @@ msgstr ""
 
 #. translators: %d is the ticket ID number
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/components/TicketRow.jsx:69
+#: assets/src/admin-inbox/components/TicketRow.jsx:77
 #, js-format
 msgid "Select ticket #%d"
+msgstr ""
+
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/TicketRow.jsx:101
+msgid "Unread"
+msgstr ""
+
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/TicketRow.jsx:26
+msgid "SLA breach"
+msgstr ""
+
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/components/TicketRow.jsx:27
+msgid "SLA warning"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5

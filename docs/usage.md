@@ -49,7 +49,7 @@ If a ticket is **Closed** but your issue is unresolved, the reply box is replace
 2. The ticket list shows all tickets with their status, priority, and assignee.
 3. Click a ticket title to open the Ticket Editor.
 
-**Filtering and sorting:** Use the filter dropdowns above the list to narrow by status, priority, assignee, or category. Column headers (Status, Priority, Date) are clickable for sorting. A blue dot marks tickets with unread client replies.
+**Filtering and sorting:** Use the filter dropdowns above the list to narrow by status, priority, assignee, or category. Column headers (Status, Priority, Date) are clickable for sorting. A dot, a bold title and the hidden text "Unread" mark tickets with unread client replies, and a pill reading "SLA warning" or "SLA breach" marks tickets past an SLA threshold. The dot goes when you open the ticket in the drawer.
 
 **Bulk status change:** Check multiple tickets and use the **Bulk Actions** dropdown to set them all to any configured status in one action.
 

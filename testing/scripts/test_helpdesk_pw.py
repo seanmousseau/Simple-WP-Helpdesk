@@ -4548,6 +4548,29 @@ def test_65_inbox_renders_and_switches_views(page: Page):
     check("inbox #349: list/empty/loading/error present", states > 0,
           f"count={states}")
 
+    # v4.2.3 #596: a row with unread + SLA breach meta shows both indicators.
+    ind = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                "--post_title='CLAUDE-TEST-inbox-indicators-65' --post_author=1 --porcelain").strip()
+    if ind.isdigit():
+        try:
+            wpcli(f"post meta update {ind} _ticket_status 'Open'")
+            wpcli(f"post meta update {ind} _swh_last_activity_at {int(time.time())}")
+            wpcli(f"post meta update {ind} _swh_unread 1")
+            wpcli(f"post meta update {ind} _ticket_sla_status breach")
+            page.reload()
+            with suppress(PlaywrightTimeoutError):
+                ticket_row(page, ind).wait_for(timeout=10000)
+            row = ticket_row(page, ind)
+            check("inbox v4.2.3: row shows the 'SLA breach' pill",
+                  row.count() > 0 and row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("inbox v4.2.3: unread row has the unread dot and hidden 'Unread' text",
+                  row.count() > 0 and row.locator(".swh-inbox-row-unread-dot").count() == 1
+                  and row.get_by_text("Unread", exact=True).count() == 1)
+        finally:
+            wpcli(f"post delete {ind} --force")
+    else:
+        check("inbox v4.2.3: indicator fixture created", False, f"wp post create returned {ind!r}")
+
     wp_logout(page)
 
 
@@ -8715,6 +8738,113 @@ def _reply_count_99(ticket_id: str) -> str:
 
 
 @pytest.mark.slow
+def _rgb_ratio(a: str, b: str) -> float:
+    """WCAG contrast ratio between two opaque rgb() strings."""
+    def lum(c: str) -> float:
+        vals = [int(float(x)) / 255 for x in re.findall(r"[\d.]+", c)[:3]]
+        lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_96_inbox_indicators(page: Page):
+    """v4.2.3 #596 — the new inbox shows unread and SLA indicators, readable in every scheme."""
+    print("\n[96] Inbox unread + SLA indicators (#596)")
+    subject = "CLAUDE-TEST-inbox-indicators-96"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("96 inbox: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    wpcli(f"post meta update {raw} _swh_unread 1")
+    wpcli(f"post meta update {raw} _ticket_sla_status breach")
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+
+    def load_inbox():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        ticket_row(page, raw).wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+
+    row_sel = f'[data-ticket-id="{raw}"]'
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            load_inbox()
+            row = ticket_row(page, raw)
+            check("96 inbox: row shows 'SLA breach'", row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("96 inbox: unread row shows the unread dot", row.locator(".swh-inbox-row-unread-dot").count() == 1)
+            check("96 inbox: the dot has hidden 'Unread' text for assistive tech",
+                  row.locator(".screen-reader-text", has_text="Unread").count() == 1)
+            weight = row.locator(".swh-inbox-row-title-text").evaluate("e => getComputedStyle(e).fontWeight")
+            check("96 inbox: unread title is bold", int(weight) >= 600, f"font-weight {weight}")
+
+            # Opening the drawer marks the ticket read (after the delay); the dot goes without a reload.
+            row.click()
+            drawer(page).wait_for(timeout=5000)
+            cleared = True
+            try:
+                page.wait_for_function(
+                    "(id) => !document.querySelector('[data-ticket-id=\"' + id + '\"] .swh-inbox-row-unread-dot')",
+                    arg=raw, timeout=8000)
+            except PlaywrightTimeoutError:
+                cleared = False
+            check("96 inbox: the unread dot is gone from the row after the drawer marks it read", cleared)
+            check("96 inbox: the SLA pill stays after mark-read", row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("96 inbox: server cleared _swh_unread",
+                  wpcli(f"post meta get {raw} _swh_unread").strip() in ("", "0"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+
+            wpcli(f"post meta update {raw} _ticket_sla_status warn")
+            load_inbox()
+            check("96 inbox: row shows 'SLA warning'",
+                  ticket_row(page, raw).get_by_text("SLA warning", exact=True).count() == 1)
+            check("96 inbox: a read ticket has no unread dot",
+                  ticket_row(page, raw).locator(".swh-inbox-row-unread-dot").count() == 0)
+            wpcli(f"post meta update {raw} _ticket_sla_status bogus")
+            load_inbox()
+            check("96 inbox: an unknown SLA value shows no pill",
+                  ticket_row(page, raw).locator(".swh-badge").count() == 0)
+
+        # Contrast in light, classic dark and violet dark: pill text >= 4.5:1, dot >= 3:1.
+        for tag, admin_theme, admin_color, violet in (
+            ("light", "light", "fresh", False),
+            ("classic-dark", "dark", "fresh", False),
+            ("violet-dark", "dark", "fresh", True),
+        ):
+            wpcli(f"option update swh_admin_theme {admin_theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+            _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+            wpcli(f"post meta update {raw} _swh_unread 1")
+            with as_user(page, ADMIN_USER, ADMIN_PASS):
+                for sla, label in (("breach", "SLA breach"), ("warn", "SLA warning")):
+                    wpcli(f"post meta update {raw} _ticket_sla_status {sla}")
+                    load_inbox()
+                    ch.assert_contrast(page, f"96 {tag}: '{label}' pill text", f"{row_sel} .swh-badge")
+                ch.assert_contrast(page, f"96 {tag}: unread title text", f"{row_sel} .swh-inbox-row-title-text")
+                ch.assert_contrast(page, f"96 {tag}: row id text", f"{row_sel} .swh-inbox-row-id")
+                dot = page.locator(f"{row_sel} .swh-inbox-row-unread-dot").evaluate("e => getComputedStyle(e).backgroundColor")
+                row_bg = ch.effective_background(page, row_sel)
+                ratio = _rgb_ratio(dot, row_bg)
+                ch.report(f"96 {tag}: unread dot >= 3:1 against the row", ratio >= 3.0,
+                          f"dot {dot} on {row_bg} = {ratio:.2f}:1 (need 3.0:1)")
+    finally:
+        wpcli(f"post delete {raw} --force")
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'auto'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if saved["violet"] == "true" else "false")
+        left = wpcli(f"post list --post_type=helpdesk_ticket --s={subject} --format=count").strip()
+        check("96 cleanup: no CLAUDE-TEST-inbox-indicators-96 tickets remain", left == "0", f"left {left!r}")
+
+
 def test_97_portal_v2_guards(page: Page):
     """v4.2.3 PR 6 — portal v2: a reply to a Closed ticket is refused (409), and a chip fits and downloads at 375 px.
 
@@ -9238,6 +9368,7 @@ SECTIONS = [
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
     test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
+    test_96_inbox_indicators,                  # 96 — v4.2.3 inbox unread + SLA indicators (#596)
     test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)

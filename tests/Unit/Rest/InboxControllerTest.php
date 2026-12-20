@@ -198,6 +198,7 @@ final class InboxControllerTest extends TestCase {
 					'return' => '1',
 				)
 			);
+			$this->mock_indicator_meta( $id, '', '' );
 		}
 
 		$req = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
@@ -215,13 +216,98 @@ final class InboxControllerTest extends TestCase {
 	}
 
 	/**
+	 * Stub the two indicator meta reads (v4.2.3): _swh_unread and _ticket_sla_status.
+	 *
+	 * @param int    $id     Ticket post ID.
+	 * @param string $unread Raw _swh_unread value.
+	 * @param string $sla    Raw _ticket_sla_status value.
+	 * @param ?int   $times  Expected get_post_meta call count per read, or null for any.
+	 */
+	private function mock_indicator_meta( int $id, string $unread, string $sla, ?int $times = null ): void {
+		foreach ( array(
+			'_swh_unread'        => $unread,
+			'_ticket_sla_status' => $sla,
+		) as $key => $value ) {
+			WP_Mock::userFunction(
+				'swh_get_string_meta',
+				array(
+					'args'   => array( $id, $key ),
+					'return' => $value,
+				)
+			);
+			$expect = array(
+				'args'   => array( $id, $key, true ),
+				'return' => $value,
+			);
+			if ( null !== $times ) {
+				$expect['times'] = $times;
+			}
+			WP_Mock::userFunction( 'get_post_meta', $expect );
+		}
+	}
+
+	/**
+	 * Call the private prepare_row() on a controller.
+	 *
+	 * @param int $id Ticket post ID.
+	 * @return array<string,mixed>|null
+	 */
+	private function call_prepare_row( int $id ): ?array {
+		$method = new \ReflectionMethod( InboxController::class, 'prepare_row' );
+		/** @var array<string,mixed>|null $row */
+		$row = $method->invoke( new TestableInboxController(), $id );
+		return $row;
+	}
+
+	/**
+	 * The row exposes unread (bool) and sla ('' | 'warn' | 'breach') from post meta; any other SLA value is ''.
+	 */
+	public function test_prepare_row_exposes_unread_and_sla(): void {
+		$cases = array(
+			2001 => array( '1', 'breach', true, 'breach' ),
+			2002 => array( '1', 'warn', true, 'warn' ),
+			2003 => array( '', '', false, '' ),
+			2004 => array( '0', 'bogus', false, '' ),
+		);
+		foreach ( $cases as $id => $case ) {
+			$this->mock_ticket_payload( $id, 'open', "Ticket $id", 'a@example.com', 60, false );
+			$this->mock_indicator_meta( $id, $case[0], $case[1] );
+			$row = $this->call_prepare_row( $id );
+			$this->assertIsArray( $row );
+			$this->assertSame( $case[2], $row['unread'], "unread for $id" );
+			$this->assertSame( $case[3], $row['sla'], "sla for $id" );
+		}
+	}
+
+	/**
+	 * The indicators come from the post-meta cache the other row fields already prime: each key is read once, no extra lookups.
+	 */
+	public function test_prepare_row_adds_no_extra_queries(): void {
+		$this->mock_ticket_payload( 2010, 'open', 'Ticket 2010', 'a@example.com', 60, false );
+		$this->mock_indicator_meta( 2010, '1', 'warn', 1 );
+		WP_Mock::userFunction( 'get_posts', array( 'times' => 0 ) );
+		WP_Mock::userFunction( 'get_comments', array( 'times' => 0 ) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'times' => 0 ) );
+		WP_Mock::userFunction( 'delete_post_meta', array( 'times' => 0 ) );
+
+		$row = $this->call_prepare_row( 2010 );
+		$this->assertIsArray( $row );
+		$this->assertTrue( $row['unread'] );
+		$this->assertSame( 'warn', $row['sla'] );
+	}
+
+	/**
 	 * @param int    $id          Ticket post ID.
 	 * @param string $status      Ticket status.
 	 * @param string $title       Post title.
 	 * @param string $email       Author email.
 	 * @param int    $age_seconds Age of the ticket in seconds.
+	 * @param bool   $with_indicators Stub the indicator meta as empty (unread no, SLA none).
 	 */
-	private function mock_ticket_payload( int $id, string $status, string $title, string $email, int $age_seconds ): void {
+	private function mock_ticket_payload( int $id, string $status, string $title, string $email, int $age_seconds, bool $with_indicators = true ): void {
+		if ( $with_indicators ) {
+			$this->mock_indicator_meta( $id, '', '' );
+		}
 		WP_Mock::userFunction(
 			'get_post',
 			array(

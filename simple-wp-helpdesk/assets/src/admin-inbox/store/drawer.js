@@ -1,6 +1,7 @@
 // store/drawer.js
 import { createReduxStore, register } from '@wordpress/data';
 import apiFetch from '@wordpress/api-fetch';
+import { SWH_INBOX_STORE } from './inbox';
 import { saveDraft, clearDraft, loadDraft } from '../util/draft-storage';
 
 const DEFAULT_STATE = {
@@ -65,7 +66,7 @@ const actions = {
 
 	patchMeta:
 		( patch ) =>
-		async ( { select, dispatch } ) => {
+		async ( { select, dispatch, registry } ) => {
 			const ticket = select.getTicket();
 			if ( ! ticket ) {
 				return;
@@ -78,6 +79,11 @@ const actions = {
 					method: 'PATCH',
 					data: { expected_version: ticket.version, patch },
 				} );
+				// The row's unread dot clears on success, even when the
+				// drawer has since moved to another ticket.
+				if ( patch && patch.mark_read ) {
+					registry.dispatch( SWH_INBOX_STORE ).markRowRead( patchedForId );
+				}
 				if ( select.getTicketId() !== patchedForId ) {
 					return;
 				}

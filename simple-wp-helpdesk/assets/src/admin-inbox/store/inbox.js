@@ -22,6 +22,13 @@ const actions = {
 	setPage: ( page ) => ( { type: 'SET_PAGE', page } ),
 	setSearch: ( search ) => ( { type: 'SET_SEARCH', search } ),
 	toggleSelected: ( id ) => ( { type: 'TOGGLE_SELECTED', id } ),
+	/**
+	 * Clear the unread flag on a cached row once the drawer has marked it read,
+	 * so the dot disappears without a refetch.
+	 *
+	 * @param {number} id Ticket ID.
+	 */
+	markRowRead: ( id ) => ( { type: 'MARK_ROW_READ', id } ),
 	clearSelected: () => ( { type: 'CLEAR_SELECTED' } ),
 	/**
 	 * Set a synthetic (URL-hash-driven) view. v4.0.0 #359.
@@ -104,6 +111,13 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 				loading: false,
 				tickets: action.tickets,
 				total: action.total,
+			};
+		case 'MARK_ROW_READ':
+			return {
+				...state,
+				tickets: state.tickets.map( ( t ) =>
+					t.id === action.id ? { ...t, unread: false } : t
+				),
 			};
 		case 'FETCH_ERROR':
 			return { ...state, loading: false, error: action.error };
