@@ -40,6 +40,9 @@ use function wp_installing;
  * cannot form a cycle; the winner holds the row until COMMIT, which with the hooks deferred is the time of the field
  * writes. Core's own `updated_post_meta`, `save_post` and `set_object_terms` still run inside the transaction.
  *
+ * Only an error that ends or breaks the transaction aborts a save while the writes run (1213, 1205, 2006, 2013); other
+ * statement errors are left to the code that ran them, as in 4.2.2.
+ *
  * A transaction opened by someone else is detected with `SET TRANSACTION READ WRITE`, which MySQL and MariaDB refuse
  * (error 1568) while one is in progress; MariaDB also reports `@@in_transaction`. A missing answer counts as "not free".
  * If a foreign transaction is ever missed, `SET autocommit = 0` leaves it open and our COMMIT, or our ROLLBACK on a
@@ -231,12 +234,12 @@ final class TicketTransaction {
 	}
 
 	/**
-	 * Runs the field writes and fails when any statement in them left a database error.
+	 * Runs the field writes and fails when a statement in them ended the transaction (see statement_failed()).
 	 *
 	 * A server-side rollback (deadlock 1213) or a lock wait timeout (1205) does not throw: $wpdb records it and the
 	 * next statement carries on, outside the claim. The version value alone cannot tell: a rival that claimed the same
 	 * version can leave `expected + 1` in the row. So the `query` filter (it runs before core clears the error) records
-	 * the error the previous statement left, and the last statement is checked after the writes.
+	 * such an error left by the previous statement, and the last statement is checked after the writes.
 	 *
 	 * @param callable $write The field writes.
 	 * @return mixed What $write returns.
@@ -262,17 +265,20 @@ final class TicketTransaction {
 		return $result;
 	}
 
-	/** True when the last statement left a database error (its message, or the connection's error number). */
+	/**
+	 * True when the last statement ended or broke the transaction: deadlock 1213, lock wait timeout 1205, server gone 2006
+	 * or connection lost 2013. Any other statement error is left to the code that ran it, as in 4.2.2 (a listener's failing
+	 * SELECT, a core write that WordPress already turns into a WP_Error); the version check is the backstop for the rest.
+	 * The error number comes from the connection (`$wpdb->dbh->errno`, which keeps the last statement's value until the next
+	 * one runs). Without such a link there is no number, so nothing aborts: only the version check applies.
+	 */
 	private static function statement_failed(): bool {
 		global $wpdb;
-		if ( self::failed() ) {
-			return true;
-		}
 		$link = $wpdb->dbh ?? null;
-		if ( $link instanceof \mysqli ) {
-			return 0 !== $link->errno;
+		if ( ! is_object( $link ) || ! isset( $link->errno ) ) {
+			return false;
 		}
-		return false;
+		return in_array( (int) $link->errno, array( 1213, 1205, 2006, 2013 ), true );
 	}
 
 	/**
@@ -320,7 +326,9 @@ final class TicketTransaction {
 		if ( false === $wpdb->query( 'ROLLBACK' ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			// Without a rollback, `SET autocommit = 1` would COMMIT the half-written transaction: drop the connection instead.
 			$wpdb->close();
-			$wpdb->db_connect( false );
+			if ( true !== $wpdb->db_connect( false ) ) {
+				self::log( $ticket_id ); // A dead $wpdb must not stay silent.
+			}
 		} else {
 			$wpdb->query( 'SET autocommit = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}

@@ -558,6 +558,7 @@ final class TicketTransactionTest extends TestCase {
 		$write = function () {
 			$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_posts' );
 			$this->db->query( "UPDATE wp_posts SET post_title = 'a' WHERE ID = 42" ); // A deadlock victim: the server rolled back.
+			$this->db->dbh   = (object) array( 'errno' => 1213 );
 			$this->db->fails = null;
 			$this->db->query( "UPDATE wp_posts SET post_title = 'b' WHERE ID = 42" ); // Carries on outside the claim.
 		};
@@ -579,6 +580,7 @@ final class TicketTransactionTest extends TestCase {
 		$write = function () {
 			$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_posts' );
 			$this->db->query( "UPDATE wp_posts SET post_title = 'a' WHERE ID = 42" );
+			$this->db->dbh   = (object) array( 'errno' => 1205 );
 			$this->db->fails = null;
 		};
 
@@ -589,6 +591,84 @@ final class TicketTransactionTest extends TestCase {
 			$this->assertNotContains( 'COMMIT', $this->trace() );
 			$this->assertContains( 'ROLLBACK', $this->trace() );
 			$this->assertSame( '3', $this->stored_version() );
+		}
+	}
+
+	public function test_a_harmless_failing_statement_inside_the_write_still_commits_and_wins(): void {
+		$this->row_with_version();
+		$write = function () {
+			$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_posts' );
+			$this->db->query( "UPDATE wp_posts SET post_title = 'a' WHERE ID = 42" ); // A listener's failing statement, or a WP_Error write.
+			$this->db->dbh   = (object) array( 'errno' => 1146 );
+			$this->db->fails = null;
+			$this->db->query( "UPDATE wp_posts SET post_title = 'b' WHERE ID = 42" );
+			return 'carried on';
+		};
+
+		$outcome = TicketTransaction::run( 42, 3, $write );
+
+		$this->assertSame( array( 'won' => true, 'result' => 'carried on' ), $outcome );
+		$this->assertContains( 'COMMIT', $this->trace() );
+		$this->assertSame( '4', $this->stored_version() );
+	}
+
+	public function test_a_harmless_error_as_the_last_statement_still_commits(): void {
+		$this->row_with_version();
+		$write = function () {
+			$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE wp_posts' );
+			$this->db->query( "UPDATE wp_posts SET post_title = 'a' WHERE ID = 42" );
+			$this->db->dbh   = (object) array( 'errno' => 1062 );
+			$this->db->fails = null;
+		};
+
+		$this->assertTrue( TicketTransaction::run( 42, 3, $write )['won'] );
+		$this->assertContains( 'COMMIT', $this->trace() );
+	}
+
+	/** @return array<string,array{0:int}> */
+	public static function transaction_ending_errors(): array {
+		return array(
+			'deadlock'         => array( 1213 ),
+			'lock wait'        => array( 1205 ),
+			'server gone'      => array( 2006 ),
+			'connection lost'  => array( 2013 ),
+		);
+	}
+
+	/** @dataProvider transaction_ending_errors */
+	public function test_an_error_that_ends_the_transaction_aborts_the_save( int $errno ): void {
+		$this->row_with_version();
+		$write = function () use ( $errno ) {
+			$this->db->dbh = (object) array( 'errno' => $errno );
+		};
+
+		try {
+			TicketTransaction::run( 42, 3, $write );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertContains( 'ROLLBACK', $this->trace() );
+			$this->assertNotContains( 'COMMIT', $this->trace() );
+			$this->assertSame( '3', $this->stored_version() );
+		}
+	}
+
+	public function test_without_an_error_number_nothing_aborts(): void {
+		$this->row_with_version();
+		$this->db->dbh = null;
+		$this->assertTrue( TicketTransaction::run( 42, 3, $this->write() )['won'] );
+	}
+
+	public function test_a_reconnect_that_fails_is_logged(): void {
+		$this->row_with_version();
+		$this->db->fails    = fn( string $sql ): bool => 'ROLLBACK' === $sql;
+		$this->db->connects = false;
+
+		try {
+			TicketTransaction::run( 42, 3, function () {
+				throw new \LogicException( 'boom' );
+			} );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 2, substr_count( $this->log(), 'ticket 42' ), 'The failed transaction and the dead connection are both logged.' );
 		}
 	}
 

@@ -120,30 +120,56 @@ class TicketTransactionTest extends DbTestCase {
 		$this->assertTrue( TicketTransaction::run( $id, 1, static fn() => null )['won'], 'The ticket can be claimed again at the same version.' );
 	}
 
-	public function test_a_database_error_inside_the_write_rolls_back_the_claim(): void {
+	public function test_a_harmless_database_error_inside_the_write_still_commits(): void {
 		global $wpdb;
 		$id = $this->ticket();
 		add_post_meta( $id, '_swh_tx_field', 'old' );
+
+		$outcome = TicketTransaction::run(
+			$id,
+			1,
+			function () use ( $id, $wpdb ) {
+				$quiet = $wpdb->suppress_errors( true );
+				$wpdb->query( 'SELECT * FROM swh_no_such_table_claude_test' ); // A listener's failing statement: error 1146, the transaction is fine.
+				$wpdb->suppress_errors( $quiet );
+				update_post_meta( $id, '_swh_tx_field', 'new' );
+			}
+		);
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertSame( array( '2', 'new' ), $this->committed( $id ) );
+	}
+
+	public function test_a_lock_wait_timeout_inside_the_write_rolls_back_the_claim(): void {
+		global $wpdb;
+		$id = $this->ticket();
+		add_post_meta( $id, '_swh_tx_field', 'old' );
+		$holder = $this->connection( 'holder' );
+		$holder->query( 'START TRANSACTION' );
+		$holder->query( sprintf( "SELECT meta_id FROM `%s` WHERE post_id = %d AND meta_key = '_swh_tx_field' FOR UPDATE", $wpdb->postmeta, $id ) );
+		$timeout = (string) $wpdb->get_var( 'SELECT @@innodb_lock_wait_timeout' );
+		$wpdb->query( 'SET SESSION innodb_lock_wait_timeout = 1' );
 
 		try {
 			TicketTransaction::run(
 				$id,
 				1,
-				function () use ( $id, $wpdb ) {
-					update_post_meta( $id, '_swh_tx_field', 'new' );
-					$quiet = $wpdb->suppress_errors( true );
-					$wpdb->query( 'SELECT * FROM swh_no_such_table_claude_test' ); // A statement that fails, as a deadlock victim's does.
-					$wpdb->suppress_errors( $quiet );
-					update_post_meta( $id, '_swh_tx_field', 'newer' ); // The code carries on after the failure.
+				function () use ( $id ) {
+					update_post_meta( $id, '_swh_tx_field', 'new' ); // Blocks on the holder's lock: error 1205 after a second.
+					update_post_meta( $id, '_swh_tx_other', 'carried on' );
 				}
 			);
 			$this->fail( 'A RuntimeException was expected.' );
 		} catch ( \RuntimeException $e ) {
 			$this->assertNotSame( '', $e->getMessage() );
+		} finally {
+			$holder->query( 'ROLLBACK' );
+			$wpdb->query( 'SET SESSION innodb_lock_wait_timeout = ' . (int) $timeout );
 		}
 
-		$this->assertSame( array( '1', 'old' ), $this->committed( $id ), 'Neither the claim nor either write was committed.' );
+		$this->assertSame( array( '1', 'old' ), $this->committed( $id ), 'Neither the claim nor the later write was committed.' );
 		$this->assertSame( '1', (string) $wpdb->get_var( 'SELECT @@autocommit' ) );
+		$this->assertSame( '', (string) get_post_meta( $id, '_swh_tx_other', true ) );
 	}
 
 	public function test_a_transaction_that_someone_else_opened_is_left_alone(): void {

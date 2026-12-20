@@ -45,6 +45,12 @@ final class SqliteWpdb {
 	/** How many times the connection was closed and opened again. */
 	public int $reconnects = 0;
 
+	/** What db_connect() returns. */
+	public bool $connects = true;
+
+	/** @var object|null The connection: tests give it an `errno` to stand for the last statement's MySQL error number. */
+	public ?object $dbh = null;
+
 	public \PDO $pdo;
 
 	private FakeWpdb $option_queries;
@@ -70,7 +76,7 @@ final class SqliteWpdb {
 	/** Opens the connection again. */
 	public function db_connect( bool $allow_bail = true ): bool {
 		++$this->reconnects;
-		return true;
+		return $this->connects;
 	}
 
 	/** Like core: returns the previous setting. */
