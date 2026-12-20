@@ -517,7 +517,8 @@ function swh_report_first_response_time_query( string $start, string $end ): arr
 /**
  * Average CSAT rating and rating count for tickets created in a window.
  *
- * Only ratings of 1 to 5 count. The window is the ticket's created date,
+ * Only ratings of 1 to 5 count. A ticket that was merged into another is left out, so
+ * a conversation is rated once, by the ticket that carries it on. The window is the ticket's created date,
  * because the rating is stored on the ticket with no timestamp of its own.
  *
  * @since 4.2.3 (#596)
@@ -537,6 +538,7 @@ function swh_report_csat_query( string $start, string $end ): array {
 			WHERE p.post_type = %s
 			  AND p.post_status = 'publish'
 			  AND CAST( m.meta_value AS UNSIGNED ) BETWEEN 1 AND 5
+			  AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} x WHERE x.post_id = p.ID AND x.meta_key = '_swh_merged_into' )
 			  AND p.post_date BETWEEN %s AND %s",
 			'helpdesk_ticket',
 			$start . ' 00:00:00',

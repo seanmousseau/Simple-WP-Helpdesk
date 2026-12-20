@@ -286,11 +286,13 @@ function swh_render_client_portal() {
 		// only the close-success message renders — no DOM emission, no AJAX surface.
 		$csat_enabled = (bool) swh_get_option( 'portal', 'csat_enabled', true );
 		if ( $csat_enabled ) {
-			$csat_nonce  = wp_create_nonce( 'swh_csat_' . $ticket_id );
-			$csat_prompt = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
-			$csat_thanks = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
-			$csat_skip   = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
-			echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '" data-success="' . esc_attr( $close_msg ) . '">';
+			/* translators: %d: the star rating the client gave, 1 to 5 */
+			$csat_rated_text = __( 'Your rating: %d of 5', 'simple-wp-helpdesk' );
+			$csat_nonce      = wp_create_nonce( 'swh_csat_' . $ticket_id );
+			$csat_prompt     = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
+			$csat_thanks     = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
+			$csat_skip       = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
+			echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '" data-rated-text="' . esc_attr( $csat_rated_text ) . '" data-success="' . esc_attr( $close_msg ) . '">';
 			echo '<p style="margin:0 0 10px 0;"><strong>' . esc_html( $csat_prompt ) . '</strong></p>';
 			echo '<div class="swh-csat-stars">';
 			for ( $i = 1; $i <= 5; $i++ ) {
@@ -465,11 +467,13 @@ function swh_render_client_portal() {
 	$rated_meta    = get_post_meta( $ticket_id, '_ticket_csat', true );
 	$already_rated = is_scalar( $rated_meta ) ? (string) $rated_meta : '';
 	if ( $is_closed && $csat_enabled && '' === $already_rated ) {
-		$csat_nonce  = wp_create_nonce( 'swh_csat_' . $ticket_id );
-		$csat_prompt = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
-		$csat_thanks = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
-		$csat_skip   = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
-		echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '">';
+		/* translators: %d: the star rating the client gave, 1 to 5 */
+		$csat_rated_text = __( 'Your rating: %d of 5', 'simple-wp-helpdesk' );
+		$csat_nonce      = wp_create_nonce( 'swh_csat_' . $ticket_id );
+		$csat_prompt     = swh_get_string_option( 'swh_csat_prompt', is_string( $defs['swh_csat_prompt'] ) ? $defs['swh_csat_prompt'] : '' );
+		$csat_thanks     = swh_get_string_option( 'swh_csat_thanks', is_string( $defs['swh_csat_thanks'] ) ? $defs['swh_csat_thanks'] : '' );
+		$csat_skip       = swh_get_string_option( 'swh_csat_skip_label', is_string( $defs['swh_csat_skip_label'] ) ? $defs['swh_csat_skip_label'] : '' );
+		echo '<div id="swh-csat" class="swh-alert swh-alert-info" role="status" aria-label="' . esc_attr__( 'Customer satisfaction rating', 'simple-wp-helpdesk' ) . '" data-ticket="' . esc_attr( (string) $ticket_id ) . '" data-nonce="' . esc_attr( $csat_nonce ) . '" data-ajaxurl="' . esc_attr( admin_url( 'admin-ajax.php' ) ) . '" data-rated-text="' . esc_attr( $csat_rated_text ) . '">';
 		echo '<p style="margin:0 0 10px 0;"><strong>' . esc_html( $csat_prompt ) . '</strong></p>';
 		echo '<div class="swh-csat-stars">';
 		for ( $i = 1; $i <= 5; $i++ ) {

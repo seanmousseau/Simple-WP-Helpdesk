@@ -2056,6 +2056,32 @@ def test_33_csat_prompt(page: Page):
             else:
                 skip("CSAT star rating (re-close)", "CSAT widget not present after second close (v2 redirect path)")
 
+    # ── Once per closure (v4.2.3 Task 6.7): the first rating is final, reopening releases it ──
+    if ticket_id and wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "4":
+        ajax_once = WP_URL.rstrip('/') + '/wp-admin/admin-ajax.php'
+        page.goto(state['portal_url'])
+        portal_root(page).wait_for(timeout=10_000)
+        shown = page.locator(".swh-portal-v2-closed-rating-text")
+        check("CSAT once: a reload shows the stored rating", shown.count() == 1 and "Your rating: 4 of 5" in shown.inner_text(),
+              shown.all_inner_texts() if shown.count() else "no rating text")
+        check("CSAT once: a reload shows no rating widget", page.locator("#swh-csat").count() == 0)
+        once_nonce = wpcli(f"eval \"echo wp_create_nonce('swh_csat_{ticket_id}');\"").strip()
+        again = page.request.post(ajax_once, form={"action": "swh_submit_csat", "ticket_id": str(ticket_id),
+                                                   "rating": "1", "nonce": once_nonce})
+        again_json = again.json() if again.headers.get("content-type", "").startswith("application/json") else {}
+        check("CSAT once: a second rating -> 409", again.status == 409, f"HTTP {again.status}: {again.text()[:160]}")
+        check("CSAT once: the 409 names the stored rating", (again_json.get("data") or {}).get("rating") == 4, str(again_json))
+        check("CSAT once: the stored rating is unchanged",
+              wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "4")
+        # Reopen through the lifecycle mutator (it clears the rating), then close again: the widget is back.
+        wpcli(f"eval \"swh_set_ticket_status({ticket_id}, 'Open');\"")
+        check("CSAT once: reopening clears the rating",
+              wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "")
+        wpcli(f"eval \"swh_set_ticket_status({ticket_id}, swh_get_string_option('swh_closed_status', 'Closed'));\"")
+        page.goto(state['portal_url'])
+        portal_root(page).wait_for(timeout=10_000)
+        check("CSAT once: closing again shows the widget again", page.locator("#swh-csat").is_visible())
+
     # ── Security boundary: invalid nonce and out-of-range ratings ────────────
 
     if ticket_id:
@@ -8668,6 +8694,23 @@ def test_97_portal_v2_guards(page: Page):
         check("97 guards: the refused reply leaves the ticket Closed", status == "Closed", status)
         replies = wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
         check("97 guards: the refused reply stored nothing", replies == "0", replies)
+
+        # Task 6.7: a Closed ticket with a rating and a chip fits a 375 px screen.
+        wpcli(f"post meta update {ticket_id} _ticket_csat 4")
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        rating = page.locator(".swh-portal-v2-closed-rating-text")
+        check("97 guards: 375 px closed ticket shows the stored rating as text",
+              rating.count() == 1 and "Your rating: 4 of 5" in rating.inner_text(), str(rating.all_inner_texts()))
+        check("97 guards: 375 px closed ticket shows no rating widget", page.locator("#swh-csat").count() == 0)
+        check("97 guards: 375 px closed ticket still shows the chip", page.locator("a.swh-msg-file").count() == 1)
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("97 guards: 375 px closed ticket with rating and chip does not scroll sideways", overflow <= 0, f"{overflow}px too wide")
+        box = page.locator(".swh-portal-v2-closed").bounding_box() or {"x": 0, "width": 9999}
+        check("97 guards: 375 px closed notice fits inside the viewport", box["x"] >= 0 and box["x"] + box["width"] <= 375.5, str(box))
+        page.set_viewport_size({"width": 1280, "height": 800})
+        wpcli(f"post meta delete {ticket_id} _ticket_csat")
 
         # Task 6.6: close and reopen run the anti-spam check, the expiry check and a status guard (403, no change).
         # The method lives in the grouped bag swh_settings_tools; remember it and force the honeypot.

@@ -356,6 +356,18 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			xhr.onload = function () {
 				try {
 					const json = JSON.parse( xhr.responseText );
+					if ( ! json.success && 409 === xhr.status && json.data ) {
+						// Already rated for this closure: show the stored rating, not the thanks text.
+						const kept = parseInt( json.data.rating, 10 );
+						const text = ( json.data.message || '' ) + ( kept > 0 ? ' ' + ( csatBox.getAttribute( 'data-rated-text' ) || 'Your rating: %d of 5' ).replace( '%d', String( kept ) ) : '' );
+						csatBox.style.display = 'none';
+						if ( thanksBox ) {
+							thanksBox.textContent   = text;
+							thanksBox.style.display = '';
+							thanksBox.focus( { preventScroll: false } );
+						}
+						return;
+					}
 					if ( json.success ) {
 						csatBox.style.display = 'none';
 						if ( thanksBox ) {

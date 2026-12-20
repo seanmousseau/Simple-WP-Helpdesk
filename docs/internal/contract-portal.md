@@ -167,7 +167,7 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 2. **All actions enforce both nonce + rate-limit + capability check.** Any one of those failing → action rejected.
 3. **`helpdesk_reply` comments must be filtered from comment listings outside the helpdesk** (e.g. `wp_count_comments`, theme comment templates). The filter lives in `class-ticket.php`.
 4. **Internal notes (`_is_internal_note = 1`) must NEVER appear in the portal view.** This is enforced in the portal renderer, not via the comments query.
-5. **CSAT submission requires a valid token + valid nonce + a closed-status ticket.** The AJAX endpoint refuses if `swh_csat_enabled` is off (no endpoint exposed).
+5. **CSAT submission requires a valid token + valid nonce + a closed-status ticket, and is accepted once per closure.** A second rating gets HTTP 409 (`This ticket has already been rated.`, with the stored `rating`) and `swh_csat_submitted` does not fire. Reopening the ticket clears the rating. The AJAX endpoint refuses if `swh_csat_enabled` is off (no endpoint exposed).
 
 ---
 
@@ -177,7 +177,8 @@ When the visitor is logged in **and** no ticket/token is in the URL, `[submit_ti
 - 1–5 star rating, optional skip.
 - AJAX submit to `wp-ajax` `swh_submit_csat`.
 - Validates nonce + token + status; stores rating in `_ticket_csat` meta.
-- Fires `swh_csat_submitted( $ticket_id, $rating )`.
+- Fires `swh_csat_submitted( $ticket_id, $rating )`, once per closure. `swh_record_csat()` takes a per-ticket database lock (`GET_LOCK`) around `add_post_meta( ..., true )`, so two first ratings sent together store one row and fire one hook.
+- A closed, rated ticket shows no widget; the closed notice reads `Your rating: N of 5` (stars are decorative, the text carries the value). The widget's JS shows the 409 message and the stored rating instead of the thanks text.
 
 ---
 

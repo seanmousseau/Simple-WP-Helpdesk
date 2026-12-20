@@ -230,7 +230,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 
 - **Do:** From the portal, close the ticket. The page should display a 1–5 satisfaction prompt.
 - **Expect:** Prompt is visible, keyboard-focusable. Submit a rating of 4.
-- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4. Reports shows a Satisfaction (CSAT) tile with the average and the number of ratings.
+- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4. Reports shows a Satisfaction (CSAT) tile with the average and the number of ratings. Reload the portal link: the rating shows as `Your rating: 4 of 5` and no widget. Reopen the ticket and close it again: the widget is back and a new rating replaces the old one (reopening clears it); a second rating on the same closure is refused.
 
 ### 4.4a — CSAT can be disabled (v4.0.3 #471)
 

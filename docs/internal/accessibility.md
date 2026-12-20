@@ -16,6 +16,7 @@ The plugin targets **WCAG 2.2 Level AA** across both light and dark themes, in b
 - **Heading hierarchy** has been audited — no skipped levels, no duplicate `<h1>` across portal or admin views.
 - **Helper `swh_render_empty_state( $title, $desc, $icon_svg_path, $heading_level = 'h2' )`** so every empty-state emits the correct heading level for its surrounding context.
 - **Internal-note contrast** raised from AA (4.5:1) to AAA (7:1) on the amber background.
+- **Rating shown as text:** a closed, rated ticket reads `Your rating: N of 5` (the stars are `aria-hidden`; colour never carries the value alone). A refused second rating (409) moves focus to the same message area.
 - **Focus management on dialogs and transitions:** CSAT submit moves focus to the thank-you message; portal token expiry moves focus to the lookup form; modal Esc returns focus to the trigger.
 - **Logical CSS properties** (`margin-inline-*`, `padding-block-*`) so RTL locales render correctly.
 

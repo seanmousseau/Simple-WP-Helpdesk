@@ -1449,6 +1449,48 @@ function swh_exclude_helpdesk_comments( $clauses, $query ) {
 }
 
 /**
+ * Stores a ticket's CSAT rating once per closure and fires `swh_csat_submitted`.
+ *
+ * The first rating is final: a second one is refused and changes nothing. Leaving
+ * Closed removes the rating (swh_set_ticket_status()), so the next closure can be
+ * rated again.
+ *
+ * @since 4.2.3
+ * @param int $ticket_id Ticket post ID.
+ * @param int $rating    Rating, 1 to 5.
+ * @return int 0 when this call stored the rating; otherwise the rating already stored.
+ */
+function swh_record_csat( int $ticket_id, int $rating ): int {
+	global $wpdb;
+
+	// add_post_meta( ..., true ) checks and then inserts, so two first ratings sent together
+	// could both be stored. A database lock per ticket makes the pair take turns.
+	$lock   = 'swh_csat_' . $ticket_id;
+	$locked = 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 5 )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$added  = add_post_meta( $ticket_id, '_ticket_csat', $rating, true ); // Still unique-checked if the lock timed out.
+	if ( $locked ) {
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+	if ( ! $added ) {
+		wp_cache_delete( $ticket_id, 'post_meta' );
+		$kept = get_post_meta( $ticket_id, '_ticket_csat', true );
+		return is_scalar( $kept ) && (int) $kept > 0 ? (int) $kept : 1;
+	}
+	/**
+	 * Fires after a client submits a CSAT satisfaction rating for a closed ticket.
+	 *
+	 * Once per closure: a ticket that is already rated refuses a second rating, and
+	 * reopening the ticket clears the rating.
+	 *
+	 * @since 3.7.0
+	 * @param int $ticket_id Ticket post ID.
+	 * @param int $rating    Submitted rating (1–5).
+	 */
+	do_action( 'swh_csat_submitted', $ticket_id, $rating );
+	return 0;
+}
+
+/**
  * Handles the AJAX request to submit a CSAT satisfaction rating after a ticket is closed.
  *
  * @see swh_submit_csat_ajax()
@@ -1483,15 +1525,16 @@ function swh_submit_csat_ajax() {
 		wp_send_json_error( array( 'message' => __( 'Ticket is not closed.', 'simple-wp-helpdesk' ) ), 400 );
 	}
 
-	update_post_meta( $ticket_id, '_ticket_csat', $rating );
-	/**
-	 * Fires after a client submits a CSAT satisfaction rating for a closed ticket.
-	 *
-	 * @since 3.7.0
-	 * @param int $ticket_id Ticket post ID.
-	 * @param int $rating    Submitted rating (1–5).
-	 */
-	do_action( 'swh_csat_submitted', (int) $ticket_id, (int) $rating );
+	$stored = swh_record_csat( $ticket_id, $rating );
+	if ( 0 !== $stored ) {
+		wp_send_json_error(
+			array(
+				'message' => __( 'This ticket has already been rated.', 'simple-wp-helpdesk' ),
+				'rating'  => $stored,
+			),
+			409
+		);
+	}
 	wp_send_json_success();
 }
 

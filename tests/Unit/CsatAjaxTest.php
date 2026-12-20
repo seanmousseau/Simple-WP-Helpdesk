@@ -51,9 +51,22 @@ final class CsatAjaxTest extends TestCase {
 	 */
 	private array $meta_writes = array();
 
+	/** @var mixed $wpdb as the test found it. */
+	private $saved_wpdb;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		$this->meta_writes = array();
+		// The once-per-closure lock asks the database for GET_LOCK / RELEASE_LOCK; both succeed here.
+		$this->saved_wpdb = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb']  = new class() {
+			public function prepare( string $query, string ...$args ): string {
+				return $query;
+			}
+			public function get_var( string $query ): string {
+				return '1';
+			}
+		};
 
 		// absint() is a WP global — define a stub if running without WP.
 		if ( ! function_exists( 'absint' ) ) {
@@ -92,6 +105,7 @@ final class CsatAjaxTest extends TestCase {
 			array( 'return' => fn( $v ) => is_string( $v ) ? trim( strip_tags( $v ) ) : '' )
 		);
 		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 
 		// swh_get_defaults() is loaded from helpers.php above; no stub needed.
 		// swh_get_string_option() reads get_option() internally — return 'Closed'
@@ -101,13 +115,17 @@ final class CsatAjaxTest extends TestCase {
 			array( 'return' => 'Closed' )
 		);
 
-		// Capture meta writes.
+		// Capture meta writes. The rating is added once per closure: a second add
+		// of the same key returns false, as add_post_meta( ..., true ) does.
 		WP_Mock::userFunction(
-			'update_post_meta',
+			'add_post_meta',
 			array(
-				'return' => function ( $post_id, $key, $value ) {
+				'return' => function ( $post_id, $key, $value, $unique = false ) {
+					if ( $unique && isset( $this->meta_writes[ $post_id . ':' . $key ] ) ) {
+						return false;
+					}
 					$this->meta_writes[ $post_id . ':' . $key ] = $value;
-					return true;
+					return 1;
 				},
 			)
 		);
@@ -118,7 +136,8 @@ final class CsatAjaxTest extends TestCase {
 
 	protected function tearDown(): void {
 		WP_Mock::tearDown();
-		$_POST = array();
+		$GLOBALS['wpdb'] = $this->saved_wpdb;
+		$_POST           = array();
 	}
 
 	/**
@@ -292,5 +311,61 @@ final class CsatAjaxTest extends TestCase {
 			$this->meta_writes['42:_ticket_csat'] ?? null,
 			'_ticket_csat must be set to the submitted rating.'
 		);
+	}
+
+	/**
+	 * Stubs a valid request for a closed ticket 42.
+	 */
+	private function stub_closed_ticket( string $rating ): void {
+		$_POST = array(
+			'ticket_id' => '42',
+			'rating'    => $rating,
+			'nonce'     => 'good-nonce',
+		);
+		WP_Mock::userFunction( 'wp_verify_nonce', array( 'return' => 1 ) );
+		WP_Mock::userFunction(
+			'get_post',
+			array(
+				'args'   => array( 42 ),
+				'return' => (object) array(
+					'ID'        => 42,
+					'post_type' => 'helpdesk_ticket',
+				),
+			)
+		);
+		WP_Mock::userFunction(
+			'get_post_meta',
+			array(
+				'return' => function ( $post_id, $key ) {
+					if ( '_ticket_csat' === $key ) {
+						return $this->meta_writes[ $post_id . ':' . $key ] ?? '';
+					}
+					return 'Closed';
+				},
+			)
+		);
+	}
+
+	public function test_a_second_rating_is_refused_with_409_and_does_not_fire_the_hook(): void {
+		$this->stub_closed_ticket( '2' );
+		$this->meta_writes['42:_ticket_csat'] = 5;
+
+		// No expectAction: WP_Mock fails the test if swh_csat_submitted fires.
+		$stop = $this->invoke();
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 409, $stop->status );
+		$this->assertSame( 'This ticket has already been rated.', $stop->payload['message'] );
+		$this->assertSame( 5, $stop->payload['rating'], 'The reply names the stored rating.' );
+	}
+
+	public function test_the_stored_rating_is_not_overwritten(): void {
+		$this->stub_closed_ticket( '1' );
+		$this->meta_writes['42:_ticket_csat'] = 4;
+
+		$stop = $this->invoke();
+
+		$this->assertSame( 409, $stop->status );
+		$this->assertSame( 4, $this->meta_writes['42:_ticket_csat'] );
 	}
 }

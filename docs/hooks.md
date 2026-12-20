@@ -332,7 +332,7 @@ add_action( 'swh_sla_breached', function ( int $ticket_id, int $minutes_over ) {
 
 *Since 3.7.0.*
 
-Fires after a client successfully submits a CSAT rating via the post-close prompt.
+Fires after a client successfully submits a CSAT rating via the post-close prompt. It fires once per closure: a ticket that is already rated refuses a second rating (HTTP 409) and the hook does not fire again. Reopening the ticket clears the rating, so the next close can be rated and fires it again.
 
 ```php
 add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {

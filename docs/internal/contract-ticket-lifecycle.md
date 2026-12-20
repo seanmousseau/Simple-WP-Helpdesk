@@ -19,7 +19,7 @@ The lifecycle of a ticket from submission through resolution, closure, reopening
 | Portal token | `wp_postmeta._ticket_token` | 20-char alphanumeric (`wp_generate_password`). Rotates on lookup |
 | Token created-at | `wp_postmeta._ticket_token_created` | Unix timestamp; expiry computed against `swh_token_expiration_days` (default 90; 0 disables). Pre-v1.9.0 tickets without this meta are grandfathered and never expire. |
 | Assignee | `wp_postmeta._ticket_assigned_to` | WP user ID (0 = unassigned) |
-| CSAT rating | `wp_postmeta._ticket_csat` | Int 1–5, or absent |
+| CSAT rating | `wp_postmeta._ticket_csat` | Int 1–5, or absent. Written once per closure; removed when the ticket is reopened |
 | Replies (public) | `wp_comments` with `comment_type = helpdesk_reply` | Includes client, technician, and inbound-email replies |
 | Internal notes | `wp_comments` with `comment_type = helpdesk_reply` **and** `comment_meta._is_internal_note = 1` | Must be filtered from frontend |
 | Attachment IDs | `wp_postmeta._ticket_attachments` | Serialized array of attachment post IDs |
@@ -47,7 +47,7 @@ The "Resolved" and "Closed" labels are tracked in `swh_resolved_status` and `swh
 - Any → any is allowed structurally. Status validation is by **label match**, not by graph.
 - Initial creation: status = `swh_default_status` (default `Open`).
 - Client `Close` action on a Resolved ticket: status → `swh_closed_status`.
-- Client `Reopen` action on a Closed ticket: status → `swh_reopened_status` (default `Open`).
+- Client `Reopen` action on a Closed ticket: status → `swh_reopened_status` (default `Open`). Any change from a closed status to another status goes through `swh_set_ticket_status()`, which deletes `_ticket_csat` before it fires `swh_ticket_reopened`, so the next closure can be rated again.
 - Client reply on a Resolved ticket: status → `swh_reopened_status`, but only after the reply is saved and only if a fresh status read still shows Resolved. Best-effort, not atomic (#587, #590).
 - Inbound email reply on Resolved/Closed: status → first label in `swh_get_statuses()` (default `Open`).
 - Auto-close cron: Resolved → Closed after `swh_autoclose_days` days of inactivity (0 disables).
@@ -121,7 +121,7 @@ Documented in `docs/hooks.md`. Summary per lifecycle event:
 | Transitioned from closed | `swh_ticket_reopened( $ticket_id, $previous_status )` |
 | Assignee changed | `swh_ticket_assigned( $ticket_id, $old_user_id, $new_user_id )` |
 | SLA breach (first time; found at the breach time even when the warn hours are larger) | `swh_sla_breached( $ticket_id, $minutes_over )` |
-| CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )` |
+| CSAT submitted | `swh_csat_submitted( $ticket_id, $rating )`, once per closure (a second rating is refused with 409 and does not fire it) |
 
 Signatures are public API; see `api-contract.md`.
 

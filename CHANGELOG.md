@@ -16,6 +16,7 @@ starting from the next release after 1.8.
 
 ### Changed
 
+- A closed ticket can be rated once per closure: a second rating is refused (HTTP 409) and the portal shows the stored rating ("Your rating: N of 5"). Reopening the ticket clears the rating, so the next close can be rated. Two ratings sent at the same moment store one. The Reports tile no longer counts a ticket that was merged into another.
 - Report change chips now show green or red (with an arrow and hidden text) for open backlog, resolution time and first-response time; "(30d)" labels removed.
 
 ### Fixed

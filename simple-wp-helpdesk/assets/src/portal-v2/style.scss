@@ -254,6 +254,17 @@
 		color: var(--swh-text-body, #1d2327);
 		font-size: 14px;
 	}
+	.swh-portal-v2-closed-rating {
+		flex: 1 1 100%;
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		font-size: 14px;
+		color: var(--swh-text-body, #1d2327);
+		.swh-portal-v2-closed-stars { color: #b26200; letter-spacing: 2px; }
+	}
 	.swh-portal-v2-closed-reopen {
 		background: var(--swh-primary, #2271b1);
 		color: var(--swh-primary-fg, #fff);
