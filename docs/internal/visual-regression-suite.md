@@ -90,6 +90,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `portal-active` | Portal view of an Open ticket (token in URL) |
 | `portal-resolved` | Portal view of a Resolved ticket — Close block visible |
 | `portal-closed` | Portal view of a Closed ticket — Reopen block visible |
+| `portal-attachments` | Portal view of a ticket whose messages carry download chips (light, dark, 375 px) |
 | `portal-send-timeout` | Portal reply composer after a send got no answer for 120 s: the "may already be sent" message, text and file kept |
 | `csat-prompt` | CSAT widget visible (just after close) |
 | `csat-thanks` | Post-rating thank-you state |

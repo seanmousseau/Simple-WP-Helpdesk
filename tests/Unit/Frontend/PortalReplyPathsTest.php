@@ -396,6 +396,26 @@ final class PortalReplyPathsTest extends TestCase {
 		$this->assertStringContainsString( 'message=Attached file(s)', $this->events_of( 'mail' )[0][3] );
 	}
 
+	public function test_v2_reply_success_json_includes_the_saved_files(): void {
+		$_SERVER['HTTP_ACCEPT'] = 'application/json';
+		$_FILES                 = array( 'attachments' => $this->one_file() );
+		$end                    = $this->v2( 'reply', 'Here it is' );
+
+		$this->assertSame( 'json_success', $end->how );
+		$this->assertCount( 1, $end->payload['files'] );
+		$this->assertSame( 'My File.txt', $end->payload['files'][0]['name'] );
+		$this->assertStringContainsString( 'swh_file=My-File.txt', $end->payload['files'][0]['url'] );
+		$this->assertStringContainsString( 'token=tok', $end->payload['files'][0]['url'] );
+		$this->assertStringNotContainsString( 'wp-content/uploads', $end->payload['files'][0]['url'] );
+	}
+
+	public function test_v2_reply_without_files_returns_an_empty_file_list(): void {
+		$_SERVER['HTTP_ACCEPT'] = 'application/json';
+		$end                    = $this->v2( 'reply', 'No file' );
+
+		$this->assertSame( array(), $end->payload['files'] );
+	}
+
 	/** @return array<string, array{string, array<int, array{0: string, 1?: int, 2?: int}>, bool, int, string}> */
 	public static function refused_replies(): array {
 		$mb = 1048576;

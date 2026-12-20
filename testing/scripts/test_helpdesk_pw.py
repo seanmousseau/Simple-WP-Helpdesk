@@ -5209,6 +5209,28 @@ def test_72_portal_v2_renders_conversation(page):
             portal_send_button(page).click()
         check("portal v2 test_72: reply with attachment accepted",
               resp.value.status == 200, f"HTTP {resp.value.status}")
+        # v4.2.3 #596 — the sent file is a download chip at once, and after a reload.
+        sent_chip = portal_message(page, "customer").last.locator("a.swh-msg-file")
+        with suppress(PlaywrightTimeoutError):
+            sent_chip.first.wait_for(timeout=10000)
+        check("portal v2 test_72: sent file shows as a chip at once",
+              sent_chip.count() == 1 and sent_chip.inner_text() == "portal-reply-log.txt",
+              f"{sent_chip.count()} chip(s)")
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        chip = portal_thread(page).locator("a.swh-msg-file", has_text="portal-reply-log.txt")
+        check("portal v2 test_72: the chip is there after a reload", chip.count() == 1, f"{chip.count()} chip(s)")
+        if chip.count() == 1:
+            check("portal v2 test_72: the chip has a Download name",
+                  chip.get_attribute("aria-label") == "Download portal-reply-log.txt")
+            href = chip.get_attribute("href") or ""
+            check("portal v2 test_72: the chip links the token proxy, not the raw file",
+                  "swh_file=" in href and "token=" in href and "/wp-content/uploads/" not in href, href)
+            dl = page.request.get(href)
+            check("portal v2 test_72: the chip downloads the file (200)", dl.status == 200, f"HTTP {dl.status}")
+            check("portal v2 test_72: the download carries the original name",
+                  "portal-reply-log.txt" in dl.headers.get("content-disposition", ""),
+                  dl.headers.get("content-disposition", ""))
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -8249,6 +8271,13 @@ def test_94_portal_dark_contrast(page: Page):
             wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
             wpcli(f"post meta update {ticket_id} _ticket_token contrast94token")
             wpcli(f"post meta update {ticket_id} _ticket_priority High")
+            # One ticket-level file, so the thread shows a download chip (#596).
+            chip_php = (
+                "$u = wp_get_upload_dir()['baseurl'] . '/swh-helpdesk/claude-test-94-0123456789abcdef.txt'; "
+                f"update_post_meta( {ticket_id}, '_ticket_attachments', array( $u ) ); "
+                f"update_post_meta( {ticket_id}, '_swh_attachment_orignames', array( $u => 'CLAUDE-TEST contrast.txt' ) );"
+            )
+            wpcli('eval "' + chip_php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
             php = (
                 "foreach ( array( array('Customer says hi','_is_user_reply'), array('Staff replies','') ) as $r ) { "
                 f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
@@ -8281,12 +8310,18 @@ def test_94_portal_dark_contrast(page: Page):
                                                min_ratio=3.0, prop="borderTopColor")
                 ch.must_exist(page, f"94 {v} ticket: priority pill exists", ".swh-pill-priority")
                 ch.assert_contrast(page, f"94 {v} ticket: priority pill", ".swh-pill-priority")
+                # v4.2.3 #596 — download chips: text 4.5:1 on the chip, focus ring 3:1.
+                if ch.must_exist(page, f"94 {v} ticket: download chip exists", "a.swh-msg-file"):
+                    ch.assert_contrast(page, f"94 {v} ticket: download chip text", "a.swh-msg-file")
+                    ratio, ring, around = ch.focus_ring_contrast(page, "a.swh-msg-file")
+                    ch.report(f"94 {v} ticket: download chip focus ring (3:1)", ratio >= 3.0,
+                              f"ring {ring} on {around} = {ratio:.2f}:1")
                 ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
                                   ".swh-portal-v2",
                                   "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-pill-status, "
                                   ".swh-pill-priority, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
                                   ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-portal-v2-composer-error, "
-                                  ".swh-portal-v2-attachment-chip, .swh-alert, [class*=banner], [class*=csat] button, "
+                                  ".swh-portal-v2-attachment-chip, .swh-msg-file, .swh-alert, [class*=banner], [class*=csat] button, "
                                   "[class*=csat] p")
                 # Closed ticket: CSAT widget and the composer-error banner (hidden until it fires).
                 wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
@@ -8320,7 +8355,7 @@ def test_94_portal_dark_contrast(page: Page):
                 ch.assert_contrast(page, f"94 {v} ticket auto+dark: priority pill", ".swh-pill-priority")
                 ch.sweep_contrast(page, f"94 {v} ticket auto+dark: whole ticket view", ".swh-portal-v2",
                                   "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
-                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach")
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-msg-file")
             # Pinned theme vs device scheme on the ticket view: wrapper surface only.
             for violet in (False, True):
                 v = "violet" if violet else "classic"

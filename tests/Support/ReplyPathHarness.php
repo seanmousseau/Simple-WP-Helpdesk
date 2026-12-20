@@ -194,6 +194,7 @@ trait ReplyPathHarness {
 				return true;
 			},
 			'get_comment_meta'      => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
+			'metadata_exists'       => fn( $type, $id, $key ) => array_key_exists( $key, 'post' === $type ? ( $this->post_meta[ $id ] ?? array() ) : ( $this->comment_meta[ $id ] ?? array() ) ),
 			'update_comment_meta'   => function ( $id, $key, $value ) {
 				if ( null !== $this->comment_meta_fails && ( $this->comment_meta_fails )( $key ) ) {
 					return false;

@@ -118,6 +118,12 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A reply with no answer after 120 seconds ends the wait. The same `role="alert"` box says the reply may already be sent and asks the client to check the conversation first. The text and files stay, and nothing is sent again by the page.
 - [x] The text and the chosen files stay after a failure.
 
+#### Portal v2 download chips (`.swh-msg-file`, 4.2.3)
+
+- [x] A chip is a real link in a list (`ul.swh-msg-files`), reachable by Tab, with the accessible name `Download <file name>` (`aria-label`, translated).
+- [x] The text meets 4.5:1 on the chip and the focus ring (`:focus-visible`, 2px, `--swh-primary`) meets 3:1 against the thread, in light and dark, classic and violet (section 94).
+- [x] A long name wraps (`overflow-wrap: anywhere`) so a chip never overflows the 375 px layout.
+
 #### Inbox rows (`.swh-inbox-row`, 4.2.3)
 
 - [x] A row and its checkbox show a 2px solid focus ring when reached with the keyboard (`:focus-visible`), in light, classic dark, Midnight and violet light and dark. The ring is inset (`outline-offset: -2px`), so the list's `overflow` cannot clip it. It is `#005fcc` in light (the rule reads `--swh-color-focus`, which is not defined on the inbox page, so the fallback applies), `#93c5fd` in classic dark and `--swh-primary` in violet, each at least 3:1 against the row, including the hovered and selected rows. Section 62 checks it.

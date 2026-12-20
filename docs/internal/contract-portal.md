@@ -94,9 +94,13 @@ The presence of distinct per-action rate-limit keys is a hard invariant — see 
 - The v2 message page escapes its link label with `esc_html()`. WordPress 6.0 escapes only `link_url` in `wp_die()`.
 - Sends the admin notification via `swh_send_email( …, 'swh_em_admin_reply_*', … )`.
 
+#### Portal v2 thread: attachments (4.2.3, #596)
+
+Each message of the v2 thread lists its files as download chips: `<ul class="swh-msg-files"><li><a class="swh-msg-file" href="…" aria-label="Download <name>">name</a></li></ul>`, between the bubble and the meta line. Message id 0 (the ticket's first message) lists the ticket-level files (`_ticket_attachments`, `_ticket_attachment_url`, names in `_swh_attachment_orignames`); a reply lists its own (`_attachments`, `_attachment_url`, names in `_swh_reply_orignames`). The builder is `swh_portal_message_files()`: it keeps only files directly in `swh-helpdesk/` (`swh_plugin_file_name()`), links each through `swh_get_file_proxy_url()` (the ticket token travels in the URL, a raw uploads URL is never emitted), and labels it with the original name, falling back to the stored name. A chip follows the file gate (see `contract-file-uploads.md`): a reply whose `_is_internal_note` is anything but `''` or `'0'` and a reply carrying `_swh_retention_retry_after` show no chips, and a ticket carrying `_swh_retention_retry_after` shows none. Everything is escaped in the template (`esc_url`, `esc_html`, `esc_attr`).
+
 #### Portal v2 response
 
-The script sends `Accept: application/json`. A saved reply returns `{ success: true, data: { ticket_id, comment_id, body, notice } }`. `notice` names the files that were refused, or is empty. Every other outcome returns an error status with `data.message`:
+The script sends `Accept: application/json`. A saved reply returns `{ success: true, data: { ticket_id, comment_id, body, notice, files } }`. `notice` names the files that were refused, or is empty. `files` lists the saved files as `{ name, url }` (empty when there are none), so the script can show them as download chips at once. Every other outcome returns an error status with `data.message`:
 
 | Status | Cause |
 |---|---|

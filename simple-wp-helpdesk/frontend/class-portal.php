@@ -48,6 +48,54 @@ function swh_portal_v2_enqueue_assets(): void {
 }
 
 /**
+ * Reads the file URLs of one attachment meta value (an array, or one URL in the older formats).
+ *
+ * @since 4.2.3
+ * @param mixed $value Meta value as WordPress returns it.
+ * @return string[] URLs, no empty entries.
+ */
+function swh_portal_meta_file_urls( $value ): array {
+	$list = is_array( $value ) ? $value : array( $value );
+	return array_values( array_filter( $list, static fn( $url ): bool => is_string( $url ) && '' !== $url ) );
+}
+
+/**
+ * The download chips of one message of the portal v2 thread.
+ *
+ * Keeps only files in the plugin's folder (swh_plugin_file_name()), the same files the file
+ * gate can serve, and links each through the proxy that carries the ticket token; a raw uploads
+ * URL is never returned. The caller applies the gate's reply rules (internal and parked rows).
+ * The label is the original name when the map has one, else the stored name. The name maps are
+ * passed in: swh_original_file_name() would query the replies once per file.
+ *
+ * @since 4.2.3
+ * @param int              $ticket_id Ticket post ID.
+ * @param array<int,mixed> $urls Stored file URLs of the message.
+ * @param mixed            $names     Stored URL => original name map (anything else is ignored).
+ * @return array<int,array{name:string,url:string}>
+ */
+function swh_portal_message_files( int $ticket_id, array $urls, $names ): array {
+	$files = array();
+	$seen  = array();
+	foreach ( $urls as $url ) {
+		if ( ! is_string( $url ) ) {
+			continue;
+		}
+		$stored = swh_plugin_file_name( $url );
+		if ( '' === $stored || isset( $seen[ $stored ] ) ) {
+			continue;
+		}
+		$seen[ $stored ] = true;
+		$label           = is_array( $names ) && isset( $names[ $url ] ) && is_string( $names[ $url ] ) && '' !== $names[ $url ] ? $names[ $url ] : $stored;
+		$files[]         = array(
+			'name' => $label,
+			'url'  => swh_get_file_proxy_url( $url, $ticket_id ),
+		);
+	}
+	return $files;
+}
+
+/**
  * Render the messenger-style thread for Portal v2.
  *
  * Treats the ticket's post body as the first synthetic customer message,
@@ -68,6 +116,9 @@ function swh_portal_render_thread( int $ticket_id ): string {
 	$meta_email     = get_post_meta( $ticket_id, '_ticket_email', true );
 	$customer_email = is_string( $meta_email ) ? $meta_email : '';
 
+	// Same rule as the file gate: a ticket that retention parked offers no files.
+	$parked = metadata_exists( 'post', $ticket_id, '_swh_retention_retry_after' );
+
 	$messages = array(
 		array(
 			'id'       => 0,
@@ -75,6 +126,14 @@ function swh_portal_render_thread( int $ticket_id ): string {
 			'body'     => $post->post_content,
 			'date_gmt' => $post->post_date_gmt,
 			'is_staff' => false,
+			'files'    => $parked ? array() : swh_portal_message_files(
+				$ticket_id,
+				array_merge(
+					swh_portal_meta_file_urls( get_post_meta( $ticket_id, '_ticket_attachments', true ) ),
+					swh_portal_meta_file_urls( get_post_meta( $ticket_id, '_ticket_attachment_url', true ) )
+				),
+				get_post_meta( $ticket_id, '_swh_attachment_orignames', true )
+			),
 		),
 	);
 
@@ -97,12 +156,27 @@ function swh_portal_render_thread( int $ticket_id ): string {
 			if ( $is_internal ) {
 				continue;
 			}
+			$comment_id = (int) $c->comment_ID;
+			// Files follow the file gate (swh_client_visible_reply_sql()), which is stricter than the
+			// check above: any internal flag but '' and '0' hides them, and so does a parked reply.
+			$files = array();
+			if ( ! $parked && is_scalar( $internal_meta ) && in_array( (string) $internal_meta, array( '', '0' ), true ) && ! metadata_exists( 'comment', $comment_id, '_swh_retention_retry_after' ) ) {
+				$files = swh_portal_message_files(
+					$ticket_id,
+					array_merge(
+						swh_portal_meta_file_urls( get_comment_meta( $comment_id, '_attachments', true ) ),
+						swh_portal_meta_file_urls( get_comment_meta( $comment_id, '_attachment_url', true ) )
+					),
+					get_comment_meta( $comment_id, '_swh_reply_orignames', true )
+				);
+			}
 			$messages[] = array(
-				'id'       => (int) $c->comment_ID,
+				'id'       => $comment_id,
 				'author'   => $c->comment_author,
 				'body'     => $c->comment_content,
 				'date_gmt' => $c->comment_date_gmt,
 				'is_staff' => (int) $c->user_id > 0,
+				'files'    => $files,
 			);
 		}
 	}
@@ -773,6 +847,7 @@ function swh_handle_portal_v2_reply() {
 				'comment_id' => $comment_id,
 				'body'       => $reply_body,
 				'notice'     => $notice,
+				'files'      => metadata_exists( 'post', $ticket_id, '_swh_retention_retry_after' ) ? array() : swh_portal_message_files( $ticket_id, $attach_urls, $attach_names ),
 			)
 		);
 	}

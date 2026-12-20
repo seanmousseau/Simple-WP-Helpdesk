@@ -11,7 +11,7 @@
 
 import './style.scss';
 
-const createBubble = ( text, kind, timeLabel ) => {
+const createBubble = ( text, kind, timeLabel, files = [] ) => {
 	const article = document.createElement( 'article' );
 	article.className = `swh-msg swh-msg-${ kind }`;
 	// Mirror the PHP template's data-message-author hook so E2E selectors
@@ -27,6 +27,21 @@ const createBubble = ( text, kind, timeLabel ) => {
 	meta.className = 'swh-msg-meta';
 	meta.textContent = timeLabel;
 	article.appendChild( bubble );
+	if ( Array.isArray( files ) && files.length > 0 ) {
+		const list = document.createElement( 'ul' );
+		list.className = 'swh-msg-files';
+		files.forEach( ( file ) => {
+			const item = document.createElement( 'li' );
+			const link = document.createElement( 'a' );
+			link.className = 'swh-msg-file';
+			link.href = file.url;
+			link.setAttribute( 'aria-label', `Download ${ file.name }` );
+			link.textContent = file.name;
+			item.appendChild( link );
+			list.appendChild( item );
+		} );
+		article.appendChild( list );
+	}
 	article.appendChild( meta );
 	return article;
 };
@@ -287,7 +302,8 @@ const init = () => {
 			const bubble = createBubble(
 				result.data?.body || text,
 				'customer',
-				'just now'
+				'just now',
+				result.data?.files
 			);
 			bubble.classList.add( 'swh-msg-sent' );
 			thread.appendChild( bubble );

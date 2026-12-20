@@ -83,6 +83,8 @@ Validation sequence:
 6. Send `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` before `Content-Type` (`swh_file_response_headers()`, 4.2.1).
 7. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
 
+The portal v2 thread shows the same files as download chips (4.2.3, #596). The chips apply the gate's rules exactly (see `contract-portal.md`): files of internal notes (any `_is_internal_note` value but `''` and `'0'`), of replies or tickets that retention parked (`_swh_retention_retry_after`), and URLs outside `swh-helpdesk/` are never listed, and every chip links the token proxy below.
+
 Download URLs use plain query args, not a REST route:
 
 ```text

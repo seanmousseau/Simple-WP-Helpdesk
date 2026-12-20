@@ -414,6 +414,14 @@ relying on colour alone.
 
 A pill with an arrow (`↑`, `↓`, `→`), a percentage and a hidden `.screen-reader-text` suffix (better, worse, no change). Modifiers: `.is-good` (success tokens), `.is-bad` (error tokens), `.is-neutral` (grey). The pill carries its own background and text colour, so it reads the same in the light, dark and midnight schemes. Hook for tests: `data-delta-for="<report type>"`.
 
+### Portal download chip (`.swh-msg-file`)
+
+**Status:** Shipped in 4.2.3 (#596).
+**Used by:** Portal v2 thread (`.swh-msg-files` list under a message bubble), server-rendered by `_message.php` and built by `createBubble()` for a reply just sent.
+**Files:** `simple-wp-helpdesk/frontend/templates/portal-v2/_message.php`, `simple-wp-helpdesk/assets/src/portal-v2/index.js`, `simple-wp-helpdesk/assets/src/portal-v2/style.scss`.
+
+A pill link with the file's original name. It uses existing tokens only (`--swh-surface-card`, `--swh-border-strong`, `--swh-text-body`, `--swh-primary` for the focus ring), so the dark and violet schemes need no override. Test hook: `a.swh-msg-file`.
+
 ### Webhook table and status badge (`.swh-webhooks-table`, `.swh-webhook-status`)
 
 **Status:** Shipped in 4.2.0 (#371 UI, #376).

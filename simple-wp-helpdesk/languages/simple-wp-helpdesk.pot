@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T06:34:54+00:00\n"
+"POT-Creation-Date: 2026-12-20T06:52:33+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -1744,11 +1744,11 @@ msgid "Save Note"
 msgstr ""
 
 #: admin/class-ticket-editor.php:849
-#: frontend/class-portal.php:255
-#: frontend/class-portal.php:272
-#: frontend/class-portal.php:314
-#: frontend/class-portal.php:332
-#: frontend/class-portal.php:719
+#: frontend/class-portal.php:329
+#: frontend/class-portal.php:346
+#: frontend/class-portal.php:388
+#: frontend/class-portal.php:406
+#: frontend/class-portal.php:793
 #: includes/insert-helpdesk-reply.php:264
 msgid "Attached file(s)"
 msgstr ""
@@ -2313,151 +2313,151 @@ msgstr ""
 msgid "You have not copied the secret yet. Close anyway?"
 msgstr ""
 
-#: frontend/class-portal.php:185
-#: frontend/class-portal.php:690
-#: frontend/class-portal.php:832
-#: frontend/class-portal.php:918
-#: frontend/class-portal.php:1005
+#: frontend/class-portal.php:259
+#: frontend/class-portal.php:764
+#: frontend/class-portal.php:907
+#: frontend/class-portal.php:993
+#: frontend/class-portal.php:1080
 #: frontend/class-shortcode.php:163
 #: frontend/class-shortcode.php:296
 msgid "Please wait a moment before submitting again."
 msgstr ""
 
-#: frontend/class-portal.php:198
-#: frontend/class-portal.php:847
+#: frontend/class-portal.php:272
+#: frontend/class-portal.php:922
 msgid "TICKET CLOSED BY CLIENT"
 msgstr ""
 
-#: frontend/class-portal.php:215
-#: frontend/class-portal.php:390
+#: frontend/class-portal.php:289
+#: frontend/class-portal.php:464
 msgid "Customer satisfaction rating"
 msgstr ""
 
 #. translators: %d: star rating value
-#: frontend/class-portal.php:220
-#: frontend/class-portal.php:395
+#: frontend/class-portal.php:294
+#: frontend/class-portal.php:469
 #, php-format
 msgid "%d star"
 msgstr ""
 
-#: frontend/class-portal.php:235
-#: frontend/class-portal.php:253
-#: frontend/class-portal.php:255
+#: frontend/class-portal.php:309
+#: frontend/class-portal.php:327
+#: frontend/class-portal.php:329
 msgid "TICKET RE-OPENED:"
 msgstr ""
 
-#: frontend/class-portal.php:239
-#: frontend/class-portal.php:303
-#: frontend/class-portal.php:706
+#: frontend/class-portal.php:313
+#: frontend/class-portal.php:377
+#: frontend/class-portal.php:780
 msgid "Your reply is too long. The limit is 64 KB."
 msgstr ""
 
-#: frontend/class-portal.php:257
-#: frontend/class-portal.php:934
+#: frontend/class-portal.php:331
+#: frontend/class-portal.php:1009
 msgid "TICKET RE-OPENED BY CLIENT"
 msgstr ""
 
-#: frontend/class-portal.php:287
+#: frontend/class-portal.php:361
 msgid "Your ticket was re-opened, but your message could not be saved. Please send it again as a reply."
 msgstr ""
 
-#: frontend/class-portal.php:345
-#: frontend/class-portal.php:758
+#: frontend/class-portal.php:419
+#: frontend/class-portal.php:832
 msgid "Your reply could not be saved. Please try again."
 msgstr ""
 
-#: frontend/class-portal.php:354
-#: frontend/class-portal.php:695
+#: frontend/class-portal.php:428
+#: frontend/class-portal.php:769
 msgid "Please type a message or attach a file."
 msgstr ""
 
-#: frontend/class-portal.php:360
+#: frontend/class-portal.php:434
 msgid "This page is out of date, so nothing was sent. Please reload it and try again."
 msgstr ""
 
-#: frontend/class-portal.php:452
+#: frontend/class-portal.php:526
 msgid "My Open Tickets"
 msgstr ""
 
-#: frontend/class-portal.php:459
+#: frontend/class-portal.php:533
 msgid "No open tickets"
 msgstr ""
 
-#: frontend/class-portal.php:460
+#: frontend/class-portal.php:534
 msgid "Submit a ticket to get started."
 msgstr ""
 
-#: frontend/class-portal.php:463
+#: frontend/class-portal.php:537
 msgid "My open tickets"
 msgstr ""
 
 #. translators: %s: ticket subject
-#: frontend/class-portal.php:489
+#: frontend/class-portal.php:563
 #, php-format
 msgid "View ticket: %s"
 msgstr ""
 
-#: frontend/class-portal.php:489
+#: frontend/class-portal.php:563
 msgid "View"
 msgstr ""
 
-#: frontend/class-portal.php:491
+#: frontend/class-portal.php:565
 msgid "Link unavailable"
 msgstr ""
 
-#: frontend/class-portal.php:627
+#: frontend/class-portal.php:701
 msgid "Back to your ticket"
 msgstr ""
 
-#: frontend/class-portal.php:668
-#: frontend/class-portal.php:816
-#: frontend/class-portal.php:902
-#: frontend/class-portal.php:981
-#: frontend/class-portal.php:988
+#: frontend/class-portal.php:742
+#: frontend/class-portal.php:891
+#: frontend/class-portal.php:977
+#: frontend/class-portal.php:1056
+#: frontend/class-portal.php:1063
 #: includes/class-ticket.php:502
 msgid "Invalid request."
 msgstr ""
 
-#: frontend/class-portal.php:672
-#: frontend/class-portal.php:821
-#: frontend/class-portal.php:907
+#: frontend/class-portal.php:746
+#: frontend/class-portal.php:896
+#: frontend/class-portal.php:982
 msgid "This link has expired. Please request a new link."
 msgstr ""
 
 #. translators: %s: which files were refused and why
-#: frontend/class-portal.php:765
+#: frontend/class-portal.php:839
 #, php-format
 msgid "Your reply was sent. %s"
 msgstr ""
 
-#: frontend/class-portal.php:786
+#: frontend/class-portal.php:861
 msgid "Reply sent."
 msgstr ""
 
-#: frontend/class-portal.php:872
+#: frontend/class-portal.php:947
 msgid "Ticket closed."
 msgstr ""
 
-#: frontend/class-portal.php:958
+#: frontend/class-portal.php:1033
 msgid "Ticket re-opened."
 msgstr ""
 
-#: frontend/class-portal.php:1067
+#: frontend/class-portal.php:1142
 msgid "Enter your email address to receive links to your open tickets."
 msgstr ""
 
-#: frontend/class-portal.php:1071
+#: frontend/class-portal.php:1146
 #: frontend/class-shortcode.php:468
 msgid "Your Email Address:"
 msgstr ""
 
-#: frontend/class-portal.php:1075
+#: frontend/class-portal.php:1150
 #: frontend/class-shortcode.php:423
 #: frontend/class-shortcode.php:472
 msgid "Leave this empty"
 msgstr ""
 
-#: frontend/class-portal.php:1078
+#: frontend/class-portal.php:1153
 #: frontend/class-shortcode.php:475
 msgid "Send My Ticket Links"
 msgstr ""
@@ -2607,7 +2607,13 @@ msgstr ""
 msgid "Conversation thread"
 msgstr ""
 
-#: frontend/templates/portal-v2/_message.php:26
+#. translators: %s: file name
+#: frontend/templates/portal-v2/_message.php:28
+#, php-format
+msgid "Download %s"
+msgstr ""
+
+#: frontend/templates/portal-v2/_message.php:37
 msgid "staff"
 msgstr ""
 
@@ -2656,7 +2662,7 @@ msgid "Unauthorized."
 msgstr ""
 
 #. translators: %s: size in bytes of the original email body
-#: includes/class-email.php:348
+#: includes/class-email.php:349
 #, php-format
 msgid "[Message shortened: the original was %s bytes, and only the first part is shown.]"
 msgstr ""

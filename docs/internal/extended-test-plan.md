@@ -218,6 +218,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Do:** In the portal, post a reply with marker `PORTAL-REPLY-<timestamp>`.
 - **Expect:** Reply appears in the thread immediately (no full page reload, or reload completes within 2s). Status shown remains the same (or moves to "Open" if it was "Pending").
 - **Verify:** Admin inbox shows the ticket with the new client reply highlighted as unread. The reply marker is visible in the activity log.
+- **Verify (4.2.3):** Attach a file to the reply: it shows as a download chip under the new bubble at once and after a reload; clicking it downloads the file under its original name. A file on an internal note never shows a chip.
 
 ### 4.3 — Client close → reopen does not get rate-limited
 
