@@ -7771,8 +7771,14 @@ def test_91_palette_keyboard(page: Page):
             box.fill("palette-91")
             page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
             box.fill("high priority")
+            # Stale window: the old ticket rows stay visible but are inert (no option role).
+            stale_rows = page.locator(".swh-palette-item", has_text=subject)
+            stale_ok = stale_rows.count() == 1 and stale_rows.first.get_attribute("role") != "option"
+            stale_busy = page.locator("#swh-palette-listbox").get_attribute("aria-busy") == "true"
             page.keyboard.press("Enter")
             page.wait_for_timeout(600)
+            check("91 palette: while searching, earlier ticket rows stay visible but are not options (listbox aria-busy)",
+                  stale_ok and stale_busy, f"rows {stale_rows.count()}, busy {stale_busy}")
             active = page.locator(".swh-inbox-view-link.is-active")
             label = active.first.inner_text() if active.count() else ""
             check("91 palette: Enter straight after changing the query acts on the new query",

@@ -22,20 +22,18 @@ const markableStatuses = () => {
 	);
 };
 
-const NO_TICKETS = [];
-
 export const CommandPalette = () => {
-	const { isOpen, query, tickets, loading } = useSelect(
+	const { isOpen, query, tickets, fresh, loading } = useSelect(
 		( s ) => ( {
 			isOpen: s( SWH_PALETTE_STORE ).isOpen(),
 			query: s( SWH_PALETTE_STORE ).getQuery(),
-			// Tickets answer the query they were fetched for; while the user has
-			// typed on, they are left out so Enter acts only on what matches.
-			tickets:
+			tickets: s( SWH_PALETTE_STORE ).getTickets(),
+			// The rows answer the query they were fetched for. Once the user
+			// types on they are stale: still shown (dimmed, inert) so the list
+			// does not jump, but not options, so Enter acts only on a match.
+			fresh:
 				s( SWH_PALETTE_STORE ).getTicketsQuery() ===
-				s( SWH_PALETTE_STORE ).getQuery()
-					? s( SWH_PALETTE_STORE ).getTickets()
-					: NO_TICKETS,
+				s( SWH_PALETTE_STORE ).getQuery(),
 			loading: s( SWH_PALETTE_STORE ).getLoading(),
 		} ),
 		[]
@@ -75,7 +73,7 @@ export const CommandPalette = () => {
 	const resultsRef = useRef( null );
 	useEffect( () => {
 		setActive( 0 );
-	}, [ query, tickets ] );
+	}, [ query, tickets, fresh ] );
 
 	// Keep the active option visible while arrowing through a long list.
 	useEffect( () => {
@@ -143,7 +141,7 @@ export const CommandPalette = () => {
 			} )
 		);
 	}
-	tickets.forEach( ( t ) =>
+	( fresh ? tickets : [] ).forEach( ( t ) =>
 		items.push( {
 			id: `ticket-${ t.id }`,
 			run: () => {
@@ -242,6 +240,7 @@ export const CommandPalette = () => {
 				id="swh-palette-listbox"
 				role="listbox"
 				aria-label={ __( 'Results', 'simple-wp-helpdesk' ) }
+				aria-busy={ fresh ? undefined : 'true' }
 				ref={ resultsRef }
 			>
 				{ selectedIds.length > 0 && (
@@ -307,23 +306,38 @@ export const CommandPalette = () => {
 							{ __( 'Loading…', 'simple-wp-helpdesk' ) }
 						</div>
 					) }
-					{ tickets.map( ( t ) => (
-						<button
-							key={ t.id }
-							type="button"
-							className="swh-palette-item"
-							{ ...optionProps( `ticket-${ t.id }` ) }
-						>
-							<span>&#128233;</span>
-							<span className="swh-palette-id">#{ t.id }</span>
-							<span className="swh-palette-title">
-								{ t.title }
-							</span>
-							<span className="swh-palette-meta">
-								{ t.status }
-							</span>
-						</button>
-					) ) }
+					{ tickets.map( ( t ) => {
+						const row = (
+							<>
+								<span>&#128233;</span>
+								<span className="swh-palette-id">#{ t.id }</span>
+								<span className="swh-palette-title">
+									{ t.title }
+								</span>
+								<span className="swh-palette-meta">
+									{ t.status }
+								</span>
+							</>
+						);
+						return fresh ? (
+							<button
+								key={ t.id }
+								type="button"
+								className="swh-palette-item"
+								{ ...optionProps( `ticket-${ t.id }` ) }
+							>
+								{ row }
+							</button>
+						) : (
+							<div
+								key={ t.id }
+								role="presentation"
+								className="swh-palette-item swh-palette-item-stale"
+							>
+								{ row }
+							</div>
+						);
+					} ) }
 				</div>
 
 				{ matchedViews.length > 0 && (
