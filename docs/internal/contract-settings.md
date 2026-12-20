@@ -35,6 +35,8 @@ The page lives under **Tickets → Settings** (capability: `manage_options`).
 | Templates | `tab-templates` | `tools` |
 | Tools | `tab-tools` | `tools` |
 
+**Send Test Email picker (4.2.3).** The top of the Email Templates tab has `<select id="swh-test-email-template">` (default `admin_new`), filled from `swh_get_email_template_registry()`. The Send Test Email button posts `template` with the nonce to `swh_send_test_email`. The sample uses the saved text, so the help text asks to save first. See `contract-email-templates.md` → Test send.
+
 **Label collision (4.2.1, #599).** `swh_find_label_collision()` checks the statuses and priorities lists on save. If two entries have the same `swh_normalize_label()`, that list is not saved (the earlier value stays), the other settings are, and the redirect carries `swh_notice=label_collision` with the two labels. `swh_render_settings_notices()` shows an error notice naming the pair. The inbox drawer also lists such a label once.
 
 **SLA order notice (4.2.1).** On the General tab, `swh_render_sla_order_notice()` prints `<p class="description swh-sla-order-notice" role="status">` under the SLA fields when both thresholds are above 0 and the warning hours are not less than the breach hours. The hourly check skips warnings in that case. Nothing blocks the save.

@@ -345,6 +345,10 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			const data = new URLSearchParams();
 			data.append( 'action', 'swh_send_test_email' );
 			data.append( 'nonce', nonce );
+			const templateSelect = document.getElementById( 'swh-test-email-template' );
+			if ( templateSelect ) {
+				data.append( 'template', templateSelect.value );
+			}
 
 			fetch( ajaxUrl, { method: 'POST', body: data } )
 				.then( function ( r ) { return r.json(); } )

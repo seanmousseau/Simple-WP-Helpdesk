@@ -17,6 +17,7 @@ starting from the next release after 1.8.
 - A closed ticket in the portal shows a "Reopen ticket" notice in place of the reply box.
 - Site Health reports tickets whose attachment list was damaged.
 - New filter `swh_file_search_dirs` adds folders to search for old ticket files.
+- "Send Test Email" has a template picker, so a sample of any of the 16 emails can be sent to your own address.
 
 ### Changed
 

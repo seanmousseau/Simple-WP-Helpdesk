@@ -99,7 +99,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 
 ### Email rendering
 
-For each, send via the **Send Test Email** button (Settings → Email Templates) and capture:
+For each, pick the template in the **Template** list, send it with the **Send Test Email** button (Settings → Email Templates) and capture. Every one of the 16 emails can be sent this way (4.2.3):
 
 | Slug | Template | Capture |
 |---|---|---|
@@ -165,7 +165,7 @@ The capture itself is scripted via the Playwright MCP. Pseudo-flow:
    b. browser_evaluate — hide cache/admin notices; ensure dark-mode toggles are set
    c. browser_take_screenshot — save under releases/vX.Y.Z/visual/<group>/<slug>.png
 4. For dark-mode rows: set portal/admin theme, repeat capture loop.
-5. For email rows: navigate to Settings → Email Templates → Send Test Email → MailHog → capture rendered email.
+5. For email rows: navigate to Settings → Email Templates → pick the template → Send Test Email → MailHog → capture rendered email.
 ```
 
 The diff step is intentionally human — automated pixel diffing would block on noise. The whole point of this suite is to put eyes on the output.

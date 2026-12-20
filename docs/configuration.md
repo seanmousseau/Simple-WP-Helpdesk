@@ -100,7 +100,7 @@ See [Dark Mode](#dark-mode) below for details on how this propagates.
 
 ## Email Templates
 
-Customize the subject line and body of every email the plugin sends. Click **Reset to default** below any template to restore the original text. Use the **Send Test Email** button at the top of the tab to preview a sample message in your inbox.
+Customize the subject line and body of every email the plugin sends. Click **Reset to default** below any template to restore the original text. Use the **Template** list and **Send Test Email** button at the top of the tab to send a sample of any of these emails to your inbox. Save your changes first: the sample uses the saved text.
 
 ### Available placeholders
 

@@ -3701,6 +3701,31 @@ def test_52_email_test_button(page: Page):
         if current_admin_email:
             expect_email(current_admin_email, "Test email from Send Test Email button (Settings → Email Templates)")
 
+    # v4.2.3: the picker covers every email. Pick the lookup template and send it.
+    picker = page.locator('#swh-test-email-template')
+    check("email test button: template picker lists all 16 emails and defaults to admin_new",
+          picker.count() == 1 and picker.locator('option').count() == 16
+          and picker.input_value() == 'admin_new',
+          f"options: {picker.locator('option').count() if picker.count() else 'no select'}")
+    if picker.count() == 1:
+        picker.select_option('user_lookup')
+        with page.expect_request(
+                lambda r: 'admin-ajax.php' in r.url and 'swh_send_test_email' in (r.post_data or '')) as req_info:
+            btn.click()
+        sent_body = req_info.value.post_data or ''
+        check("email test button: request carries the selected template",
+              'template=user_lookup' in sent_body, f"post data: {sent_body!r}")
+        page.wait_for_function(
+            "() => { "
+            "var b = document.getElementById('swh-test-email-btn'); "
+            "var el = document.getElementById('swh-test-email-msg'); "
+            "return b && !b.disabled && el && el.textContent.trim().length > 0; }",
+            timeout=10000
+        )
+        lookup_msg = msg.inner_text().strip()
+        check("email test button: lookup template reports success",
+              '@' in lookup_msg or 'sent' in lookup_msg.lower(), f"message: {lookup_msg!r}")
+
 
 # ── v3.2.0 UX / A11y / DX verifications ──────────────────────────────────────
 

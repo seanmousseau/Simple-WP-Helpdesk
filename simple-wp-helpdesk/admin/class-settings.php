@@ -921,9 +921,15 @@ function swh_render_settings_page() {
 
 			<div id="tab-emails" class="swh-tab-content" role="tabpanel" aria-labelledby="swh-tab-emails" tabindex="0" style="display:none;">
 				<p>
+					<label for="swh-test-email-template"><?php esc_html_e( 'Template', 'simple-wp-helpdesk' ); ?></label>
+					<select id="swh-test-email-template" aria-describedby="swh-test-email-help">
+						<?php foreach ( swh_get_email_template_registry() as $swh_tpl_slug => $swh_tpl ) : ?>
+							<option value="<?php echo esc_attr( $swh_tpl_slug ); ?>" <?php selected( $swh_tpl_slug, 'admin_new' ); ?>><?php echo esc_html( $swh_tpl['label'] ); ?></option>
+						<?php endforeach; ?>
+					</select>
 					<button type="button" id="swh-test-email-btn" class="button"><?php esc_html_e( 'Send Test Email', 'simple-wp-helpdesk' ); ?></button>
 					<span id="swh-test-email-msg" style="margin-left:10px; font-size:13px;" aria-live="polite"></span>
-					<span class="description" style="display:block; margin-top:4px; font-size:12px;"><?php esc_html_e( 'Sends a sample "New Ticket" email to your account email address to verify your email settings.', 'simple-wp-helpdesk' ); ?></span>
+					<span id="swh-test-email-help" class="description" style="display:block; margin-top:4px; font-size:12px;"><?php esc_html_e( 'Sends a sample of the selected email to your account email address. Save your changes first: the sample uses the saved text.', 'simple-wp-helpdesk' ); ?></span>
 				</p>
 				<hr>
 				<table class="form-table">
@@ -1359,9 +1365,10 @@ add_action( 'wp_ajax_swh_send_test_email', 'swh_ajax_send_test_email' );
 /**
  * Handles the AJAX "Send Test Email" request from the Settings → Email Templates tab.
  *
- * Sends a sample "New Ticket" notification to the requesting admin's own email address
- * (falls back to the site admin_email option) so the current administrator can verify
- * their email configuration is working.
+ * Sends a sample of the template named by the `template` POST field (a slug from
+ * swh_get_email_template_registry(); default `admin_new`) to the requesting admin's own
+ * email address (falls back to the site admin_email option) so the current administrator
+ * can verify their email configuration is working. The recipient is never read from the request.
  *
  * @since 3.1.0
  * @return void
@@ -1382,20 +1389,14 @@ function swh_ajax_send_test_email() {
 	if ( ! is_email( $admin_email ) ) {
 		wp_send_json_error( array( 'message' => __( 'No valid email address found for your account.', 'simple-wp-helpdesk' ) ) );
 	}
-	$defs      = swh_get_defaults();
-	$test_data = array(
-		'name'           => __( 'Test Client', 'simple-wp-helpdesk' ),
-		'email'          => $admin_email,
-		'ticket_id'      => 'TKT-0001',
-		'title'          => __( 'Test Ticket — email configuration check', 'simple-wp-helpdesk' ),
-		'status'         => swh_get_string_option( 'swh_default_status', is_string( $defs['swh_default_status'] ) ? $defs['swh_default_status'] : 'Open' ),
-		'priority'       => swh_get_string_option( 'swh_default_priority', is_string( $defs['swh_default_priority'] ) ? $defs['swh_default_priority'] : 'Medium' ),
-		'message'        => __( 'This is a test message sent from Simple WP Helpdesk settings to verify email delivery.', 'simple-wp-helpdesk' ),
-		'ticket_url'     => home_url( '/' ),
-		'admin_url'      => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
-		'autoclose_days' => swh_get_int_option( 'swh_autoclose_days', 3 ),
-	);
-	$result    = swh_send_email( $admin_email, 'swh_em_admin_new_sub', 'swh_em_admin_new_body', $test_data );
+	$registry = swh_get_email_template_registry();
+	$slug     = isset( $_POST['template'] ) && is_string( $_POST['template'] ) ? sanitize_key( wp_unslash( $_POST['template'] ) ) : 'admin_new';
+	if ( ! isset( $registry[ $slug ] ) ) {
+		wp_send_json_error( array( 'message' => __( 'Unknown email template.', 'simple-wp-helpdesk' ) ), 400 );
+	}
+	$test_data          = swh_get_email_test_data( $slug );
+	$test_data['email'] = $admin_email;
+	$result             = swh_send_email( $admin_email, $registry[ $slug ]['subject'], $registry[ $slug ]['body'], $test_data );
 	if ( $result ) {
 		/* translators: %s: recipient email address */
 		wp_send_json_success( array( 'message' => sprintf( __( 'Test email sent to %s.', 'simple-wp-helpdesk' ), $admin_email ) ) );
