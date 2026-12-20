@@ -963,6 +963,41 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
 }
 
 /**
+ * The ID of the comment `swh_merge_tickets()` is moving right now (0 when none).
+ *
+ * @since 4.2.3
+ * @param int|null $set New value, or null to only read.
+ * @return int
+ */
+function swh_moving_comment_id( ?int $set = null ): int {
+	static $id = 0;
+	if ( null !== $set ) {
+		$id = $set;
+	}
+	return $id;
+}
+
+/**
+ * `wp_update_comment_data` callback used while a merge moves a comment: puts back the
+ * stored content so kses cannot strip HTML that was allowed when it was first saved.
+ * Acts only on the comment being moved.
+ *
+ * @since 4.2.3
+ * @param mixed $data   Comment data about to be saved (unslashed).
+ * @param mixed $stored The comment as currently stored (slashed by core).
+ * @return mixed
+ */
+function swh_keep_stored_comment_content( $data, $stored ) {
+	$moving = swh_moving_comment_id();
+	if ( $moving > 0 && is_array( $data ) && is_array( $stored ) && isset( $stored['comment_ID'], $stored['comment_content'] ) && (int) $stored['comment_ID'] === $moving ) {
+		// Core hands over the stored row slashed (it slashes the row, then unslashes the merged
+		// data), so unslash it to match $data.
+		$data['comment_content'] = is_string( $stored['comment_content'] ) ? wp_unslash( $stored['comment_content'] ) : $data['comment_content'];
+	}
+	return $data;
+}
+
+/**
  * Merges source ticket into target ticket.
  *
  * Moves all helpdesk_reply comments from source to target, consolidates attachment
@@ -1042,16 +1077,32 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		}
 	}
 
-	foreach ( $comments as $comment ) {
-		if ( ! $comment instanceof WP_Comment ) {
-			continue;
+	// wp_update_comment() runs the content through kses again, which strips the HTML of
+	// replies and notes written by staff without unfiltered_html. The text was filtered
+	// when it was first stored, so while one comment moves, put its stored content back.
+	// The callback touches only the comment being moved and is always removed again.
+	add_filter( 'wp_update_comment_data', 'swh_keep_stored_comment_content', 10, 2 );
+	try {
+		foreach ( $comments as $comment ) {
+			if ( ! $comment instanceof WP_Comment ) {
+				continue;
+			}
+			swh_moving_comment_id( (int) $comment->comment_ID );
+			$result = wp_update_comment(
+				array(
+					'comment_ID'      => $comment->comment_ID,
+					'comment_post_ID' => $target_id,
+				)
+			);
+			// Stop before the notes and before the source is closed. Comments that already
+			// moved stay on the target; a retry finds only the rest still on the source.
+			if ( false === $result || is_wp_error( $result ) ) {
+				return false;
+			}
 		}
-		wp_update_comment(
-			array(
-				'comment_ID'      => $comment->comment_ID,
-				'comment_post_ID' => $target_id,
-			)
-		);
+	} finally {
+		swh_moving_comment_id( 0 );
+		remove_filter( 'wp_update_comment_data', 'swh_keep_stored_comment_content', 10 );
 	}
 
 	// Merge root-level attachment URLs (files attached to the ticket, not to a reply comment).

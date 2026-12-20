@@ -2848,6 +2848,44 @@ def test_43_ticket_merge(page: Page):
               target_comments.isdigit() and int(target_comments) >= 1,
               f"target comment count: {target_comments!r}")
 
+        # 4.2.3: a member of staff without unfiltered_html merges a ticket whose note holds
+        # headings and a table. Their request runs kses on every comment update; the merge
+        # must keep the stored HTML. The WP-CLI --user flag gives that user to the request.
+        html_source = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f"--post_title='CLAUDE-TEST-PW Merge HTML {int(time.time())}' --post_author=1 --porcelain"
+        ).strip()
+        if html_source.isdigit():
+            try:
+                wpcli(f"post meta update {html_source} _ticket_status 'Open'")
+                wpcli(f"post meta update {html_source} _ticket_uid 'TKT-MERGE-{html_source}'")
+                note_html = "<h3>CLAUDE-TEST-Steps</h3><table><tr><td>A\\B</td></tr></table>"
+                note_id = wpcli(
+                    f"comment create --comment_post_ID={html_source} --comment_author='Staff' "
+                    "--comment_author_email='staff@example.com' "
+                    f"--comment_content='{note_html}' "
+                    "--comment_type=helpdesk_reply --comment_approved=1 --porcelain"
+                ).strip()
+                wpcli(f"comment meta update {note_id} _is_internal_note 1")
+                no_unfiltered = wpcli(
+                    f"eval \"echo current_user_can('unfiltered_html') ? 'yes' : 'no';\" --user={TECH1_USER}"
+                ).strip()
+                check("ticket merge: the technician has no unfiltered_html",
+                      no_unfiltered == "no", f"got {no_unfiltered!r}")
+                before = wpcli(f"comment get {note_id} --field=comment_content").strip()
+                wpcli(f"eval \"swh_merge_tickets( {html_source}, {target_id} );\" --user={TECH1_USER}")
+                stored = wpcli(f"comment get {note_id} --field=comment_content").strip()
+                moved_to = wpcli(f"comment get {note_id} --field=comment_post_ID").strip()
+                check("ticket merge: the note moved to the target thread", moved_to == str(target_id),
+                      f"post {moved_to!r}")
+                check("ticket merge: the note's headings and table survive for a user without unfiltered_html",
+                      "<h3>" in stored and "<table>" in stored and stored == before and "\\" in stored,
+                      f"before {before!r}, stored {stored!r}")
+            finally:
+                wpcli(f"post delete {html_source} --force 2>/dev/null")
+        else:
+            skip("ticket merge: HTML kept for a user without unfiltered_html", "could not create the source ticket")
+
     finally:
         wpcli(f"post delete {source_id} --force 2>/dev/null")
         _remove_test_files(merge_file)
