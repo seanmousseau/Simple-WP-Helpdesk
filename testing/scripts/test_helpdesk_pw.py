@@ -7921,17 +7921,53 @@ def _php_eval(php: str) -> str:
     return wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
 
 
+# The snapshot of the settings the section overwrites lives in this option inside WordPress, never on a
+# command line (it holds the existing API keys' bcrypt hashes).
+_REFLOW_SNAP_OPT = "swh_reflow_snapshot"
+_REFLOW_MARK = "CLAUDE-TEST-"
+
 _REFLOW_SNAPSHOT = (
     "array( swh_get_option('integrations','api_keys',array()), swh_get_option('routing','assignment_rules',array()), "
     "swh_get_option('tools','canned_responses',array()), swh_get_option('tools','ticket_templates',array()), "
     "get_option('swh_webhook_subscriptions',array()) )"
 )
 
+# Counts of everything the seed creates, found by the CLAUDE-TEST- marker. Prints "keys,hooks,cats,canned,tmpl,rules".
+_REFLOW_COUNT_PHP = (
+    "$m = 'CLAUDE-TEST-'; "
+    "$k = count( array_filter( (array) swh_get_option('integrations','api_keys',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$h = count( array_filter( (array) get_option('swh_webhook_subscriptions',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$c = count( get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ) ); "
+    "$cr = count( array_filter( (array) swh_get_option('tools','canned_responses',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['title'] ?? '' ), $m ); } ) ); "
+    "$t = count( array_filter( (array) swh_get_option('tools','ticket_templates',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$ids = get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ); "
+    "$r = count( array_filter( (array) swh_get_option('routing','assignment_rules',array()), static function ( $e ) use ( $ids ) { return is_array( $e ) && in_array( (int) ( $e['category_term_id'] ?? 0 ), array_map( 'intval', (array) $ids ), true ); } ) ); "
+    "echo $k . ',' . $h . ',' . $c . ',' . $cr . ',' . $t . ',' . $r;"
+)
 
-def _seed_reflow_content() -> str:
-    """Seed long, realistic settings content so the tables have rows. Returns a snapshot for restore."""
-    snap = _php_eval("echo base64_encode(serialize(" + _REFLOW_SNAPSHOT + "));").strip()
-    long = "CLAUDE-TEST-" + "very-long-unbroken-label-" * 3
+
+def _reflow_counts() -> list:
+    raw = _php_eval(_REFLOW_COUNT_PHP).strip()
+    parts = raw.split(",")
+    if len(parts) != 6 or not all(x.isdigit() for x in parts):
+        raise AssertionError(f"could not read the reflow fixture counts: {raw!r}")
+    return [int(x) for x in parts]
+
+
+def _take_reflow_snapshot() -> None:
+    """Store the current settings in a WordPress option before any write. Hard failure if that did not happen."""
+    out = _php_eval(
+        "if ( false === get_option('" + _REFLOW_SNAP_OPT + "', false) ) { "
+        "update_option('" + _REFLOW_SNAP_OPT + "', base64_encode( serialize( " + _REFLOW_SNAPSHOT + " ) ), false); } "
+        "echo strlen( (string) get_option('" + _REFLOW_SNAP_OPT + "', '') ) > 0 ? 'SNAP-OK' : 'SNAP-EMPTY';"
+    )
+    if "SNAP-OK" not in out:
+        raise AssertionError(f"95 setup: could not snapshot the settings before seeding (got {out.strip()!r}); nothing seeded")
+
+
+def _seed_reflow_content() -> None:
+    """Seed long, realistic settings content so the tables have rows. Call _take_reflow_snapshot() first."""
+    long = _REFLOW_MARK + "unbroken-long-label-" * 2  # API key labels cap at 60 characters, index included
     url = "https://hooks.example.com/" + "a-very-long-path-segment/" * 6 + "receive?token=" + "x" * 40
     _php_eval(
         "for ( $i = 0; $i < 4; $i++ ) { \\SWH\\Rest\\ApiKeys::generate( '" + long + "' . $i, $i % 2 ? 'write' : 'read', 120 + $i ); } "
@@ -7942,20 +7978,34 @@ def _seed_reflow_content() -> str:
         "$c[] = array( 'title' => 'CLAUDE-TEST-canned-' . str_repeat( 'long-title-', 8 ) . $i, 'body' => str_repeat( 'Body text with a verylongunbrokenwordthatkeepsgoing ', 12 ) ); "
         "$tm[] = array( 'label' => 'CLAUDE-TEST-template-' . str_repeat( 'long-label-', 8 ) . $i, 'body' => str_repeat( 'https://example.com/' . str_repeat( 'segment/', 20 ) . ' ', 4 ) ); } "
         "swh_set_option( 'tools', 'canned_responses', $c ); swh_set_option( 'tools', 'ticket_templates', $tm ); "
-        "for ( $i = 0; $i < 3; $i++ ) { try { \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-hook-' . $i . str_repeat( '-long', 8 ), '" + url + "', array( 'ticket.created' ), true ); } catch ( \\Throwable $e ) {} }"
+        "for ( $i = 0; $i < 3; $i++ ) { \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-hook-' . $i . str_repeat( '-long', 8 ), '" + url + "', array( 'ticket.created' ), true ); }"
     )
-    return snap
+    got = _reflow_counts()
+    if got != [4, 3, 3, 4, 4, 3]:
+        raise AssertionError(f"95 setup: fixture rows missing (keys, webhooks, categories, canned, templates, rules) = {got}, want [4, 3, 3, 4, 4, 3]")
 
 
-def _restore_reflow_content(snap: str) -> None:
-    if not snap:
-        return
+def _restore_reflow_content() -> None:
+    """Always remove what the seed created (by marker), then put the snapshot back when there is one."""
     _php_eval(
-        "$s = unserialize( base64_decode( '" + snap + "' ) ); "
+        "$m = 'CLAUDE-TEST-'; "
+        "$ids = get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ); "
+        "$ids = is_array( $ids ) ? array_map( 'intval', $ids ) : array(); "
+        "$f = static function ( $list, $key ) use ( $m ) { return array_values( array_filter( (array) $list, static function ( $e ) use ( $m, $key ) { return ! ( is_array( $e ) && 0 === strpos( (string) ( $e[ $key ] ?? '' ), $m ) ); } ) ); }; "
+        "swh_set_option( 'integrations', 'api_keys', $f( swh_get_option('integrations','api_keys',array()), 'label' ) ); "
+        "swh_set_option( 'tools', 'canned_responses', $f( swh_get_option('tools','canned_responses',array()), 'title' ) ); "
+        "swh_set_option( 'tools', 'ticket_templates', $f( swh_get_option('tools','ticket_templates',array()), 'label' ) ); "
+        "swh_set_option( 'routing', 'assignment_rules', array_values( array_filter( (array) swh_get_option('routing','assignment_rules',array()), static function ( $e ) use ( $ids ) { return ! ( is_array( $e ) && in_array( (int) ( $e['category_term_id'] ?? 0 ), $ids, true ) ); } ) ) ); "
+        "$subs = (array) get_option('swh_webhook_subscriptions',array()); "
+        "foreach ( $subs as $e ) { if ( is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ) ) { delete_option( 'swh_webhook_state_' . ( $e['id'] ?? '' ) ); delete_option( 'swh_webhook_slow_' . ( $e['id'] ?? '' ) ); } } "
+        "update_option( 'swh_webhook_subscriptions', $f( $subs, 'label' ) ); "
+        "foreach ( $ids as $t ) { wp_delete_term( $t, 'helpdesk_category' ); } "
+        "$snap = get_option('" + _REFLOW_SNAP_OPT + "', false); "
+        "if ( is_string( $snap ) && '' !== $snap ) { $s = unserialize( base64_decode( $snap ) ); if ( is_array( $s ) && 5 === count( $s ) ) { "
         "swh_set_option( 'integrations', 'api_keys', $s[0] ); swh_set_option( 'routing', 'assignment_rules', $s[1] ); "
         "swh_set_option( 'tools', 'canned_responses', $s[2] ); swh_set_option( 'tools', 'ticket_templates', $s[3] ); "
-        "update_option( 'swh_webhook_subscriptions', $s[4] ); "
-        "foreach ( get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat' ) ) as $t ) { wp_delete_term( $t->term_id, 'helpdesk_category' ); }"
+        "update_option( 'swh_webhook_subscriptions', $s[4] ); } } "
+        "delete_option('" + _REFLOW_SNAP_OPT + "');"
     )
 
 
@@ -7983,9 +8033,9 @@ def test_95_settings_reflow_375(page: Page):
         "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
         "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
     }
-    snap = ""
     try:
-        snap = _seed_reflow_content()
+        _take_reflow_snapshot()
+        _seed_reflow_content()
         for tag, admin_theme in (("light", "light"), ("classic-dark", "dark")):
             wpcli(f"option update swh_admin_theme {admin_theme}")
             wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
@@ -8003,10 +8053,14 @@ def test_95_settings_reflow_375(page: Page):
                 page.set_viewport_size({"width": 1280, "height": 800})
     finally:
         page.set_viewport_size({"width": 1280, "height": 800})
-        _restore_reflow_content(snap)
+        _restore_reflow_content()
         wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
         wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
         _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
+        left = _reflow_counts()
+        snap_left = _php_eval("echo false === get_option('" + _REFLOW_SNAP_OPT + "', false) ? 'gone' : 'left';").strip()
+        check("95 cleanup: no CLAUDE-TEST- API keys, webhooks, reflow categories, canned replies, templates or rules remain",
+              left == [0, 0, 0, 0, 0, 0] and snap_left == "gone", f"counts {left}, snapshot {snap_left}")
 
 
 SECTIONS = [

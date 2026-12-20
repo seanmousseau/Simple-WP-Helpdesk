@@ -719,6 +719,7 @@ function swh_render_settings_page() {
 				);
 				$categories       = is_array( $categories ) ? $categories : array();
 				?>
+				<div class="swh-table-scroll" role="region" tabindex="0" aria-label="<?php esc_attr_e( 'Assignment rules', 'simple-wp-helpdesk' ); ?>">
 				<table class="widefat" id="swh-rules-table" style="margin-bottom:10px;" aria-label="<?php esc_attr_e( 'Auto-assignment rules', 'simple-wp-helpdesk' ); ?>">
 					<thead><tr>
 						<th scope="col"><?php esc_html_e( 'Category', 'simple-wp-helpdesk' ); ?></th>
@@ -765,6 +766,7 @@ function swh_render_settings_page() {
 					<?php endforeach; ?>
 					</tbody>
 				</table>
+				</div>
 				<button type="button" class="button" id="swh-add-rule"><?php esc_html_e( '+ Add Rule', 'simple-wp-helpdesk' ); ?></button>
 				<script>
 				(function() {

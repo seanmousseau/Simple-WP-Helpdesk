@@ -74,11 +74,6 @@
 	margin-bottom: 0;
 }
 
-.swh-api-keys-section {
-	/* A fieldset defaults to min-width: min-content, so the wide table would stretch it past the viewport. */
-	min-width: 0;
-}
-
 /* Seven columns do not fit at 375 px; the region scrolls instead of the page (WCAG 1.4.10). */
 .swh-table-scroll {
 	max-width: 100%;

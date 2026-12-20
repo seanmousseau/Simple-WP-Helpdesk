@@ -293,6 +293,8 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 	border-top: 1px solid var( --swh-color-border );
 	padding: 0;
 	margin: 0 0 var( --swh-space-xl ) 0;
+	/* A fieldset defaults to min-width: min-content; a wide table or long select would stretch it past the viewport. */
+	min-width: 0;
 }
 
 .swh-settings-group legend {
