@@ -6810,7 +6810,7 @@ def test_82_rest_openapi(page: Page):
     page.remove_listener("request", _on_request)
     site_host = urlparse(WP_URL).hostname
     # WordPress core's admin-bar avatar comes from Gravatar; that is not the plugin's request.
-    third_party = sorted(h for h in seen_hosts if h != site_host and not h.endswith("gravatar.com"))
+    third_party = sorted(h for h in seen_hosts if h != site_host and not (h == "gravatar.com" or h.endswith(".gravatar.com")))
     check("82 openapi: the API reference page makes no third-party requests (#596)",
           not third_party, f"third-party hosts: {third_party}")
 
