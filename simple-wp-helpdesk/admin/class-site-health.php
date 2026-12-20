@@ -64,8 +64,8 @@ function swh_attachment_lists_readable( int $ticket_id ): ?bool {
  * The Site Health result: tickets whose attachment list was damaged.
  *
  * Each listed ticket that still exists is read again, and an entry whose lists are readable
- * again is dropped. A ticket whose lists retention removed has nothing left to read and stays
- * listed, because its files may remain. An entry of a deleted ticket expires after 90 days.
+ * again is dropped. An entry whose list is gone (retention removed it) or whose ticket was deleted expires
+ * after 90 days; one whose list is still damaged stays.
  *
  * @since 4.2.3
  * @return array<string, mixed> Site Health result.
@@ -101,7 +101,9 @@ function swh_site_health_damaged_lists(): array {
 			continue;
 		}
 		try {
-			if ( true === swh_attachment_lists_readable( $ticket_id ) ) {
+			$readable = swh_attachment_lists_readable( $ticket_id );
+			// Readable again: done. No list left (retention removed it): nothing to re-read, so it expires like a deleted ticket.
+			if ( true === $readable || ( null === $readable && (int) $entry['at'] <= time() - 90 * DAY_IN_SECONDS ) ) {
 				continue;
 			}
 		} catch ( RuntimeException $e ) {
@@ -126,7 +128,7 @@ function swh_site_health_damaged_lists(): array {
 		if ( is_string( $link ) && '' !== $link ) {
 			$items .= '<li><a href="' . esc_url( $link ) . '">' . $name . '</a></li>';
 		} else {
-			$items .= '<li>' . $name . ' ' . esc_html__( '(deleted)', 'simple-wp-helpdesk' ) . '</li>';
+			$items .= '<li>' . $name . ( empty( $entry['deleted'] ) ? '' : ' ' . esc_html__( '(deleted)', 'simple-wp-helpdesk' ) ) . '</li>';
 		}
 	}
 	$result['status']      = 'recommended';

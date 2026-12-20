@@ -27,6 +27,9 @@ final class SiteHealthTest extends TestCase {
 	/** @var string[] Option writes, in order. */
 	private array $writes = array();
 
+	/** When true, core has no edit link for a ticket. */
+	private bool $no_link = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'class-ticket' ) as $file ) {
@@ -54,7 +57,7 @@ final class SiteHealthTest extends TestCase {
 					)
 				);
 			},
-			'get_edit_post_link' => fn( $id, $context = 'display' ) => 'https://example.com/wp-admin/post.php?post=' . $id . '&amp;action=edit',
+			'get_edit_post_link' => fn( $id, $context = 'display' ) => $this->no_link ? null : 'https://example.com/wp-admin/post.php?post=' . $id . '&amp;action=edit',
 			'esc_url'            => fn( $v ) => (string) $v,
 			'esc_html'           => fn( $v ) => htmlspecialchars( (string) $v ),
 			'esc_html__'         => fn( $v ) => htmlspecialchars( (string) $v ),
@@ -133,16 +136,33 @@ final class SiteHealthTest extends TestCase {
 		$this->assertSame( array( 8 ), array_column( $this->options['swh_damaged_attachment_lists'], 'ticket_id' ), 'Only its own option is pruned.' );
 	}
 
-	public function test_a_list_that_retention_removed_stays_listed(): void {
+	public function test_a_list_that_retention_removed_stays_for_90_days_then_drops(): void {
 		$this->ticket( 7 );
+		$this->ticket( 8 );
 		$this->options['swh_damaged_attachment_lists'] = array(
-			array(
-				'ticket_id' => 7,
-				'at'        => time(),
-				'deleted'   => false,
-			),
+			array( 'ticket_id' => 7, 'at' => time() - 89 * DAY_IN_SECONDS, 'deleted' => false ),
+			array( 'ticket_id' => 8, 'at' => time() - 91 * DAY_IN_SECONDS, 'deleted' => false ),
 		);
+		$result = swh_site_health_damaged_lists();
+		$this->assertSame( 'recommended', $result['status'] );
+		$this->assertStringContainsString( 'post=7', $result['description'] );
+		$this->assertStringNotContainsString( 'post=8', $result['description'] );
+		$this->assertSame( array( 7 ), array_column( $this->options['swh_damaged_attachment_lists'], 'ticket_id' ) );
+	}
+
+	public function test_a_damaged_list_that_is_still_there_never_expires(): void {
+		$this->ticket( 7, self::TORN );
+		$this->options['swh_damaged_attachment_lists'] = array( array( 'ticket_id' => 7, 'at' => time() - 400 * DAY_IN_SECONDS, 'deleted' => false ) );
 		$this->assertSame( 'recommended', swh_site_health_damaged_lists()['status'] );
+	}
+
+	public function test_a_live_ticket_without_an_edit_link_is_not_called_deleted(): void {
+		$this->ticket( 7, self::TORN );
+		$this->options['swh_damaged_attachment_lists'] = array( array( 'ticket_id' => 7, 'at' => time(), 'deleted' => false ) );
+		$this->no_link = true;
+		$description = swh_site_health_damaged_lists()['description'];
+		$this->assertStringContainsString( 'Ticket #7', $description );
+		$this->assertStringNotContainsString( '(deleted)', $description );
 	}
 
 	public function test_a_deleted_ticket_is_listed_without_a_link_and_expires_after_90_days(): void {
