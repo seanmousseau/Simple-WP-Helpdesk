@@ -460,7 +460,13 @@ final class TicketsController extends WP_REST_Controller {
 		if ( null !== $expected ) {
 			if ( empty( $fields ) ) {
 				// Q4: a patch with nothing to change only reads the version; it does not claim it.
-				if ( ! TicketVersion::check( $id, $expected ) ) {
+				try {
+					$current = TicketVersion::check( $id, $expected );
+				} catch ( \RuntimeException $e ) {
+					// A database error reading the version is not a stale version: never a 409.
+					return Errors::respond( Errors::SERVER_ERROR, 500, __( 'The ticket could not be read. Please try again.', 'simple-wp-helpdesk' ) );
+				}
+				if ( ! $current ) {
 					return $this->version_conflict( $id );
 				}
 			} else {

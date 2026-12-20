@@ -352,7 +352,7 @@ final class UpdateTicketFieldsTest extends TestCase {
 
 		$updates = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'UPDATE' ) );
 		$this->assertCount( 1, $updates );
-		$reads = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'SELECT MIN' ) );
+		$reads = array_filter( $GLOBALS['wpdb']->queries, fn( string $q ): bool => str_starts_with( $q, 'SELECT meta_id, meta_value' ) );
 		$this->assertCount( 1, $reads );
 	}
 }

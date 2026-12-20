@@ -19,6 +19,8 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 
 `make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
+**PHP unit fixtures (`tests/Support/`).** `SqliteWpdb` is the in-memory `$wpdb`. `TicketVersionFixtures` (trait) sits on it for tests of `TicketVersion`: `boot_version_db()` / `shut_down_version_db()` set up and restore the fake, and `delete_version_row()`, `set_version_raw()`, `add_version_row()`, `version_rows()` and `stored_version()` change and read the `_swh_version` rows, so a test does not write SQL against `$this->db->pdo`.
+
 ## When to add what
 
 | Change | Required test |
@@ -322,7 +324,6 @@ Rules for these sections:
 - **`_navigate_settings(page)`.** Navigates to settings and removes `.wp-pointer` elements. Security Ninja and other admin pointers intercept Playwright clicks otherwise.
 - **`state` dict.** Carries `ticket_id`, `ticket2_id`, `portal_url`, etc. across sections. Never hardcode an ID.
 - **`EMAIL_CHECKS` list.** Printed at end of run for manual verification in SSH mode. In Docker mode MailHog asserts automatically.
-- **PHP unit fixtures (`tests/Support/`).** `SqliteWpdb` is the in-memory `$wpdb`. `TicketVersionFixtures` (trait) sits on it for tests of `TicketVersion`: `boot_version_db()` / `shut_down_version_db()` set up and restore the fake, and `delete_version_row()`, `set_version_raw()`, `add_version_row()`, `version_rows()` and `stored_version()` change and read the `_swh_version` rows, so a test does not write SQL against `$this->db->pdo`.
 
 ## Key gotchas
 

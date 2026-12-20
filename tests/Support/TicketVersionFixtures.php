@@ -37,7 +37,7 @@ trait TicketVersionFixtures {
 	/** True once boot_version_db() has replaced $GLOBALS['wpdb']. */
 	private bool $wpdb_swapped = false;
 
-	/** @var array<string, array<int, string>> This process's post meta cache, by post ID and cache generation. */
+	/** @var array<string,string> This process's post meta cache, by post ID and cache generation. */
 	private array $meta_cache = array();
 
 	/** Boots the fake `$wpdb`, the option store and the two post meta functions the version class calls. */

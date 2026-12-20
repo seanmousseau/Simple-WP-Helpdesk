@@ -137,6 +137,21 @@ final class DrawerPatchVersionTest extends TestCase {
 		$this->assertSame( 'Medium', $this->post_meta[42]['_ticket_priority'] );
 	}
 
+	public function test_a_mark_read_only_patch_with_a_database_error_reading_the_version_is_a_500(): void {
+		$GLOBALS['wpdb']->fails = true;
+		$req                    = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'mark_read' => true ) );
+		$prev_log = ini_set( 'error_log', '/dev/null' );
+
+		$response = ( new TicketController() )->update_item( $req );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'version_unavailable', $response->get_data()['error'] );
+	}
+
 	private function bulk_tag( array $tags, bool $append = false ): void {
 		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
 		$req->set_param( 'action', 'tag' );

@@ -810,6 +810,22 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( $before, $this->post_meta, 'Nothing is written when the claim failed.' );
 	}
 
+	/** An empty patch only reads the version: a database error there is a 500, never a 409. */
+	public function test_an_empty_patch_with_a_database_error_reading_the_version_is_a_500_not_a_409(): void {
+		$this->boot_rest_update();
+		$GLOBALS['wpdb']->fails = true;
+		$before                 = $this->post_meta;
+		$prev_log               = ini_set( 'error_log', '/dev/null' );
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5 ) ) );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::SERVER_ERROR, $err->get_error_code() );
+		$this->assertSame( 500, $err->get_error_data()['status'] );
+		$this->assertSame( $before, $this->post_meta );
+	}
+
 	/** A patch with a matching version that stores the value it already holds still moves the version once (the client asked for a lock). */
 	public function test_a_locked_patch_that_changes_nothing_still_raises_the_version_once(): void {
 		$this->boot_rest_update();

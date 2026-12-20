@@ -256,6 +256,27 @@ class TicketController extends WP_REST_Controller {
 		}
 	}
 
+	/**
+	 * Compare the ticket version without taking it (a patch that changes nothing).
+	 *
+	 * @param int $id       Ticket post ID.
+	 * @param int $expected The version the client read.
+	 * @return bool|WP_REST_Response True when it matches, false when stale, or the 500 response when the database failed (never a conflict).
+	 */
+	private function check_version( int $id, int $expected ) {
+		try {
+			return TicketVersion::check( $id, $expected );
+		} catch ( \RuntimeException $e ) {
+			return new WP_REST_Response(
+				array(
+					'error'   => 'version_unavailable',
+					'message' => __( 'The ticket could not be read. Please try again.', 'simple-wp-helpdesk' ),
+				),
+				500
+			);
+		}
+	}
+
 	/** The 409 for a stale version; `current` is a fresh read. */
 	private function version_conflict( WP_REST_Request $request ): WP_REST_Response {
 		return new WP_REST_Response(
@@ -318,7 +339,7 @@ class TicketController extends WP_REST_Controller {
 				400
 			);
 		}
-		$taken = $changes ? $this->claim_version( $id, $expected_version ) : TicketVersion::check( $id, $expected_version );
+		$taken = $changes ? $this->claim_version( $id, $expected_version ) : $this->check_version( $id, $expected_version );
 		if ( $taken instanceof WP_REST_Response ) {
 			return $taken;
 		}

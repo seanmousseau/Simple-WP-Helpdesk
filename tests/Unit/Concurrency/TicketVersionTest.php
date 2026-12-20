@@ -162,7 +162,7 @@ final class TicketVersionTest extends TestCase {
 
 	public function test_a_database_error_on_the_row_read_is_not_a_conflict_for_a_claim(): void {
 		$this->add_version_row( 42, '3' );
-		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT MIN( meta_id )' );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT meta_id, meta_value' );
 		$thrown          = false;
 		try {
 			TicketVersion::claim( 42, 3 );
@@ -178,18 +178,18 @@ final class TicketVersionTest extends TestCase {
 
 	public function test_a_database_error_on_the_row_read_is_logged_and_leaves_a_bump_unchanged(): void {
 		$this->add_version_row( 42, '3' );
-		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT MIN( meta_id )' );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT meta_id, meta_value' );
 		$this->assertSame( 3, TicketVersion::bump( 42 ) );
 		$this->db->fails = null;
 		$this->assertSame( '3', $this->stored_version() );
 		$this->assertStringContainsString( '42', $this->log() );
 	}
 
-	public function test_a_claim_with_no_canonical_row_returns_false(): void {
+	public function test_a_claim_whose_row_vanished_before_the_update_returns_false(): void {
 		$this->add_version_row( 42, '3' );
-		// The seed is a no-op and the row read finds nothing: the row vanished after seeding.
+		// The row is read, then removed by another process before this claim's UPDATE.
 		$this->db->before_query = function ( string $sql ): void {
-			if ( str_starts_with( $sql, 'SELECT MIN( meta_id )' ) ) {
+			if ( str_starts_with( $sql, 'UPDATE wp_postmeta' ) ) {
 				$this->db->before_query = null;
 				$this->delete_version_row();
 			}
@@ -207,7 +207,7 @@ final class TicketVersionTest extends TestCase {
 		$this->assertCount( 1, $updates );
 		$this->assertMatchesRegularExpression( "/^UPDATE wp_postmeta SET meta_value = meta_value \\+ 1 WHERE meta_id = \\d+ AND meta_value = '3'$/", $updates[0] );
 		$this->assertStringNotContainsStringIgnoringCase( 'SELECT', $updates[0] );
-		$this->assertCount( 1, $this->db->queries_like( 'SELECT MIN( meta_id )' ) );
+		$this->assertCount( 1, $this->db->queries_like( 'SELECT meta_id, meta_value' ) );
 
 		$this->db->queries = array();
 		TicketVersion::bump( 42 );
@@ -278,5 +278,87 @@ final class TicketVersionTest extends TestCase {
 		$this->add_version_row( 42, '3' );
 		$this->db->last_error = 'left over from an earlier query';
 		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
+	}
+
+	public function test_a_claim_on_an_existing_row_runs_one_select_and_one_update(): void {
+		$this->add_version_row( 42, '3' );
+		$this->db->queries = array();
+		$this->assertTrue( TicketVersion::claim( 42, 3 ) );
+		$this->assertCount( 1, $this->db->queries_like( 'SELECT' ), 'one row read, no COUNT' );
+		$this->assertCount( 1, $this->db->queries_like( 'UPDATE' ) );
+		$this->assertStringContainsString( 'LIMIT 2', $this->db->queries_like( 'SELECT' )[0] );
+	}
+
+	public function test_a_missing_row_is_seeded_once_then_claimed(): void {
+		$this->add_version_row( 42, '3' );
+		$this->delete_version_row();
+		$this->assertTrue( TicketVersion::claim( 42, 1 ) );
+		$this->assertSame( array( '2' ), $this->version_rows( 42 ), 'one row, seeded once' );
+	}
+
+	public function test_a_zero_version_is_repaired_and_can_be_claimed_with_1(): void {
+		$this->add_version_row( 42, '0' );
+		$this->assertTrue( TicketVersion::claim( 42, 1 ) );
+		$this->assertSame( '2', $this->stored_version() );
+		$this->assertStringContainsString( '42', $this->log() );
+	}
+
+	public function test_a_non_numeric_version_is_repaired_and_can_be_claimed_with_1(): void {
+		$this->add_version_row( 42, 'abc' );
+		$this->assertTrue( TicketVersion::claim( 42, 1 ) );
+		$this->assertSame( '2', $this->stored_version() );
+		$this->assertStringNotContainsString( 'abc', $this->log() );
+	}
+
+	public function test_a_repair_that_fails_is_a_database_error_not_a_conflict(): void {
+		$this->add_version_row( 42, '0' );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, "UPDATE wp_postmeta SET meta_value = '1'" );
+		$thrown          = false;
+		try {
+			TicketVersion::claim( 42, 1 );
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		} finally {
+			$this->db->fails = null;
+		}
+		$this->assertTrue( $thrown );
+		$this->assertSame( '0', $this->stored_version() );
+		$this->assertStringContainsString( '42', $this->log() );
+	}
+
+	public function test_a_concurrent_repair_by_another_process_is_not_overwritten(): void {
+		$this->add_version_row( 42, '0' );
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_starts_with( $sql, "UPDATE wp_postmeta SET meta_value = '1'" ) ) {
+				$this->db->before_query = null;
+				$this->set_version_raw( 42, '5' );
+			}
+		};
+		$this->assertSame( 5, TicketVersion::read( 42 ), 'the repair matched nothing and used what the other process wrote' );
+		$this->assertSame( '5', $this->stored_version() );
+		$this->assertTrue( TicketVersion::claim( 42, 5 ) );
+		$this->assertSame( '6', $this->stored_version() );
+	}
+
+	public function test_check_throws_on_a_database_error_and_never_reports_a_mismatch(): void {
+		$this->add_version_row( 42, '3' );
+		$this->db->fails = fn( string $sql ): bool => str_starts_with( $sql, 'SELECT meta_id, meta_value' );
+		$thrown          = false;
+		try {
+			TicketVersion::check( 42, 3 );
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		} finally {
+			$this->db->fails = null;
+		}
+		$this->assertTrue( $thrown );
+		$this->assertStringContainsString( '42', $this->log() );
+	}
+
+	public function test_check_ignores_a_cached_empty_meta_array(): void {
+		\get_post_meta( 42, TicketVersion::META_KEY, true ); // Primes this process's cache with "no row".
+		$this->add_version_row( 42, '7' ); // Another process writes the row; this cache does not see it.
+		$this->assertTrue( TicketVersion::check( 42, 7 ) );
+		$this->assertFalse( TicketVersion::check( 42, 1 ) );
 	}
 }

@@ -156,6 +156,11 @@ final class InternalNoteFlagTest extends TestCase {
 			public function get_var( string $sql ): ?string {
 				return '1';
 			}
+
+			/** @return array<int, object> */
+			public function get_results( string $sql ): array {
+				return array( (object) array( 'meta_id' => '1', 'meta_value' => '1' ) );
+			}
 		};
 		$this->options['swh_autoclose_days']  = 3;
 		$this->options['swh_settings_general'] = array( 'resolved_status' => 'Resolved', 'closed_status' => 'Closed' );

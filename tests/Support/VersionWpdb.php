@@ -1,6 +1,6 @@
 <?php
 /**
- * A $wpdb for tests that keep post meta in an array: it understands the row-id read
+ * A $wpdb for tests that keep post meta in an array: it understands the version-row read
  * and the one UPDATE (after a plain read of the row id) TicketVersion issues and hands it to a callback.
  *
  * @package Simple_WP_Helpdesk
@@ -46,22 +46,24 @@ final class VersionWpdb {
 	}
 
 	/**
-	 * The canonical-row read. The fake keeps no meta_id, so the post ID stands in for it.
+	 * The version row read. The fake keeps no meta_id, so the post ID stands in for it, and the value is
+	 * the test's `get_post_meta()` answer for the ticket (1 when the test keeps none, or a value that is not a positive integer).
 	 *
-	 * @return string|null
+	 * @return array<int, object>|null
 	 */
-	public function get_var( string $sql ) {
+	public function get_results( string $sql ) {
 		$this->queries[]  = $sql;
 		$this->last_error = '';
 		if ( $this->fails ) {
 			$this->last_error = 'forced failure';
 			return null;
 		}
-		if ( 1 !== preg_match( "/^SELECT MIN\( meta_id \) FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version'\$/", $sql, $m ) ) {
+		if ( 1 !== preg_match( "/^SELECT meta_id, meta_value FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version' ORDER BY meta_id ASC LIMIT 2\$/", $sql, $m ) ) {
 			$this->last_error = 'unexpected statement';
 			return null;
 		}
-		return $m[1];
+		$value = function_exists( 'get_post_meta' ) ? get_post_meta( (int) $m[1], '_swh_version', true ) : '';
+		return array( (object) array( 'meta_id' => $m[1], 'meta_value' => is_scalar( $value ) && 1 === preg_match( '/\A[1-9][0-9]*\z/', (string) $value ) ? (string) $value : '1' ) );
 	}
 
 	/** @return int|false Rows changed. */

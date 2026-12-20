@@ -305,6 +305,7 @@ final class TicketControllerContractTest extends TestCase {
 	 * is not a content change other clients reconcile against).
 	 */
 	public function test_update_item_mark_read_deletes_unread_meta(): void {
+		$this->claim_db( 1 ); // A mark-read-only patch reads the version from the database.
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
 		WP_Mock::userFunction(
 			'get_post',
