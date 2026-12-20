@@ -118,6 +118,10 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A reply with no answer after 120 seconds ends the wait. The same `role="alert"` box says the reply may already be sent and asks the client to check the conversation first. The text and files stay, and nothing is sent again by the page.
 - [x] The text and the chosen files stay after a failure.
 
+#### Inbox rows (`.swh-inbox-row`, 4.2.3)
+
+- [x] A row and its checkbox show a 2px solid focus ring when reached with the keyboard (`:focus-visible`), in light, classic dark, Midnight and violet light and dark. The ring is inset (`outline-offset: -2px`), so the list's `overflow` cannot clip it. It uses `--swh-color-focus` in light, `#93c5fd` in classic dark and `--swh-primary` in violet, each at least 3:1 against the row, including the hovered and selected rows. Section 62 checks it.
+
 #### Inbox drawer (`.swh-drawer`)
 
 - [x] The reply box has the accessible name "Reply", not only a placeholder.

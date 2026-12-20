@@ -4097,6 +4097,78 @@ def test_61_skip_to_content(page: Page):
                   f"activeElement.id={focused_id!r}")
 
 
+def _tab_to(page: Page, selector: str, limit: int = 80) -> bool:
+    """Press Tab until the focused element matches selector (real keyboard focus, so :focus-visible applies)."""
+    page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        if page.evaluate("(s) => !!document.activeElement && document.activeElement.matches(s)", selector):
+            return True
+    return False
+
+
+def _assert_inbox_ring(page: Page, label: str, selector: str, own_background: bool) -> None:
+    """The focused element draws a >= 2px solid outline, >= 3:1 against the background it sits on.
+
+    The row ring is inset (negative offset), so it is measured on the row's own background;
+    the checkbox ring is measured on its parent (the row).
+    """
+    st = page.evaluate(
+        "(s) => { const cs = getComputedStyle(document.querySelector(s)); "
+        "return { w: parseFloat(cs.outlineWidth), s: cs.outlineStyle }; }", selector)
+    check(f"{label}: >= 2px solid outline", st["s"] == "solid" and st["w"] >= 2, str(st))
+    if own_background:
+        ring = page.evaluate("(s) => getComputedStyle(document.querySelector(s)).outlineColor", selector)
+        bg = ch.effective_background(page, selector)
+        ratio = _rgb_ratio(ring, bg)
+    else:
+        ratio, ring, bg = ch.focus_ring_contrast(page, selector)
+    ch.report(f"{label}: ring >= 3:1", ratio >= 3.0, f"{ring} on {bg} = {ratio:.2f}:1")
+
+
+def _inbox_row_focus_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool) -> None:
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        if not ch.must_exist(page, f"62 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2):
+            return
+        row = ".swh-inbox-row:focus-visible"
+        chk = ".swh-inbox-row-check:focus-visible"
+        # At rest, reached with Tab: the row, then its checkbox.
+        got = _tab_to(page, ".swh-inbox-row")
+        check(f"62 {tag}: Tab reaches an inbox row", got, "no .swh-inbox-row focused within the Tab limit")
+        if got:
+            _assert_inbox_ring(page, f"62 {tag}: row ring", row, True)
+            page.keyboard.press("Tab")
+            got_chk = page.evaluate("document.activeElement.matches('.swh-inbox-row-check')")
+            check(f"62 {tag}: Tab moves from the row to its checkbox", got_chk, "checkbox not focused")
+            if got_chk:
+                _assert_inbox_ring(page, f"62 {tag}: checkbox ring", chk, False)
+        # Hover state (second, even row).
+        rows = page.locator(".swh-inbox-row")
+        rows.nth(1).hover()
+        page.keyboard.press("Shift")
+        rows.nth(1).focus()
+        _assert_inbox_ring(page, f"62 {tag}: hovered row ring", row, True)
+        # Selected state.
+        rows.nth(0).locator(".swh-inbox-row-check").click()
+        selected = True
+        try:
+            expect(page.locator(".swh-inbox-row.is-selected").first).to_be_visible(timeout=5000)
+        except AssertionError:
+            selected = False
+        check(f"62 {tag}: a row is selected after ticking its checkbox", selected, "no .is-selected within 5s")
+        if selected:
+            page.mouse.move(0, 0)
+            page.keyboard.press("Shift")
+            page.locator(".swh-inbox-row.is-selected").first.focus()
+            _assert_inbox_ring(page, f"62 {tag}: selected row ring", ".swh-inbox-row.is-selected:focus-visible", True)
+
+
 def test_62_focus_visible_rings(page: Page):
     """v3.6.0 (#345) Mouse click suppresses focus ring; keyboard Tab shows it."""
     print("\n[62] Focus-Visible Rings — :focus-visible behaviour (#345)")
@@ -4147,6 +4219,33 @@ def test_62_focus_visible_rings(page: Page):
           rule_found,
           "no [role=\"tab\"]:focus rule found in stylesheets — focus ring may not render")
     wp_logout(page)
+
+    # v4.2.3 #596 (Task 5.2): inbox rows and their checkboxes show a >= 2px ring, >= 3:1, in every scheme.
+    saved_theme = _get_flat_option("swh_admin_theme")
+    saved_color = wpcli(f"user meta get {ADMIN_USER} admin_color").strip()
+    saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
+    ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                 f"--post_title='CLAUDE-TEST-focus-62-{n}' --post_author=1 --porcelain").strip() for n in (1, 2)]
+    for tid in ids:
+        if tid.isdigit():
+            wpcli(f"post meta update {tid} _ticket_status 'Open'")
+    try:
+        for tag, admin_theme, admin_color, violet in (
+            ("light", "light", "fresh", False),
+            ("classic-dark", "dark", "fresh", False),
+            ("midnight", "auto", "midnight", False),
+            ("violet-light", "light", "fresh", True),
+            ("violet-dark", "dark", "fresh", True),
+        ):
+            _inbox_row_focus_combo(page, tag, admin_theme, admin_color, violet)
+    finally:
+        for tid in ids:
+            if tid.isdigit():
+                wpcli(f"post delete {tid} --force")
+        wpcli(f"option update swh_admin_theme {saved_theme or 'auto'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved_color or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme",
+                        "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 
 
 def test_63_csat_focus_management(page: Page):
