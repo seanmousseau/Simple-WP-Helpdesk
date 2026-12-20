@@ -224,25 +224,31 @@ final class InboxControllerTest extends TestCase {
 	 * @param ?int   $times  Expected get_post_meta call count per read, or null for any.
 	 */
 	private function mock_indicator_meta( int $id, string $unread, string $sla, ?int $times = null ): void {
+		// Count the reads where they really happen: through get_post_meta() when the
+		// real helpers.php is loaded, or through the stubbed helper when this file runs alone.
+		$real_helper = function_exists( 'swh_get_string_meta' )
+			&& str_ends_with( (string) ( new \ReflectionFunction( 'swh_get_string_meta' ) )->getFileName(), 'helpers.php' );
 		foreach ( array(
 			'_swh_unread'        => $unread,
 			'_ticket_sla_status' => $sla,
 		) as $key => $value ) {
-			WP_Mock::userFunction(
-				'swh_get_string_meta',
-				array(
-					'args'   => array( $id, $key ),
-					'return' => $value,
-				)
+			$helper = array(
+				'args'   => array( $id, $key ),
+				'return' => $value,
 			);
-			$expect = array(
+			$meta   = array(
 				'args'   => array( $id, $key, true ),
 				'return' => $value,
 			);
 			if ( null !== $times ) {
-				$expect['times'] = $times;
+				if ( $real_helper ) {
+					$meta['times'] = $times;
+				} else {
+					$helper['times'] = $times;
+				}
 			}
-			WP_Mock::userFunction( 'get_post_meta', $expect );
+			WP_Mock::userFunction( 'swh_get_string_meta', $helper );
+			WP_Mock::userFunction( 'get_post_meta', $meta );
 		}
 	}
 

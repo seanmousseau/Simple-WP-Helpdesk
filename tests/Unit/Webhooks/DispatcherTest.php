@@ -906,6 +906,7 @@ final class DispatcherTest extends TestCase {
 		$this->store->seed( 'swh_db_version', SWH_VERSION );
 		$this->store->seed( 'swh_comment_type_v2', '1' );
 		$this->store->seed( 'swh_labels_repaired_v1', '1' );
+		$this->store->seed( 'swh_csat_cleanup_v1', '1' );
 		$this->store->seed( 'swh_tech_caps_v2', '1' );
 
 		try {
