@@ -821,6 +821,19 @@ final class InsertHelpdeskReplyTest extends TestCase {
 		$this->assertFalse( $id, 'insert helper must reject traversal URL: ' . $url );
 	}
 
+	public function test_a_reply_with_backslashes_is_stored_unchanged(): void {
+		$this->stub_ticket( 42 );
+		$inserts = $this->record_inserts();
+		$this->permissive_meta_writes();
+		$body = 'C:\temp\new <b>x\y</b>';
+
+		swh_insert_helpdesk_reply( 42, array( 'body' => $body, 'author_user_id' => 7, 'dispatch_email' => false ) );
+
+		$this->assertCount( 1, $inserts );
+		// wp_insert_comment() removes one level of slashes, so the content is handed over slashed once.
+		$this->assertSame( addslashes( $body ), $inserts[0]['comment_content'] );
+	}
+
 	/**
 	 * @return array<string,array{0:string}>
 	 */

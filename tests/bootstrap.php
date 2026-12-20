@@ -471,6 +471,22 @@ if ( ! function_exists( 'wp_unslash' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_slash' ) ) {
+	/**
+	 * Stub: mirror WP core's `wp_slash()` — arrays get mapped, strings get
+	 * `addslashes()`, everything else passes through.
+	 *
+	 * @param mixed $value Input value.
+	 * @return mixed
+	 */
+	function wp_slash( $value ) {
+		if ( is_array( $value ) ) {
+			return array_map( 'wp_slash', $value );
+		}
+		return is_string( $value ) ? addslashes( $value ) : $value;
+	}
+}
+
 if ( ! function_exists( 'sanitize_text_field' ) ) {
 	/**
 	 * Stub: strip tags and trim (matches WP behaviour for simple strings).

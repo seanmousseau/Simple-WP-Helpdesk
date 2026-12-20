@@ -281,7 +281,9 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			$comment_args['user_id'] = $author_user_id;
 		}
 
-		$comment_id = wp_insert_comment( $comment_args );
+		// wp_insert_comment() expects slashed data and removes one level, which would eat every
+		// backslash in the reply, so the values (already unslashed here) are slashed once.
+		$comment_id = wp_insert_comment( wp_slash( $comment_args ) );
 		if ( ! $comment_id ) {
 			$GLOBALS['_swh_insert_reply_last_error'] = array( 'comment' => __( 'Failed to insert reply.', 'simple-wp-helpdesk' ) );
 			return false;

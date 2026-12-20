@@ -28,6 +28,7 @@ Requirements (testing/.venv):
     pip install -r testing/requirements.txt
     playwright install chromium
 """
+import base64
 import calendar
 import json
 import os
@@ -8555,6 +8556,23 @@ def test_99_reply_length_limit(page: Page):
             check("99 limit: REST v1 reply of exactly 65 535 bytes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
             revoke_all_test_keys(page)
         check("99 limit: only the reply within the limit was stored", _reply_count_99(ticket_id) == "1", _reply_count_99(ticket_id))
+        wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
+
+        # A backslash in a reply is stored unchanged (task 6.2): post through REST v1, read the stored content back.
+        backslash_body = "C:\\temp\\new <b>x\\y</b>"
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            write_key = create_api_key(page, scope="write", label="test_99_backslash_write")
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": backslash_body})
+            check("99 backslash: REST v1 reply with backslashes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
+            revoke_all_test_keys(page)
+        stored = wpcli(
+            "eval 'foreach ( get_comments( array( \"post_id\" => " + ticket_id + ", \"type\" => \"helpdesk_reply\" ) ) as $c ) "
+            "{ echo base64_encode( $c->comment_content ); }'"
+        ).strip()
+        stored_text = base64.b64decode(stored).decode("utf-8", "replace") if stored else ""
+        check("99 backslash: the reply is stored with every backslash intact", stored_text == backslash_body,
+              f"stored {stored_text!r}")
         wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
 
         # Admin editor: the notices say why, and no reply or note was stored.
