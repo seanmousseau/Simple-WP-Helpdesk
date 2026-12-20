@@ -1054,8 +1054,11 @@ def test_16_honeypot_spam(page: Page):
     print("\n[16] Anti-Spam: Honeypot Rejection")
 
     # Enable honeypot for this test regardless of the site's current setting
-    original_spam_method = wpcli("option get swh_spam_method 2>/dev/null") or "none"
-    wpcli("option update swh_spam_method honeypot")
+    # The method lives in the grouped bag swh_settings_tools (swh_check_antispam() reads it there).
+    original_spam_method = _php_eval(
+        "$o = get_option( 'swh_settings_tools', array() ); echo isset( $o['spam_method'] ) ? $o['spam_method'] : '__unset__';"
+    ).strip()
+    _php_eval("$o = get_option( 'swh_settings_tools', array() ); $o['spam_method'] = 'honeypot'; update_option( 'swh_settings_tools', $o );")
     wpcli("cache flush")  # clear object cache so the updated option is served immediately
 
     before_count = wpcli("post list --post_type=helpdesk_ticket --post_status=any --format=count")
@@ -1088,10 +1091,11 @@ def test_16_honeypot_spam(page: Page):
               f"count before={before_count} after={after_count}")
 
     # Restore original spam method
-    if original_spam_method in ("", "none"):
-        wpcli("option delete swh_spam_method 2>/dev/null")
-    else:
-        wpcli(f"option update swh_spam_method {original_spam_method}")
+    _php_eval(
+        "$o = get_option( 'swh_settings_tools', array() ); "
+        + ("unset( $o['spam_method'] ); " if original_spam_method == "__unset__" else f"$o['spam_method'] = '{original_spam_method}'; ")
+        + "update_option( 'swh_settings_tools', $o );"
+    )
 
 
 # ── New sections ──────────────────────────────────────────────────────────────

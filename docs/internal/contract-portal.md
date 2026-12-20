@@ -65,7 +65,7 @@ Once authenticated by token, the portal exposes three actions:
 | Action | When permitted | Nonce | Rate-limit key |
 |---|---|---|---|
 | Reply | Status is not the configured closed status | `swh_portal_reply` | `portal_reply_<ticket_id>` |
-| Close | Status equals the configured resolved status | `swh_portal_reply` (v2); `swh_user_close` (classic) | `portal_close_<ticket_id>` |
+| Close | Status is not the configured closed status | `swh_portal_reply` (v2); `swh_user_close` (classic) | `portal_close_<ticket_id>` |
 | Reopen | Status equals the configured closed status | `swh_portal_reply` (v2); `swh_user_reopen` (classic) | `portal_reopen_<ticket_id>` |
 
 Portal v2 uses the one nonce `swh_portal_reply` (field `swh_portal_reply_nonce`) for reply, close and reopen; the classic forms keep one nonce per action.
