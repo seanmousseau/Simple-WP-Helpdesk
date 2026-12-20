@@ -73,9 +73,10 @@ final class TicketTransaction {
 	/**
 	 * The runs in progress, innermost last: the ticket and the hooks waiting for its commit.
 	 *
+	 * `id` is zeroed while the run's hooks replay; `ticket` stays, so a run that starts then can tell it is inside a replay.
 	 * `done` is true once the run's own hooks are replaying: a run that starts then no longer hands its hooks to this one.
 	 *
-	 * @var list<array{id:int, done:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>}>
+	 * @var list<array{id:int, ticket:int, done:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>}>
 	 */
 	private static array $stack = array();
 
@@ -142,11 +143,12 @@ final class TicketTransaction {
 		$meta_id       = TicketVersion::prepare_row( $ticket_id );
 		$tx            = self::use_transaction( $ticket_id );
 		$depth         = count( self::$stack );
-		$owned         = ! TicketVersion::claimed( $ticket_id ); // A claim that was already held (a listener re-entering during a replay) belongs to the run that made it.
+		$owned         = ! self::replaying( $ticket_id ); // During this ticket's own replay the claim belongs to that run; any other claim still held is a leak, and this run clears it.
 		self::$stack[] = array(
-			'id'    => $ticket_id,
-			'done'  => false,
-			'queue' => array(),
+			'id'     => $ticket_id,
+			'ticket' => $ticket_id,
+			'done'   => false,
+			'queue'  => array(),
 		);
 		try {
 			return $tx
@@ -158,6 +160,16 @@ final class TicketTransaction {
 			}
 			array_splice( self::$stack, $depth );
 		}
+	}
+
+	/** True while the hooks of a run for this ticket are replaying (a listener starting a run now must not release that run's claim). */
+	private static function replaying( int $ticket_id ): bool {
+		foreach ( self::$stack as $run ) {
+			if ( $run['ticket'] === $ticket_id && $run['done'] ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

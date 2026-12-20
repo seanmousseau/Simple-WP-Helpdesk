@@ -46,6 +46,7 @@ final class UpdateTicketFieldsTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
 		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
 
 		// Real swh_get_statuses/swh_get_priorities ultimately call get_option.
@@ -232,6 +233,29 @@ final class UpdateTicketFieldsTest extends TestCase {
 
 		$this->assertTrue( $result['ok'] );
 		$this->assertContains( 'assignee', $result['applied'] );
+	}
+
+	public function test_inside_a_versioned_write_the_assigned_action_is_queued_then_fires_after_the_commit(): void {
+		$this->stub_ticket( 42, 'Open', 0 );
+		$user = (object) array( 'roles' => array( 'technician' ) );
+		WP_Mock::userFunction( 'get_userdata', array( 'args' => array( 7 ), 'return' => $user ) );
+		WP_Mock::userFunction( 'update_post_meta', array( 'args' => array( 42, '_ticket_assigned_to', 7 ) ) );
+		$fired = array();
+		WP_Mock::userFunction( 'do_action_ref_array', array( 'return' => function ( $tag, $args ) use ( &$fired ) {
+			$fired[] = array( $tag, $args );
+		} ) );
+		// A run for the ticket is open (its transaction is not under test here, only the queue).
+		$stack = new \ReflectionProperty( \SWH\Concurrency\TicketTransaction::class, 'stack' );
+		$stack->setValue( null, array( array( 'id' => 42, 'ticket' => 42, 'done' => false, 'queue' => array() ) ) );
+
+		try {
+			swh_update_ticket_fields( 42, array( 'assignee' => 7 ) );
+			$this->assertSame( array(), $fired, 'Queued, not fired, while the write runs.' );
+			( new \ReflectionMethod( \SWH\Concurrency\TicketTransaction::class, 'replay' ) )->invoke( null, 0 ); // What run() does after the COMMIT.
+			$this->assertSame( array( array( 'swh_ticket_assigned', array( 42, 0, 7 ) ) ), $fired );
+		} finally {
+			\SWH\Concurrency\TicketTransaction::use_probe( null );
+		}
 	}
 
 	public function test_assignee_rejected_when_role_is_not_admin_or_technician(): void {

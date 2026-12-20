@@ -40,13 +40,10 @@ final class TicketTransactionTest extends TestCase {
 	/** @var list<array{0:string, 1:array<int,mixed>}> Actions the deferred hooks ran. */
 	private array $actions = array();
 
-	/** @var list<array{committed:bool, claimed:bool, deferring:bool, at:int, priority:string}> What was true when each action ran. */
+	/** @var list<array{committed:bool, claimed:bool, deferring:bool, at:int}> What was true when each action ran. */
 	private array $when = array();
 
 	private bool $installing = false;
-
-	/** The priority a write stores after it raised its hooks, as a listener would read it. */
-	private string $priority = 'Low';
 
 	/** @var callable|null Runs inside every replayed action (a listener's own work). */
 	private $listener = null;
@@ -80,7 +77,6 @@ final class TicketTransactionTest extends TestCase {
 		$this->actions    = array();
 		$this->when       = array();
 		$this->installing = false;
-		$this->priority   = 'Low';
 		$this->listener   = null;
 		$this->throw_on   = null;
 		TicketTransaction::use_probe(
@@ -110,7 +106,6 @@ final class TicketTransactionTest extends TestCase {
 					'claimed'   => TicketVersion::claimed( 42 ),
 					'deferring' => TicketTransaction::deferring( 42 ),
 					'at'        => count( $this->db->queries ),
-					'priority'  => $this->priority,
 				);
 				if ( null !== $this->listener ) {
 					( $this->listener )( $tag );
@@ -593,21 +588,6 @@ final class TicketTransactionTest extends TestCase {
 		}
 	}
 
-	public function test_status_hooks_see_the_priority_written_later_in_the_same_patch(): void {
-		$this->load_helpers();
-		$this->row_with_version();
-		TicketTransaction::run(
-			42,
-			3,
-			function () {
-				swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
-				$this->priority = 'High'; // swh_update_ticket_fields() writes the priority after the status.
-			}
-		);
-
-		$this->assertSame( 'High', $this->when[0]['priority'], 'The listener sees every field of the patch.' );
-	}
-
 	public function test_a_rolled_back_write_fires_no_hook(): void {
 		$this->load_helpers();
 		$this->row_with_version();
@@ -733,6 +713,16 @@ final class TicketTransactionTest extends TestCase {
 			'The inner run did not release the outer run claim.'
 		);
 		$this->assertFalse( TicketVersion::claimed( 42 ), 'The outer run releases it when the replay is over.' );
+	}
+
+	public function test_a_claim_that_leaked_is_cleared_by_the_next_run(): void {
+		$this->row_with_version();
+		TicketVersion::claim( 42, 3 ); // A direct claim whose release never came.
+		$this->assertTrue( TicketVersion::claimed( 42 ) );
+
+		TicketTransaction::run( 42, 4, $this->write() );
+
+		$this->assertFalse( TicketVersion::claimed( 42 ), 'A run outside any replay owns the claim, so it clears the leak.' );
 	}
 
 	public function test_a_run_for_another_ticket_inside_an_open_run_hands_its_hooks_to_the_outer_commit(): void {

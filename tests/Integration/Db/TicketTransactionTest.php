@@ -94,6 +94,32 @@ class TicketTransactionTest extends DbTestCase {
 		$this->assertFalse( TicketVersion::claimed( $id ) );
 	}
 
+	public function test_status_hooks_see_the_priority_written_later_in_the_same_patch(): void {
+		$id = $this->ticket();
+		update_post_meta( $id, '_ticket_status', 'Open' );
+		update_post_meta( $id, '_ticket_priority', 'Low' );
+		$seen = array();
+		$hook = function ( $ticket_id ) use ( &$seen ) {
+			$seen[] = array(
+				'priority' => get_post_meta( $ticket_id, '_ticket_priority', true ),
+				'version'  => $this->committed( (int) $ticket_id )[0], // Another connection: the commit has happened.
+			);
+		};
+		add_action( 'swh_ticket_status_changed', $hook );
+		try {
+			$outcome = TicketTransaction::run(
+				$id,
+				1,
+				fn() => swh_update_ticket_fields( $id, array( 'status' => 'Closed', 'priority' => 'High' ) )
+			);
+		} finally {
+			remove_action( 'swh_ticket_status_changed', $hook );
+		}
+
+		$this->assertTrue( $outcome['won'] );
+		$this->assertSame( array( array( 'priority' => 'High', 'version' => '2' ) ), $seen, 'The listener ran after the COMMIT and saw every field of the patch.' );
+	}
+
 	public function test_an_exception_in_the_write_rolls_back_the_claim_and_the_write(): void {
 		global $wpdb;
 		$id = $this->ticket();

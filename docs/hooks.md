@@ -273,7 +273,7 @@ add_action( 'swh_ticket_replied', function ( int $ticket_id, int $comment_id, bo
 
 *Since 3.7.0.*
 
-Fires whenever a ticket's `_ticket_status` changes to a different value. Does **not** fire on initial ticket creation (use `swh_ticket_created`) or on no-op writes. In a versioned write these fire after the whole change is stored, and see every field of it.
+Fires whenever a ticket's `_ticket_status` changes to a different value. Does **not** fire on initial ticket creation (use `swh_ticket_created`) or on no-op writes. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_status_changed', function ( int $ticket_id, string $old_status, string $new_status ) {
@@ -291,7 +291,7 @@ add_action( 'swh_ticket_status_changed', function ( int $ticket_id, string $old_
 
 *Since 3.7.0.*
 
-Fires after `swh_ticket_status_changed` when the transition takes the ticket into the configured closed status. In a versioned write these fire after the whole change is stored, and see every field of it.
+Fires after `swh_ticket_status_changed` when the transition takes the ticket into the configured closed status. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_closed', function ( int $ticket_id, string $previous_status ) {
@@ -307,7 +307,7 @@ add_action( 'swh_ticket_closed', function ( int $ticket_id, string $previous_sta
 
 *Since 3.7.0.*
 
-Fires after `swh_ticket_status_changed` when the transition takes the ticket from closed back into any non-closed status. In a versioned write these fire after the whole change is stored, and see every field of it.
+Fires after `swh_ticket_status_changed` when the transition takes the ticket from closed back into any non-closed status. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_reopened', function ( int $ticket_id, string $previous_status ) {
@@ -323,7 +323,7 @@ add_action( 'swh_ticket_reopened', function ( int $ticket_id, string $previous_s
 
 *Since 3.7.0.*
 
-Fires whenever `_ticket_assigned_to` changes. Does **not** fire on `0 → 0`. Fires on `0 → user`, `user → 0`, and `userA → userB`. In a versioned write these fire after the whole change is stored, and see every field of it.
+Fires whenever `_ticket_assigned_to` changes. Does **not** fire on `0 → 0`. Fires on `0 → user`, `user → 0`, and `userA → userB`. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_assigned', function ( int $ticket_id, int $old_user_id, int $new_user_id ) {

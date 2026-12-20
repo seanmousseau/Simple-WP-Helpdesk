@@ -33,6 +33,7 @@ class StatusMutatorInvariantTest extends SourceScanTestCase {
 		// Line shifted from 281 → 287 in v4.0.3 (#471) when 6 CSAT default keys were
 		// added to swh_get_defaults() above it; swh_set_ticket_status() body unchanged.
 		// Line shifted 287 → 362 in v4.2.3 (#596) when the test-email registry was added above it.
+		// Line shifted 362 → 385 in 4.2.3 (#630) when swh_do_ticket_action() was added above it.
 		$allow = array(
 			'frontend/class-shortcode.php:241',
 			'includes/helpers.php:385',
