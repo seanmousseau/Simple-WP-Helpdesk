@@ -6783,6 +6783,15 @@ def test_82_rest_openapi(page: Page):
 
     # ── Admin Redoc page — Tools → Helpdesk API Reference ───────────────
     wp_login(page, ADMIN_USER, ADMIN_PASS)
+    # Record every request the page makes, failed ones included (the browser may
+    # have no internet), so a third-party URL is caught even when it cannot load.
+    seen_hosts = set()
+
+    def _on_request(req):
+        if not req.url.startswith(("data:", "blob:")):
+            seen_hosts.add(urlparse(req.url).hostname or "")
+
+    page.on("request", _on_request)
     page.goto(f"{WP_ADMIN_URL}/tools.php?page=swh-api-reference")
     page.wait_for_load_state("load")
 
@@ -6797,6 +6806,13 @@ def test_82_rest_openapi(page: Page):
         rendered_online = False
     check("82 openapi: admin Redoc page renders (online)", rendered_online,
           "Redoc viewer never appeared on Tools page")
+    page.wait_for_timeout(1500)  # let late font/logo requests start
+    page.remove_listener("request", _on_request)
+    site_host = urlparse(WP_URL).hostname
+    # WordPress core's admin-bar avatar comes from Gravatar; that is not the plugin's request.
+    third_party = sorted(h for h in seen_hosts if h != site_host and not h.endswith("gravatar.com"))
+    check("82 openapi: the API reference page makes no third-party requests (#596)",
+          not third_party, f"third-party hosts: {third_party}")
 
     # ── No-CDN invariant (issue #368 AC #3): vendored bundle only ───────
     # A full offline reload of wp-admin would also fail the wp-admin shell
@@ -6805,8 +6821,7 @@ def test_82_rest_openapi(page: Page):
     # confirm Redoc still hydrates. This proves the Redoc bundle is served
     # from the plugin (vendored) — not from cdn.jsdelivr.net or unpkg.
     if rendered_online:
-        from urllib.parse import urlparse
-        same_origin = urlparse(WP_URL).hostname
+        same_origin = site_host
 
         def _block_offsite(route):
             try:

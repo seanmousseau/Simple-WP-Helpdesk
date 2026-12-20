@@ -57,6 +57,8 @@ Adding a new entrypoint: extend the `<name>=<path>` list in both `build` and `st
 
 **≤ 40 KB gzip per entrypoint**, excluding WP-shipped externals (`wp-element`, `wp-components`, `wp-compose`, `wp-i18n`, `wp-data`).
 
+Vendored libraries under `assets/vendor/` (the 940 KB Redoc bundle) are not entrypoints and sit outside this budget; they load only on their own admin page.
+
 Current measurements (v4.0.6 build, gzipped):
 
 | Entrypoint | Size |

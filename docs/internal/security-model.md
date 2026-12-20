@@ -302,6 +302,10 @@ Do not use `swh_ip_in_list()` on its own as a block list. It returns `false` for
 - **Other code on the site is trusted.** A plugin that sends the request itself from `pre_http_request`, adds its own hook after ours, or sets a cURL option that is not listed above, is outside this boundary.
 - **DNS lookups** use PHP's resolver and are not covered by the 10-second limit.
 
+## No third-party runtime fetches
+
+The plugin's own admin pages request nothing from another host. The API reference page uses the vendored Redoc bundle with its Redocly logo replaced by an inline `data:` image (`bin/patch-redoc.sh`) and system font stacks, so no CDN, Google Font or logo request leaves the browser. `ApiReferencePageTest` checks the bundle; e2e section 82 records every request the page makes. WordPress core's own admin-bar avatar (Gravatar) is outside the plugin.
+
 ## Explicit non-threats
 
 The plugin does **not** defend against:
