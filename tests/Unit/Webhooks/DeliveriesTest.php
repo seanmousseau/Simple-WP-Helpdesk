@@ -776,6 +776,42 @@ final class DeliveriesTest extends TestCase {
 		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
 	}
 
+	/** Pauses and resumes the subscription between the insert of a delivery and its move to the queue. */
+	private function pause_while_stored(): void {
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_queued'" ) ) {
+				$this->db->before_query = null;
+				Deliveries::abandon( $this->sub['id'] );
+			}
+		};
+	}
+
+	public function test_a_delivery_stored_across_a_pause_is_failed_as_paused_normally(): void {
+		$this->pause_while_stored();
+
+		$id = $this->enqueue();
+
+		$this->assertGreaterThan( 0, $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_a_delivery_stored_across_a_pause_whose_failing_move_is_lost_is_removed_and_reported(): void {
+		$this->pause_while_stored();
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'UPDATE wp_posts' ) && str_contains( $sql, 'swh_failed' );
+
+		$thrown = null;
+		try {
+			$this->enqueue();
+		} catch ( \RuntimeException $e ) {
+			$thrown = $e->getMessage();
+		}
+		$this->assertSame( 'save_failed', $thrown );
+
+		$this->db->fails = null;
+		$this->assertSame( 0, (int) $this->db->get_var( "SELECT COUNT(*) FROM wp_posts WHERE post_type = '" . Deliveries::POST_TYPE . "'" ), 'Nothing is kept.' );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+	}
+
 	/** @return array<string, array{0: string}> The write of the settle during which the pause mark appears. */
 	public function settle_writes(): array {
 		return array(

@@ -234,7 +234,7 @@ final class Deliveries {
 	 * @param string $delivery_id     Delivery UUID.
 	 * @param string $body            JSON body.
 	 * @return int Post ID, or 0 when the ticket is gone.
-	 * @throws \RuntimeException With `save_failed`, or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
+	 * @throws \RuntimeException With `save_failed` (the row could not be queued, or failed as paused after a pause and resume), or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
 	 */
 	private static function add_to_queue( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body ): int {
 		$full = self::is_full( $subscription_id );
@@ -254,7 +254,15 @@ final class Deliveries {
 		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED, null, null, self::not_paused_sql() ) ) {
 			if ( self::is_abandoned( $id ) ) {
 				// The subscription was paused and resumed while this was stored: it belongs to the time before the pause.
-				self::finish_paused( $id );
+				// Left as it is, the row would stay `swh_sending` and be sent later, so it is failed or it is not kept.
+				$failed = self::finish_paused( $id );
+				if ( ! $failed ) {
+					$failed = self::finish_paused( $id ); // One more try.
+				}
+				if ( ! $failed ) {
+					self::remove( array( $id ) );
+					throw new \RuntimeException( 'save_failed' );
+				}
 			} else {
 				self::remove( array( $id ) );
 				throw new \RuntimeException( 'save_failed' );
@@ -320,12 +328,19 @@ final class Deliveries {
 		return false === $created ? 0 : $created;
 	}
 
-	/** Fail a delivery in `swh_sending` as paused. The result and the claim are the caller's. */
-	private static function finish_paused( int $id ): void {
-		if ( self::move( $id, self::SENDING, self::FAILED ) ) {
-			self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
-			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+	/**
+	 * Fail a delivery in `swh_sending` as paused. The result and the claim are the caller's.
+	 *
+	 * @param int $id Delivery post ID.
+	 * @return bool Whether the delivery now has the failed status.
+	 */
+	private static function finish_paused( int $id ): bool {
+		if ( ! self::move( $id, self::SENDING, self::FAILED ) ) {
+			return false;
 		}
+		self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		return true;
 	}
 
 	/** Prepared SQL condition: the delivery has no pause mark. */
@@ -344,7 +359,7 @@ final class Deliveries {
 	 * @param string $body            JSON body.
 	 * @param int    $attempts        Attempts already started.
 	 * @return int Post ID, or 0 when the ticket is gone and nothing is kept.
-	 * @throws \RuntimeException With `save_failed`, or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
+	 * @throws \RuntimeException With `save_failed` (the row could not be queued, or failed as paused after a pause and resume), or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
 	 * @throws \Throwable Whatever another plugin's save hook threw. Nothing is kept then.
 	 */
 	private static function insert( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body, int $attempts ): int {

@@ -179,6 +179,7 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | `delete_all()` | Returns true only when a fresh count finds no delivery post and none of the eight meta keys. | Repeat the call. |
 | The result of a send cannot be stored | `finish()` and `reschedule()` return false before the status changes. The delivery stays `swh_sending` under its claim. | Reclaimed after five minutes and sent again. |
 | The `queue_full` failure cannot be stored | The new row is deleted and `save_failed` is thrown; no `swh_webhook_failed` fires. | Nothing is kept; `Events` logs it. |
+| The paused failure cannot be stored | A delivery stored while its webhook was paused and resumed is failed as `subscription_paused`. When that move fails twice, the row is deleted and `save_failed` is thrown; no `swh_webhook_failed` fires. | Nothing is kept; `Events` logs it. |
 | The ticket lookup fails while storing | The row is deleted and `ticket_unreadable` is thrown. | Nothing is kept; `Events` logs it. |
 | The log query fails | `for_subscription()` throws `log_unreadable`. | The caller shows an error, not an empty log. |
 | The receiver answered 2xx but the result cannot be stored | `finish()` returns false. The delivery stays `swh_sending`. | Re-sent after the 5-minute stale window with the same delivery ID, so receivers drop it as a repeat. After the attempt limit or 3 days it fails as `interrupted` and counts toward auto-pause. |
