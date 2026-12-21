@@ -4,6 +4,7 @@
 	--swh-color-primary-dark:  #005177;
 	--swh-color-danger:        #dc3232;
 	--swh-color-danger-dark:   #a02222;
+	--swh-color-danger-text:   #d63638;  /* red text on a light surface: the "Reset to default" link; dark blocks lift it */
 	--swh-color-success-bg:    #d4edda;
 	--swh-color-success-bd:    #c3e6cb;
 	--swh-color-success-text:  #155724;
@@ -141,7 +142,8 @@
 		--swh-color-border-subtle:  #475569;
 		--swh-color-text:           #f1f5f9;  /* slate-100: 16:1 on #0F172A */
 		--swh-color-text-secondary: #94a3b8;  /* slate-400: 4.6:1 on #1E293B */
-		--swh-color-muted:          #64748b;  /* slate-500 */
+		--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
+		--swh-color-danger-text:   #f87171;  /* red-400: >= 4.5:1 on #1E293B and #0F172A */
 		--swh-color-primary:        #818cf8;  /* indigo-400: sufficient contrast on dark bg */
 		--swh-color-track:          #334155;
 	}
@@ -164,7 +166,8 @@
 	--swh-color-border-subtle:  #475569;
 	--swh-color-text:           #f1f5f9;
 	--swh-color-text-secondary: #94a3b8;
-	--swh-color-muted:          #64748b;
+	--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
+	--swh-color-danger-text:   #f87171;  /* red-400: >= 4.5:1 on #1E293B and #0F172A */
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
 	background:                 var( --swh-color-bg );
@@ -184,6 +187,7 @@
 	--swh-color-text:           #333;
 	--swh-color-text-secondary: #555;
 	--swh-color-muted:          #767676;
+	--swh-color-danger-text:   #d63638;
 	--swh-color-primary:        #0073aa;
 	--swh-color-track:          #e0e0e0;
 }
@@ -270,7 +274,8 @@ body.swh-helpdesk-admin.swh-admin-theme-dark {
 	--swh-color-border-subtle:  #475569;
 	--swh-color-text:           #f1f5f9;
 	--swh-color-text-secondary: #94a3b8;
-	--swh-color-muted:          #64748b;
+	--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
+	--swh-color-danger-text:   #f87171;  /* red-400: >= 4.5:1 on #1E293B and #0F172A */
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
 }

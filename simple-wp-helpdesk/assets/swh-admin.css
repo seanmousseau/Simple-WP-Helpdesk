@@ -822,6 +822,74 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-tech {
 }
 
 /*
+ * Light-mode hint and reset-link colours. They were inline (#666 / #d63638);
+ * moving them to classes keeps light mode identical and lets the dark block
+ * below swap them for dark tokens (v4.2.3, Extended 7.5).
+ */
+.swh-reset-field {
+	color: var( --swh-color-danger-text );
+}
+.postbox .swh-field-hint {
+	color: #666;
+}
+
+/*
+ * Dark admin small text and core metaboxes on the ticket editor (v4.2.3,
+ * Extended 7.5). Core styles the Comments list and the Categories box for a
+ * light canvas, and the internal-note box keeps its light amber surface, so
+ * each gets the matching dark token. All of it needs 4.5:1 on its real
+ * background. Scoped to plugin screens by the body classes.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-reset-field,
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-keys-required-marker {
+	color: var( --swh-color-danger-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .description a,
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv a,
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv .button-link,
+body.swh-helpdesk-admin.swh-admin-theme-dark #helpdesk_categorydiv a {
+	color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv a.vim-destructive,
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv a.delete {
+	color: var( --swh-color-danger-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv p {
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv .row-actions,
+body.swh-helpdesk-admin.swh-admin-theme-dark #commentsdiv .row-actions span {
+	color: var( --swh-color-text-secondary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #helpdesk_categorydiv .tabs-panel {
+	background: var( --swh-color-bg );
+	border-color: var( --swh-color-border-input );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-note-area :is( h4, label, p ) {
+	color: var( --swh-color-warning-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-note-area .button.swh-note-btn:not( .button-primary ) {
+	background: var( --swh-color-note-bg );
+	border-color: var( --swh-color-note-border );
+	color: var( --swh-color-note-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-note-area .button.swh-note-btn:not( .button-primary ):hover {
+	background: var( --swh-color-note-bg-hover );
+	border-color: var( --swh-color-note-bd-hover );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox .swh-field-hint {
+	color: var( --swh-color-text-secondary );
+}
+/* A revoked key's row is dimmed per cell, so its "Revoked" label is not
+ * dimmed twice: row-level opacity lowered it to 1.9:1 in dark. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-key-row--revoked {
+	opacity: 1;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-key-row--revoked > td:not( :last-child ) {
+	opacity: 0.55;
+}
+
+/*
  * Midnight admin scheme, WordPress 6.0-6.x (test_93).
  * Older core's midnight primary button is #e14d43, which gives white text only
  * 3.93:1. Newer core uses #cf4339 (>= 4.5:1); use the same values on the

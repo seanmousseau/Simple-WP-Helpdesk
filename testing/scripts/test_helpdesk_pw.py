@@ -8267,9 +8267,21 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                                                 "#tab-tools .swh-danger-zone p"):
                 r, fg, bg = ch.contrast_ratio(page, "#tab-tools .swh-danger-zone p")
                 check(f"93 {tag}: tools danger zone paragraph >= 4.5:1", r >= 4.5, f"{fg} on {bg} = {r:.2f}")
+            if tab == "general":
+                # v4.2.3 (Extended 7.5): the "Reset to default" links sat at 3.8:1.
+                if ch.must_exist(page, f"93 {tag}: general reset links exist", "#tab-general a.swh-reset-field"):
+                    ch.sweep_contrast(page, f"93 {tag}: general 'Reset to default' links", "#tab-general",
+                                      "a.swh-reset-field")
             if tab == "integrations":
                 ch.assert_contrast(page, f"93 {tag}: 'Existing keys' heading",
                                    ".swh-api-keys-subheading", nth=1)
+                # v4.2.3 (Extended 7.5): small text in the API-keys section, each against its real background.
+                for sel, nm in ((".swh-api-keys-section .description a", "'Learn more' link"),
+                                (".swh-api-keys-required-marker", "required asterisk"),
+                                (".swh-api-keys-input-suffix", "'requests / minute' suffix"),
+                                (".swh-api-key-revoked-label", "'Revoked' label")):
+                    if ch.must_exist(page, f"93 {tag}: {nm} exists", sel):
+                        ch.assert_contrast(page, f"93 {tag}: integrations {nm}", sel)
         # Dialog headings (API-key generate / revoke, webhook secret / confirm): the
         # dialogs are hidden until used, so unhide them to read computed colours.
         # The confirm heading is filled by JS at open time; give it text.
@@ -8746,6 +8758,12 @@ def test_93_admin_dark_contrast(page: Page):
         "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
     }
     ticket_id = ""
+    # v4.2.3 (Extended 7.5): a revoked API key so its row label can be measured; the option is restored in finally.
+    saved_keys = wpcli("eval \"echo base64_encode( serialize( swh_get_option( 'integrations', 'api_keys', array() ) ) );\"").strip()
+    wpcli("eval \"swh_set_option( 'integrations', 'api_keys', array( array( 'id' => 'k_contrast93', "
+          "'label' => 'CLAUDE-TEST-contrast-93', 'scope' => 'read', 'prefix' => 'swh_abcdefgh', 'hash' => 'x', "
+          "'created_at' => time(), 'created_by' => 1, 'last_used_at' => 0, 'rate_limit' => null, "
+          "'revoked_at' => time() ) ) );\"")
     inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
                        f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
                  for n in (1, 2)]
@@ -8794,12 +8812,14 @@ def test_93_admin_dark_contrast(page: Page):
             wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
             php = (
                 "foreach ( array( array('Client reply','_is_user_reply'), array('Tech reply',''), "
-                "array('Internal note','_is_internal_note') ) as $r ) { "
+                "array('Internal note','_is_internal_note'), array('TICKET CLOSED BY CLIENT','_swh_status_marker') ) as $r ) { "
                 f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
                 "'comment_type' => 'helpdesk_reply', 'comment_author' => 'CLAUDE-TEST', 'comment_approved' => 1 ) ); "
                 "if ( $r[1] ) { update_comment_meta( $c, $r[1], 1 ); } }"
             )
             wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+            wpcli("term create helpdesk_category 'CLAUDE-TEST-contrast-93-cat'")
+            wpcli(f"post term set {ticket_id} helpdesk_category 'CLAUDE-TEST-contrast-93-cat'")
             for tag, admin_theme, admin_color, violet in (
                 ("classic-dark", "dark", "fresh", False),
                 ("midnight", "auto", "midnight", False),
@@ -8819,6 +8839,24 @@ def test_93_admin_dark_contrast(page: Page):
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble text", sel)
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble meta", f"{sel} .swh-bubble-meta")
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
+                    # v4.2.3 (Extended 7.5): the Comments list, the Categories terms and the internal-note box.
+                    page.locator("#commentsdiv #show-comments a").click()
+                    page.locator("#the-comment-list tr").first.wait_for(timeout=10000)
+                    ch.assert_contrast(page, f"93 editor {tag}: Comments list activity text",
+                                       "#the-comment-list th.comment p", nth=0)
+                    ch.sweep_contrast(page, f"93 editor {tag}: Comments list", "#commentsdiv",
+                                      "#the-comment-list p, #the-comment-list .row-actions a, "
+                                      "#the-comment-list .row-actions button, #the-comment-list strong")
+                    if ch.must_exist(page, f"93 editor {tag}: Categories term exists", "#helpdesk_categorydiv label.selectit"):
+                        ch.assert_contrast(page, f"93 editor {tag}: Categories term name",
+                                           "#helpdesk_categorydiv label.selectit")
+                        ch.sweep_contrast(page, f"93 editor {tag}: Categories box", "#helpdesk_categorydiv",
+                                          "label, a:not(.screen-reader-text)")
+                    ch.assert_contrast(page, f"93 editor {tag}: 'Add Internal Note' label", ".swh-note-area label")
+                    ch.assert_contrast(page, f"93 editor {tag}: internal-note hint", ".swh-note-area p")
+                    ch.assert_contrast(page, f"93 editor {tag}: 'Save Note' button", "#swh-save-note-btn")
+                    ch.sweep_contrast(page, f"93 editor {tag}: ticket hints", "#swh_ticket_status, #swh_ticket_conversation",
+                                      "small, p.description")
         else:
             check("93 editor: fixture ticket created", False, f"ticket create returned {raw!r}")
     finally:
@@ -8826,6 +8864,9 @@ def test_93_admin_dark_contrast(page: Page):
         for tid in [ticket_id, *inbox_ids]:
             if tid.isdigit():
                 wpcli(f"post delete {tid} --force")
+        wpcli("eval \"foreach ( get_terms( array( 'taxonomy' => 'helpdesk_category', 'name' => 'CLAUDE-TEST-contrast-93-cat', "
+              "'hide_empty' => false ) ) as \\$t ) { wp_delete_term( \\$t->term_id, 'helpdesk_category' ); }\"")
+        wpcli("eval \"swh_set_option( 'integrations', 'api_keys', unserialize( base64_decode( '" + saved_keys + "' ) ) );\"")
         wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
         wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
         _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
@@ -8850,6 +8891,10 @@ def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bo
                        ".swh-form-group input[type=text], .swh-form-group input[type=email]",
                        min_ratio=3.0, prop="borderTopColor")
     ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
+    # v4.2.3 (Extended 7.5): the "Allowed file types" hint sat at 3.8:1 / 4.2:1 in dark.
+    if ch.must_exist(page, f"94 {tag}: file-types hint exists", "#swh-file-hint"):
+        if expect_dark:
+            ch.assert_contrast(page, f"94 {tag}: 'Allowed file types' hint", "#swh-file-hint")
     # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
     toggle = page.locator("#swh-toggle-lookup")
     if toggle.count() > 0:

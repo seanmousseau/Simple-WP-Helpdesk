@@ -334,7 +334,7 @@ function swh_status_meta_box_html( $post ) {
 			</select>
 			<p><label for="swh-cc-emails"><?php esc_html_e( 'CC / Watchers:', 'simple-wp-helpdesk' ); ?></label></p>
 			<input type="text" id="swh-cc-emails" name="ticket_cc_emails" value="<?php echo esc_attr( swh_get_string_meta( $post->ID, '_ticket_cc_emails' ) ); ?>" placeholder="cc@example.com, manager@example.com" style="width:100%; margin-bottom:8px;">
-			<p class="description" style="font-size:11px; color:#666;"><?php esc_html_e( 'Comma-separated email addresses to CC on all client notifications for this ticket.', 'simple-wp-helpdesk' ); ?></p>
+			<p class="description swh-field-hint" style="font-size:11px;"><?php esc_html_e( 'Comma-separated email addresses to CC on all client notifications for this ticket.', 'simple-wp-helpdesk' ); ?></p>
 			<?php if ( $first_response_ts ) : ?>
 				<?php $submitted_ts = (int) get_post_time( 'U', true, $post ); ?>
 				<p class="swh-panel-meta"><strong><?php esc_html_e( 'First Response:', 'simple-wp-helpdesk' ); ?></strong> <?php echo esc_html( human_time_diff( $submitted_ts, $first_response_ts ) ); ?> <?php esc_html_e( 'after submission', 'simple-wp-helpdesk' ); ?></p>
@@ -346,7 +346,7 @@ function swh_status_meta_box_html( $post ) {
 	<hr>
 	<button type="button" id="swh-merge-toggle" class="button" aria-expanded="false" aria-controls="swh-merge-section" style="width:100%; text-align:left;"><?php esc_html_e( '▶ Merge Ticket', 'simple-wp-helpdesk' ); ?></button>
 	<div id="swh-merge-section" class="swh-merge-body" hidden aria-hidden="true">
-	<p class="description" style="font-size:11px; color:#666; margin-bottom:8px; margin-top:8px;"><?php esc_html_e( 'Move all replies from this ticket into another. This ticket will be closed after merging.', 'simple-wp-helpdesk' ); ?></p>
+	<p class="description swh-field-hint" style="font-size:11px; margin-bottom:8px; margin-top:8px;"><?php esc_html_e( 'Move all replies from this ticket into another. This ticket will be closed after merging.', 'simple-wp-helpdesk' ); ?></p>
 	<input type="number" id="swh-merge-target-id" placeholder="<?php esc_attr_e( 'Target ticket ID', 'simple-wp-helpdesk' ); ?>" style="width:100%; margin-bottom:6px;" min="1">
 	<button type="button" id="swh-merge-btn" class="button" style="width:100%;"><?php esc_html_e( 'Merge into Target', 'simple-wp-helpdesk' ); ?></button>
 	<p id="swh-merge-msg" style="margin-top:6px; font-size:12px;"></p>
@@ -476,7 +476,7 @@ function swh_conversation_meta_box_html( $post ) {
 			<textarea id="swh-tech-reply-text" name="swh_tech_reply_text" style="width: 100%;" rows="5" placeholder="<?php esc_attr_e( 'Type reply here...', 'simple-wp-helpdesk' ); ?>"></textarea>
 			<p><label for="swh-tech-reply-files"><strong><?php esc_html_e( 'Attach Files (Optional):', 'simple-wp-helpdesk' ); ?></strong></label><br>
 			<input type="file" id="swh-tech-reply-files" name="swh_tech_reply_attachments[]" multiple accept=".jpg,.jpeg,.png,.gif,.pdf,.doc,.docx,.txt">
-			<br><small style="color:#666;"><?php esc_html_e( 'Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT.', 'simple-wp-helpdesk' ); ?></small>
+			<br><small class="swh-field-hint"><?php esc_html_e( 'Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT.', 'simple-wp-helpdesk' ); ?></small>
 			</p>
 			<p style="margin-top:10px;">
 				<button type="button" id="swh-send-reply-btn" class="button button-primary"><?php esc_html_e( 'Send Reply', 'simple-wp-helpdesk' ); ?></button>
