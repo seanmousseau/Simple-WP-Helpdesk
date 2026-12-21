@@ -357,17 +357,65 @@ final class UpdateTicketFieldsTest extends TestCase {
 		$this->assertCount( $claim_queries, $GLOBALS['wpdb']->queries, 'The claim was the only version change.' );
 	}
 
-	/** The pre-claim validator rejects exactly the fields the helper rejects. */
-	public function test_validator_and_helper_reject_the_same_fields(): void {
+	/**
+	 * The pre-claim validator rejects exactly the fields the helper rejects.
+	 *
+	 * Not covered, by design: `body`, `requester_name` and `cc_emails` are never rejected (a bad CC entry is
+	 * dropped, not refused), and a `wp_update_post()` failure (`post`) cannot be predicted before the write.
+	 *
+	 * @dataProvider validator_parity_cases
+	 *
+	 * @param array<string,mixed> $fields      Fields sent to both.
+	 * @param string              $term        What `get_term()` returns for a category: 'none' (not asked), 'false', 'error' or 'valid'.
+	 * @param string              $user        What `get_userdata()` returns for an assignee: 'none' (not asked), 'false' or a role.
+	 * @param list<string>        $rejected    The fields both must reject.
+	 */
+	public function test_validator_and_helper_reject_the_same_fields( array $fields, string $term, string $user, array $rejected ): void {
 		$this->stub_ticket( 42 );
 		WP_Mock::userFunction( 'update_post_meta', array( 'return' => true ) );
-		$fields = array( 'status' => 'Bogus', 'priority' => 'Nope', 'assignee' => -3, 'subject' => '  ' );
+		WP_Mock::userFunction( 'do_action', array( 'return' => null ) );
+		WP_Mock::userFunction( 'do_action_ref_array', array( 'return' => null ) );
+		WP_Mock::userFunction( 'wp_set_post_terms', array( 'return' => array() ) );
+		WP_Mock::userFunction( 'sanitize_email', array( 'return' => fn( string $e ): string => trim( $e ) ) );
+		WP_Mock::userFunction( 'is_email', array( 'return' => fn( string $e ): bool => false !== filter_var( $e, FILTER_VALIDATE_EMAIL ) ) );
+		if ( 'none' !== $term ) {
+			$terms = array(
+				'false' => false,
+				'error' => new \WP_Error( 'invalid_term', 'Empty Term.' ),
+				'valid' => (object) array( 'term_id' => 5 ),
+			);
+			WP_Mock::userFunction( 'get_term', array( 'return' => $terms[ $term ] ) );
+		}
+		if ( 'none' !== $user ) {
+			WP_Mock::userFunction(
+				'get_userdata',
+				array( 'return' => 'false' === $user ? false : (object) array( 'roles' => array( $user ) ) )
+			);
+		}
 
-		$this->assertSame(
-			array_keys( swh_update_ticket_fields( 42, $fields )['errors'] ),
-			array_keys( swh_validate_ticket_fields( $fields ) )
+		$from_helper    = array_keys( swh_update_ticket_fields( 42, $fields )['errors'] );
+		$from_validator = array_keys( swh_validate_ticket_fields( $fields ) );
+
+		$this->assertSame( $from_helper, $from_validator );
+		$this->assertSame( $rejected, $from_validator );
+	}
+
+	/** @return array<string,array{0:array<string,mixed>,1:string,2:string,3:list<string>}> */
+	public function validator_parity_cases(): array {
+		return array(
+			'every bad field at once'          => array( array( 'status' => 'Bogus', 'priority' => 'Nope', 'assignee' => -3, 'subject' => '  ' ), 'none', 'none', array( 'status', 'priority', 'assignee', 'subject' ) ),
+			'category -1'                      => array( array( 'category' => -1 ), 'none', 'none', array( 'category' ) ),
+			'category 99 that is not a term'   => array( array( 'category' => 99 ), 'false', 'none', array( 'category' ) ),
+			'category 99 that is a WP_Error'   => array( array( 'category' => 99 ), 'error', 'none', array( 'category' ) ),
+			'category 5 that exists'           => array( array( 'category' => 5 ), 'valid', 'none', array() ),
+			'requester_email empty'            => array( array( 'requester_email' => '' ), 'none', 'none', array( 'requester_email' ) ),
+			'requester_email not an address'   => array( array( 'requester_email' => 'not-an-email' ), 'none', 'none', array( 'requester_email' ) ),
+			'requester_email ok'               => array( array( 'requester_email' => 'ok@example.com' ), 'none', 'none', array() ),
+			'assignee 7 as a subscriber'       => array( array( 'assignee' => 7 ), 'none', 'subscriber', array( 'assignee' ) ),
+			'assignee 7 as an administrator'   => array( array( 'assignee' => 7 ), 'none', 'administrator', array() ),
+			'assignee 7 that is not a user'    => array( array( 'assignee' => 7 ), 'none', 'false', array( 'assignee' ) ),
+			'valid status, priority, assignee 0' => array( array( 'status' => 'resolved', 'priority' => 'high', 'assignee' => 0 ), 'none', 'none', array() ),
 		);
-		$this->assertSame( array(), swh_validate_ticket_fields( array( 'status' => 'resolved', 'priority' => 'high', 'assignee' => 0 ) ) );
 	}
 
 	public function test_status_change_bumps_when_nothing_claimed(): void {
