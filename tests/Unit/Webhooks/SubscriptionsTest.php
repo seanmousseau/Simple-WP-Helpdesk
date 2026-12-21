@@ -1172,6 +1172,19 @@ final class SubscriptionsTest extends TestCase {
 		$GLOBALS['wpdb']->query( 'UPDATE wp_options SET option_value = 1' );
 	}
 
+	public function test_the_compare_and_set_update_uses_cast_as_binary_not_the_binary_operator(): void {
+		$id = $this->make()['subscription']['id'];
+		Subscriptions::regenerate_secret( $id ); // The list exists now, so this save is an UPDATE.
+
+		$updates = array_values( array_filter( $GLOBALS['wpdb']->queries, static fn( string $sql ): bool => str_starts_with( $sql, 'UPDATE' ) ) );
+
+		$this->assertNotEmpty( $updates, 'A save issues the compare-and-set UPDATE.' );
+		foreach ( $updates as $sql ) {
+			$this->assertStringContainsString( 'CAST( option_value AS BINARY ) = CAST( ', $sql );
+			$this->assertDoesNotMatchRegularExpression( '/\bBINARY option_value\b/', $sql, 'The BINARY operator is deprecated (MySQL warning 1287).' );
+		}
+	}
+
 	// ---- Pattern anchors, notoptions, purge -------------------------------
 
 	public function test_ids_and_secrets_with_a_trailing_newline_are_not_valid(): void {

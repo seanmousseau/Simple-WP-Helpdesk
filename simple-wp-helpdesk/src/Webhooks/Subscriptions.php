@@ -36,8 +36,8 @@ use function wp_cache_set;
  * **Saves are compare-and-set.** Every write to the list or to a state option goes
  * through {@see mutate()} or {@see mutate_state()}: read the stored value from the
  * database (never the cache), compute the change from it, then store it only if
- * the value is still the one that was read, in a single `UPDATE ... AND BINARY
- * option_value = old` statement. A write that lost the race to another request is
+ * the value is still the one that was read, in a single `UPDATE ... AND CAST(
+ * option_value AS BINARY ) = CAST( old AS BINARY )` statement. A write that lost the race to another request is
  * redone on the fresh value, up to 5 tries, so two requests never overwrite each
  * other's change: a secret regenerated during a label save survives, two creates at
  * once keep both, two failures at once count two, and a pause and its count are one
@@ -729,7 +729,7 @@ final class Subscriptions {
 				return $new; // MySQL reports 0 rows for an UPDATE that changes nothing; that is not a lost race.
 			}
 			self::clear_error();
-			$rows = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s", $serialized, $name, $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$rows = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND CAST( option_value AS BINARY ) = CAST( %s AS BINARY )", $serialized, $name, $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( false === $rows || self::read_failed() ) {
 				return null;
 			}

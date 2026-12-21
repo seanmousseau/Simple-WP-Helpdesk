@@ -119,8 +119,9 @@ final class TicketTablesWpdb {
 
 	/** MySQL uses the backslash as the LIKE escape character by default. */
 	private function translate( string $sql ): string {
-		// MySQL's BINARY operator compares bytes exactly; SQLite spells that `x COLLATE BINARY`, so the fake compares like production.
-		$sql = (string) preg_replace( "/\\bBINARY ((?:[a-z]\\.)?[a-z_]+|'(?:[^']|'')*')/i", '$1 COLLATE BINARY', $sql );
+		// MySQL's CAST( x AS BINARY ) compares bytes exactly; SQLite spells that `x COLLATE BINARY`, so the fake compares like production
+		// (not dropped, so a case-insensitive column in the fake could not hide a case mix-up). A quoted literal may hold `\'` or `''`.
+		$sql = (string) preg_replace( "/\\bCAST\\( ((?:[a-z]\\.)?[a-z_]+|'(?:[^'\\\\]|\\\\.|'')*') AS BINARY \\)/i", '$1 COLLATE BINARY', $sql );
 		return (string) preg_replace( "/LIKE ('(?:[^']|'')*')/", "LIKE $1 ESCAPE '\\'", $sql );
 	}
 }

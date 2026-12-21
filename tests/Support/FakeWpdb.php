@@ -128,7 +128,7 @@ final class FakeWpdb {
 	 * @return int|false Rows changed, as MySQL counts them (a value set to itself is 0), or false after an error.
 	 */
 	public function query( string $sql ) {
-		if ( 1 === preg_match( "/^UPDATE {$this->options} SET option_value = '(.*)' WHERE option_name = '([^']*)' AND BINARY option_value = '(.*)'\$/s", $sql, $m ) ) {
+		if ( 1 === preg_match( "/^UPDATE {$this->options} SET option_value = '(.*)' WHERE option_name = '([^']*)' AND CAST\\( option_value AS BINARY \\) = CAST\\( '(.*)' AS BINARY \\)\$/s", $sql, $m ) ) {
 			return $this->update_option_if( $sql, $m[2], $m[1], $m[3] );
 		}
 		if ( 1 === preg_match( "/^INSERT IGNORE INTO {$this->options} \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '(.*)', 'no'\\)\$/s", $sql, $m ) ) {
@@ -163,7 +163,7 @@ final class FakeWpdb {
 		return array_key_exists( $name, $this->store->options ) ? $this->stored( $this->store->options[ $name ] ) : null;
 	}
 
-	/** UPDATE ... SET option_value = new WHERE option_name = name AND BINARY option_value = old. Leaves the object cache alone, as the database does. */
+	/** UPDATE ... SET option_value = new WHERE option_name = name AND CAST( option_value AS BINARY ) = CAST( old AS BINARY ). Leaves the object cache alone, as the database does. */
 	/**
 	 * INSERT IGNORE of a new, non-autoloaded option: 1 row when created, 0 when the name exists. Leaves the object cache alone.
 	 *

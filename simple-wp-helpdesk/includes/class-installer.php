@@ -62,7 +62,7 @@ function swh_activate() {
  * version is not bumped and no status note is added. It also does not set
  * `_resolved_timestamp`. See docs/internal/design-document.md.
  *
- * Values are compared with BINARY: MySQL's default collation treats `closed` and
+ * Values are compared with CAST( ... AS BINARY ): MySQL's default collation treats `closed` and
  * `Closed` as equal, which would also hit correct rows and merge them in DISTINCT.
  * One UPDATE runs for each wrong value, not one per ticket.
  *
@@ -81,7 +81,7 @@ function swh_repair_stored_ticket_labels(): bool {
 			$labels = array_values( array_unique( array_filter( is_array( $configured ) ? $configured : array(), static fn( $label ): bool => is_string( $label ) && '' !== $label ) ) );
 			$stored = swh_deletion_query(
 				(string) $wpdb->prepare(
-					"SELECT DISTINCT BINARY m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s",
+					"SELECT DISTINCT CAST( m.meta_value AS BINARY ) FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s",
 					$meta_key
 				)
 			);
@@ -95,7 +95,7 @@ function swh_repair_stored_ticket_labels(): bool {
 				}
 				$ids = swh_deletion_query(
 					(string) $wpdb->prepare(
-						"SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						"SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND CAST( m.meta_value AS BINARY ) = CAST( %s AS BINARY )",
 						$meta_key,
 						$value
 					)
@@ -103,7 +103,7 @@ function swh_repair_stored_ticket_labels(): bool {
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A single set-based UPDATE; the meta cache is cleared below.
 				$done = $wpdb->query(
 					$wpdb->prepare(
-						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND CAST( m.meta_value AS BINARY ) = CAST( %s AS BINARY )",
 						$target,
 						$meta_key,
 						$value
@@ -210,7 +210,7 @@ add_action( 'admin_init', 'swh_run_upgrade_routine' );
  * positively one of the configured statuses and not a closed status is touched. A
  * status that is not in the configured list (an old label from before a rename, an
  * unknown value) and the default "Closed" keep their rating, as do all closed
- * tickets, merged-away sources included. Labels are compared with BINARY, exactly,
+ * tickets, merged-away sources included. Labels are compared with CAST( ... AS BINARY ), exactly,
  * not by column collation; the stored form was repaired in 4.2.0. Only rows the rule
  * deletes are selected, so kept tickets never refill a batch. At most `$batch`
  * tickets are handled per call, each cleared with `delete_post_meta()` so the meta
@@ -242,8 +242,8 @@ function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	if ( array() === $labels ) {
 		return true; // No configured open status: nothing to delete.
 	}
-	$marks = implode( ', ', array_fill( 0, count( $labels ), 'BINARY %s' ) );
-	$in    = $wpdb->prepare( "BINARY s.meta_value IN ( {$marks} )", ...$labels ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
+	$marks = implode( ', ', array_fill( 0, count( $labels ), 'CAST( %s AS BINARY )' ) );
+	$in    = $wpdb->prepare( "CAST( s.meta_value AS BINARY ) IN ( {$marks} )", ...$labels ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
 	try {
 		$ids = swh_deletion_query(
 			(string) $wpdb->prepare(
