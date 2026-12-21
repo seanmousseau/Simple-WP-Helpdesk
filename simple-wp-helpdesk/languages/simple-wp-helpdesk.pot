@@ -8,8 +8,8 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-21T04:22:53+00:00\n"
-"Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
+"POT-Creation-Date: 2026-12-21T06:57:33+00:00\n"
+"Project-Id-Version: Simple WP Helpdesk 4.2.3\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
 "X-Generator: WP-CLI 3.0.1\n"
@@ -3310,7 +3310,7 @@ msgid "Only revoked keys can be deleted."
 msgstr ""
 
 #: src/Admin/ApiKeysAjax.php:177
-#: src/Admin/WebhooksAjax.php:929
+#: src/Admin/WebhooksAjax.php:930
 msgid "Security check failed."
 msgstr ""
 
@@ -3331,7 +3331,7 @@ msgid "Machine-readable OpenAPI 3.1 spec: %s"
 msgstr ""
 
 #: src/Admin/WebhooksAjax.php:137
-#: src/Admin/WebhooksAjax.php:942
+#: src/Admin/WebhooksAjax.php:943
 msgid "Invalid webhook ID."
 msgstr ""
 
@@ -3350,7 +3350,7 @@ msgstr ""
 #: src/Admin/WebhooksAjax.php:223
 #: src/Admin/WebhooksAjax.php:456
 #: src/Admin/WebhooksAjax.php:790
-#: src/Admin/WebhooksAjax.php:945
+#: src/Admin/WebhooksAjax.php:946
 msgid "This webhook no longer exists."
 msgstr ""
 
@@ -3586,39 +3586,39 @@ msgstr ""
 msgid "Failed"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:871
+#: src/Admin/WebhooksAjax.php:872
 msgid "A test event cannot be resent. Use Test to send a new one."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:874
+#: src/Admin/WebhooksAjax.php:875
 msgid "This delivery has not finished yet. Resending it now would deliver it twice."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:876
+#: src/Admin/WebhooksAjax.php:877
 msgid "This webhook is paused, so nothing can be sent. Resume it first."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:909
+#: src/Admin/WebhooksAjax.php:910
 msgid "The queue for this webhook was full, so this was not queued."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:911
+#: src/Admin/WebhooksAjax.php:912
 msgid "The server stopped while this was being sent, so the result is unknown."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:913
+#: src/Admin/WebhooksAjax.php:914
 msgid "The webhook was paused, so this was not sent."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:916
+#: src/Admin/WebhooksAjax.php:917
 msgid "The stored event could not be read, so nothing was sent."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:932
+#: src/Admin/WebhooksAjax.php:933
 msgid "You do not have permission to manage webhooks."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:996
+#: src/Admin/WebhooksAjax.php:997
 msgid "The request was not understood."
 msgstr ""
 

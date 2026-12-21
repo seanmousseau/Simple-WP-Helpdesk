@@ -8,7 +8,7 @@ starting from the next release after 1.8.
 
 ---
 
-## [Unreleased]
+## [4.2.3] — 2026-12-21 — Polish
 
 ### Added
 
@@ -1092,7 +1092,8 @@ Theme: **Dark Mode Expansion & Accessibility Round 2.** Pure UX/a11y polish — 
 
 ---
 
-[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.2...HEAD
+[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.3...HEAD
+[4.2.3]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.2...v4.2.3
 [4.2.2]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.1.1...v4.2.0

@@ -6,7 +6,7 @@ Working-memory for AI agents on Simple WP Helpdesk. Hot invariants, dev commands
 
 Simple WP Helpdesk — a WordPress helpdesk/ticketing plugin. No custom DB tables; uses CPT (`helpdesk_ticket`), comments, post meta, and `wp_options`.
 
-- **Version:** 4.2.2 | **WP:** 6.0+ | **PHP:** 8.0+ | **Repo:** seanmousseau/Simple-WP-Helpdesk
+- **Version:** 4.2.3 | **WP:** 6.0+ | **PHP:** 8.0+ | **Repo:** seanmousseau/Simple-WP-Helpdesk
 - **Plugin lives in:** `simple-wp-helpdesk/` subdir. Repo root holds dev tooling only.
 
 ## Session start — read these every session
@@ -77,6 +77,8 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 | `make e2e` | Playwright against an existing stack (`WP_MODE=docker` or SSH vars). |
 | `make js-build` | Build `simple-wp-helpdesk/assets/dist/` from `assets/src/` via `@wordpress/scripts`. |
 | `make bench` | Perf baseline against the Docker stack (`COUNT=N`, default 100). |
+| `make phpunit-isolated` | Every unit test file in its own process; catches a test that relies on another file having loaded its functions. CI runs it on the PHP 8.2 leg. |
+| `make matrix-lint` | Summarise `docs/internal/test-coverage-matrix.md`. |
 | `make phpcs` / `phpstan` / `phpunit` / `semgrep` | Individual gates. |
 | `vendor/bin/phpcbf && make phpcs` | Auto-fix style then re-check. |
 
