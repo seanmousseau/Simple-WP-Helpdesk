@@ -531,6 +531,11 @@ final class Dispatcher {
 		if ( ! Deliveries::finish( $id, Deliveries::FAILED, $result ) || $is_ping || Deliveries::PAUSED === $result['error'] ) {
 			return;
 		}
+		if ( Deliveries::is_abandoned( $id ) ) {
+			// Paused while the request was open: finish() kept the pause mark. Not an endpoint failure, so neither
+			// counted nor announced.
+			return;
+		}
 		if ( Subscriptions::record_failure( $subscription_id, $result['url'] ?? null ) ) {
 			Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
 		}

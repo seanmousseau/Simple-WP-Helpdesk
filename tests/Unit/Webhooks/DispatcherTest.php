@@ -736,6 +736,23 @@ final class DispatcherTest extends TestCase {
 
 		$this->assertSame( array(), $this->http->posts );
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
+
+	/** A pause that lands while the last attempt is in flight: the failure is the pause's, not the endpoint's. */
+	public function test_a_pause_just_before_a_terminal_failure_is_not_counted_and_not_announced(): void {
+		$id = $this->enqueue();
+		$this->write_meta( $id, '_swh_webhook_attempts', (string) ( Deliveries::MAX_ATTEMPTS - 1 ) );
+		$this->http->response = function () use ( $id ): array {
+			$this->write_meta( $id, '_swh_webhook_error', Deliveries::PAUSED ); // What abandon() leaves on the pause.
+			return array( 'response' => array( 'code' => 500 ) );
+		};
+
+		Dispatcher::run();
+
+		$this->assertCount( 1, $this->http->sent );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 
 	public function test_subscription_deleted_right_after_the_claim_is_not_sent_to(): void {

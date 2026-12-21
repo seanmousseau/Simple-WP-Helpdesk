@@ -154,7 +154,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 | 429, 5xx, DNS or connection error, or an exception from another plugin's hook | Queued again after 1 min, 5 min, 30 min, 2 h, then 6 h, counted from the end of the attempt. After the sixth attempt it fails for good |
 | Anything else | Fails for good |
 
-A delivery that fails for good counts once toward auto-pause, however many attempts it took, and fires `swh_webhook_failed`. An auto-pause fails everything else the subscription has queued, without firing the hook.
+A delivery that fails for good counts once toward auto-pause, however many attempts it took, and fires `swh_webhook_failed`. It reports one delivery that failed for good. It does not mean the endpoint is down or the webhook is paused: a later delivery to the same webhook can succeed, and a webhook is auto-paused separately, after the failure threshold. It does not fire for a delivery failed because its webhook was paused, including one paused while the request was in flight. An auto-pause fails everything else the subscription has queued, without firing the hook.
 
 **Batching:** **50 deliveries per tick**, and none is *started* once 30 seconds have passed since the run began. One that is already being sent may finish. So a run can last about 60 seconds with a slow DNS server and a slow receiver, and longer with several DNS servers, because the 30 seconds cover reclaiming and starting deliveries but not the last one.
 

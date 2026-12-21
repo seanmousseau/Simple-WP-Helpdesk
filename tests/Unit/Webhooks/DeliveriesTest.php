@@ -757,6 +757,26 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_delivered', 204, 87, '', 1 ), array( $got['status'], $got['code'], $got['duration_ms'], $got['error'], $got['attempts'] ) );
 	}
 
+	public function test_finish_keeps_a_pause_mark_written_during_the_settle(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->write_meta( $id, '_swh_webhook_error', Deliveries::PAUSED );
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::FAILED, array( 'outcome' => 'failed', 'code' => 500, 'duration_ms' => 5, 'error' => 'http_error' ) ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused', '500' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ), $this->meta( $id, 'code' ) ) );
+	}
+
+	public function test_finish_delivered_still_clears_the_error(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->write_meta( $id, '_swh_webhook_error', 'http_error' );
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'outcome' => 'delivered', 'code' => 204, 'duration_ms' => 5, 'error' => '' ) ) );
+
+		$this->assertSame( array( 'swh_delivered', '' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
 	public function test_reschedule_requeues_for_later(): void {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
@@ -772,6 +792,7 @@ final class DeliveriesTest extends TestCase {
 
 		$got = Deliveries::get( $id );
 		$this->assertSame( array( 'swh_queued', $at, 503, 'http_error' ), array( $got['status'], $got['next_attempt_at'], $got['code'], $got['error'] ) );
+		$this->assertCount( 2, $seen, 'The claim is retaken, then the delivery moves to the queue.' );
 		$this->assertSame( array( (string) $at ), array_slice( $seen, -1 ), 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
 		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
 	}
@@ -1130,6 +1151,8 @@ final class DeliveriesTest extends TestCase {
 	public function test_a_queue_full_refusal_that_cannot_be_stored_is_removed_not_left_sending(): void {
 		$this->fill_queue( $this->sub['id'], 1000 );
 		$this->meta_write_fails = fn( $post, $key ) => '_swh_webhook_error' === $key;
+		// A failed result keeps a pause mark, so its error is written by statements of its own, not update_post_meta().
+		$this->db->fails = fn( $sql ) => str_contains( $sql, '_swh_webhook_error' ) && ( str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) || str_starts_with( $sql, 'UPDATE wp_postmeta' ) );
 
 		try {
 			$this->enqueue( 'ticket.closed' );

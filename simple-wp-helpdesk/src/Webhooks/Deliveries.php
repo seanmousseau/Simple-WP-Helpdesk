@@ -918,8 +918,11 @@ final class Deliveries {
 			/**
 			 * Fires when a webhook delivery fails for good.
 			 *
-			 * Does not fire for test pings, or for deliveries failed because their
-			 * subscription was paused.
+			 * It reports one delivery that failed for good. It does not mean the endpoint is down or the
+			 * webhook is paused: a later delivery to the same webhook can succeed, and a webhook is
+			 * auto-paused separately, after the failure threshold. It does not fire for a delivery failed
+			 * because its webhook was paused, including one paused while the request was in flight. It does
+			 * not fire for test pings.
 			 *
 			 * @since 4.2.0
 			 * @param string $delivery_id     Delivery UUID, as sent in `X-SWH-Delivery-ID`.
@@ -1055,9 +1058,10 @@ final class Deliveries {
 		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $since ) ) {
 			return false;
 		}
-		// A pause mark that appears during this write must survive it: the error is only written where it is
-		// not there, and a delivery that goes back to the queue does so only while the mark is absent.
-		if ( ! self::store_meta( $id, $meta, self::QUEUED === $status ) ) {
+		// A pause mark that appears during this write must survive it, whatever the new status but delivered: the
+		// error is only written where it is not there, and a delivery that goes back to the queue does so only while
+		// the mark is absent.
+		if ( ! self::store_meta( $id, $meta, self::DELIVERED !== $status ) ) {
 			return false;
 		}
 		$extra = self::QUEUED === $status ? self::not_paused_sql() : '';
