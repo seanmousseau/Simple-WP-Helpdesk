@@ -8843,7 +8843,7 @@ def test_93_admin_dark_contrast(page: Page):
                     page.locator("#commentsdiv #show-comments a").click()
                     page.locator("#the-comment-list tr").first.wait_for(timeout=10000)
                     ch.assert_contrast(page, f"93 editor {tag}: Comments list activity text",
-                                       "#the-comment-list th.comment p", nth=0)
+                                       "#the-comment-list .comment p", nth=0)
                     ch.sweep_contrast(page, f"93 editor {tag}: Comments list", "#commentsdiv",
                                       "#the-comment-list p, #the-comment-list .row-actions a, "
                                       "#the-comment-list .row-actions button, #the-comment-list strong")
