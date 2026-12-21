@@ -30,7 +30,6 @@ final class HookBus extends \WP_Mock\EventManager {
 	public static function install(): self {
 		$bus     = new self();
 		$manager = ( new \ReflectionClass( WP_Mock::class ) )->getProperty( 'event_manager' );
-		$manager->setAccessible( true );
 		$manager->setValue( null, $bus );
 		WP_Mock::userFunction( 'current_action', array( 'return' => fn() => end( $bus->stack ) ) );
 		return $bus;

@@ -454,7 +454,7 @@ final class WebhooksAjaxTest extends TestCase {
 		$id     = $this->enqueue_for( $this->sub );
 		$before = $this->status_of( $id );
 
-		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed' ) ), array( 'enabled' => 1 ) ) );
+		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed', 'target_url' => Subscriptions::find( $this->sub['id'], true )['target_url'] ) ), array( 'enabled' => 1 ) ) );
 
 		$this->assertTrue( $stop->is_success );
 		$state = Subscriptions::state( $this->sub['id'] );
@@ -985,6 +985,18 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( 'nonce123', $data['nonce'] );
 	}
 
+	public function test_the_list_shows_a_duplicate_id_once(): void {
+		$this->stub_render_functions();
+		$first = $this->store->options['swh_webhook_subscriptions'][0];
+		$copy  = array_merge( $first, array( 'label' => 'Copy' ) );
+		$this->store->seed( 'swh_webhook_subscriptions', array( $first, $copy ) );
+
+		$data = swh_webhooks_script_data();
+
+		$this->assertSame( array( $first['id'] ), array_column( $data['rows'], 'id' ) );
+		$this->assertSame( array( $first['label'] ), array_column( $data['rows'], 'label' ) );
+	}
+
 	public function test_rendered_section_has_stable_ids_modals_and_an_empty_state(): void {
 		$this->stub_render_functions();
 		ob_start();
@@ -1170,6 +1182,14 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( array( false, 'pending' ), array( $rows[ $queued ]['can_resend'], $rows[ $queued ]['resend_blocked'] ) );
 		$this->assertSame( array( false, 'pending' ), array( $rows[ $sending ]['can_resend'], $rows[ $sending ]['resend_blocked'] ) );
 		$this->assertSame( array( 'queued', 'sending', 'delivered', 'failed' ), array( $rows[ $queued ]['status'], $rows[ $sending ]['status'], $rows[ $delivered ]['status'], $rows[ $failed ]['status'] ) );
+	}
+
+	public function test_a_delivered_row_shows_no_error_even_if_a_pause_mark_landed(): void {
+		$id = $this->finished( Deliveries::DELIVERED, Deliveries::PAUSED, 200 );
+
+		$rows = array_column( $this->log_rows(), null, 'id' );
+
+		$this->assertSame( array( 'delivered', '', '' ), array( $rows[ $id ]['status'], $rows[ $id ]['error'], $rows[ $id ]['error_text'] ) );
 	}
 
 	public function test_log_rows_of_a_paused_webhook_cannot_be_resent(): void {
@@ -1362,6 +1382,104 @@ final class WebhooksAjaxTest extends TestCase {
 
 		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
 		$this->assertSame( 'queued', $stop->payload['outcome'] );
+	}
+
+	/** Run a resend while the cron run settles the copy as `$status` with `$error` before the answer is built. */
+	private function resend_with_copy_settled( string $status, string $error = '' ): WebhooksAjaxStop {
+		$original               = $this->finished();
+		$this->db->before_query = function () use ( $original, $status, $error ): void {
+			foreach ( $this->rows() as $row ) {
+				if ( (int) $row['ID'] > $original && 'swh_queued' === $row['post_status'] ) {
+					$this->set_column( (int) $row['ID'], 'post_status', $status );
+					if ( '' !== $error ) {
+						$this->write_meta( (int) $row['ID'], '_swh_webhook_error', $error );
+					}
+				}
+			}
+		};
+		return $this->redeliver( $original );
+	}
+
+	public function test_a_resend_whose_copy_has_already_failed_does_not_say_the_next_run_delivers_it(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_failed', 'http_503' );
+
+		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
+		$this->assertSame( 'queued', $stop->payload['outcome'] );
+		$this->assertStringContainsString( 'already failed', $stop->payload['message'] );
+		$this->assertStringContainsString( 'HTTP 503', $stop->payload['message'] );
+		$this->assertStringContainsString( 'See the delivery log.', $stop->payload['message'] );
+		$this->assertStringNotContainsString( '..', $stop->payload['message'] );
+		$this->assertStringNotContainsString( 'next scheduled run', $stop->payload['message'] );
+	}
+
+	public function test_a_resend_whose_copy_failed_with_a_sentence_reason_has_no_double_full_stop(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_failed', 'interrupted' );
+
+		$this->assertStringContainsString( 'so the result is unknown. See the delivery log.', $stop->payload['message'] );
+		$this->assertStringNotContainsString( '..', $stop->payload['message'] );
+	}
+
+	public function test_a_resend_whose_copy_failed_without_a_reason_names_an_unknown_error(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_failed', '' );
+
+		$this->assertStringContainsString( 'already failed: unknown error. See the delivery log.', $stop->payload['message'] );
+		$this->assertStringNotContainsString( '..', $stop->payload['message'] );
+	}
+
+	public function test_a_resend_whose_copy_was_delivered_says_so(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_delivered' );
+
+		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
+		$this->assertSame( 'queued', $stop->payload['outcome'] );
+		$this->assertSame( 'The copy was delivered.', $stop->payload['message'] );
+	}
+
+	public function test_a_resend_whose_copy_is_being_sent_says_so(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_sending' );
+
+		$this->assertTrue( $stop->is_success, (string) ( $stop->payload['message'] ?? '' ) );
+		$this->assertSame( 'The copy is being sent now.', $stop->payload['message'] );
+	}
+
+	public function test_a_rate_limited_resend_sends_a_retry_after_header(): void {
+		$id = $this->finished();
+		for ( $i = 0; $i < 10; $i++ ) {
+			$this->redeliver( $id );
+		}
+		$sent = array();
+		WebhooksAjax::use_header_sender( function ( string $line ) use ( &$sent ): void {
+			$sent[] = $line;
+		} );
+
+		try {
+			$stop = $this->redeliver( $id );
+		} finally {
+			WebhooksAjax::use_header_sender( null );
+		}
+
+		$this->assertSame( 429, $stop->status );
+		$this->assertSame( array( 'Retry-After: ' . $stop->payload['retry_after'] ), $sent );
+	}
+
+	public function test_redeliver_failed_does_not_tell_the_admin_to_try_again(): void {
+		$id                  = $this->finished();
+		$this->insert_filter = fn() => false;
+
+		$stop = $this->redeliver( $id );
+
+		$this->assertSame( 'swh_webhook_redeliver_failed', $stop->payload['code'] );
+		$this->assertStringNotContainsString( 'Try again', $stop->payload['message'] );
+		$this->assertStringContainsString( 'delivery log', $stop->payload['message'] );
+	}
+
+	public function test_a_delivery_with_an_empty_event_is_presented_with_an_empty_event_string(): void {
+		$id = $this->finished();
+		update_post_meta( $id, '_swh_webhook_event', '' );
+
+		$row = array_column( $this->log_rows(), null, 'id' )[ $id ];
+
+		$this->assertSame( '', $row['event'] );
+		$this->assertIsString( $row['event'] );
 	}
 
 	public function test_resend_of_a_paused_webhook_explains_how_to_fix_it(): void {

@@ -65,14 +65,37 @@ function swh_enqueue_reporting_assets( $hook ) {
 		SWH_VERSION,
 		true
 	);
+	$swh_defs            = swh_get_defaults();
+	$swh_closed_status   = swh_get_string_option( 'swh_closed_status', is_string( $swh_defs['swh_closed_status'] ) ? $swh_defs['swh_closed_status'] : 'Closed' );
+	$swh_resolved_status = swh_get_string_option( 'swh_resolved_status', is_string( $swh_defs['swh_resolved_status'] ) ? $swh_defs['swh_resolved_status'] : 'Resolved' );
 	wp_localize_script(
 		'swh-reports',
 		'swhReports',
 		array(
-			'ajaxurl'  => admin_url( 'admin-ajax.php' ),
-			'ajaxUrl'  => admin_url( 'admin-ajax.php' ),
-			'nonce'    => wp_create_nonce( 'swh_report_data' ),
-			'inboxUrl' => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
+			'ajaxurl'      => admin_url( 'admin-ajax.php' ),
+			'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
+			'nonce'        => wp_create_nonce( 'swh_report_data' ),
+			'inboxUrl'     => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
+			// The Open KPI counts every status except these two (swh_report_kpi_data_query).
+			'doneStatuses' => array( $swh_closed_status, $swh_resolved_status ),
+			'i18n'         => array(
+				'opened'           => __( 'Opened', 'simple-wp-helpdesk' ),
+				'open'             => __( 'Open', 'simple-wp-helpdesk' ),
+				'delta_better'     => __( ' — better', 'simple-wp-helpdesk' ),
+				'delta_worse'      => __( ' — worse', 'simple-wp-helpdesk' ),
+				'delta_same'       => __( ' — no change', 'simple-wp-helpdesk' ),
+				'closed'           => __( 'Closed', 'simple-wp-helpdesk' ),
+				'loadError'        => __( 'Could not load report data.', 'simple-wp-helpdesk' ),
+				'requestFailed'    => __( 'Request failed.', 'simple-wp-helpdesk' ),
+				'serverError'      => __( 'Server error', 'simple-wp-helpdesk' ),
+				/* translators: %s: average CSAT rating out of 5, e.g. 4.3 */
+				'csat_value'       => __( '%s / 5', 'simple-wp-helpdesk' ),
+				/* translators: %d: number of CSAT ratings (singular form) */
+				'csat_count_one'   => _n( '%d rating', '%d ratings', 1, 'simple-wp-helpdesk' ),
+				/* translators: %d: number of CSAT ratings (plural form) */
+				'csat_count_other' => _n( '%d rating', '%d ratings', 2, 'simple-wp-helpdesk' ),
+				'csat_none'        => __( 'No ratings yet', 'simple-wp-helpdesk' ),
+			),
 		)
 	);
 
@@ -93,6 +116,8 @@ function swh_enqueue_reporting_assets( $hook ) {
 			}
 		}
 	}
+	// swh-reports renders the payloads reports-v2 fetches, so it loads first (#596).
+	$rv2_deps[] = 'swh-reports';
 	wp_enqueue_script(
 		'swh-reports-v2',
 		SWH_PLUGIN_URL . 'assets/dist/reports-v2.js',
@@ -166,15 +191,27 @@ function swh_render_reports_page() {
 				<svg class="swh-kpi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2zm.75 14.5h-1.5V11h1.5v5.5zm0-7h-1.5V8h1.5v1.5z"/></svg>
 				<div class="swh-skeleton swh-kpi-skeleton" id="swh-kpi-resolution-skeleton" aria-hidden="true"></div>
 				<div data-metric="resolution" aria-live="polite" aria-atomic="true"><p class="swh-kpi-value" id="swh-kpi-resolution" hidden>&mdash;</p></div>
-				<p class="swh-kpi-label"><?php esc_html_e( 'Avg. Resolution (30d)', 'simple-wp-helpdesk' ); ?></p>
+				<p class="swh-kpi-label"><?php esc_html_e( 'Avg. Resolution', 'simple-wp-helpdesk' ); ?></p>
 			</div>
 			<div class="swh-kpi-card swh-kpi-card--success">
 				<svg class="swh-kpi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
 				<div class="swh-skeleton swh-kpi-skeleton" id="swh-kpi-first-response-skeleton" aria-hidden="true"></div>
 				<div data-metric="first-response" aria-live="polite" aria-atomic="true"><p class="swh-kpi-value" id="swh-kpi-first-response" hidden>&mdash;</p></div>
-				<p class="swh-kpi-label"><?php esc_html_e( 'Avg. First Response (30d)', 'simple-wp-helpdesk' ); ?></p>
+				<p class="swh-kpi-label"><?php esc_html_e( 'Avg. First Response', 'simple-wp-helpdesk' ); ?></p>
+			</div>
+			<?php /* Shown whenever ratings exist in the range (JS un-hides it); rendered visible when CSAT is on. */ ?>
+			<?php $swh_csat_on = (bool) swh_get_option( 'portal', 'csat_enabled', true ); ?>
+			<div class="swh-kpi-card" id="swh-kpi-csat-card" data-csat-enabled="<?php echo $swh_csat_on ? '1' : '0'; ?>"<?php echo $swh_csat_on ? '' : ' hidden'; ?>>
+				<svg class="swh-kpi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
+				<div class="swh-skeleton swh-kpi-skeleton" id="swh-kpi-csat-skeleton" aria-hidden="true"></div>
+				<div data-metric="csat" aria-live="polite" aria-atomic="true">
+					<p class="swh-kpi-value" id="swh-kpi-csat" hidden>&mdash;</p>
+					<p class="swh-kpi-count" id="swh-kpi-csat-count" hidden></p>
+				</div>
+				<p class="swh-kpi-label"><?php esc_html_e( 'Satisfaction (CSAT)', 'simple-wp-helpdesk' ); ?></p>
 			</div>
 		</div>
+		<p id="swh-kpi-error" class="swh-chart-empty" role="alert" hidden></p>
 		<div class="swh-report-grid">
 			<div class="swh-report-card" id="swh-report-card-status" data-report-type="status_breakdown" data-filter-key="status" aria-busy="true">
 				<header class="swh-report-card-header">
@@ -189,7 +226,7 @@ function swh_render_reports_page() {
 			</div>
 			<div class="swh-report-card" id="swh-report-card-trend" data-report-type="weekly_trend" aria-busy="true">
 				<header class="swh-report-card-header">
-					<h2><?php esc_html_e( 'Weekly Trend (8 Weeks)', 'simple-wp-helpdesk' ); ?></h2>
+					<h2><?php esc_html_e( 'Weekly Trend', 'simple-wp-helpdesk' ); ?></h2>
 					<span class="swh-report-delta" data-delta-for="weekly_trend">—</span>
 				</header>
 				<div class="swh-skeleton swh-chart-skeleton" id="swh-chart-trend-skeleton" aria-hidden="true"></div>
@@ -198,14 +235,14 @@ function swh_render_reports_page() {
 			</div>
 			<div class="swh-report-card" data-report-type="avg_resolution_time">
 				<header class="swh-report-card-header">
-					<h2><?php esc_html_e( 'Avg. Resolution Time (30 Days)', 'simple-wp-helpdesk' ); ?></h2>
+					<h2><?php esc_html_e( 'Avg. Resolution Time', 'simple-wp-helpdesk' ); ?></h2>
 					<span class="swh-report-delta" data-delta-for="avg_resolution_time">—</span>
 				</header>
 				<p id="swh-avg-resolution" class="swh-stat-value">&mdash;</p>
 			</div>
 			<div class="swh-report-card" data-report-type="first_response_time">
 				<header class="swh-report-card-header">
-					<h2><?php esc_html_e( 'Avg. First Response Time (30 Days)', 'simple-wp-helpdesk' ); ?></h2>
+					<h2><?php esc_html_e( 'First Response Time', 'simple-wp-helpdesk' ); ?></h2>
 					<span class="swh-report-delta" data-delta-for="first_response_time">—</span>
 				</header>
 				<p id="swh-avg-first-response" class="swh-stat-value">&mdash;</p>

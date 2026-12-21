@@ -88,7 +88,7 @@ class FileProxyInvariantTest extends SourceScanTestCase {
 
 	public function test_path_traversal_blocked_via_realpath(): void {
 		$this->assertMatchesRegularExpression(
-			'/realpath\s*\(\s*\$file_path\s*\)/',
+			'/realpath\s*\(\s*\$decision\[\'path\'\]\s*\)/',
 			$this->function_body,
 			'swh_serve_file() must resolve the file path with realpath() before reading.'
 		);

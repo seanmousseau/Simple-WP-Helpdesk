@@ -67,17 +67,21 @@ class TechniciansController extends WP_REST_Controller {
 	public function index( $request ): WP_REST_Response {
 		unset( $request );
 
+		// 'fields' => 'all' is required: the instanceof \WP_User check below needs WP_User rows.
 		$users = get_users(
 			array(
 				'role__in' => array( 'administrator', 'technician' ),
 				'orderby'  => 'display_name',
 				'order'    => 'ASC',
-				'fields'   => array( 'ID', 'display_name' ),
+				'fields'   => 'all',
 			)
 		);
 
 		$out = array();
 		foreach ( $users as $u ) {
+			if ( ! $u instanceof \WP_User ) {
+				continue;
+			}
 			$out[] = array(
 				'id'   => (int) $u->ID,
 				'name' => (string) $u->display_name,

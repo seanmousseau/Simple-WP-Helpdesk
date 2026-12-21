@@ -4,6 +4,7 @@
 	--swh-color-primary-dark:  #005177;
 	--swh-color-danger:        #dc3232;
 	--swh-color-danger-dark:   #a02222;
+	--swh-color-danger-text:   #d63638;  /* red text on a light surface: the "Reset to default" link; dark blocks lift it */
 	--swh-color-success-bg:    #d4edda;
 	--swh-color-success-bd:    #c3e6cb;
 	--swh-color-success-text:  #155724;
@@ -37,6 +38,7 @@
 	--swh-color-note-bg-hover:  #d4a017;  /* internal note button hover background */
 	--swh-color-note-bd-hover:  #b38800;  /* internal note button hover border */
 	--swh-color-warning:        #d97706;  /* solid amber — KPI warning card, danger zone icons */
+	--swh-color-warning-ui:     #b86e00;  /* amber for a 3px UI edge (toast border): 3.50:1 on #f0f0f1, 3.99:1 on #fff, 3.67:1 on #1e293b */
 	--swh-color-danger-surface: #fef2f2;  /* light red surface — settings danger zone background */
 	--swh-color-on-solid:       #fff;     /* text on solid-color backgrounds (badges, buttons) */
 
@@ -140,9 +142,16 @@
 		--swh-color-border-subtle:  #475569;
 		--swh-color-text:           #f1f5f9;  /* slate-100: 16:1 on #0F172A */
 		--swh-color-text-secondary: #94a3b8;  /* slate-400: 4.6:1 on #1E293B */
-		--swh-color-muted:          #64748b;  /* slate-500 */
+		--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
+		--swh-color-danger-text:   #fca5a5;  /* red-300: >= 4.5:1 on #1E293B, #0F172A and the #1E3A5F tinted rows (red-400 was 4.16:1 there) */
 		--swh-color-primary:        #818cf8;  /* indigo-400: sufficient contrast on dark bg */
 		--swh-color-track:          #334155;
+	}
+	/* Real dark surface for the wrapper (#596); `light` keeps the escape hatch. */
+	.swh-helpdesk-wrapper:not([data-swh-theme="light"]) {
+		background:    var( --swh-color-bg );
+		padding:       var( --swh-space-lg );
+		border-radius: var( --swh-radius-md );
 	}
 }
 
@@ -157,9 +166,13 @@
 	--swh-color-border-subtle:  #475569;
 	--swh-color-text:           #f1f5f9;
 	--swh-color-text-secondary: #94a3b8;
-	--swh-color-muted:          #64748b;
+	--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
+	--swh-color-danger-text:   #fca5a5;  /* red-300: >= 4.5:1 on #1E293B, #0F172A and the #1E3A5F tinted rows (red-400 was 4.16:1 there) */
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
+	background:                 var( --swh-color-bg );
+	padding:                    var( --swh-space-lg );
+	border-radius:              var( --swh-radius-md );
 }
 
 /* ── Light mode escape hatch — add data-swh-theme="light" to override dark ─ */
@@ -174,6 +187,7 @@
 	--swh-color-text:           #333;
 	--swh-color-text-secondary: #555;
 	--swh-color-muted:          #767676;
+	--swh-color-danger-text:   #d63638;
 	--swh-color-primary:        #0073aa;
 	--swh-color-track:          #e0e0e0;
 }
@@ -260,7 +274,8 @@ body.swh-helpdesk-admin.swh-admin-theme-dark {
 	--swh-color-border-subtle:  #475569;
 	--swh-color-text:           #f1f5f9;
 	--swh-color-text-secondary: #94a3b8;
-	--swh-color-muted:          #64748b;
+	--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
+	--swh-color-danger-text:   #fca5a5;  /* red-300: >= 4.5:1 on #1E293B, #0F172A and the #1E3A5F tinted rows (red-400 was 4.16:1 there) */
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
 }

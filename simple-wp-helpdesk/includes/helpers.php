@@ -131,6 +131,81 @@ function swh_get_defaults() {
 }
 
 /**
+ * Returns the email templates the "Send Test Email" picker can send.
+ *
+ * Maps a template slug to its label and the option keys that hold its subject and body.
+ * The slug is the only value the test-email handler accepts from the request, and this
+ * registry is the whitelist that turns it into option keys.
+ *
+ * @since 4.2.3
+ * @return array<string, array{label: string, subject: string, body: string}> Slug => label and option-key pair.
+ */
+function swh_get_email_template_registry(): array {
+	$labels   = array(
+		'user_new'          => __( 'Client: ticket received', 'simple-wp-helpdesk' ),
+		'user_reply'        => __( 'Client: new reply', 'simple-wp-helpdesk' ),
+		'user_status'       => __( 'Client: status updated', 'simple-wp-helpdesk' ),
+		'user_reply_status' => __( 'Client: reply and status updated', 'simple-wp-helpdesk' ),
+		'user_resolved'     => __( 'Client: ticket resolved', 'simple-wp-helpdesk' ),
+		'user_reopen'       => __( 'Client: ticket re-opened', 'simple-wp-helpdesk' ),
+		'user_autoclose'    => __( 'Client: ticket auto-closed', 'simple-wp-helpdesk' ),
+		'user_closed'       => __( 'Client: ticket closed', 'simple-wp-helpdesk' ),
+		'user_lookup'       => __( 'Client: ticket lookup links', 'simple-wp-helpdesk' ),
+		'user_merged'       => __( 'Client: ticket merged', 'simple-wp-helpdesk' ),
+		'admin_new'         => __( 'Admin: new ticket', 'simple-wp-helpdesk' ),
+		'admin_reply'       => __( 'Admin: client reply', 'simple-wp-helpdesk' ),
+		'admin_reopen'      => __( 'Admin: ticket re-opened by client', 'simple-wp-helpdesk' ),
+		'admin_closed'      => __( 'Admin: ticket closed by client', 'simple-wp-helpdesk' ),
+		'admin_sla_breach'  => __( 'Admin: SLA breach alert', 'simple-wp-helpdesk' ),
+		'assigned'          => __( 'Staff: ticket assigned', 'simple-wp-helpdesk' ),
+	);
+	$registry = array();
+	foreach ( $labels as $slug => $label ) {
+		$registry[ $slug ] = array(
+			'label'   => $label,
+			'subject' => 'swh_em_' . $slug . '_sub',
+			'body'    => 'swh_em_' . $slug . '_body',
+		);
+	}
+	return $registry;
+}
+
+/**
+ * Returns the fake ticket data the test email fills a template with.
+ *
+ * Covers every placeholder any default template uses. All values are sample data
+ * (example.com / example.test addresses); nothing is read from a real ticket. The
+ * `email` key is left for the caller, which sets it to the recipient.
+ *
+ * @since 4.2.3
+ * @param string $slug Template slug from {@see swh_get_email_template_registry()}.
+ * @return array<string, string> Placeholder => sample value; empty for an unknown slug.
+ */
+function swh_get_email_test_data( string $slug ): array {
+	if ( ! isset( swh_get_email_template_registry()[ $slug ] ) ) {
+		return array();
+	}
+	$defs = swh_get_defaults();
+	return array(
+		'name'              => __( 'Test Client', 'simple-wp-helpdesk' ),
+		'email'             => '',
+		'ticket_id'         => 'TKT-0001',
+		'title'             => __( 'Test Ticket — email configuration check', 'simple-wp-helpdesk' ),
+		'status'            => swh_get_string_option( 'swh_default_status', is_string( $defs['swh_default_status'] ) ? $defs['swh_default_status'] : 'Open' ),
+		'priority'          => swh_get_string_option( 'swh_default_priority', is_string( $defs['swh_default_priority'] ) ? $defs['swh_default_priority'] : 'Medium' ),
+		'message'           => __( 'This is a test message sent from Simple WP Helpdesk settings to verify email delivery.', 'simple-wp-helpdesk' ),
+		'ticket_url'        => home_url( '/' ),
+		'admin_url'         => admin_url( 'edit.php?post_type=helpdesk_ticket' ),
+		'autoclose_days'    => (string) swh_get_int_option( 'swh_autoclose_days', 3 ),
+		'ticket_links'      => "https://example.test/support/?ticket=TKT-0001\nhttps://example.test/support/?ticket=TKT-0002",
+		'sla_count'         => '2',
+		'sla_list'          => "TKT-0001 — Test Ticket one (overdue 3h)\nTKT-0002 — Test Ticket two (overdue 1h)",
+		'target_ticket_id'  => 'TKT-0002',
+		'target_ticket_url' => home_url( '/' ),
+	);
+}
+
+/**
  * Read a SWH setting from grouped storage.
  *
  * Reads `swh_settings_<group>` (an array option introduced in v4.0.0 #356)
@@ -198,7 +273,7 @@ function swh_set_option( string $group, string $key, $value ): bool {
  *
  * @since 4.0.0
  * @param array<mixed> $deps Raw dependency list from the asset manifest.
- * @return array<int, string> Filtered to only registered handles.
+ * @return list<non-empty-string> Filtered to only registered handles.
  */
 function swh_filter_known_script_deps( array $deps ): array {
 	$out = array();
@@ -234,9 +309,9 @@ function swh_jsx_runtime_polyfill_register(): void {
 	if ( wp_script_is( 'react-jsx-runtime', 'registered' ) ) {
 		return; // WP 6.6+ — native runtime present.
 	}
-	// Empty src — WP treats this as a virtual handle that just holds inline
-	// scripts and propagates the wp-element dep.
-	wp_register_script( 'react-jsx-runtime', '', array( 'wp-element' ), SWH_VERSION, true );
+	// `false` src — WP's documented virtual handle: it holds inline scripts and
+	// propagates the wp-element dep without loading a file.
+	wp_register_script( 'react-jsx-runtime', false, array( 'wp-element' ), SWH_VERSION, true );
 	$polyfill = <<<'JS'
 ( function () {
     if ( window.ReactJSXRuntime || ! ( window.wp && window.wp.element ) ) return;
@@ -258,6 +333,29 @@ JS;
 }
 add_action( 'init', 'swh_jsx_runtime_polyfill_register', 1 );
 add_action( 'admin_init', 'swh_jsx_runtime_polyfill_register', 1 );
+
+/**
+ * Fires a ticket lifecycle action: at once, or after the commit of a versioned write.
+ *
+ * Inside `TicketTransaction::run()` for this ticket the action is queued and runs after the whole change is stored, in
+ * the order it was raised, so a listener sees every field of the write. A listener that throws stops the replay and the
+ * exception propagates (the data is committed). A rolled-back write fires nothing. Outside a versioned write this is
+ * `do_action( $tag, $ticket_id, ...$args )`.
+ *
+ * @since 4.2.3
+ * @no-named-arguments
+ * @param non-empty-string $tag       Action name.
+ * @param int              $ticket_id Ticket post ID (the first argument of the action).
+ * @param mixed            ...$args   The other arguments of the action.
+ * @return void
+ */
+function swh_do_ticket_action( string $tag, int $ticket_id, mixed ...$args ): void {
+	if ( \SWH\Concurrency\TicketTransaction::deferring( $ticket_id ) ) {
+		\SWH\Concurrency\TicketTransaction::defer( $tag, array_merge( array( $ticket_id ), $args ) );
+		return;
+	}
+	do_action( $tag, $ticket_id, ...$args );
+}
 
 /**
  * Updates a ticket's status meta and fires the appropriate lifecycle actions.
@@ -304,7 +402,7 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	 * @param string $old_status Previous status label.
 	 * @param string $new_status New status label.
 	 */
-	do_action( 'swh_ticket_status_changed', $ticket_id, $old_status, $new_status );
+	swh_do_ticket_action( 'swh_ticket_status_changed', $ticket_id, $old_status, $new_status );
 
 	$defs            = swh_get_defaults();
 	$closed_default  = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
@@ -322,8 +420,11 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 * @param int    $ticket_id       Ticket post ID.
 		 * @param string $previous_status Status the ticket transitioned from.
 		 */
-		do_action( 'swh_ticket_closed', $ticket_id, $old_status );
+		swh_do_ticket_action( 'swh_ticket_closed', $ticket_id, $old_status );
 	} elseif ( $was_closed && ! $is_closed ) {
+		if ( $ticket_id > 0 ) {
+			delete_post_meta( $ticket_id, '_ticket_csat' ); // The rating belongs to one closure.
+		}
 		/**
 		 * Fires when a ticket transitions from a closed status to a non-closed status.
 		 *
@@ -331,8 +432,25 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 * @param int    $ticket_id       Ticket post ID.
 		 * @param string $previous_status Status the ticket transitioned from.
 		 */
-		do_action( 'swh_ticket_reopened', $ticket_id, $old_status );
+		swh_do_ticket_action( 'swh_ticket_reopened', $ticket_id, $old_status );
 	}
+}
+
+/**
+ * Tells whether a stored `_is_internal_note` value marks a note as staff-only.
+ *
+ * One rule for every client-facing reader, the same as swh_client_visible_reply_sql(): only
+ * '', '0' (and 0, false, null) mean public; any other value, a list included, is internal.
+ *
+ * @since 4.2.3
+ * @param mixed $value Value of the `_is_internal_note` comment meta.
+ * @return bool True when the note must not be shown to a client.
+ */
+function swh_is_internal_note_flag( $value ): bool {
+	if ( null === $value || is_scalar( $value ) ) {
+		return ! in_array( (string) $value, array( '', '0' ), true );
+	}
+	return true;
 }
 
 /**
@@ -411,7 +529,7 @@ function swh_get_all_option_keys() {
  *
  * Lower case (multibyte aware, so `Открыт`, `Élevée` and `Überfällig` work), and every
  * run of spaces, hyphens and underscores becomes one underscore. The inbox JavaScript
- * builds the same key (`toLowerCase()` and `/[\s_-]+/g`). Text that is not valid UTF-8
+ * builds the same key (`toLowerCase()`, `ς` to `σ`, and `/[\s_-]+/g`). Text that is not valid UTF-8
  * gives an empty string, which matches nothing.
  *
  * @since 4.2.0
@@ -423,7 +541,9 @@ function swh_normalize_label( string $label ): string {
 		return '';
 	}
 	// Without mbstring only ASCII capitals are lowered; the rest must then match exactly.
-	$lower      = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	$lower = function_exists( 'mb_strtolower' ) ? mb_strtolower( $label, 'UTF-8' ) : strtolower( $label );
+	// Greek final sigma: PHP versions and cases differ on ς against σ, so fold it (not MB_CASE_FOLD: that maps ß to ss).
+	$lower      = str_replace( 'ς', 'σ', $lower );
 	$normalized = preg_replace( '/[\s_-]+/u', '_', $lower );
 	return is_string( $normalized ) ? $normalized : '';
 }
@@ -943,6 +1063,41 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
 }
 
 /**
+ * The ID of the comment `swh_merge_tickets()` is moving right now (0 when none).
+ *
+ * @since 4.2.3
+ * @param int|null $set New value, or null to only read.
+ * @return int
+ */
+function swh_moving_comment_id( ?int $set = null ): int {
+	static $id = 0;
+	if ( null !== $set ) {
+		$id = $set;
+	}
+	return $id;
+}
+
+/**
+ * `wp_update_comment_data` callback used while a merge moves a comment: puts back the
+ * stored content so kses cannot strip HTML that was allowed when it was first saved.
+ * Acts only on the comment being moved.
+ *
+ * @since 4.2.3
+ * @param mixed $data   Comment data about to be saved (unslashed).
+ * @param mixed $stored The comment as currently stored (slashed by core).
+ * @return mixed
+ */
+function swh_keep_stored_comment_content( $data, $stored ) {
+	$moving = swh_moving_comment_id();
+	if ( $moving > 0 && is_array( $data ) && is_array( $stored ) && isset( $stored['comment_ID'], $stored['comment_content'] ) && (int) $stored['comment_ID'] === $moving ) {
+		// Core hands over the stored row slashed (it slashes the row, then unslashes the merged
+		// data), so unslash it to match $data.
+		$data['comment_content'] = is_string( $stored['comment_content'] ) ? wp_unslash( $stored['comment_content'] ) : $data['comment_content'];
+	}
+	return $data;
+}
+
+/**
  * Merges source ticket into target ticket.
  *
  * Moves all helpdesk_reply comments from source to target, consolidates attachment
@@ -955,7 +1110,7 @@ function swh_apply_assignment_rules( int $ticket_id ): void {
  * @return bool True on success, false if either post is invalid or both are the same.
  */
 function swh_merge_tickets( int $source_id, int $target_id ): bool {
-	if ( $source_id === $target_id ) {
+	if ( $source_id < 1 || $target_id < 1 || $source_id === $target_id ) {
 		return false;
 	}
 	$source = get_post( $source_id );
@@ -992,7 +1147,7 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		}
 		$comment_id = (int) $comment->comment_ID;
 		$internal   = get_comment_meta( $comment_id, '_is_internal_note', true );
-		if ( is_scalar( $internal ) && ! in_array( (string) $internal, array( '', '0' ), true ) ) {
+		if ( swh_is_internal_note_flag( $internal ) ) {
 			continue;
 		}
 		$reply_files = get_comment_meta( $comment_id, '_attachments', true );
@@ -1022,16 +1177,32 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		}
 	}
 
-	foreach ( $comments as $comment ) {
-		if ( ! $comment instanceof WP_Comment ) {
-			continue;
+	// wp_update_comment() runs the content through kses again, which strips the HTML of
+	// replies and notes written by staff without unfiltered_html. The text was filtered
+	// when it was first stored, so while one comment moves, put its stored content back.
+	// The callback touches only the comment being moved and is always removed again.
+	add_filter( 'wp_update_comment_data', 'swh_keep_stored_comment_content', 10, 2 );
+	try {
+		foreach ( $comments as $comment ) {
+			if ( ! $comment instanceof WP_Comment ) {
+				continue;
+			}
+			swh_moving_comment_id( (int) $comment->comment_ID );
+			$result = wp_update_comment(
+				array(
+					'comment_ID'      => $comment->comment_ID,
+					'comment_post_ID' => $target_id,
+				)
+			);
+			// Stop before the notes and before the source is closed. Comments that already
+			// moved stay on the target; a retry finds only the rest still on the source.
+			if ( false === $result || is_wp_error( $result ) ) {
+				return false;
+			}
 		}
-		wp_update_comment(
-			array(
-				'comment_ID'      => $comment->comment_ID,
-				'comment_post_ID' => $target_id,
-			)
-		);
+	} finally {
+		swh_moving_comment_id( 0 );
+		remove_filter( 'wp_update_comment_data', 'swh_keep_stored_comment_content', 10 );
 	}
 
 	// Merge root-level attachment URLs (files attached to the ticket, not to a reply comment).
@@ -1052,7 +1223,7 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 	$target_names = get_post_meta( $target_id, '_swh_attachment_orignames', true );
 	if ( is_array( $source_names ) && ! empty( $source_names ) ) {
 		$merged = is_array( $target_names ) ? array_merge( $target_names, $source_names ) : $source_names;
-		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', $merged ) && $moved ) {
+		if ( false !== update_post_meta( $target_id, '_swh_attachment_orignames', wp_slash( $merged ) ) && $moved ) {
 			delete_post_meta( $source_id, '_swh_attachment_orignames' );
 		}
 	}
@@ -1164,7 +1335,7 @@ function swh_get_unread_reply_count(): int {
 			'no_found_rows'  => true,
 		)
 	);
-	$count = count( $query->posts );
+	$count = is_array( $query->posts ) ? count( $query->posts ) : 0;
 	if ( ! $restricted ) {
 		set_transient( 'swh_unread_count', $count, 5 * MINUTE_IN_SECONDS );
 	}
@@ -1212,6 +1383,30 @@ function swh_is_rate_limited( $action, $ttl = 30 ) {
 	$held[ $key ]                     = $expires;
 	$GLOBALS['_swh_held_rate_limits'] = $held;
 	return false;
+}
+
+/**
+ * Tells whether a reply or note body is longer than a comment can hold.
+ *
+ * Counts bytes, not characters: the limit is the size of a MySQL `TEXT` column, and
+ * non-Latin text uses more than one byte per character.
+ *
+ * @since 4.2.3
+ * @param string $content Reply or note body, as it would be stored.
+ * @return bool True when the body is over `SWH_REPLY_MAX_BYTES`.
+ */
+function swh_reply_too_long( string $content ): bool {
+	return strlen( $content ) > SWH_REPLY_MAX_BYTES;
+}
+
+/**
+ * Message shown for a reply or note that is over the length limit.
+ *
+ * @since 4.2.3
+ * @return string
+ */
+function swh_reply_too_long_message(): string {
+	return __( 'This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character.', 'simple-wp-helpdesk' );
 }
 
 /**
@@ -1301,8 +1496,7 @@ if ( ! function_exists( 'swh_admin_color_is_dark' ) ) {
 	 */
 	function swh_admin_color_is_dark() {
 		// v4.0.0: admin_theme setting overrides the auto-detect.
-		// Default 'light' — the dark variant of the Violet theme is incomplete
-		// and produces visual issues on the inbox; opt-in only until v4.1.
+		// Default 'light'; 'dark' and 'auto' opt in.
 		$setting = swh_get_string_option( 'swh_admin_theme', 'light' );
 		if ( 'light' === $setting ) {
 			return false;
@@ -1346,8 +1540,7 @@ if ( ! function_exists( 'swh_enqueue_toast_script' ) ) {
 			$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 			if ( is_array( $asset ) ) {
 				if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
-					// Keep only string dependency handles to satisfy wp_enqueue_script's signature.
-					$deps = array_values( array_filter( $asset['dependencies'], 'is_string' ) );
+					$deps = swh_filter_known_script_deps( $asset['dependencies'] );
 				}
 				if ( isset( $asset['version'] ) && is_string( $asset['version'] ) ) {
 					$version = $asset['version'];
@@ -1453,11 +1646,12 @@ function swh_fire_ticket_created( int $ticket_id, array $data = array() ): void 
 	$payload = $data + $read;
 
 	/**
-	 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
-	 *
-	 * Fires once per ticket from the public form, the admin editor and the REST API.
-	 * A ticket first saved as a draft in wp-admin fires at that first save, not when it
-	 * is published later (see docs/hooks.md).
+	 * Fires once for each new ticket, whatever its source, after the ticket's identity
+	 * (UID, portal token) and default status and priority are saved. From the public form
+	 * it also fires after attachments are stored, assignment rules are applied and the
+	 * confirmation emails are sent; tickets created in wp-admin or through REST have no
+	 * such guarantee (see docs/hooks.md). A ticket first saved as a draft in wp-admin
+	 * fires at that first save, not when it is published later.
 	 *
 	 * @since 2.1.0
 	 * @since 4.2.0 Also fires for tickets created in wp-admin and through REST v1.

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SWH\Rest;
 
+use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
 use WP_REST_Controller;
 use WP_REST_Request;
@@ -246,13 +247,33 @@ class TicketController extends WP_REST_Controller {
 		try {
 			return TicketVersion::claim( $id, $expected );
 		} catch ( \RuntimeException $e ) {
-			return new WP_REST_Response(
-				array(
-					'error'   => 'version_unavailable',
-					'message' => __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ),
-				),
-				500
-			);
+			return $this->version_unavailable( __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ) );
+		}
+	}
+
+	/** The 500 for a database failure on the version: never a conflict, so the client does not retry it as a lost race. */
+	private function version_unavailable( string $message ): WP_REST_Response {
+		return new WP_REST_Response(
+			array(
+				'error'   => 'version_unavailable',
+				'message' => $message,
+			),
+			500
+		);
+	}
+
+	/**
+	 * Compare the ticket version without taking it (a patch that changes nothing).
+	 *
+	 * @param int $id       Ticket post ID.
+	 * @param int $expected The version the client read.
+	 * @return bool|WP_REST_Response True when it matches, false when stale, or the 500 response when the database failed (never a conflict).
+	 */
+	private function check_version( int $id, int $expected ) {
+		try {
+			return TicketVersion::check( $id, $expected );
+		} catch ( \RuntimeException $e ) {
+			return $this->version_unavailable( __( 'The ticket could not be read. Please try again.', 'simple-wp-helpdesk' ) );
 		}
 	}
 
@@ -318,36 +339,50 @@ class TicketController extends WP_REST_Controller {
 				400
 			);
 		}
-		$taken = $changes ? $this->claim_version( $id, $expected_version ) : TicketVersion::check( $id, $expected_version );
-		if ( $taken instanceof WP_REST_Response ) {
-			return $taken;
+		if ( ! $changes ) {
+			$taken = $this->check_version( $id, $expected_version );
+			if ( $taken instanceof WP_REST_Response ) {
+				return $taken;
+			}
+			if ( ! $taken ) {
+				return $this->version_conflict( $request );
+			}
+			$this->write_patch( $id, $patch, $_field_patch, $tags );
+			return $this->get_item( $request );
 		}
-		if ( ! $taken ) {
+		// The claim and the writes commit together; run() releases the claim when they are done.
+		try {
+			$outcome = TicketTransaction::run(
+				$id,
+				$expected_version,
+				function () use ( $id, $patch, $_field_patch, $tags ): void {
+					$this->write_patch( $id, $patch, $_field_patch, $tags );
+				}
+			);
+		} catch ( \RuntimeException $e ) {
+			return $this->version_unavailable( __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ) );
+		}
+		if ( ! $outcome['won'] ) {
 			return $this->version_conflict( $request );
 		}
-		try {
-			return $this->write_patch( $request, $id, $patch, $_field_patch, $tags );
-		} finally {
-			TicketVersion::release( $id );
-		}
+		return $this->get_item( $request );
 	}
 
 	/**
 	 * The writes of a drawer PATCH, after the version was taken or compared.
 	 *
-	 * @param WP_REST_Request     $request      Request object.
 	 * @param int                 $id           Ticket post ID.
 	 * @param array<mixed>        $patch        The raw patch.
 	 * @param array<string,mixed> $_field_patch Fields for the helper.
 	 * @param string[]|null       $tags         Tags to set, or null.
 	 */
-	private function write_patch( WP_REST_Request $request, int $id, array $patch, array $_field_patch, ?array $tags ): WP_REST_Response {
+	private function write_patch( int $id, array $patch, array $_field_patch, ?array $tags ): void {
 		// v4.1.0 Phase 3: status/priority/assignee mutations route through the
 		// context-neutral helper. Single mutation choke point for all callers
 		// (admin save, internal REST, public REST v1).
 		// One bump per request, and only when a stored value really changed (tags included).
-		$fields_before  = swh_ticket_fields_snapshot( $id );
-		$version_before = TicketVersion::current( $id );
+		$fields_before = swh_ticket_fields_snapshot( $id );
+		$bumps_before  = TicketVersion::bumps_so_far( $id ); // After the claim, right before the write.
 		if ( ! empty( $_field_patch ) ) {
 			swh_update_ticket_fields(
 				$id,
@@ -358,7 +393,7 @@ class TicketController extends WP_REST_Controller {
 				)
 			);
 		}
-		if ( ! empty( $patch['mark_read'] ) ) {
+		if ( $id > 0 && ! empty( $patch['mark_read'] ) ) {
 			// Drawer dispatches this after rendering the unread indicator so the
 			// operator gets a brief visual cue before the badge clears. No
 			// version bump — clearing the read-state is not a content change
@@ -369,9 +404,7 @@ class TicketController extends WP_REST_Controller {
 			wp_set_post_terms( $id, $tags, 'helpdesk_category', false );
 		}
 		// swh_set_ticket_status() bumps inside; the helper adds nothing then.
-		swh_bump_version_if_fields_changed( $id, $fields_before, $version_before );
-
-		return $this->get_item( $request );
+		swh_bump_version_if_fields_changed( $id, $fields_before, $bumps_before );
 	}
 
 	/**
@@ -412,6 +445,18 @@ class TicketController extends WP_REST_Controller {
 		$post = get_post( $id );
 		if ( ! $post || 'helpdesk_ticket' !== $post->post_type ) {
 			return new WP_REST_Response( array( 'error' => 'not_found' ), 404 );
+		}
+
+		// Refused before anything is uploaded or the version is claimed.
+		// Measured as the helper stores it (wp_kses_post can lengthen the text).
+		if ( swh_reply_too_long( wp_kses_post( $body ) ) ) {
+			return new WP_REST_Response(
+				array(
+					'error'   => 'reply_too_long',
+					'message' => swh_reply_too_long_message(),
+				),
+				400
+			);
 		}
 
 		// Upload first so the reply helper stores the files before it fires
@@ -611,7 +656,7 @@ class TicketController extends WP_REST_Controller {
 			$author      = $author_id > 0 ? get_userdata( $author_id ) : null;
 			$comment_id  = (int) $c->comment_ID;
 			$meta_raw    = get_comment_meta( $comment_id, '_is_internal_note', true );
-			$is_internal = is_string( $meta_raw ) && '1' === $meta_raw;
+			$is_internal = \swh_is_internal_note_flag( $meta_raw );
 
 			$attach_raw   = get_comment_meta( $comment_id, '_attachments', true );
 			$attach_orig  = get_comment_meta( $comment_id, '_swh_reply_orignames', true );

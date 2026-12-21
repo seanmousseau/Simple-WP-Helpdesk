@@ -2,11 +2,11 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Simple WP Helpdesk REST API",
-    "version": "4.2.2",
+    "version": "4.2.3",
     "description": "Public REST API for the [Simple WP Helpdesk](https://github.com/seanmousseau/Simple-WP-Helpdesk)\nWordPress plugin (`swh/v1` namespace).\n\nAll authenticated endpoints accept a custom bearer API key (Settings \u2192\nIntegrations \u2192 API Keys, format `swhk_<32 chars>`). Logged-in WordPress\nusers with `edit_posts` are also accepted transparently \u2014 including\nsessions established by WordPress core's Application Passwords feature.\nA single public endpoint (`/settings/public`) requires no auth.\n\nEvery successful response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`,\nand `X-RateLimit-Reset` headers. Over-limit responses also include\n`Retry-After`. List endpoints add `X-WP-Total` + `X-WP-TotalPages`.\n\nError envelope is uniform across the namespace: `{ code, message, data }`\nwhere `data.status` mirrors the HTTP status code.\n",
     "license": {
-      "name": "GPL-2.0-or-later",
-      "identifier": "GPL-2.0-or-later"
+      "name": "AGPL-3.0-or-later",
+      "identifier": "AGPL-3.0-or-later"
     },
     "contact": {
       "name": "Simple WP Helpdesk",
@@ -467,7 +467,7 @@
           "Replies"
         ],
         "summary": "Append a reply",
-        "description": "Inserts a `helpdesk_reply` comment via the canonical\n`swh_insert_helpdesk_reply()` helper (invariant #20). Requires `write`\nscope. Set `is_internal_note=true` to file a staff-only note.\n",
+        "description": "Inserts a `helpdesk_reply` comment via the canonical\n`swh_insert_helpdesk_reply()` helper (invariant #20). Requires `write`\nscope. Set `is_internal_note=true` to file a staff-only note. A body over\n64 KB (65,535 bytes, counted in bytes, not characters) answers 400 with\n`data.errors.body`; nothing is stored.\n",
         "operationId": "createReply",
         "requestBody": {
           "required": true,
@@ -920,6 +920,18 @@
                     "status": 400,
                     "errors": {
                       "requester_email": "A valid requester_email is required."
+                    }
+                  }
+                }
+              },
+              "reply-too-long": {
+                "value": {
+                  "code": "swh_rest_validation_failed",
+                  "message": "Validation failed.",
+                  "data": {
+                    "status": 400,
+                    "errors": {
+                      "body": "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
                     }
                   }
                 }

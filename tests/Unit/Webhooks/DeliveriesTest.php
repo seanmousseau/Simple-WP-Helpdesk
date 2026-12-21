@@ -253,6 +253,24 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'], 'A full queue says nothing about the receiver.' );
 	}
 
+	public function test_a_queue_full_refusal_that_a_pause_marked_meanwhile_is_not_announced(): void {
+		$this->fill_queue( $this->sub['id'], 1000 );
+		$fired                  = false;
+		$this->db->before_query = function ( string $sql ) use ( &$fired ): void {
+			// The first result write for the new row: the webhook is paused right then.
+			if ( ! $fired && str_starts_with( $sql, 'UPDATE wp_postmeta' ) && str_contains( $sql, '_swh_webhook_error' ) ) {
+				$fired = true;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'subscription_paused' WHERE meta_key = '_swh_webhook_error' AND post_id = (SELECT MAX(ID) FROM wp_posts)" );
+			}
+		};
+
+		$id = $this->enqueue( 'ticket.closed' );
+
+		$this->assertTrue( $fired, 'Setup: the pause landed inside the refusal.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ), 'A delivery a pause failed is not announced.' );
+	}
+
 	private function fill_queue( string $subscription_id, int $count ): void {
 		for ( $i = 0; $i < $count; $i++ ) {
 			$this->seed_delivery( 'swh_queued', $subscription_id );
@@ -505,6 +523,28 @@ final class DeliveriesTest extends TestCase {
 		$this->assertContains( $id, Deliveries::due( $now + 302, 10 ) );
 	}
 
+	public function test_a_pause_mark_landing_during_a_reclaim_is_kept_and_the_delivery_is_not_requeued(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$now   = time();
+		$fired = false;
+		$read  = false;
+		// The reclaim reads the mark (none yet); the webhook is paused at the next statement, before its error is written.
+		$this->db->before_query = function ( string $sql ) use ( &$fired, &$read, $id ): void {
+			if ( $read && ! $fired ) {
+				$fired = true;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'subscription_paused' WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+			}
+			$read = $read || str_contains( $sql, 'SELECT EXISTS' );
+		};
+
+		Deliveries::reclaim_stale( $now + 302 );
+
+		$this->assertTrue( $fired, 'Setup: the mark landed inside the reclaim.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+		$this->assertNotContains( $id, Deliveries::due( $now + 400, 10 ) );
+	}
+
 	public function test_stale_delivery_on_last_attempt_fails_as_interrupted(): void {
 		$id = $this->enqueue();
 		$this->write_meta( $id, '_swh_webhook_attempts', 5 );
@@ -714,6 +754,44 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 0, array() ), array( Subscriptions::state( $this->sub['id'] )['failures'], $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 
+	public function test_is_abandoned_sees_a_pause_row_whichever_error_row_comes_first(): void {
+		$id = $this->enqueue();
+		$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'http_500' WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+		$this->db->pdo->exec( "INSERT INTO wp_postmeta ( post_id, meta_key, meta_value ) VALUES ( $id, '_swh_webhook_error', 'subscription_paused' )" );
+
+		$this->assertTrue( Deliveries::is_abandoned( $id ), 'Any error row holding the pause code counts, as not_paused_sql() reads it.' );
+	}
+
+	public function test_is_abandoned_is_false_when_the_read_fails(): void {
+		$id = $this->enqueue();
+		$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'subscription_paused' WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'SELECT EXISTS' );
+
+		$this->assertFalse( Deliveries::is_abandoned( $id ), 'A read that failed is never read as a pause.' );
+	}
+
+	public function test_a_pause_marks_the_delivery_in_flight_without_a_second_error_row(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+
+		$this->assertTrue( Deliveries::mark_sending_paused( $this->sub['id'] ) );
+		$this->assertTrue( Deliveries::mark_sending_paused( $this->sub['id'] ) );
+
+		$rows = $this->db->pdo->query( "SELECT meta_value FROM wp_postmeta WHERE post_id = $id AND meta_key = '_swh_webhook_error'" )->fetchAll( \PDO::FETCH_COLUMN );
+		$this->assertSame( array( 'subscription_paused' ), $rows );
+	}
+
+	public function test_a_pause_mark_does_not_touch_a_delivery_that_already_left_sending(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		Deliveries::mark_sending_paused( $this->sub['id'] );
+
+		$this->assertSame( '', $this->meta( $id, 'error' ) );
+	}
+
 	public function test_abandon_leaves_a_ping_alone(): void {
 		$id = Deliveries::open_ping( $this->sub, time(), array() );
 
@@ -725,9 +803,9 @@ final class DeliveriesTest extends TestCase {
 	public function test_abandon_reports_what_it_could_not_do(): void {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
-		$this->meta_write_fails = fn() => true;
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'UPDATE wp_postmeta' ) && str_contains( $sql, "'swh_sending'" );
 		$this->assertFalse( Deliveries::abandon( $this->sub['id'] ), 'The mark was not stored.' );
-		$this->meta_write_fails = null;
+		$this->db->fails = null;
 
 		$this->db->fails = fn( $sql ) => str_contains( $sql, 'INNER JOIN' );
 		$this->assertFalse( Deliveries::abandon( $this->sub['id'] ) );
@@ -757,6 +835,26 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_delivered', 204, 87, '', 1 ), array( $got['status'], $got['code'], $got['duration_ms'], $got['error'], $got['attempts'] ) );
 	}
 
+	public function test_finish_keeps_a_pause_mark_written_during_the_settle(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->write_meta( $id, '_swh_webhook_error', Deliveries::PAUSED );
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::FAILED, array( 'outcome' => 'failed', 'code' => 500, 'duration_ms' => 5, 'error' => 'http_error' ) ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused', '500' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ), $this->meta( $id, 'code' ) ) );
+	}
+
+	public function test_finish_delivered_still_clears_the_error(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->write_meta( $id, '_swh_webhook_error', 'http_error' );
+
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'outcome' => 'delivered', 'code' => 204, 'duration_ms' => 5, 'error' => '' ) ) );
+
+		$this->assertSame( array( 'swh_delivered', '' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
 	public function test_reschedule_requeues_for_later(): void {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
@@ -772,8 +870,66 @@ final class DeliveriesTest extends TestCase {
 
 		$got = Deliveries::get( $id );
 		$this->assertSame( array( 'swh_queued', $at, 503, 'http_error' ), array( $got['status'], $got['next_attempt_at'], $got['code'], $got['error'] ) );
+		$this->assertCount( 2, $seen, 'The claim is retaken, then the delivery moves to the queue.' );
 		$this->assertSame( array( (string) $at ), array_slice( $seen, -1 ), 'The new time is stored before the delivery is queued again, or another run could send it at once.' );
 		$this->assertNotContains( $id, Deliveries::due( time(), 10 ) );
+	}
+
+	/** Pauses and resumes the subscription between the insert of a delivery and its move to the queue. */
+	private function pause_while_stored(): void {
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_queued'" ) ) {
+				$this->db->before_query = null;
+				Deliveries::abandon( $this->sub['id'] );
+			}
+		};
+	}
+
+	public function test_a_delivery_stored_across_a_pause_is_failed_as_paused_normally(): void {
+		$this->pause_while_stored();
+
+		$id = $this->enqueue();
+
+		$this->assertGreaterThan( 0, $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_a_delivery_stored_across_a_pause_whose_failing_move_is_lost_is_removed_and_reported(): void {
+		$this->pause_while_stored();
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'UPDATE wp_posts' ) && str_contains( $sql, 'swh_failed' );
+
+		$thrown = null;
+		try {
+			$this->enqueue();
+		} catch ( \RuntimeException $e ) {
+			$thrown = $e->getMessage();
+		}
+		$this->assertSame( 'save_failed', $thrown );
+
+		$this->db->fails = null;
+		$this->assertSame( 0, (int) $this->db->get_var( "SELECT COUNT(*) FROM wp_posts WHERE post_type = '" . Deliveries::POST_TYPE . "'" ), 'Nothing is kept.' );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
+	}
+
+	public function test_a_delivery_failed_as_paused_by_another_process_first_is_kept(): void {
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_queued'" ) ) {
+				$this->db->before_query = function ( string $next ): void {
+					if ( str_contains( $next, "SET post_status = 'swh_failed'" ) ) {
+						// Another process fails it as paused just before our own move.
+						$this->db->before_query = null;
+						$id = (int) $this->db->get_var( "SELECT MAX(ID) FROM wp_posts WHERE post_type = '" . Deliveries::POST_TYPE . "'" );
+						$this->db->query( "UPDATE wp_posts SET post_status = 'swh_failed' WHERE ID = {$id}" );
+					}
+				};
+				Deliveries::abandon( $this->sub['id'] );
+			}
+		};
+
+		$id = $this->enqueue();
+
+		$this->assertGreaterThan( 0, $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
 	}
 
 	/** @return array<string, array{0: string}> The write of the settle during which the pause mark appears. */
@@ -1073,6 +1229,8 @@ final class DeliveriesTest extends TestCase {
 	public function test_a_queue_full_refusal_that_cannot_be_stored_is_removed_not_left_sending(): void {
 		$this->fill_queue( $this->sub['id'], 1000 );
 		$this->meta_write_fails = fn( $post, $key ) => '_swh_webhook_error' === $key;
+		// A failed result keeps a pause mark, so its error is written by statements of its own, not update_post_meta().
+		$this->db->fails = fn( $sql ) => str_contains( $sql, '_swh_webhook_error' ) && ( str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) || str_starts_with( $sql, 'UPDATE wp_postmeta' ) );
 
 		try {
 			$this->enqueue( 'ticket.closed' );
@@ -1195,16 +1353,164 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
 	}
 
-	public function test_fail_queued_leaves_the_status_alone_when_the_missing_reason_row_could_not_be_added(): void {
-		$id                     = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
-		$this->meta_write_fails = fn( int $post, string $key ) => '_swh_webhook_error' === $key;
+	public function test_fail_queued_leaves_the_status_alone_when_the_reason_insert_fails(): void {
+		$id              = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->db->fails = fn( $sql ) => 0 === strpos( $sql, 'INSERT INTO wp_postmeta' );
 
 		$this->assertFalse( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
 
-		$this->meta_write_fails = null;
+		$this->db->fails = null;
 		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'A delivery never becomes failed with an empty reason.' );
 		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_fail_queued_adds_the_missing_reason_only_to_rows_still_queued(): void {
+		$missing = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$sending = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$present = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->write_meta( $present, '_swh_webhook_error', '' );
+		// The second row is claimed after the queue was read and before its reason is added.
+		$this->db->before_query = function ( string $sql ) use ( $sending ): void {
+			if ( str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->set_column( $sending, 'post_status', 'swh_sending' );
+			}
+		};
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $missing ), $this->meta( $missing, 'error' ) ) );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $present ), $this->meta( $present, 'error' ) ) );
+		$this->assertSame( array( 'swh_sending', null ), array( $this->status_of( $sending ), $this->meta( $sending, 'error' ) ), 'A row that left the queue gets no reason.' );
+	}
+
+	public function test_fail_queued_gives_a_row_that_appeared_meanwhile_the_pause_reason(): void {
+		$id = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->db->before_query = function ( string $sql ) use ( $id ): void {
+			if ( str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->write_meta( $id, '_swh_webhook_error', 'http_503' ); // Another process adds its own row first.
+			}
+		};
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ), 'Not the stale http_503.' );
+	}
+
+	public function test_fail_paused_adds_the_reason_when_the_error_row_is_missing(): void {
+		$id = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+
+		$this->assertTrue( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_fail_paused_leaves_a_row_that_is_no_longer_queued_alone(): void {
+		$id = $this->seed_delivery( 'swh_sending', $this->sub['id'] );
+
+		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( array( 'swh_sending', null ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	private function store_meta( int $id, array $meta, bool $keep_pause ): bool {
+		$method = new \ReflectionMethod( Deliveries::class, 'store_meta' );
+		$method->setAccessible( true );
+		return $method->invoke( null, $id, $meta, $keep_pause );
+	}
+
+	public function test_a_deadlocked_insert_of_the_missing_row_is_run_once_more(): void {
+		$id    = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries = 0;
+		$this->db->fails = function ( string $sql ) use ( &$tries ): bool {
+			if ( ! str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				return false;
+			}
+			++$tries;
+			$this->db->dbh = (object) array( 'errno' => 1 === $tries ? 1213 : 0 );
+			return 1 === $tries;
+		};
+
+		$this->assertTrue( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_a_failed_auto_increment_read_of_the_insert_is_run_once_more(): void {
+		$id    = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries = 0;
+		$this->db->fails = function ( string $sql ) use ( &$tries ): bool {
+			if ( ! str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				return false;
+			}
+			++$tries;
+			$this->db->dbh = (object) array( 'errno' => 1 === $tries ? 1467 : 0 );
+			return 1 === $tries;
+		};
+
+		$this->assertTrue( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_a_second_failed_auto_increment_read_leaves_the_status_alone(): void {
+		$id              = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries           = 0;
+		$this->db->dbh   = (object) array( 'errno' => 1467 );
+		$this->db->fails = function ( $sql ) use ( &$tries ): bool {
+			$insert = str_starts_with( $sql, 'INSERT INTO wp_postmeta' );
+			$tries += $insert ? 1 : 0;
+			return $insert;
+		};
+
+		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
+		$this->assertSame( array( 'swh_queued', null ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_a_second_deadlock_leaves_the_status_alone(): void {
+		$id              = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries           = 0;
+		$this->db->dbh   = (object) array( 'errno' => 1213 );
+		$this->db->fails = function ( $sql ) use ( &$tries ): bool {
+			$insert = str_starts_with( $sql, 'INSERT INTO wp_postmeta' );
+			$tries += $insert ? 1 : 0;
+			return $insert;
+		};
+
+		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
+
+		$this->assertSame( array( 'swh_queued', null ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_store_meta_adds_the_row_when_it_is_missing(): void {
+		$id = $this->seed_delivery( 'swh_sending', $this->sub['id'] );
+
+		$this->assertTrue( $this->store_meta( $id, array( '_swh_webhook_error' => 'http_error' ), true ) );
+
+		$this->assertSame( 'http_error', $this->meta( $id, 'error' ) );
+		$this->assertSame( 1, (int) $this->db->pdo->query( "SELECT COUNT(*) FROM wp_postmeta WHERE post_id = $id AND meta_key = '_swh_webhook_error'" )->fetchColumn() );
+	}
+
+	public function test_store_meta_adds_a_missing_error_row_without_overwriting_a_pause_mark_that_appears_first(): void {
+		$id = $this->seed_delivery( 'swh_sending', $this->sub['id'] );
+		$this->db->before_query = function ( string $sql ) use ( $id ): void {
+			if ( str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->write_meta( $id, '_swh_webhook_error', 'subscription_paused' );
+			}
+		};
+
+		$this->assertTrue( $this->store_meta( $id, array( '_swh_webhook_error' => 'http_error' ), true ) );
+
+		$this->assertSame( 'subscription_paused', $this->meta( $id, 'error' ), 'The pause mark survives.' );
 	}
 
 	public function test_pausing_with_1000_queued_deliveries_uses_few_queries(): void {
@@ -1252,5 +1558,99 @@ final class DeliveriesTest extends TestCase {
 		$runs            = count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) );
 		Deliveries::reclaim_stale( time() );
 		$this->assertGreaterThan( $runs, count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) ), 'A failed sweep does not set the day marker.' );
+	}
+
+	public function test_predates_resume_is_null_when_the_state_cannot_be_read(): void {
+		$id = $this->sub['id'];
+		$this->store->external_write( 'swh_webhook_state_' . $id, array( 'resumed_at' => 2000 ) );
+		$this->assertTrue( Deliveries::predates_resume( $id, 1999 ) );
+		$this->assertFalse( Deliveries::predates_resume( $id, 2000 ), 'A tie counts as after the resume.' );
+		$this->assertFalse( Deliveries::predates_resume( $id, 0 ), 'An unknown age is not a reason to fail it.' );
+
+		$this->store->read_fails_prefix = 'swh_webhook_state_';
+		$this->assertNull( Deliveries::predates_resume( $id, 1999 ), 'Unknown, not "never resumed".' );
+		$this->assertNull( Subscriptions::resumed_at( $id ) );
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( 2000, Subscriptions::resumed_at( $id ), 'A later read is not poisoned by the failed one.' );
+		$this->assertFalse( Deliveries::predates_resume( $id, 2500 ) );
+	}
+
+	public function test_a_never_resumed_subscription_does_not_predate_anything(): void {
+		$this->assertFalse( Deliveries::predates_resume( $this->sub['id'], 1 ) );
+		$this->assertSame( 0, Subscriptions::resumed_at( $this->sub['id'] ) );
+	}
+
+	public function test_an_unreadable_resume_time_leaves_a_stored_delivery_queued(): void {
+		$sub = $this->sub;
+		$this->store->external_write( 'swh_webhook_state_' . $sub['id'], array( 'resumed_at' => time() + 1000 ) );
+		$store = $this->store;
+		$key   = 'swh_webhook_state_' . $sub['id'];
+		$this->db->before_query = function ( string $sql ) use ( $store, $key ): void {
+			// After the move to queued, only the resume time is read.
+			if ( str_starts_with( $sql, 'SELECT post_date_gmt' ) ) {
+				$store->read_fails_prefix = $key;
+			}
+		};
+
+		$id = $this->enqueue();
+
+		$this->db->before_query         = null;
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'Not failed as paused on a guess: the dispatcher asks again before it sends.' );
+		$this->assertSame( '', (string) $this->meta( $id, 'error' ) );
+	}
+
+	public function test_settle_fails_when_the_conditional_pause_aware_meta_update_fails(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value' ) && str_contains( $sql, '_swh_webhook_error' );
+		$this->meta_write_fails = fn() => true;
+
+		$this->assertFalse( Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'error' => 'http_error' ) ) );
+
+		$this->db->fails        = null;
+		$this->meta_write_fails = null;
+		$this->assertSame( 'swh_sending', $this->status_of( $id ), 'The row stays claimed, so the sweep settles it.' );
+		$this->assertNotContains( $id, Deliveries::due( time() + 3600, 10 ), 'Nothing was queued.' );
+	}
+
+	public function test_a_pause_between_the_error_write_and_the_final_move_fails_the_row_as_paused(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$paused                 = false;
+		$this->db->before_query = function ( string $sql ) use ( &$paused ): void {
+			if ( ! $paused && str_starts_with( $sql, 'UPDATE wp_posts' ) && str_contains( $sql, "'swh_queued'" ) ) {
+				$paused                 = true;
+				$this->db->before_query = null;
+				Deliveries::abandon( $this->sub['id'] );
+			}
+		};
+
+		$result = Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'error' => 'http_error' ) );
+
+		$this->assertTrue( $paused, 'Setup: the pause landed right before the final move.' );
+		$this->assertTrue( $result );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_abandon_during_finish_keeps_the_pause_reason(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->assertTrue( Deliveries::abandon( $this->sub['id'] ) ); // Paused during the send: the attempt then ends as a failure.
+		$again                  = false;
+		$this->db->before_query = function ( string $sql ) use ( &$again ): void {
+			if ( ! $again && str_starts_with( $sql, 'UPDATE wp_posts' ) && str_contains( $sql, "'swh_failed'" ) ) {
+				$again                  = true;
+				$this->db->before_query = null;
+				Deliveries::abandon( $this->sub['id'] ); // And once more, right before the final move.
+			}
+		};
+
+		$this->assertTrue( Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'duration_ms' => 12, 'error' => 'http_error' ) ) );
+
+		$this->assertTrue( $again, 'Setup: the second pause landed right before the final move.' );
+		$got = Deliveries::get( $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused', 503 ), array( $got['status'], $got['error'], $got['code'] ) );
+		$this->assertSame( array( 0, array() ), array( Subscriptions::state( $this->sub['id'] )['failures'], $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 }

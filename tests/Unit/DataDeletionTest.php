@@ -82,6 +82,27 @@ final class DataDeletionTest extends TestCase {
 	/** When true, `wp_delete_post()` returns null, as when a hook cancels it. */
 	private bool $post_delete_returns_null = false;
 
+	/** When true, the `wp_delete_post()` stub runs the hook that core runs before it deletes a post. */
+	private bool $fire_delete_hook = false;
+
+	/** @var array<int, array<int, mixed>> Calls to `delete_metadata()`. */
+	private array $metadata_deleted = array();
+
+	/** @var int[] Category term IDs that exist. */
+	private array $category_terms = array();
+
+	/** @var int[] Term IDs `wp_delete_term()` was asked to delete. */
+	private array $terms_deleted = array();
+
+	/** @var int[] Term IDs `wp_delete_term()` fails for. */
+	private array $undeletable_terms = array();
+
+	/** Whether the category taxonomy is registered. */
+	private bool $taxonomy_registered = true;
+
+	/** Whether the taxonomy was registered by the uninstall. */
+	private bool $taxonomy_registered_by_uninstall = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket', 'class-cron', 'class-installer' ) as $file ) {
@@ -96,10 +117,11 @@ final class DataDeletionTest extends TestCase {
 		$this->log = $this->uploads . '.log';
 		ini_set( 'error_log', $this->log );
 
+		WP_Mock::userFunction( 'is_multisite', array( 'return' => false ) );
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => fn( $tag, $args ) => $args[0] ) );
 		$stubs = array(
 			'get_post_meta'           => fn( $id, $key, $single = false ) => $this->meta( 'post', $id, $key ),
-			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, $value ),
+			'update_post_meta'        => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->post_meta_write_fails && str_starts_with( $key, '_ticket_attachment' ) ) && $this->set_meta( 'post', $id, $key, wp_unslash( $value ) ),
 			// A stale object cache hides a key until the cache of that object is dropped.
 			'wp_cache_delete'         => function ( $id, $group ) {
 				unset( $this->stale_meta[ $group . ':' . $id ] );
@@ -108,7 +130,7 @@ final class DataDeletionTest extends TestCase {
 			'metadata_exists'         => fn( $type, $id, $key ) => ! isset( $this->stale_meta[ $type . '_meta:' . $id ] ) && 0 < (int) $this->db->get_col( $this->db->prepare( "SELECT COUNT(*) FROM wp_{$type}meta WHERE {$type}_id = %d AND meta_key = %s", $id, $key ) )[0],
 			'delete_post_meta'        => fn( $id, $key ) => ! ( $this->key_delete_fails && str_starts_with( $key, '_ticket_attachment' ) ) && ! ( '_swh_retention_retry_after' === $key && in_array( $id, $this->stuck_markers, true ) ) && $this->delete_meta( 'post', $id, $key ),
 			'get_comment_meta'        => fn( $id, $key, $single = false ) => $this->meta( 'comment', $id, $key ),
-			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, $value ),
+			'update_comment_meta'     => fn( $id, $key, $value ) => ! $this->all_meta_writes_fail && ! ( $this->park_write_fails && '_swh_retention_retry_after' === $key && 0 < $value ) && ! ( $this->comment_write_fails && '_attachments' === $key ) && $this->set_meta( 'comment', $id, $key, wp_unslash( $value ) ),
 			'delete_comment_meta'     => fn( $id, $key ) => $this->delete_meta( 'comment', $id, $key ),
 			'maybe_unserialize'       => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			// No clean-up may rewrite a reply.
@@ -136,6 +158,18 @@ final class DataDeletionTest extends TestCase {
 				}
 				if ( $this->post_delete_returns_null ) {
 					return null;
+				}
+				if ( $this->fire_delete_hook ) {
+					// Core runs this before it removes the post, its comments and its meta.
+					swh_delete_files_before_ticket_delete(
+						$id,
+						new \WP_Post(
+							array(
+								'ID'        => $id,
+								'post_type' => (string) $this->db->get_col( "SELECT post_type FROM wp_posts WHERE ID = $id" )[0],
+							)
+						)
+					);
 				}
 				$this->db->run( 'DELETE FROM wp_posts WHERE ID = ?', array( $id ) );
 				$this->db->run( 'DELETE FROM wp_postmeta WHERE post_id = ?', array( $id ) );
@@ -208,6 +242,20 @@ final class DataDeletionTest extends TestCase {
 				return 1;
 			},
 			'wp_next_scheduled'       => fn() => 1,
+			'delete_metadata'         => function ( ...$args ) {
+				$this->metadata_deleted[] = $args;
+				return true;
+			},
+			'taxonomy_exists'         => fn() => $this->taxonomy_registered,
+			'register_taxonomy'       => function () {
+				$this->taxonomy_registered           = true;
+				$this->taxonomy_registered_by_uninstall = true;
+			},
+			'get_terms'               => fn() => $this->taxonomy_registered ? $this->category_terms : new \WP_Error( 'invalid_taxonomy' ),
+			'wp_delete_term'          => function ( $id ) {
+				$this->terms_deleted[] = $id;
+				return in_array( $id, $this->undeletable_terms, true ) ? new \WP_Error( 'x', 'secret message' ) : true;
+			},
 			'get_users'               => fn() => array(),
 			'remove_role'             => fn() => null,
 			'trailingslashit'         => fn( $path ) => rtrim( (string) $path, '/' ) . '/',
@@ -226,6 +274,7 @@ final class DataDeletionTest extends TestCase {
 		foreach ( $stubs as $name => $callback ) {
 			WP_Mock::userFunction( $name, array( 'return' => $callback ) );
 		}
+		swh_file_search_dirs( true );
 	}
 
 	protected function tearDown(): void {
@@ -239,6 +288,13 @@ final class DataDeletionTest extends TestCase {
 		}
 		if ( is_dir( $this->uploads ) ) {
 			rmdir( $this->uploads );
+		}
+		if ( is_dir( WP_CONTENT_DIR ) ) {
+			$left = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( WP_CONTENT_DIR, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $left as $file ) {
+				$file->isLink() || ! $file->isDir() ? unlink( (string) $file ) : rmdir( (string) $file );
+			}
+			rmdir( WP_CONTENT_DIR );
 		}
 		WP_Mock::tearDown();
 	}
@@ -504,6 +560,61 @@ final class DataDeletionTest extends TestCase {
 		$this->assertContains( 'swh_sla_check_event', $this->cleared_hooks );
 	}
 
+	public function test_uninstall_removes_personal_view_user_meta_for_every_user(): void {
+		$this->seed_settings();
+		swh_uninstall();
+
+		$this->assertSame(
+			array(
+				array( 'user', 0, 'swh_personal_views', '', true ),
+				array( 'user', 0, 'swh_hidden_global_views', '', true ),
+				array( 'user', 0, 'swh_default_view', '', true ),
+			),
+			$this->metadata_deleted
+		);
+	}
+
+	public function test_uninstall_leaves_user_views_when_the_opt_in_is_off(): void {
+		$this->taxonomy_registered = true;
+		$this->category_terms      = array( 7 );
+		update_option( 'swh_settings_tools', array( 'delete_on_uninstall' => 'no' ) );
+		swh_uninstall();
+
+		$this->assertSame( array(), $this->metadata_deleted );
+		$this->assertSame( array(), $this->terms_deleted );
+	}
+
+	public function test_uninstall_removes_helpdesk_category_terms(): void {
+		$this->seed_settings();
+		$this->category_terms = array( 7, 9, 12 );
+		swh_uninstall();
+
+		$this->assertSame( array( 7, 9, 12 ), $this->terms_deleted );
+	}
+
+	public function test_uninstall_registers_the_taxonomy_when_it_is_not_registered(): void {
+		$this->seed_settings();
+		$this->taxonomy_registered = false;
+		$this->category_terms      = array( 7 );
+		swh_uninstall();
+
+		$this->assertTrue( $this->taxonomy_registered_by_uninstall );
+		$this->assertSame( array( 7 ), $this->terms_deleted );
+	}
+
+	public function test_a_failed_term_delete_does_not_stop_the_uninstall(): void {
+		$this->seed_settings();
+		$this->category_terms    = array( 7, 9 );
+		$this->undeletable_terms = array( 7 );
+		swh_uninstall();
+
+		$this->assertSame( array( 7, 9 ), $this->terms_deleted, 'The next term is still tried.' );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'category 7', $log, 'The log names the term ID.' );
+		$this->assertStringNotContainsString( 'secret message', $log );
+		$this->assertNotContains( 'swh_settings_tools', $this->option_names(), 'The settings are still deleted at the end.' );
+	}
+
 	/** Puts the two folder-protection files in place and returns their paths. */
 	private function protect_folder(): array {
 		$paths = array( $this->uploads . '/swh-helpdesk/.htaccess', $this->uploads . '/swh-helpdesk/index.php' );
@@ -540,7 +651,8 @@ final class DataDeletionTest extends TestCase {
 		$log = (string) file_get_contents( $this->log );
 		$this->assertStringContainsString( 'folder protection kept', $log );
 		$line = array_values( array_filter( explode( "\n", $log ), fn( $l ) => str_contains( $l, 'folder protection kept' ) ) )[0];
-		$this->assertDoesNotMatchRegularExpression( '/\d|\.txt/', substr( $line, (int) strpos( $line, 'Simple WP Helpdesk' ) ), 'No ticket ID or file name.' );
+		$this->assertStringContainsString( $this->uploads, $line, 'The log names the folder.' );
+		$this->assertDoesNotMatchRegularExpression( '/\d|\.txt/', str_replace( realpath( $this->uploads ) ?: $this->uploads, '', substr( $line, (int) strpos( $line, 'Simple WP Helpdesk' ) ) ), 'No ticket ID or file name.' );
 	}
 
 	public function test_an_uninstall_retry_keeps_the_folder_protection_while_a_file_is_still_there(): void {
@@ -625,6 +737,44 @@ final class DataDeletionTest extends TestCase {
 		$this->run_retention( 'attachments' );
 		$this->assertCount( 11, $this->remaining(), 'This job deletes files, never tickets.' );
 		$this->assert_only_files_left( array( 20, 50, 51 ) );
+	}
+
+	public function test_retention_deletes_a_file_that_lives_in_a_fallback_folder(): void {
+		$fallback = WP_CONTENT_DIR . '/uploads/swh-helpdesk';
+		mkdir( $fallback, 0755, true );
+		touch( $fallback . '/moved.txt' );
+		// A decoy next to the tree, and one a `..` URL points to: neither may go.
+		touch( WP_CONTENT_DIR . '/uploads/decoy.txt' );
+		swh_file_search_dirs( true );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_email'       => 'a@example.com',
+				'_ticket_attachments' => array( self::URL . 'swh-helpdesk/moved.txt', self::URL . 'swh-helpdesk/../decoy.txt' ),
+			),
+			'',
+			'helpdesk_ticket',
+			'publish'
+		);
+		$this->run_retention( 'attachments' );
+		$this->assertFileDoesNotExist( $fallback . '/moved.txt', 'The file in the fallback folder is deleted with its ticket.' );
+		$this->assertFileExists( WP_CONTENT_DIR . '/uploads/decoy.txt', 'Nothing outside the swh-helpdesk tree is deleted.' );
+	}
+
+	public function test_uninstall_does_not_touch_a_swh_helpdesk_folder_that_is_a_link(): void {
+		$this->add( 1, 'publish' );
+		$this->seed_settings();
+		$elsewhere = $this->uploads . '-linked';
+		mkdir( $elsewhere, 0755, true );
+		touch( $elsewhere . '/index.php' );
+		mkdir( WP_CONTENT_DIR . '/uploads', 0755, true );
+		symlink( $elsewhere, WP_CONTENT_DIR . '/uploads/swh-helpdesk' );
+		swh_file_search_dirs( true );
+		swh_uninstall();
+		$this->assertFileExists( $elsewhere . '/index.php', 'A linked folder is left alone.' );
+		unlink( $elsewhere . '/index.php' );
+		rmdir( $elsewhere );
 	}
 
 	/** Tickets merged by an earlier version both list the file. */
@@ -1290,6 +1440,78 @@ final class DataDeletionTest extends TestCase {
 		$this->assertSame( range( 1, 10 ), $left, 'Rows 11 and 12 are cleared although ten rows ahead of them keep failing.' );
 	}
 
+	public function test_a_failed_trim_is_logged_once(): void {
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $this->file( 'swh-helpdesk/gone.txt' ), $this->file( 'swh-helpdesk/stuck.txt' ) ) ) );
+		$this->stuck_files           = array( 'swh-helpdesk/stuck.txt' );
+		$this->post_meta_write_fails = true;
+		swh_purge_ticket_attachments( 1, 30 );
+		$log = (string) file_get_contents( $this->log );
+		$this->assertSame( 1, substr_count( $log, 'cut down' ), 'One line for one failed trim.' );
+		$this->assertStringContainsString( 'ticket 1', $log );
+	}
+
+	public function test_a_reply_whose_file_cannot_be_deleted_is_parked_and_keeps_its_marker(): void {
+		$this->add_post( 1 );
+		$reply             = $this->add_reply( 1, self::OLD, array( $this->file( 'swh-helpdesk/stuck.txt' ) ) );
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$before            = time();
+		$this->assertFalse( swh_purge_next_reply_attachments( gmdate( 'Y-m-d H:i:s' ), 30 ) );
+		$marker = (int) $this->meta( 'comment', $reply, '_swh_retention_retry_after' );
+		$this->assertGreaterThanOrEqual( $before + DAY_IN_SECONDS - 5, $marker, 'Parked about a day ahead.' );
+		$this->assertLessThanOrEqual( time() + DAY_IN_SECONDS + 5, $marker );
+		$this->assertTrue( metadata_exists( 'comment', $reply, '_attachments' ), 'The reply keeps its list.' );
+		$this->assertStringContainsString( sprintf( 'reply %d (ticket 1) could not be deleted', $reply ), (string) file_get_contents( $this->log ) );
+	}
+
+	public function test_the_orphan_cursor_keeps_ticket_and_reply_positions_apart(): void {
+		// Eleven orphan markers per type behind a cursor of 40 (tickets) and 7 (replies); one before it.
+		foreach ( array( 30, ...range( 41, 51 ) ) as $meta_id ) {
+			$this->db->run( 'INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES (?, ?, ?, ?)', array( $meta_id, 100 + $meta_id, '_swh_retention_retry_after', '0' ) );
+		}
+		foreach ( array( 5, ...range( 8, 18 ) ) as $meta_id ) {
+			$this->db->run( 'INSERT INTO wp_commentmeta (meta_id, comment_id, meta_key, meta_value) VALUES (?, ?, ?, ?)', array( $meta_id, 200 + $meta_id, '_swh_retention_retry_after', '0' ) );
+		}
+		$this->transients['swh_orphan_marker_cursor'] = array(
+			'post'    => 40,
+			'comment' => 7,
+		);
+		swh_clear_orphan_retention_markers();
+		$this->assertTrue( metadata_exists( 'post', 130, '_swh_retention_retry_after' ), 'A ticket row before its cursor is not visited.' );
+		$this->assertTrue( metadata_exists( 'comment', 205, '_swh_retention_retry_after' ), 'A reply row before its cursor is not visited.' );
+		$this->assertFalse( metadata_exists( 'post', 141, '_swh_retention_retry_after' ) );
+		$this->assertFalse( metadata_exists( 'comment', 208, '_swh_retention_retry_after' ) );
+		$this->assertTrue( metadata_exists( 'post', 151, '_swh_retention_retry_after' ), 'Ten rows per run: the eleventh waits.' );
+		$this->assertTrue( metadata_exists( 'comment', 218, '_swh_retention_retry_after' ) );
+		$this->assertSame(
+			array(
+				'post'    => 50,
+				'comment' => 17,
+			),
+			$this->transients['swh_orphan_marker_cursor'],
+			'Each type writes back its own last id.'
+		);
+	}
+
+	public function test_a_trimmed_name_map_keeps_the_backslashes_of_the_names_left(): void {
+		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
+		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
+		$this->add_post(
+			1,
+			self::OLD,
+			array(
+				'_ticket_attachments'       => array( $gone, $stuck ),
+				'_swh_attachment_orignames' => array(
+					$gone  => 'C:\\temp\\gone.txt',
+					$stuck => 'C:\\temp\\stuck.txt',
+				),
+			)
+		); // phpcs:ignore Universal.Arrays.MixedKeyedUnkeyedArray
+		$this->stuck_files = array( 'swh-helpdesk/stuck.txt' );
+		$this->run_retention( 'attachments' );
+		// The write goes through core's unslash (stubbed in update_post_meta).
+		$this->assertSame( array( $stuck => 'C:\\temp\\stuck.txt' ), $this->meta( 'post', 1, '_swh_attachment_orignames' ) );
+	}
+
 	public function test_a_parked_ticket_keeps_only_the_files_that_are_still_there(): void {
 		$gone  = $this->file( 'swh-helpdesk/gone.txt' );
 		$stuck = $this->file( 'swh-helpdesk/stuck.txt' );
@@ -1531,6 +1753,93 @@ final class DataDeletionTest extends TestCase {
 		swh_delete_ticket_and_files( 1 );
 	}
 
+	public function test_wp_delete_post_on_a_ticket_deletes_its_files(): void {
+		$this->add( 1, 'trash' );
+		$this->add( 2, 'publish' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array( 2 ), $this->remaining() );
+		$this->assert_only_files_left( array( 2 ) );
+	}
+
+	public function test_the_hook_deletes_files_of_internal_notes_and_the_legacy_keys(): void {
+		$note = $this->file( 'swh-helpdesk/note.txt' );
+		$old  = $this->file( 'swh-helpdesk/old.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachment_url' => $old ) );
+		$id = $this->add_reply( 1, self::OLD, array( $note ) );
+		$this->set_meta( 'comment', $id, '_is_internal_note', '1' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_a_file_shared_with_another_ticket_stays_when_one_ticket_is_deleted(): void {
+		$shared = $this->file( 'swh-helpdesk/shared.txt' );
+		$own    = $this->file( 'swh-helpdesk/own.txt' );
+		$this->add_post( 1, self::OLD, array( '_ticket_attachments' => array( $shared, $own ) ) );
+		$this->add_post( 2, self::OLD, array( '_ticket_attachments' => array( $shared ) ) );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array( 'swh-helpdesk/shared.txt' ), $this->files_left() );
+		wp_delete_post( 2, true );
+		$this->assertSame( array(), $this->files_left() );
+	}
+
+	public function test_the_hook_is_registered_on_deleting_and_not_on_trashing(): void {
+		$source = (string) file_get_contents( SWH_PLUGIN_DIR . 'includes/class-ticket.php' );
+		$this->assertStringContainsString( "add_action( 'before_delete_post', 'swh_delete_files_before_ticket_delete', 9, 2 )", $source );
+		$this->assertStringNotContainsString( "'wp_trash_post', 'swh_delete", $source );
+	}
+
+	public function test_the_hook_does_not_run_twice_for_swh_delete_ticket_and_files(): void {
+		$this->add( 7, 'publish' );
+		$this->stuck_files      = array( 'swh-helpdesk/root7.txt' );
+		$this->fire_delete_hook = true;
+		swh_delete_ticket_and_files( 7 );
+		$this->assertSame( 1, substr_count( (string) file_get_contents( $this->log ), 'a file of ticket 7 could not be deleted' ) );
+		// The flag is gone once the call has ended: a later delete of another ticket runs the hook.
+		$this->add( 8, 'publish' );
+		wp_delete_post( 8, true );
+		$this->assertFalse( in_array( 'swh-helpdesk/root8.txt', $this->files_left(), true ) );
+	}
+
+	public function test_the_re_entry_flag_is_cleared_when_the_delete_fails(): void {
+		$this->add( 7, 'publish' );
+		$this->post_delete_returns_null = true;
+		try {
+			swh_delete_ticket_and_files( 7 );
+			$this->fail( 'The delete must throw.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'could not be deleted', $e->getMessage() );
+		}
+		$this->post_delete_returns_null = false;
+		$this->add( 8, 'publish' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 8, true );
+		$this->assertNotContains( 'swh-helpdesk/root8.txt', $this->files_left() );
+	}
+
+	public function test_a_database_error_in_the_hook_does_not_stop_the_delete(): void {
+		$this->add( 1, 'publish' );
+		$this->fire_delete_hook = true;
+		$this->db->fail_on      = "meta_key IN ('_ticket_attachments', '_ticket_attachment_url')";
+		$result                 = wp_delete_post( 1, true );
+		$this->db->fail_on      = '';
+		$this->assertInstanceOf( \WP_Post::class, $result );
+		$this->assertSame( array(), $this->remaining() );
+		$this->assert_only_files_left( array( 1 ) ); // Nothing was deleted: the files stay for a manual clean-up.
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'ticket 1', $log );
+		$this->assertStringNotContainsString( 'root1', $log );
+	}
+
+	public function test_a_hook_for_another_post_type_does_nothing(): void {
+		$this->add( 50, 'publish', 'client@example.com', 'page' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 50, true );
+		$this->assert_only_files_left( array( 50 ) );
+	}
+
 	public function test_proceed_returning_false_leaves_everything_as_it_was(): void {
 		$this->add( 1, 'publish' );
 		$this->assertTrue( swh_delete_ticket_and_files( 1, fn() => false ) );
@@ -1600,5 +1909,93 @@ final class DataDeletionTest extends TestCase {
 			$this->assertStringNotContainsString( 'tickets or files may be left', (string) $e->payload );
 		}
 		$this->assertSame( 'yes', swh_get_option( 'tools', 'delete_on_uninstall' ) );
+	}
+
+	private const TORN = 'a:1:{i:0;s:9:"https://example.com/up/swh-helpdesk/private-name.txt";}';
+
+	/** @return array<int, array{ticket_id:int, at:int, deleted:bool}> */
+	private function damaged_record(): array {
+		$value = get_option( 'swh_damaged_attachment_lists', array() );
+		return is_array( $value ) ? $value : array();
+	}
+
+	public function test_a_damaged_attachment_list_is_recorded_for_site_health(): void {
+		$this->add_post(
+			7,
+			self::OLD,
+			array(
+				'_ticket_email'       => 'client@example.com',
+				'_ticket_attachments' => self::TORN,
+			)
+		);
+		$this->add_post( 8, self::OLD, array( '_ticket_email' => 'client@example.com' ) );
+		$reply = $this->add_reply( 8 );
+		$this->set_meta( 'comment', $reply, '_attachments', self::TORN );
+		$this->run_retention( 'attachments' );
+		$record = $this->damaged_record();
+		$this->assertSame( array( 7, 8 ), array_column( $record, 'ticket_id' ) );
+		$this->assertSame( array( false, false ), array_column( $record, 'deleted' ) );
+		$this->assertEqualsWithDelta( time(), $record[0]['at'], 5 );
+		$this->assertStringNotContainsString( 'private-name', (string) json_encode( $record ) );
+	}
+
+	public function test_a_readable_list_records_nothing(): void {
+		$this->add( 1, 'publish' );
+		$this->run_retention( 'attachments' );
+		$this->assertSame( array(), $this->damaged_record() );
+	}
+
+	public function test_the_record_is_capped_at_50(): void {
+		for ( $i = 1; $i <= 55; $i++ ) {
+			swh_record_damaged_attachment_list( $i, false );
+		}
+		swh_record_damaged_attachment_list( 54, true ); // The same ticket twice is one entry, and the newest.
+		$record = $this->damaged_record();
+		$this->assertCount( 50, $record );
+		$ids = array_column( $record, 'ticket_id' );
+		$this->assertSame( 6, $ids[0], 'The oldest are dropped.' );
+		$this->assertSame( 54, $ids[49] );
+		$this->assertTrue( $record[49]['deleted'] );
+		$this->assertCount( 50, array_unique( $ids ) );
+	}
+
+	public function test_emptying_the_trash_records_a_damaged_list(): void {
+		$this->add_post( 7, self::OLD, array( '_ticket_attachments' => self::TORN ), '', 'helpdesk_ticket', 'trash' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 7, true );
+		$record = $this->damaged_record();
+		$this->assertSame( array( 7 ), array_column( $record, 'ticket_id' ) );
+		$this->assertSame( array( true ), array_column( $record, 'deleted' ) );
+	}
+
+	public function test_a_readable_ticket_deleted_for_good_records_nothing(): void {
+		$this->add( 1, 'trash' );
+		$this->fire_delete_hook = true;
+		wp_delete_post( 1, true );
+		$this->assertSame( array(), $this->damaged_record() );
+	}
+
+	public function test_uninstall_still_logs_and_keeps_guards_for_a_damaged_list(): void {
+		$this->seed_settings();
+		$guards = $this->protect_folder();
+		$this->add_post( 7, self::OLD, array( '_ticket_attachments' => self::TORN ) );
+		$this->file( 'swh-helpdesk/private-name.txt' );
+		swh_uninstall();
+		$log = (string) file_get_contents( $this->log );
+		$this->assertStringContainsString( 'ticket 7', $log );
+		$this->assertStringNotContainsString( 'private-name', $log );
+		$this->assertFileExists( $guards[0] );
+		$this->assertFileExists( $guards[1] );
+		$this->assertNotContains( 'swh_damaged_attachment_lists', $this->option_names(), 'Nothing is left behind to show.' );
+	}
+
+	public function test_factory_reset_and_uninstall_remove_the_option(): void {
+		$this->seed_settings();
+		swh_record_damaged_attachment_list( 3, false );
+		$this->press( 'swh_factory_reset' );
+		$this->assertNotContains( 'swh_damaged_attachment_lists', $this->option_names() );
+		swh_record_damaged_attachment_list( 3, false );
+		$this->assertTrue( swh_delete_all_settings() );
+		$this->assertNotContains( 'swh_damaged_attachment_lists', $this->option_names() );
 	}
 }

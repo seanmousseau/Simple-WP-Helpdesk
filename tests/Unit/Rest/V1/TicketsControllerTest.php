@@ -7,12 +7,14 @@ use PHPUnit\Framework\TestCase;
 use SWH\Rest\Bootstrap;
 use SWH\Rest\Errors;
 use SWH\Rest\V1\TicketsController;
+use SWH\Tests\Support\PlainTicketWrites;
 use SWH\Tests\Support\ReplyPathHarness;
 use WP_Mock;
 use WP_REST_Request;
 use WP_REST_Server;
 
 require_once dirname( __DIR__, 3 ) . '/Support/ReplyPathHarness.php';
+require_once dirname( __DIR__, 3 ) . '/Support/PlainTicketWrites.php';
 require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 /**
@@ -34,6 +36,7 @@ require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
  */
 final class TicketsControllerTest extends TestCase {
 	use ReplyPathHarness;
+	use PlainTicketWrites;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -47,6 +50,7 @@ final class TicketsControllerTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
 		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
 
 		WP_Mock::userFunction( 'rest_url', array( 'return' => function ( string $path = '' ): string {
@@ -214,6 +218,8 @@ final class TicketsControllerTest extends TestCase {
 
 	public function test_create_item_201_on_success(): void {
 		$insert_args = null;
+		WP_Mock::userFunction( 'wp_generate_password', array( 'return' => 'tok-test' ) );
+		WP_Mock::userFunction( 'admin_url', array( 'return' => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path ) );
 		WP_Mock::userFunction( 'wp_insert_post', array( 'return' => function ( $args ) use ( &$insert_args ) {
 			$insert_args = $args;
 			return 77;
@@ -246,6 +252,8 @@ final class TicketsControllerTest extends TestCase {
 	 * `_ticket_priority='Medium'` (the values from `swh_get_defaults()`).
 	 */
 	public function test_create_item_seeds_defaults_when_status_and_priority_omitted(): void {
+		WP_Mock::userFunction( 'wp_generate_password', array( 'return' => 'tok-test' ) );
+		WP_Mock::userFunction( 'admin_url', array( 'return' => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path ) );
 		WP_Mock::userFunction( 'wp_insert_post', array( 'return' => 77 ) );
 		WP_Mock::userFunction( 'get_post_meta', array(
 			'return' => function ( int $post_id, string $key, bool $single = false ) {
@@ -712,9 +720,10 @@ final class TicketsControllerTest extends TestCase {
 		$this->boot_rest_update();
 		$GLOBALS['wpdb']->before_query = function (): void {
 			// The other request's whole PATCH runs now: it takes version 5 first.
-			$other = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'Low' ) ) );
-			$this->assertSame( 200, $other->get_status() );
-			\SWH\Concurrency\TicketVersion::forget_claims(); // The loser is a different request.
+			$this->as_another_request( function (): void {
+				$other = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'Low' ) ) );
+				$this->assertSame( 200, $other->get_status() );
+			} );
 		};
 
 		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'High' ) ) );
@@ -777,6 +786,61 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 6, $this->post_meta[42]['_swh_version'] );
 	}
 
+	/** The claim and the field write sit between one `SET autocommit = 0` and one COMMIT: nothing is stored before the claim, everything is by the COMMIT. */
+	public function test_a_patch_write_runs_inside_the_transaction(): void {
+		$this->boot_rest_update();
+		$this->use_transactions = true;
+		$transients             = array();
+		WP_Mock::userFunction( 'get_transient', array( 'return' => fn( $key ) => $transients[ $key ] ?? false ) );
+		WP_Mock::userFunction(
+			'set_transient',
+			array(
+				'return' => function ( $key, $value ) use ( &$transients ) {
+					$transients[ $key ] = $value;
+					return true;
+				},
+			)
+		);
+		WP_Mock::userFunction( 'clean_post_cache', array( 'return' => null ) );
+		WP_Mock::userFunction( 'clean_object_term_cache', array( 'return' => null ) );
+		\SWH\Concurrency\TicketTransaction::use_probe(
+			static fn( string $kind ): array => 'engines' === $kind
+				? array(
+					'engines' => array( 'InnoDB', 'InnoDB', 'InnoDB', 'InnoDB' ),
+					'version' => '8.0.36',
+				)
+				: array(
+					'autocommit'     => 1,
+					'in_transaction' => 0,
+					'settable'       => true,
+				)
+		);
+		$seen                          = array();
+		$GLOBALS['wpdb']->watch = function ( string $sql ) use ( &$seen ): void {
+			$kind   = 1 === preg_match( '/^UPDATE .* SET meta_value = meta_value \+ 1/', $sql ) ? 'claim' : $sql;
+			$seen[] = array( $kind, $this->post_meta[42]['_ticket_priority'] );
+		};
+
+		try {
+			$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'priority' => 'High' ) ) );
+		} finally {
+			\SWH\Concurrency\TicketTransaction::use_probe( null );
+		}
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame(
+			array(
+				array( 'SET autocommit = 0', 'Medium' ),
+				array( 'claim', 'Medium' ),
+				array( 'COMMIT', 'High' ),
+				array( 'SET autocommit = 1', 'High' ),
+			),
+			$seen,
+			'The claim comes first, the write follows it, and both are in before the COMMIT.'
+		);
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ) );
+	}
+
 	/** A claim ends with its operation: a later unversioned write to the same ticket in this process still bumps. */
 	public function test_a_claim_does_not_outlive_its_patch(): void {
 		$this->boot_rest_update();
@@ -804,6 +868,22 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertNotSame( Errors::VERSION_CONFLICT, $err->get_error_code() );
 		$this->assertSame( 500, $err->get_error_data()['status'] );
 		$this->assertSame( $before, $this->post_meta, 'Nothing is written when the claim failed.' );
+	}
+
+	/** An empty patch only reads the version: a database error there is a 500, never a 409. */
+	public function test_an_empty_patch_with_a_database_error_reading_the_version_is_a_500_not_a_409(): void {
+		$this->boot_rest_update();
+		$GLOBALS['wpdb']->fails = true;
+		$before                 = $this->post_meta;
+		$prev_log               = ini_set( 'error_log', '/dev/null' );
+
+		$err = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5 ) ) );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertInstanceOf( \WP_Error::class, $err );
+		$this->assertSame( Errors::SERVER_ERROR, $err->get_error_code() );
+		$this->assertSame( 500, $err->get_error_data()['status'] );
+		$this->assertSame( $before, $this->post_meta );
 	}
 
 	/** A patch with a matching version that stores the value it already holds still moves the version once (the client asked for a lock). */

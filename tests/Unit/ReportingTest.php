@@ -75,6 +75,52 @@ class ReportingTest extends TestCase {
 	}
 
 	// -------------------------------------------------------------------------
+	// Envelope contract — every report type (#596)
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Every report callback returns exactly {data, range, prior, prior_range}.
+	 *
+	 * The Reports page JS reads `payload.data` for every type and no longer
+	 * falls back to a bare payload, so this pins the shape it relies on.
+	 *
+	 * @dataProvider report_envelope_callbacks
+	 *
+	 * @param string $callback Report callback function name.
+	 */
+	public function test_report_envelope_has_data_range_prior_prior_range_keys( string $callback ): void {
+		global $wpdb;
+		$wpdb = $this->build_wpdb_mock( array() );
+
+		WP_Mock::userFunction( 'get_option' )
+			->zeroOrMoreTimes()
+			->andReturnUsing( fn( $key, $default = false ) => $default );
+
+		WP_Mock::userFunction( 'apply_filters' )
+			->andReturnArg( 1 );
+
+		$keys = array_keys( $callback( '2026-01-01', '2026-01-31' ) );
+		sort( $keys );
+
+		$this->assertSame( array( 'data', 'prior', 'prior_range', 'range' ), $keys );
+	}
+
+	/**
+	 * Report callbacks covered by the envelope contract.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function report_envelope_callbacks(): array {
+		return array(
+			'status_breakdown'    => array( 'swh_report_status_breakdown' ),
+			'weekly_trend'        => array( 'swh_report_weekly_trend' ),
+			'avg_resolution_time' => array( 'swh_report_avg_resolution_time' ),
+			'first_response_time' => array( 'swh_report_first_response_time' ),
+			'kpi'                 => array( 'swh_report_kpi_data' ),
+		);
+	}
+
+	// -------------------------------------------------------------------------
 	// swh_report_avg_resolution_time — row exclusion logic
 	// -------------------------------------------------------------------------
 
@@ -138,6 +184,98 @@ class ReportingTest extends TestCase {
 	}
 
 	// -------------------------------------------------------------------------
+	// swh_report_csat_query — satisfaction ratings (#596)
+	// -------------------------------------------------------------------------
+
+	/**
+	 * The average is rounded to one decimal and the count comes through as an int.
+	 */
+	public function test_csat_query_averages_and_counts_in_range(): void {
+		global $wpdb;
+		$wpdb = $this->build_wpdb_mock(
+			array(),
+			(object) array(
+				'avg_rating' => '4.25',
+				'cnt'        => '4',
+			)
+		);
+
+		$this->assertSame(
+			array(
+				'avg_rating' => 4.3,
+				'count'      => 4,
+			),
+			swh_report_csat_query( '2026-01-01', '2026-01-31' )
+		);
+	}
+
+	/**
+	 * No rated tickets in the window gives 0.0 and 0, not null.
+	 */
+	public function test_csat_query_empty_returns_zero(): void {
+		global $wpdb;
+		$wpdb = $this->build_wpdb_mock( array(), null );
+
+		$this->assertSame(
+			array(
+				'avg_rating' => 0.0,
+				'count'      => 0,
+			),
+			swh_report_csat_query( '2026-01-01', '2026-01-31' )
+		);
+	}
+
+	/**
+	 * An aggregate row with a NULL average (no matching rows) is still zero.
+	 */
+	public function test_csat_query_null_average_returns_zero(): void {
+		global $wpdb;
+		$wpdb = $this->build_wpdb_mock(
+			array(),
+			(object) array(
+				'avg_rating' => null,
+				'cnt'        => '0',
+			)
+		);
+
+		$this->assertSame(
+			array(
+				'avg_rating' => 0.0,
+				'count'      => 0,
+			),
+			swh_report_csat_query( '2026-01-01', '2026-01-31' )
+		);
+	}
+
+	/**
+	 * The KPI payload carries csat_avg and csat_count.
+	 */
+	public function test_kpi_query_includes_csat_keys(): void {
+		global $wpdb;
+		$wpdb = $this->build_wpdb_mock(
+			array(),
+			(object) array(
+				'avg_rating' => '4.0',
+				'cnt'        => '3',
+			)
+		);
+
+		WP_Mock::userFunction( 'get_option' )
+			->zeroOrMoreTimes()
+			->andReturnUsing( fn( $key, $default = false ) => $default );
+
+		WP_Mock::userFunction( 'apply_filters' )
+			->andReturnArg( 1 );
+
+		$data = swh_report_kpi_data_query( '2026-01-01', '2026-01-31' );
+
+		$this->assertArrayHasKey( 'csat_avg', $data );
+		$this->assertArrayHasKey( 'csat_count', $data );
+		$this->assertSame( 4.0, $data['csat_avg'] );
+		$this->assertSame( 3, $data['csat_count'] );
+	}
+
+	// -------------------------------------------------------------------------
 	// Helpers
 	// -------------------------------------------------------------------------
 
@@ -145,20 +283,24 @@ class ReportingTest extends TestCase {
 	 * Builds a minimal $wpdb stand-in that returns pre-seeded rows from get_results().
 	 *
 	 * @param array<int, object> $rows Rows to return from get_results().
+	 * @param object|null        $row  Row to return from get_row().
 	 * @return object
 	 */
-	private function build_wpdb_mock( array $rows ): object {
-		return new class( $rows ) {
+	private function build_wpdb_mock( array $rows, ?object $row = null ): object {
+		return new class( $rows, $row ) {
 			/** @var string */
 			public string $posts = 'wp_posts';
 			/** @var string */
 			public string $postmeta = 'wp_postmeta';
 			/** @var array<int, object> */
 			private array $rows;
+			/** @var object|null */
+			private ?object $row;
 
 			/** @param array<int, object> $rows */
-			public function __construct( array $rows ) {
+			public function __construct( array $rows, ?object $row ) {
 				$this->rows = $rows;
+				$this->row  = $row;
 			}
 
 			/** @param mixed ...$args */
@@ -169,6 +311,10 @@ class ReportingTest extends TestCase {
 			/** @return array<int, object> */
 			public function get_results( string $query ): array {
 				return $this->rows;
+			}
+
+			public function get_row( string $query ): ?object {
+				return $this->row;
 			}
 		};
 	}

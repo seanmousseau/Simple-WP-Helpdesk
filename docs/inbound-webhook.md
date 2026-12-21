@@ -18,7 +18,7 @@ This page covers what the webhook does, how to configure it, what the payload lo
 - Extracts the ticket ID from the email subject line (e.g. `[TKT-1234]`).
 - Verifies the sender's email address matches the ticket's client email.
 - Strips quoted-reply lines (anything starting with `>`).
-- Creates a `helpdesk_reply` comment on the ticket, attributed to the sender.
+- Creates a `helpdesk_reply` comment on the ticket, attributed to the sender. A message over 64 KB (65,535 bytes) is kept but shortened, with a note at the end that gives the original size.
 - Reopens the ticket if it was previously **Resolved** or **Closed**.
 - Sends the admin/assignee notification email.
 

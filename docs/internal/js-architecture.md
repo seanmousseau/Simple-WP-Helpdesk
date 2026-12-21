@@ -55,13 +55,15 @@ Adding a new entrypoint: extend the `<name>=<path>` list in both `build` and `st
 
 ## Bundle-size budget
 
-**≤ 40 KB gzip per entrypoint**, excluding WP-shipped externals (`wp-element`, `wp-components`, `wp-i18n`, `wp-data`).
+**≤ 40 KB gzip per entrypoint**, excluding WP-shipped externals (`wp-element`, `wp-components`, `wp-compose`, `wp-i18n`, `wp-data`).
+
+Vendored libraries under `assets/vendor/` (the Redoc bundle) are not entrypoints and sit outside this budget; they load only on their own admin page.
 
 Current measurements (v4.0.6 build, gzipped):
 
 | Entrypoint | Size |
 |---|---|
-| `toast` | ~500 bytes (PoC, no externals) |
+| `toast` | ~530 bytes (no externals; 528 at 4.2.3, with the `warning` variant) |
 | `theme-violet` | small (CSS-only entrypoint, no JS imports) |
 | `views-settings` | a few KB |
 | `portal-v2` | low-double-digit KB |

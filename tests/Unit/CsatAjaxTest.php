@@ -51,9 +51,41 @@ final class CsatAjaxTest extends TestCase {
 	 */
 	private array $meta_writes = array();
 
+	/** @var string|null What GET_LOCK answers: '1' got it, '0' timed out, null on error. */
+	public $lock_result = '1';
+
+	/** @var bool When true add_post_meta() fails without storing anything (database error or filter). */
+	public bool $add_fails = false;
+
+	/** @var int Times swh_csat_submitted fired. */
+	public int $hook_count = 0;
+
+	/** @var mixed $wpdb as the test found it. */
+	private $saved_wpdb;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		$this->meta_writes = array();
+		// The once-per-closure lock asks the database for GET_LOCK / RELEASE_LOCK; both succeed here.
+		$this->saved_wpdb = $GLOBALS['wpdb'] ?? null;
+		$this->lock_result = '1';
+		$this->add_fails   = false;
+		$this->hook_count  = 0;
+		$test              = $this;
+		$GLOBALS['wpdb']   = new class( $test ) {
+			public string $prefix = 'wp_';
+			private CsatAjaxTest $test;
+			public function __construct( CsatAjaxTest $test ) {
+				$this->test = $test;
+			}
+			public function prepare( string $query, string ...$args ): string {
+				return $query;
+			}
+			/** @return string|null */
+			public function get_var( string $query ) {
+				return str_contains( $query, 'GET_LOCK' ) ? $this->test->lock_result : '1';
+			}
+		};
 
 		// absint() is a WP global — define a stub if running without WP.
 		if ( ! function_exists( 'absint' ) ) {
@@ -92,6 +124,7 @@ final class CsatAjaxTest extends TestCase {
 			array( 'return' => fn( $v ) => is_string( $v ) ? trim( strip_tags( $v ) ) : '' )
 		);
 		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'wp_cache_delete', array( 'return' => true ) );
 
 		// swh_get_defaults() is loaded from helpers.php above; no stub needed.
 		// swh_get_string_option() reads get_option() internally — return 'Closed'
@@ -101,13 +134,20 @@ final class CsatAjaxTest extends TestCase {
 			array( 'return' => 'Closed' )
 		);
 
-		// Capture meta writes.
+		// Capture meta writes. The rating is added once per closure: a second add
+		// of the same key returns false, as add_post_meta( ..., true ) does.
 		WP_Mock::userFunction(
-			'update_post_meta',
+			'add_post_meta',
 			array(
-				'return' => function ( $post_id, $key, $value ) {
+				'return' => function ( $post_id, $key, $value, $unique = false ) {
+					if ( $this->add_fails ) {
+						return false;
+					}
+					if ( $unique && isset( $this->meta_writes[ $post_id . ':' . $key ] ) ) {
+						return false;
+					}
 					$this->meta_writes[ $post_id . ':' . $key ] = $value;
-					return true;
+					return 1;
 				},
 			)
 		);
@@ -118,7 +158,8 @@ final class CsatAjaxTest extends TestCase {
 
 	protected function tearDown(): void {
 		WP_Mock::tearDown();
-		$_POST = array();
+		$GLOBALS['wpdb'] = $this->saved_wpdb;
+		$_POST           = array();
 	}
 
 	/**
@@ -292,5 +333,104 @@ final class CsatAjaxTest extends TestCase {
 			$this->meta_writes['42:_ticket_csat'] ?? null,
 			'_ticket_csat must be set to the submitted rating.'
 		);
+	}
+
+	/** Counts swh_csat_submitted in $this->hook_count. */
+	private function count_hook(): void {
+		WP_Mock::onAction( 'swh_csat_submitted' )->with( 42, WP_Mock\Functions::type( 'int' ) )->perform(
+			function (): void {
+				++$this->hook_count;
+			}
+		);
+	}
+
+	/**
+	 * Stubs a valid request for a closed ticket 42.
+	 */
+	private function stub_closed_ticket( string $rating ): void {
+		$_POST = array(
+			'ticket_id' => '42',
+			'rating'    => $rating,
+			'nonce'     => 'good-nonce',
+		);
+		WP_Mock::userFunction( 'wp_verify_nonce', array( 'return' => 1 ) );
+		WP_Mock::userFunction(
+			'get_post',
+			array(
+				'args'   => array( 42 ),
+				'return' => (object) array(
+					'ID'        => 42,
+					'post_type' => 'helpdesk_ticket',
+				),
+			)
+		);
+		WP_Mock::userFunction(
+			'get_post_meta',
+			array(
+				'return' => function ( $post_id, $key ) {
+					if ( '_ticket_csat' === $key ) {
+						return $this->meta_writes[ $post_id . ':' . $key ] ?? '';
+					}
+					return 'Closed';
+				},
+			)
+		);
+	}
+
+	public function test_a_second_rating_is_refused_with_409_and_does_not_fire_the_hook(): void {
+		$this->stub_closed_ticket( '2' );
+		$this->meta_writes['42:_ticket_csat'] = 5;
+
+		$this->count_hook();
+		$stop = $this->invoke();
+		$this->assertSame( 0, $this->hook_count, 'A refused rating must not fire swh_csat_submitted.' );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 409, $stop->status );
+		$this->assertSame( 'This ticket has already been rated.', $stop->payload['message'] );
+		$this->assertSame( 5, $stop->payload['rating'], 'The reply names the stored rating.' );
+	}
+
+	public function test_the_stored_rating_is_not_overwritten(): void {
+		$this->stub_closed_ticket( '1' );
+		$this->meta_writes['42:_ticket_csat'] = 4;
+
+		$stop = $this->invoke();
+
+		$this->assertSame( 409, $stop->status );
+		$this->assertSame( 4, $this->meta_writes['42:_ticket_csat'] );
+	}
+
+	public function test_no_lock_stores_nothing_and_answers_503(): void {
+		$log = ini_set( 'error_log', '/dev/null' ); // The handler logs the ticket id once.
+		foreach ( array( '0', null ) as $answer ) {
+			$this->meta_writes = array();
+			$this->hook_count  = 0;
+			$this->lock_result = $answer;
+			$this->stub_closed_ticket( '3' );
+			$this->count_hook();
+
+			$stop = $this->invoke();
+
+			$this->assertFalse( $stop->is_success );
+			$this->assertSame( 503, $stop->status, 'GET_LOCK answered ' . var_export( $answer, true ) );
+			$this->assertSame( 'Please try again in a moment.', $stop->payload['message'] );
+			$this->assertSame( array(), $this->meta_writes, 'Nothing is stored without the lock.' );
+			$this->assertSame( 0, $this->hook_count );
+		}
+		ini_set( 'error_log', (string) $log );
+	}
+
+	public function test_a_failed_write_with_no_rating_on_file_is_a_500_not_already_rated(): void {
+		$this->add_fails = true;
+		$this->stub_closed_ticket( '3' );
+		$this->count_hook();
+
+		$stop = $this->invoke();
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 500, $stop->status );
+		$this->assertArrayNotHasKey( 'rating', $stop->payload );
+		$this->assertSame( 0, $this->hook_count );
 	}
 }

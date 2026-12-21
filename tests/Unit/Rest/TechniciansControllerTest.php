@@ -43,8 +43,8 @@ final class TechniciansControllerTest extends TestCase {
 
 	public function test_index_returns_id_and_name_for_each_user(): void {
 		WP_Mock::userFunction( 'get_users', array( 'return' => array(
-			(object) array( 'ID' => '1', 'display_name' => 'Ada Admin' ),
-			(object) array( 'ID' => '7', 'display_name' => 'Tom Technician' ),
+			new \WP_User( array( 'ID' => 1, 'display_name' => 'Ada Admin' ) ),
+			new \WP_User( array( 'ID' => 7, 'display_name' => 'Tom Technician' ) ),
 		) ) );
 
 		$response = ( new TechniciansController() )->index( new \WP_REST_Request( 'GET', '/swh/v1/technicians' ) );
@@ -57,6 +57,20 @@ final class TechniciansControllerTest extends TestCase {
 					array( 'id' => 7, 'name' => 'Tom Technician' ),
 				),
 			),
+			$response->get_data()
+		);
+	}
+
+	public function test_a_row_that_is_not_a_wp_user_is_skipped(): void {
+		$user               = new \WP_User();
+		$user->ID           = 3;
+		$user->display_name = 'Real User';
+		WP_Mock::userFunction( 'get_users', array( 'return' => array( $user, new \stdClass() ) ) );
+
+		$response = ( new TechniciansController() )->index( new \WP_REST_Request( 'GET', '/swh/v1/technicians' ) );
+
+		$this->assertSame(
+			array( 'users' => array( array( 'id' => 3, 'name' => 'Real User' ) ) ),
 			$response->get_data()
 		);
 	}

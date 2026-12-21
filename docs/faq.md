@@ -97,10 +97,17 @@ The Reports dashboard (**Tickets → Reports**) shows:
 - Total tickets, open tickets
 - Average resolution time
 - Average first-response time
+- Satisfaction (CSAT): average rating and number of ratings
 - Status breakdown (doughnut chart)
 - Weekly trend (bar chart)
 
+All of these follow the range you pick on the range bar. The dashboard always requests the range you pick, so the one-hour cache does not apply to it (it serves only direct requests without a range).
+
 SLA warn / breach thresholds are configurable in **Settings → General**. Breached tickets are highlighted in the ticket list with a colored badge, and a daily digest email summarizes breaches.
+
+### Are ticket files deleted when I delete a ticket?
+
+When you delete a ticket for good (**Delete permanently**, **Empty Trash**, or `wp post delete --force`), its files and the files of its replies and internal notes are deleted from the uploads folder with it. A file that another ticket still lists stays until the last of them is gone, and files from the Media Library stay. Moving a ticket to the Trash does not delete anything: restore it and the files are still there. If a database error stops the file check, the ticket is still deleted and the files stay in `wp-content/uploads/swh-helpdesk/`; the PHP error log names the ticket number, and you remove the files yourself.
 
 ### Can I merge duplicate tickets?
 
@@ -108,11 +115,11 @@ Yes. Open the source ticket → scroll to the **Merge Ticket** section → enter
 
 ### How do I do GDPR data purges?
 
-**Settings → Tools → Danger Zone → Delete Client Data** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash. The tickets are deleted even if a file cannot be removed; the page then says that some files could not be removed, and you delete them from the uploads folder yourself. If a database error stops the delete while its files are being checked, the page says so and nothing of that ticket is deleted. A file that another ticket still references stays, with one exception for tickets from before v1.0 (see [Automated Data Retention](configuration.md#automated-data-retention)). A ticket is matched by its requester's email address. If the address is only a CC on another person's ticket, that ticket is kept; remove the address from its CC list yourself. Replies the person wrote on other people's tickets also stay, with their name and text, so review those tickets yourself. The webhook deliveries stored for the deleted tickets are deleted with them, unless that database cleanup fails: the ticket is still deleted and no error is shown, so check the webhook delivery log after a purge. Deliveries of a deleted ticket are not sent even if they were left behind. Deliveries for tickets that stay are kept, and a reply delivery can hold the reply author's name and email, so review those with the tickets. WordPress's own privacy tools do not cover tickets.
+**Settings → Tools → Danger Zone (Manual Cleanup) → GDPR / Client Data Purge → Delete Client Data** — enter an email address, confirm, all tickets and attachments associated with that address are permanently deleted, including tickets in the Trash. The tickets are deleted even if a file cannot be removed; the page then says that some files could not be removed, and you delete them from the uploads folder yourself. If a database error stops the delete while its files are being checked, the page says so and nothing of that ticket is deleted. A file that another ticket still references stays, with one exception for tickets from before v1.0 (see [Automated Data Retention](configuration.md#automated-data-retention)). A ticket is matched by its requester's email address. If the address is only a CC on another person's ticket, that ticket is kept; remove the address from its CC list yourself. Replies the person wrote on other people's tickets also stay, with their name and text, so review those tickets yourself. The webhook deliveries stored for the deleted tickets are deleted with them, unless that database cleanup fails: the ticket is still deleted and no error is shown, so check the webhook delivery log after a purge. Deliveries of a deleted ticket are not sent even if they were left behind. Deliveries for tickets that stay are kept, and a reply delivery can hold the reply author's name and email, so review those with the tickets. WordPress's own privacy tools do not cover tickets.
 
 If attachment retention cannot delete a file, the ticket or reply keeps its attachment list and the job skips it for a day, goes on to other tickets, and tries again after that. If ticket retention cannot delete a file, the ticket is deleted and the file stays in the uploads folder. Ticket retention checks again for a new reply just before it deletes, and keeps the ticket if one arrived.
 
-For broader retention: **Settings → Tools** also exposes **Ticket Retention Days** and **Attachment Retention Days** for automated cleanup. A ticket with a recent reply is kept.
+For broader retention: **Settings → Tools** also exposes **Purge Old Tickets** and **Purge Old Attachments** for automated cleanup. A ticket with a recent reply is kept.
 
 ---
 
@@ -137,15 +144,18 @@ The shortcodes `[submit_ticket]` and `[helpdesk_portal]` work in any block-edito
 
 The ticket editor in the admin is currently the classic post editor, not Gutenberg. This is intentional — Gutenberg's autosave and revision behaviors don't fit the helpdesk-reply pattern well.
 
+### I moved my uploads folder or turned the site into a multisite. Are old ticket files lost?
+
+No. The plugin also looks in the default `wp-content/uploads` folder and, on multisite, in `wp-content/blogs.dir/<id>/files`. A subsite never looks in another site's folder. For any other place, add the folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. Access rules do not change: a link still needs a valid token.
+
 ### Can I integrate with Slack / Teams / Discord / Zapier?
 
-Native integrations are on the roadmap for v4.3. In the meantime:
+Not natively: there are no built-in Slack, Microsoft Teams, Discord or Zapier integrations, and none are planned. Connect them through what the plugin already provides:
 
-- The plugin fires action hooks for every lifecycle event (`swh_ticket_created`, `swh_ticket_replied`, `swh_ticket_status_changed`, etc.) — wire a small custom plugin to those hooks and POST to whatever endpoint you need.
-- The [inbound email webhook](inbound-webhook) accepts replies from any provider.
-- A public REST API for tickets is planned for v4.1.
-
-See the [project roadmap](https://github.com/seanmousseau/Simple-WP-Helpdesk/blob/main/docs/internal/roadmap.md).
+- **Outbound webhooks** (Settings → Integrations) send a signed HTTPS request for each ticket event. Point one at your own receiver, or at an automation service such as Make, n8n or Zapier's "Catch Hook", and post to Slack, Teams or Discord from there. See the [webhook receiver guide](developer/webhooks).
+- The **REST API** lets other tools read and update tickets with an API key. See [API keys](api-keys).
+- **Action hooks** fire for every lifecycle event (`swh_ticket_created`, `swh_ticket_replied`, `swh_ticket_status_changed` and others), for a small custom plugin. See [hooks](hooks).
+- The [inbound email webhook](inbound-webhook) accepts replies from any email provider.
 
 ---
 
@@ -153,11 +163,11 @@ See the [project roadmap](https://github.com/seanmousseau/Simple-WP-Helpdesk/blo
 
 ### Is it free?
 
-Yes. The plugin is licensed under [GPLv2 or later](https://www.gnu.org/licenses/gpl-2.0.html) and has no premium add-ons, no SaaS dependency, no licensing server.
+Yes. The plugin is licensed under the [AGPL v3 or later](https://www.gnu.org/licenses/agpl-3.0.html) and has no premium add-ons, no SaaS dependency, no licensing server.
 
 ### Can I use it on commercial sites?
 
-Yes. GPL allows commercial use. There's no separate commercial license.
+Yes. The AGPL allows commercial use, and there is no separate commercial license. If you change the plugin and let people use the changed version over a network, the AGPL asks you to offer them its source code.
 
 ### How is development funded?
 

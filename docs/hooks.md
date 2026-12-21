@@ -168,6 +168,35 @@ Each entry matches one host exactly. Subdomains, wildcards and CIDR blocks are n
 
 > ⚠️ Anyone who can manage webhooks can make your server send requests to these hosts. Add only hosts you control.
 
+### `swh_file_search_dirs`
+
+*Since 4.2.3.* Add an uploads folder where older ticket files can still be found, for example after you moved the uploads folder.
+
+```php
+add_filter( 'swh_file_search_dirs', function( array $dirs ): array {
+    $dirs[] = '/var/www/old-uploads'; // Holds a swh-helpdesk/ folder.
+    return $dirs;
+} );
+```
+
+**Parameters:** `$dirs` (array) — uploads folders, the current one first. Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that folder. A later folder is used only when the file does not exist in the earlier ones.
+
+### `swh_ticket_write_transactions`
+
+*Since 4.2.3.* Turn off the database transaction that saves a ticket edit and its new version together. It is on by default and only used when the ticket tables are InnoDB, so most sites never need this. Turn it off if your host's database cannot take the extra locking and you see edits fail with a database error. Off, the claim is taken first and the writes follow it, each stored on its own (the 4.2.2 order). A write that fails is still reported as a failure (a `500`), and the writes made before the error are kept.
+
+```php
+add_filter( 'swh_ticket_write_transactions', '__return_false' );
+```
+
+**Parameters:** `$use` (bool) — default `true`; `$ticket_id` (int) — the ticket being saved.
+
+With the filter off, a reader can briefly see the new version before the new field values, as in 4.2.2.
+
+Inside the transaction, a tag change holds the shared term-count rows until COMMIT, so two tag edits on different tickets at the same moment can deadlock. The save is rolled back and answered as a server error (`503`, or `server_error` in a bulk action). Saving again works, and no data is lost.
+
+A listener that throws from one of the four deferred hooks (`swh_ticket_status_changed`, `swh_ticket_closed`, `swh_ticket_reopened`, `swh_ticket_assigned`) throws after COMMIT. The change is already stored, but REST, the drawer and bulk actions report a server error, so a client should read the ticket again before it retries.
+
 ---
 
 ## Actions
@@ -248,7 +277,7 @@ add_action( 'swh_ticket_replied', function ( int $ticket_id, int $comment_id, bo
 
 *Since 3.7.0.*
 
-Fires whenever a ticket's `_ticket_status` changes to a different value. Does **not** fire on initial ticket creation (use `swh_ticket_created`) or on no-op writes.
+Fires whenever a ticket's `_ticket_status` changes to a different value. Does **not** fire on initial ticket creation (use `swh_ticket_created`) or on no-op writes. In a versioned write these fire after the whole change is stored, and see every field of it (the one exception is the inbox drawer's reply with Mark resolved, which still fires them during the write). A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_status_changed', function ( int $ticket_id, string $old_status, string $new_status ) {
@@ -266,7 +295,7 @@ add_action( 'swh_ticket_status_changed', function ( int $ticket_id, string $old_
 
 *Since 3.7.0.*
 
-Fires after `swh_ticket_status_changed` when the transition takes the ticket into the configured closed status.
+Fires after `swh_ticket_status_changed` when the transition takes the ticket into the configured closed status. In a versioned write these fire after the whole change is stored, and see every field of it (the one exception is the inbox drawer's reply with Mark resolved, which still fires them during the write). A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_closed', function ( int $ticket_id, string $previous_status ) {
@@ -282,7 +311,7 @@ add_action( 'swh_ticket_closed', function ( int $ticket_id, string $previous_sta
 
 *Since 3.7.0.*
 
-Fires after `swh_ticket_status_changed` when the transition takes the ticket from closed back into any non-closed status.
+Fires after `swh_ticket_status_changed` when the transition takes the ticket from closed back into any non-closed status. In a versioned write these fire after the whole change is stored, and see every field of it (the one exception is the inbox drawer's reply with Mark resolved, which still fires them during the write). A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_reopened', function ( int $ticket_id, string $previous_status ) {
@@ -298,7 +327,7 @@ add_action( 'swh_ticket_reopened', function ( int $ticket_id, string $previous_s
 
 *Since 3.7.0.*
 
-Fires whenever `_ticket_assigned_to` changes. Does **not** fire on `0 → 0`. Fires on `0 → user`, `user → 0`, and `userA → userB`.
+Fires whenever `_ticket_assigned_to` changes. Does **not** fire on `0 → 0`. Fires on `0 → user`, `user → 0`, and `userA → userB`. In a versioned write these fire after the whole change is stored, and see every field of it (the one exception is the inbox drawer's reply with Mark resolved, which still fires them during the write). A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_assigned', function ( int $ticket_id, int $old_user_id, int $new_user_id ) {
@@ -332,7 +361,7 @@ add_action( 'swh_sla_breached', function ( int $ticket_id, int $minutes_over ) {
 
 *Since 3.7.0.*
 
-Fires after a client successfully submits a CSAT rating via the post-close prompt.
+Fires after a client successfully submits a CSAT rating via the post-close prompt. It fires once per closure: a ticket that is already rated refuses a second rating (HTTP 409) and the hook does not fire again. Reopening the ticket clears the rating, so the next close can be rated and fires it again.
 
 ```php
 add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {
@@ -351,7 +380,7 @@ add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {
 
 *Since 4.2.0.*
 
-Fires when an outbound webhook delivery fails for good. It does not fire for test pings, or for deliveries failed because their webhook was paused.
+Fires when one outbound webhook delivery fails for good. It does not mean the endpoint is down or the webhook is paused: a later delivery to the same webhook can succeed, and a webhook is auto-paused separately, after the failure threshold. It does not fire for a delivery failed because its webhook was paused, including one paused while the request was in flight. It does not fire for test pings. A receiver can be fine for most events and fail one. An auto-pause fails the other queued deliveries as `subscription_paused` without firing this action. To watch an endpoint, count failures over time or read the delivery log.
 
 ```php
 add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscription_id, string $event, string $reason ) {

@@ -103,6 +103,12 @@ trait ReplyPathHarness {
 	/** When true, wp_mail() returns false. */
 	private bool $mail_fails = false;
 
+	/** When true, versioned writes run in a transaction (the stand-in database answers its statements); off, they take the plain claim path. */
+	private bool $use_transactions = false;
+
+	/** When set, wp_set_post_terms() throws it (a write that fails half way). */
+	private ?\Throwable $set_terms_throws = null;
+
 	private int $next_comment_id = 1001;
 
 	/** @var array<int, array<string, mixed>> Arguments wp_insert_post() received, by new ID. */
@@ -142,6 +148,7 @@ trait ReplyPathHarness {
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
 	}
 
 	/**
@@ -161,6 +168,8 @@ trait ReplyPathHarness {
 		$this->next_token   = 1;
 		$this->inserted     = array();
 		$this->mail_fails   = false;
+		$this->use_transactions = false;
+		$this->set_terms_throws = null;
 		$this->new_request();
 		$this->options      = array( 'swh_settings_email' => array( 'email_format' => 'text' ), 'admin_email' => 'admin@example.com' );
 
@@ -194,12 +203,12 @@ trait ReplyPathHarness {
 				return true;
 			},
 			'get_comment_meta'      => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
+			'metadata_exists'       => fn( $type, $id, $key ) => array_key_exists( $key, 'post' === $type ? ( $this->post_meta[ $id ] ?? array() ) : ( $this->comment_meta[ $id ] ?? array() ) ),
 			'update_comment_meta'   => function ( $id, $key, $value ) {
 				if ( null !== $this->comment_meta_fails && ( $this->comment_meta_fails )( $key ) ) {
 					return false;
 				}
 				$this->comment_meta[ $id ][ $key ] = $value;
-				$this->events[]                    = array( 'comment_meta', $id, $key, $value );
 				return true;
 			},
 			'wp_insert_comment'     => function ( $args ) {
@@ -264,6 +273,10 @@ trait ReplyPathHarness {
 			'wp_get_post_terms'     => fn( $id = 0 ) => $this->terms[ $id ] ?? array(),
 			'apply_filters_deprecated' => fn( $tag, $args ) => $args[0],
 			'has_filter'            => fn() => false,
+			'wp_installing'         => fn() => ! $this->use_transactions,
+			'do_action_ref_array'   => function ( $tag, $args ) {
+				do_action( $tag, ...$args );
+			},
 			'get_post_status'       => fn( $id = 0 ) => $this->post_status[ $id ] ?? 'publish',
 			'get_post_type'         => fn( $id = 0 ) => isset( $this->post_meta[ $id ] ) ? 'helpdesk_ticket' : false,
 			'admin_url'             => fn( $path = '' ) => 'https://example.com/wp-admin/' . $path,
@@ -275,6 +288,8 @@ trait ReplyPathHarness {
 			'wp_mkdir_p'            => fn() => true,
 			'wp_upload_dir'         => fn() => $this->upload_dirs(),
 			'wp_get_upload_dir'     => fn() => $this->upload_dirs(),
+			// The file lookup (swh_file_search_dirs) asks; these suites are single-site.
+			'is_multisite'          => fn() => false,
 			// The URL comes from the plugin's real upload_dir filter callback.
 			'wp_handle_upload'      => function ( $file ) {
 				if ( 0 !== $file['error'] || ! str_ends_with( $file['name'], '.txt' ) ) {
@@ -305,6 +320,9 @@ trait ReplyPathHarness {
 			'wp_generate_password'  => fn() => 'tok-' . ( $this->next_token++ ),
 			'wp_is_post_revision'   => fn() => false,
 			'wp_set_post_terms'     => function ( $id, $tags = array(), $taxonomy = '', $append = false ) {
+				if ( null !== $this->set_terms_throws ) {
+					throw $this->set_terms_throws;
+				}
 				// A term ID is a stable number per name, so the same tags give the same IDs.
 				$ids             = array_map( static fn( $t ) => abs( crc32( (string) $t ) ), (array) $tags );
 				$this->terms[ $id ] = array_values( array_unique( $append ? array_merge( $this->terms[ $id ] ?? array(), $ids ) : $ids ) );
@@ -314,7 +332,6 @@ trait ReplyPathHarness {
 				$id                     = $this->next_post_id++;
 				$this->post_meta[ $id ] = array();
 				$this->inserted[ $id ]  = $args;
-				$this->events[]         = array( 'insert_post', $id, $args );
 				return $id;
 			},
 			// Like core, deleting a post removes its meta.
@@ -389,9 +406,7 @@ trait ReplyPathHarness {
 	 */
 	private function record_actions(): void {
 		$manager = ( new \ReflectionClass( WP_Mock::class ) )->getProperty( 'event_manager' );
-		$manager->setAccessible( true );
 		$actions = new \ReflectionProperty( \WP_Mock\EventManager::class, 'actions' );
-		$actions->setAccessible( true );
 
 		$recorders = array( 'swh_ticket_replied' => fn( array $args ) => $this->record_replied( ...$args ) );
 		foreach ( array( 'swh_ticket_status_changed', 'swh_ticket_closed', 'swh_ticket_reopened', 'swh_ticket_assigned', 'swh_ticket_created' ) as $name ) {

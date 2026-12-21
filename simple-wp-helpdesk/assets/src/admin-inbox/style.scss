@@ -206,6 +206,13 @@
 		background: #e9f1fb;
 	}
 
+	// Keyboard focus (v4.2.3 #596). Inset, so the ring stays inside the row and neighbouring rows cannot cover it.
+	&:focus-visible,
+	&-check:focus-visible {
+		outline: 2px solid var( --swh-color-focus, #005fcc );
+		outline-offset: -2px;
+	}
+
 	&-check {
 		width: 24px;
 	}
@@ -219,9 +226,51 @@
 
 	&-title {
 		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	// The text truncates; the dot and the SLA pill keep their size beside it.
+	&-title-text {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		min-width: 0;
+	}
+
+	&.is-unread &-title-text {
+		font-weight: 700;
+	}
+
+	// Unread dot (v4.2.3 #596). Token colour: --swh-primary in violet, a fixed light blue on classic dark.
+	&-unread-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var( --swh-primary, #2271b1 );
+	}
+
+	// SLA pill. The shared .swh-badge stylesheet is not loaded on the inbox page, so the pill carries its own shape and a self-contained colour pair.
+	.swh-badge {
+		flex: none;
+		padding: 2px 8px;
+		border-radius: 9999px;
+		font-size: 11px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.swh-badge-sla-warn {
+		background: var( --swh-color-warning-bg, #fff3cd );
+		color: var( --swh-color-warning-text, #856404 );
+	}
+
+	.swh-badge-sla-breach {
+		background: var( --swh-color-danger, #dc3232 );
+		color: var( --swh-color-on-solid, #fff );
 	}
 
 	&-email {
@@ -251,6 +300,151 @@
 
 .swh-inbox-error {
 	color: #b32d2e;
+}
+
+// Dark rows (v4.2.3 #596). Classic dark/Midnight reuse the existing dark
+// surfaces; violet-dark takes its own tokens in theme-violet/components.scss.
+body.swh-admin-theme-dark:not(.swh-theme-violet) {
+	.swh-inbox,
+	.swh-inbox-list {
+		background: #0f172a;
+	}
+
+	.swh-inbox-row {
+		color: #f1f5f9;
+		border-bottom-color: #334155;
+
+		&:nth-child(even) {
+			background: #1e293b;
+		}
+
+		&:hover,
+		&.is-selected {
+			background: #1e3a5f;
+		}
+
+		&-id {
+			color: #93c5fd;
+		}
+
+		&-unread-dot {
+			background: #93c5fd;
+		}
+
+		&-email {
+			color: #cbd5e1;
+		}
+
+		&-age {
+			color: #cbd5e1;
+		}
+	}
+
+	.swh-inbox-chips {
+		color: #cbd5e1;
+		border-bottom-color: #334155;
+	}
+
+	.swh-inbox-chip {
+		background: #334155;
+		color: #f1f5f9;
+	}
+
+	.swh-inbox-leftrail {
+		background: #1e293b;
+		border-right-color: #334155;
+
+		&-heading {
+			color: #cbd5e1;
+		}
+	}
+
+	.swh-inbox-view-link {
+		color: #cbd5e1;
+
+		&:hover {
+			background: #334155;
+			color: #f1f5f9;
+		}
+
+		&.is-active {
+			background: #0f172a;
+			color: #f1f5f9;
+			border-left-color: #93c5fd;
+		}
+	}
+
+	.swh-inbox-view-add {
+		color: #93c5fd;
+	}
+
+	.swh-inbox-view-default-toggle {
+		color: #cbd5e1;
+	}
+
+	.swh-inbox-row-check:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: 2px;
+	}
+
+	.swh-inbox-row:focus-visible,
+	.swh-inbox-view-link:focus-visible,
+	.swh-inbox-view-add:focus-visible,
+	.swh-inbox-view-default-toggle:focus-visible {
+		outline: 2px solid #93c5fd;
+		outline-offset: -2px;
+	}
+
+	.swh-inbox-empty,
+	.swh-inbox-loading {
+		color: #cbd5e1;
+	}
+
+	.swh-inbox-error {
+		color: #fca5a5;
+	}
+}
+
+// Row checkboxes in the dark schemes (v4.2.3). The native box renders white, so it gets a dark fill, a border
+// that stands out >= 3:1 from the row, and a filled checked state with a dark tick. Classic dark and Midnight
+// use the defaults below; violet dark sets the --swh-inbox-check-* variables in theme-violet/components.scss.
+body.swh-admin-theme-dark {
+	.swh-inbox-row-check {
+		background: transparent;
+		border: 0;
+	}
+
+	.swh-inbox-row-check input[type='checkbox'] {
+		appearance: none;
+		-webkit-appearance: none;
+		position: relative;
+		box-sizing: border-box;
+		width: 16px;
+		height: 16px;
+		min-width: 16px;
+		margin: 0;
+		border-radius: 2px;
+		box-shadow: none;
+		color: var(--swh-inbox-check-ink, #f1f5f9); // an input's own ink is read as text by contrast sweeps; keep it the row's
+		background: var(--swh-inbox-check-bg, #0f172a);
+		border: 1px solid var(--swh-inbox-check-border, #94a3b8);
+
+		&:checked {
+			background: var(--swh-inbox-check-on, #93c5fd);
+			border-color: var(--swh-inbox-check-on, #93c5fd);
+		}
+
+		&:checked::before {
+			content: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path d='M14.83 4.89l1.34.94-5.81 8.38H9.02L5.78 9.67l1.34-1.25 2.57 2.4z' fill='%230f172a'/></svg>");
+			position: absolute;
+			left: -3px;
+			top: -3px;
+			width: 20px;
+			height: 20px;
+			margin: 0;
+			float: none;
+		}
+	}
 }
 
 // Synthetic view chip — shown at top of LeftRail when drill-down from reports. v4.0.0 #359.

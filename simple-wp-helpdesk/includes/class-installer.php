@@ -62,7 +62,7 @@ function swh_activate() {
  * version is not bumped and no status note is added. It also does not set
  * `_resolved_timestamp`. See docs/internal/design-document.md.
  *
- * Values are compared with BINARY: MySQL's default collation treats `closed` and
+ * Values are compared with CAST( ... AS BINARY ): MySQL's default collation treats `closed` and
  * `Closed` as equal, which would also hit correct rows and merge them in DISTINCT.
  * One UPDATE runs for each wrong value, not one per ticket.
  *
@@ -81,7 +81,7 @@ function swh_repair_stored_ticket_labels(): bool {
 			$labels = array_values( array_unique( array_filter( is_array( $configured ) ? $configured : array(), static fn( $label ): bool => is_string( $label ) && '' !== $label ) ) );
 			$stored = swh_deletion_query(
 				(string) $wpdb->prepare(
-					"SELECT DISTINCT BINARY m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s",
+					"SELECT DISTINCT CAST( m.meta_value AS BINARY ) FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s",
 					$meta_key
 				)
 			);
@@ -95,7 +95,7 @@ function swh_repair_stored_ticket_labels(): bool {
 				}
 				$ids = swh_deletion_query(
 					(string) $wpdb->prepare(
-						"SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						"SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND CAST( m.meta_value AS BINARY ) = CAST( %s AS BINARY )",
 						$meta_key,
 						$value
 					)
@@ -103,7 +103,7 @@ function swh_repair_stored_ticket_labels(): bool {
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A single set-based UPDATE; the meta cache is cleared below.
 				$done = $wpdb->query(
 					$wpdb->prepare(
-						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND BINARY m.meta_value = BINARY %s",
+						"UPDATE {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id SET m.meta_value = %s WHERE p.post_type = 'helpdesk_ticket' AND m.meta_key = %s AND CAST( m.meta_value AS BINARY ) = CAST( %s AS BINARY )",
 						$target,
 						$meta_key,
 						$value
@@ -186,6 +186,7 @@ function swh_deactivate() {
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
 	wp_clear_scheduled_hook( 'swh_sla_check_event' );
 	wp_clear_scheduled_hook( 'swh_webhook_dispatch' );
+	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
 	// Clear legacy hooks just in case.
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
@@ -197,6 +198,98 @@ function swh_deactivate() {
  * @see swh_run_upgrade_routine()
  */
 add_action( 'admin_init', 'swh_run_upgrade_routine' );
+/**
+ * Removes old satisfaction ratings from tickets that are not closed (4.2.3, one time).
+ *
+ * Before 4.2.3 a reopen did not clear `_ticket_csat`, so a rated ticket that was
+ * reopened still held its old rating: at its next close the portal showed it and
+ * refused a new one, and Reports kept counting it. The maintainer approved deleting
+ * those ratings once. The deletion is permanent.
+ *
+ * Only `_ticket_csat` of `helpdesk_ticket` posts whose stored `_ticket_status` is
+ * positively one of the configured statuses and not a closed status is touched. A
+ * status that is not in the configured list (an old label from before a rename, an
+ * unknown value) and the default "Closed" keep their rating, as do all closed
+ * tickets, merged-away sources included. Labels are compared with CAST( ... AS BINARY ), exactly,
+ * not by column collation; the stored form was repaired in 4.2.0. Only rows the rule
+ * deletes are selected, so kept tickets never refill a batch. At most `$batch`
+ * tickets are handled per call, each cleared with `delete_post_meta()` so the meta
+ * cache stays right.
+ *
+ * @since 4.2.3
+ * @param int $batch Most tickets to clear in one call.
+ * @return bool True when no matching ticket is left; false when more remain, a delete failed or after a database error (try again on the next request).
+ */
+function swh_cleanup_stale_csat( int $batch = 500 ): bool {
+	global $wpdb;
+	$batch  = max( 1, $batch );
+	$defs   = swh_get_defaults();
+	$closed = swh_get_option( 'general', 'closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed' );
+	$closed = is_array( $closed ) ? $closed : array( is_scalar( $closed ) ? (string) $closed : 'Closed' );
+	$closed = array_values( array_filter( array_map( static fn( $label ): string => is_scalar( $label ) ? (string) $label : '', $closed ), static fn( string $label ): bool => '' !== $label ) );
+	if ( array() === $closed ) {
+		return false; // No closed status to compare with: delete nothing.
+	}
+	$closed[]    = 'Closed';
+	$closed_norm = array_map( 'swh_normalize_label', $closed ); // Case and separators ignored: excluding more is the safe direction.
+	$labels      = array();
+	foreach ( swh_get_statuses() as $label ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( swh_normalize_label( $label ), $closed_norm, true ) ) {
+			$labels[ $label ] = $label;
+		}
+	}
+	$labels = array_values( $labels );
+	if ( array() === $labels ) {
+		return true; // No configured open status: nothing to delete.
+	}
+	$marks = implode( ', ', array_fill( 0, count( $labels ), 'CAST( %s AS BINARY )' ) );
+	$in    = $wpdb->prepare( "CAST( s.meta_value AS BINARY ) IN ( {$marks} )", ...$labels ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only %s placeholders are built.
+	try {
+		$ids = swh_deletion_query(
+			(string) $wpdb->prepare(
+				"SELECT DISTINCT c.post_id FROM {$wpdb->postmeta} c INNER JOIN {$wpdb->posts} p ON p.ID = c.post_id INNER JOIN {$wpdb->postmeta} s ON s.post_id = c.post_id WHERE p.post_type = 'helpdesk_ticket' AND c.meta_key = %s AND s.meta_key = %s AND " . $in . ' ORDER BY c.post_id LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $in is itself prepared.
+				'_ticket_csat',
+				'_ticket_status',
+				$batch
+			)
+		);
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+		error_log( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings failed and will be tried again.' );
+		return false;
+	}
+	$failed = 0;
+	foreach ( $ids as $id ) {
+		if ( (int) $id <= 0 || ! delete_post_meta( (int) $id, '_ticket_csat' ) ) {
+			++$failed;
+		}
+	}
+	if ( $failed > 0 ) {
+		// One batch per call, so a batch that cannot delete stops for this request.
+		// After five failing passes the clean-up gives up and sets the flag, so a
+		// permanent failure does not retry on every admin request forever. A database
+		// error on the SELECT above is transient and is not counted.
+		$seen   = get_option( 'swh_csat_cleanup_failures', 0 );
+		$passes = ( is_numeric( $seen ) ? (int) $seen : 0 ) + 1;
+		if ( $passes >= 5 ) {
+			delete_option( 'swh_csat_cleanup_failures' );
+			update_option( 'swh_csat_cleanup_v1', '1' );
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+			error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings gave up, %d ratings left.', $failed ) );
+			return true;
+		}
+		update_option( 'swh_csat_cleanup_failures', $passes );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only way to tell the site owner.
+		error_log( sprintf( 'Simple WP Helpdesk: the one-time clean-up of old satisfaction ratings could not remove %d rating(s) and will be tried again.', $failed ) );
+		return false;
+	}
+	if ( count( $ids ) < $batch ) {
+		delete_option( 'swh_csat_cleanup_failures' );
+		return true;
+	}
+	return false;
+}
+
 /**
  * Runs database upgrade routines and option migrations when the plugin version advances.
  *
@@ -211,6 +304,21 @@ function swh_run_upgrade_routine() {
 	// the next request, and the gate would already be closed.
 	if ( ! get_option( 'swh_labels_repaired_v1' ) && swh_repair_stored_ticket_labels() ) {
 		update_option( 'swh_labels_repaired_v1', '1' );
+	}
+
+	// One-time removal of old ratings from tickets that are not closed (4.2.3).
+	// Before the version gate for the same reason: a clean-up that failed or has
+	// more tickets left than one batch is continued on the next admin request.
+	// Only after the label repair above finished: it compares exact stored labels.
+	if ( get_option( 'swh_labels_repaired_v1' ) && ! get_option( 'swh_csat_cleanup_v1' ) && swh_cleanup_stale_csat() ) {
+		update_option( 'swh_csat_cleanup_v1', '1' );
+	}
+
+	// One-time first seeding of `_swh_version` on tickets that have none (4.2.3). Only
+	// schedules the cron event: no admin request runs the backfill. Before the version
+	// gate so a site that failed a batch is rescheduled on the next request.
+	if ( ! get_option( 'swh_version_seeded_v1' ) && ! wp_next_scheduled( 'swh_seed_missing_versions' ) ) {
+		wp_schedule_single_event( time(), 'swh_seed_missing_versions' );
 	}
 
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.
@@ -378,8 +486,12 @@ function swh_delete_all_settings(): bool {
 	if ( '' !== $wpdb->last_error ) {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
+	// The backfill event of the ticket versions goes with its flag.
+	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
+	// The cached engine answer of the ticket write transactions.
+	delete_transient( \SWH\Concurrency\TicketTransaction::TRANSIENT );
 	$sentinel = new stdClass();
-	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1' ) );
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_csat_cleanup_failures', 'swh_version_seeded_v1', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
 	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
 	// copy goes before the group, and the group stays if the flat copy does.
@@ -464,29 +576,63 @@ function swh_uninstall() {
 		// has already forgotten the uninstall hook; activating the plugin restores it.
 		wp_die( esc_html__( 'A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening.', 'simple-wp-helpdesk' ) );
 	}
+	// Personal views live in user meta. The keys carry no site prefix, so one call covers every
+	// user on the network; on multisite no other site's helpdesk keeps its own copy.
+	foreach ( array( \SWH\Views\ViewsRepository::META_PERSONAL, \SWH\Views\ViewsRepository::META_HIDDEN_GLOBALS, \SWH\Views\ViewsRepository::META_DEFAULT_VIEW ) as $view_meta_key ) {
+		delete_metadata( 'user', 0, $view_meta_key, '', true );
+	}
+	// Ticket categories. The taxonomy is not registered this late in an uninstall request.
+	if ( ! taxonomy_exists( 'helpdesk_category' ) ) {
+		swh_register_ticket_taxonomy();
+	}
+	$category_ids = get_terms(
+		array(
+			'taxonomy'   => 'helpdesk_category',
+			'hide_empty' => false,
+			'fields'     => 'ids',
+		)
+	);
+	foreach ( is_array( $category_ids ) ? $category_ids : array() as $category_id ) {
+		$deleted = wp_delete_term( (int) $category_id, 'helpdesk_category' );
+		if ( true !== $deleted && ! is_int( $deleted ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the uninstall goes on.
+			error_log( 'Simple WP Helpdesk: uninstall could not delete category ' . (int) $category_id . '.' );
+		}
+	}
 	// Clear cron hooks (defensive; deactivation may have been skipped).
 	wp_clear_scheduled_hook( 'swh_autoclose_event' );
 	wp_clear_scheduled_hook( 'swh_retention_tickets_event' );
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
 	wp_clear_scheduled_hook( 'swh_sla_check_event' );
 	wp_clear_scheduled_hook( 'swh_webhook_dispatch' );
+	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
 	// Remove upload protection files and directory.
 	// Paths are derived entirely from wp_get_upload_dir() + hardcoded suffixes — not user input.
-	$upload_dir   = wp_get_upload_dir();
-	$swh_dir      = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk';
-	$real_swh_dir = realpath( $swh_dir );
-	// Decide from what is on disk, not from this call alone: a retry after a partial failure
-	// starts with $files_left false, but the file that could not be deleted is still there.
-	if ( $real_swh_dir && swh_uploads_folder_has_files( $real_swh_dir ) ) {
-		$files_left = true;
-	}
-	if ( $real_swh_dir && $files_left ) {
-		// A file could not be deleted. Without these two files the folder would be open to the web.
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
-		error_log( 'Simple WP Helpdesk: files are left in uploads/swh-helpdesk; folder protection kept.' );
-	} elseif ( $real_swh_dir ) {
+	// Every folder a ticket file can be in (see swh_file_search_dirs()), so none is left half-open.
+	foreach ( swh_file_search_dirs() as $uploads_base ) {
+		$swh_dir = trailingslashit( $uploads_base ) . 'swh-helpdesk';
+		// A link could lead anywhere: the guard files and the folder are removed only inside the tree.
+		if ( is_link( $swh_dir ) ) {
+			continue;
+		}
+		$real_swh_dir = realpath( $swh_dir );
+		if ( ! $real_swh_dir ) {
+			continue;
+		}
+		// Decide from what is on disk, not from this call alone: a retry after a partial failure
+		// starts with $files_left false, but the file that could not be deleted is still there.
+		$folder_has_files = swh_uploads_folder_has_files( $real_swh_dir );
+		if ( $folder_has_files ) {
+			$files_left = true;
+		}
+		if ( $folder_has_files || $files_left ) {
+			// A file could not be deleted. Without these two files the folder would be open to the web.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; says why the folder was kept.
+			error_log( 'Simple WP Helpdesk: files are left in ' . $real_swh_dir . '; folder protection kept.' );
+			continue;
+		}
 		$htaccess = $real_swh_dir . DIRECTORY_SEPARATOR . '.htaccess';
 		$index    = $real_swh_dir . DIRECTORY_SEPARATOR . 'index.php';
 		// Confirm files are within the expected directory before removing.
@@ -526,7 +672,8 @@ function swh_uninstall() {
 	// Reassign technician users to default role before removing role.
 	$techs = get_users( array( 'role' => 'technician' ) );
 	foreach ( $techs as $tech ) {
-		$tech->set_role( get_option( 'default_role', 'subscriber' ) );
+		$default_role = get_option( 'default_role', 'subscriber' );
+		$tech->set_role( is_string( $default_role ) && '' !== $default_role ? $default_role : 'subscriber' );
 	}
 	remove_role( 'technician' );
 	if ( ! swh_delete_all_settings() ) {

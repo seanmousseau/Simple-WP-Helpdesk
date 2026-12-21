@@ -7,8 +7,11 @@ use PHPUnit\Framework\TestCase;
 use SWH\Rest\BulkController;
 use SWH\Tests\Support\MetaStore;
 use SWH\Tests\Support\OptionStore;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
+
+require_once dirname( __DIR__, 2 ) . '/Support/PlainTicketWrites.php';
 
 /**
  * I1 (final review): bulk actions must store configured labels, validate
@@ -16,6 +19,8 @@ use WP_REST_Request;
  * Real helpers run on top of in-memory meta and options.
  */
 final class BulkControllerStateTest extends TestCase {
+
+	use PlainTicketWrites;
 
 	private MetaStore $store;
 	private OptionStore $options;
@@ -43,6 +48,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->store = new MetaStore();
 		$this->store->install();
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
+		$this->use_plain_ticket_writes();
 		WP_Mock::userFunction( '__', array( 'return' => static fn( $s ) => $s ) );
 	}
 
@@ -131,8 +137,7 @@ final class BulkControllerStateTest extends TestCase {
 		$this->ticket( 5 );
 		$GLOBALS['wpdb']->before_query = function (): void {
 			// Another request takes version 1 first.
-			$this->assertSame( array( 5 ), $this->run_bulk( 'priority', array( 'priority' => 'High' ), array( 5 ) )['succeeded'] );
-			\SWH\Concurrency\TicketVersion::forget_claims();
+			$this->as_another_request( fn() => $this->assertSame( array( 5 ), $this->run_bulk( 'priority', array( 'priority' => 'High' ), array( 5 ) )['succeeded'] ) );
 		};
 
 		$data = $this->run_bulk_with_map( 'priority', array( 'priority' => 'Medium' ), array( 5 ), array( 5 => 1 ) );
@@ -141,6 +146,33 @@ final class BulkControllerStateTest extends TestCase {
 		$this->assertSame( array( array( 'id' => 5, 'version_now' => 2 ) ), $data['conflicts'] );
 		$this->assertSame( 'High', $this->store->meta[5]['_ticket_priority'], 'The loser wrote nothing.' );
 		$this->assertSame( array( 2 ), $this->version_writes( 5 ) );
+	}
+
+	/** One ticket's write throws: its claim ends with it and the batch stops, so neither ticket keeps a claim. */
+	public function test_the_claim_is_released_after_each_ticket_even_when_the_write_throws(): void {
+		$this->ticket( 5 );
+		$this->ticket( 6 );
+		WP_Mock::userFunction(
+			'wp_set_post_terms',
+			array(
+				'return' => static function (): void {
+					throw new \LogicException( 'terms failed' );
+				},
+			)
+		);
+
+		try {
+			$this->run_bulk( 'tag', array( 'tags' => array( 'Billing' ) ), array( 5, 6 ) );
+			$this->fail( 'The exception reaches the caller.' );
+		} catch ( \LogicException $e ) {
+			$this->assertSame( 'terms failed', $e->getMessage() );
+		}
+
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 5 ) );
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 6 ) );
+		$this->assertSame( array( 2 ), $this->version_writes( 5 ), 'The first ticket was claimed once.' );
+		swh_set_ticket_status( 5, 'Closed' );
+		$this->assertSame( array( 2, 3 ), $this->version_writes( 5 ), 'A later write bumps again.' );
 	}
 
 	public function test_a_database_error_while_claiming_is_reported_per_ticket_and_writes_nothing(): void {
@@ -153,6 +185,10 @@ final class BulkControllerStateTest extends TestCase {
 		ini_set( 'error_log', (string) $prev_log );
 		$this->assertSame( array(), $data['succeeded'] );
 		$this->assertSame( 'server_error', $data['conflicts'][0]['error'] );
+		$this->assertSame(
+			'The ticket could not be updated because of a database error. Try again.',
+			$data['conflicts'][0]['message']
+		);
 		$this->assertSame( 'Low', $this->store->meta[5]['_ticket_priority'] );
 	}
 

@@ -344,7 +344,22 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			} );
 		} );
 
+		// A busy (503) or failed (500) reply: say so in a live region and keep the stars usable for a retry.
+		function swhCsatError( message ) {
+			let err = csatBox.querySelector( '.swh-csat-error' );
+			if ( ! err ) {
+				err = document.createElement( 'p' );
+				err.className = 'swh-csat-error';
+				err.setAttribute( 'role', 'alert' );
+				err.style.margin = '8px 0 0 0';
+				csatBox.appendChild( err );
+			}
+			err.textContent = message || csatBox.getAttribute( 'data-error-text' ) || 'Your rating could not be saved. Please try again.';
+		}
+
 		function swhSubmitCsat( rating ) {
+			const staleError = csatBox.querySelector( '.swh-csat-error' );
+			if ( staleError ) { staleError.textContent = ''; }
 			const ticketId = csatBox.getAttribute( 'data-ticket' );
 			const nonce    = csatBox.getAttribute( 'data-nonce' );
 			const ajaxUrl  = csatBox.getAttribute( 'data-ajaxurl' );
@@ -356,6 +371,18 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			xhr.onload = function () {
 				try {
 					const json = JSON.parse( xhr.responseText );
+					if ( ! json.success && 409 === xhr.status && json.data ) {
+						// Already rated for this closure: show the stored rating, not the thanks text.
+						const kept = parseInt( json.data.rating, 10 );
+						const text = ( json.data.message || '' ) + ( kept > 0 ? ' ' + ( csatBox.getAttribute( 'data-rated-text' ) || 'Your rating: %d of 5' ).replace( '%d', String( kept ) ) : '' );
+						csatBox.style.display = 'none';
+						if ( thanksBox ) {
+							thanksBox.textContent   = text;
+							thanksBox.style.display = '';
+							thanksBox.focus( { preventScroll: false } );
+						}
+						return;
+					}
 					if ( json.success ) {
 						csatBox.style.display = 'none';
 						if ( thanksBox ) {
@@ -363,13 +390,17 @@ document.addEventListener( 'DOMContentLoaded', function () {
 							// (#342) Move focus to the success message so AT users learn their submit worked.
 							thanksBox.focus( { preventScroll: false } );
 						}
+						return;
 					}
+					swhCsatError( json.data && json.data.message ? String( json.data.message ) : '' );
 				} catch ( err ) {
-					// Malformed response — leave widget visible so the client can retry.
+					// Malformed response: say so, leave the widget usable so the client can retry.
+					swhCsatError( '' );
 				}
 			};
 			xhr.onerror = function () {
-				// Network failure — leave widget visible so the client can retry.
+				// Network failure: say so, leave the widget usable so the client can retry.
+				swhCsatError( '' );
 			};
 			xhr.send( body );
 		}

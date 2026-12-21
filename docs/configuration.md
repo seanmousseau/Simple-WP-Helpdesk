@@ -16,7 +16,7 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 7. [Integrations](#integrations) — inbound email webhook (see also [Inbound Email Webhook](inbound-webhook))
 8. [Canned Responses](#canned-responses) — reusable reply templates
 9. [Templates](#templates) — pre-filled request types for the submission form
-10. [Tools](#tools) — retention, GDPR purge, factory reset
+10. [Tools](#tools) — retention, client data purge, factory reset
 
 ---
 
@@ -100,7 +100,7 @@ See [Dark Mode](#dark-mode) below for details on how this propagates.
 
 ## Email Templates
 
-Customize the subject line and body of every email the plugin sends. Click **Reset to default** below any template to restore the original text. Use the **Send Test Email** button at the top of the tab to preview a sample message in your inbox.
+Customize the subject line and body of every email the plugin sends. Click **Reset to default** below any template to restore the original text. Use the **Template** list and **Send Test Email** button at the top of the tab to send a sample of any of these emails to your inbox. Save your changes first: the sample uses the saved text.
 
 ### Available placeholders
 
@@ -216,7 +216,7 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 | Field | Description |
 |---|---|
 | **Label** | A name for you, 1 to 60 characters. |
-| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. |
+| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. Saving a new URL resets the failure count. An auto-pause stays until you resume. |
 | **Events** | One or more of: ticket created, reply added, status changed, ticket assigned, ticket closed, ticket reopened, SLA breached, satisfaction rating submitted. |
 | **Send events to this webhook** | Untick to keep the webhook saved but paused. |
 
@@ -249,15 +249,9 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 
 The log never shows the body of an event, its headers or your secret.
 
-**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so.
+**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so. If the copy has already failed, the message says so.
 
 **Delete** removes the webhook and its delivery log.
-
-### Coming soon
-
-The Integrations tab lists this planned feature as a placeholder:
-
-- **Native integrations** — Slack, Microsoft Teams, Discord, Zapier (v4.3)
 
 ---
 
@@ -291,8 +285,8 @@ When templates are configured, the submission form displays a **Request Type** d
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Attachment Retention Days** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
-| **Ticket Retention Days** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
+| **Purge Old Attachments** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
+| **Purge Old Tickets** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
 
 Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
 
@@ -300,16 +294,16 @@ If a file cannot be removed, the Danger Zone and uninstall still delete the tick
 
 No tool deletes files that you added to your Media Library, or files that another ticket still uses. One exception: a ticket from before v1.0 can point at a Media Library item (`_ticket_attachment_id`). Retention and ticket deletion delete that item unless it is attached to another post or another ticket or reply links to its file. The check does not see other pre-1.0 tickets that point at the same item, or files in an uploads subfolder that is a link to somewhere outside the uploads folder, so in those cases an item another ticket still uses can be deleted. That also applies to the Danger Zone and to uninstalling.
 
-### Uninstallation
+### Uninstallation Behavior
 
-Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, and settings when the plugin is deleted from WordPress.
+Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, settings, personal saved views, and ticket categories when the plugin is deleted from WordPress. A factory reset keeps personal views and categories.
 
-### Danger Zone
+### Danger Zone (Manual Cleanup)
 
 | Action | Effect |
 |--------|--------|
 | **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
-| **Delete Client Data** | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
+| **GDPR / Client Data Purge** (the **Delete Client Data** button) | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
 | **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. If it cannot read or delete the settings, it stops with a "factory reset stopped" notice; the tickets are already deleted and some settings may be too, so run it again. API keys, the inbound webhook secret, and shared views are deleted |
 
 If webhook settings or delivery records cannot be fully deleted, a factory reset also stops with the "factory reset stopped" notice, before it resets your settings; run it again. If the database fails while a ticket is being deleted, the tool stops with a "deletion stopped" notice and a factory reset leaves your settings as they were. Tickets that were already deleted stay deleted. A factory reset that stops after the tickets are gone (webhook data or settings step) may have deleted some settings; run it again to finish.
@@ -332,9 +326,9 @@ Simple WP Helpdesk renders cleanly in dark mode in three places.
 
 The submission form, client portal, My Tickets dashboard, and lookup form follow the **Portal → Frontend portal theme** setting:
 
-- `Auto` (default) — follow `prefers-color-scheme`.
+- `Auto` (default) — follow `prefers-color-scheme`. On a dark device the portal gets a dark surface of its own, not just light text on your page background.
 - `Light` — pin to light regardless of OS preference.
-- `Dark` — pin to dark.
+- `Dark` — pin to dark, with the same dark surface on a light device.
 
 ### Admin (staff-facing)
 

@@ -166,6 +166,26 @@ final class TicketEditorVersionTest extends TestCase {
 		$this->assertSame( 'https://x/edit?swh_reply_failed=1', swh_add_reply_failed_arg( 'https://x/edit' ) );
 	}
 
+	public function test_an_over_long_reply_redirects_with_swh_reply_failed_too_long(): void {
+		$this->boot();
+		WP_Mock::expectFilterAdded( 'redirect_post_location', 'swh_add_reply_too_long_arg', 20 );
+
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium', 'swh_tech_reply_text' => str_repeat( 'a', 65536 ) ) );
+
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
+		$this->assertSame( 'https://x/edit?swh_reply_failed=too_long', swh_add_reply_too_long_arg( 'https://x/edit' ) );
+	}
+
+	public function test_an_over_long_note_redirects_with_swh_note_failed_too_long(): void {
+		$this->boot();
+		WP_Mock::expectFilterAdded( 'redirect_post_location', 'swh_add_note_too_long_arg', 20 );
+
+		$this->admin_save( array( 'ticket_status' => 'Open', 'ticket_priority' => 'Medium', 'swh_tech_note_text' => str_repeat( 'a', 65536 ) ) );
+
+		$this->assertSame( array(), $this->events_of( 'insert' ) );
+		$this->assertSame( 'https://x/edit?swh_note_failed=too_long', swh_add_note_too_long_arg( 'https://x/edit' ) );
+	}
+
 	public function test_saved_internal_note_adds_nothing_to_the_redirect(): void {
 		$this->boot();
 		WP_Mock::expectFilterNotAdded( 'redirect_post_location', 'swh_add_note_failed_arg', 20, 1 );

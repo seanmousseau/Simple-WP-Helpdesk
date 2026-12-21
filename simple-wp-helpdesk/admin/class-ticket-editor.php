@@ -88,6 +88,39 @@ function swh_add_reply_failed_arg( $location ) {
 }
 
 /**
+ * Adds the flag that makes the editor say the internal note was too long.
+ *
+ * @since 4.2.3
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_note_too_long_arg( $location ) {
+	return add_query_arg( array( 'swh_note_failed' => 'too_long' ), is_string( $location ) ? $location : '' );
+}
+
+/**
+ * Adds the flag that makes the editor say the reply was too long.
+ *
+ * @since 4.2.3
+ * @param mixed $location Redirect location.
+ * @return string
+ */
+function swh_add_reply_too_long_arg( $location ) {
+	return add_query_arg( array( 'swh_reply_failed' => 'too_long' ), is_string( $location ) ? $location : '' );
+}
+
+/**
+ * Tells whether the last reply insert was refused for length.
+ *
+ * @since 4.2.3
+ * @return bool
+ */
+function swh_last_reply_error_is_too_long(): bool {
+	$error = swh_insert_helpdesk_reply_last_error();
+	return isset( $error['body'] ) && swh_reply_too_long_message() === $error['body'];
+}
+
+/**
  * Hooks into admin_notices to tell staff that an internal note was not saved.
  *
  * @since 4.2.0
@@ -107,8 +140,14 @@ function swh_note_not_saved_notice() {
 	if ( ! isset( $_GET['swh_note_failed'] ) ) {
 		return;
 	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	$reason = is_string( $_GET['swh_note_failed'] ) ? sanitize_key( wp_unslash( $_GET['swh_note_failed'] ) ) : '';
 	echo '<div class="notice notice-error is-dismissible"><p>';
-	echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	if ( 'too_long' === $reason ) {
+		echo esc_html__( 'The note is too long (limit 64 KB). Shorten it and save it again.', 'simple-wp-helpdesk' );
+	} else {
+		echo esc_html__( 'The internal note was not saved. Please add it again.', 'simple-wp-helpdesk' );
+	}
 	echo '</p></div>';
 }
 
@@ -126,8 +165,14 @@ function swh_reply_not_saved_notice() {
 	if ( ! isset( $_GET['swh_reply_failed'] ) ) {
 		return;
 	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only GET param set by server redirect; used only for display.
+	$reason = is_string( $_GET['swh_reply_failed'] ) ? sanitize_key( wp_unslash( $_GET['swh_reply_failed'] ) ) : '';
 	echo '<div class="notice notice-error is-dismissible"><p>';
-	echo esc_html__( 'The reply was not saved or sent. Please send it again.', 'simple-wp-helpdesk' );
+	if ( 'too_long' === $reason ) {
+		echo esc_html__( 'The reply is too long (limit 64 KB). Shorten it and send it again.', 'simple-wp-helpdesk' );
+	} else {
+		echo esc_html__( 'The reply was not saved or sent. Please send it again.', 'simple-wp-helpdesk' );
+	}
 	echo '</p></div>';
 }
 
@@ -153,7 +198,7 @@ function swh_add_ticket_meta_boxes() {
 	$screen = get_current_screen();
 	if ( $screen && 'helpdesk_ticket' === $screen->post_type ) {
 		global $post;
-		if ( $post instanceof WP_Post && '1' === get_post_meta( $post->ID, '_swh_unread', true ) ) {
+		if ( $post instanceof WP_Post && $post->ID > 0 && '1' === get_post_meta( $post->ID, '_swh_unread', true ) ) {
 			delete_post_meta( $post->ID, '_swh_unread' );
 			delete_transient( 'swh_unread_count' );
 		}
@@ -289,7 +334,7 @@ function swh_status_meta_box_html( $post ) {
 			</select>
 			<p><label for="swh-cc-emails"><?php esc_html_e( 'CC / Watchers:', 'simple-wp-helpdesk' ); ?></label></p>
 			<input type="text" id="swh-cc-emails" name="ticket_cc_emails" value="<?php echo esc_attr( swh_get_string_meta( $post->ID, '_ticket_cc_emails' ) ); ?>" placeholder="cc@example.com, manager@example.com" style="width:100%; margin-bottom:8px;">
-			<p class="description" style="font-size:11px; color:#666;"><?php esc_html_e( 'Comma-separated email addresses to CC on all client notifications for this ticket.', 'simple-wp-helpdesk' ); ?></p>
+			<p class="description swh-field-hint" style="font-size:11px;"><?php esc_html_e( 'Comma-separated email addresses to CC on all client notifications for this ticket.', 'simple-wp-helpdesk' ); ?></p>
 			<?php if ( $first_response_ts ) : ?>
 				<?php $submitted_ts = (int) get_post_time( 'U', true, $post ); ?>
 				<p class="swh-panel-meta"><strong><?php esc_html_e( 'First Response:', 'simple-wp-helpdesk' ); ?></strong> <?php echo esc_html( human_time_diff( $submitted_ts, $first_response_ts ) ); ?> <?php esc_html_e( 'after submission', 'simple-wp-helpdesk' ); ?></p>
@@ -301,7 +346,7 @@ function swh_status_meta_box_html( $post ) {
 	<hr>
 	<button type="button" id="swh-merge-toggle" class="button" aria-expanded="false" aria-controls="swh-merge-section" style="width:100%; text-align:left;"><?php esc_html_e( '▶ Merge Ticket', 'simple-wp-helpdesk' ); ?></button>
 	<div id="swh-merge-section" class="swh-merge-body" hidden aria-hidden="true">
-	<p class="description" style="font-size:11px; color:#666; margin-bottom:8px; margin-top:8px;"><?php esc_html_e( 'Move all replies from this ticket into another. This ticket will be closed after merging.', 'simple-wp-helpdesk' ); ?></p>
+	<p class="description swh-field-hint" style="font-size:11px; margin-bottom:8px; margin-top:8px;"><?php esc_html_e( 'Move all replies from this ticket into another. This ticket will be closed after merging.', 'simple-wp-helpdesk' ); ?></p>
 	<input type="number" id="swh-merge-target-id" placeholder="<?php esc_attr_e( 'Target ticket ID', 'simple-wp-helpdesk' ); ?>" style="width:100%; margin-bottom:6px;" min="1">
 	<button type="button" id="swh-merge-btn" class="button" style="width:100%;"><?php esc_html_e( 'Merge into Target', 'simple-wp-helpdesk' ); ?></button>
 	<p id="swh-merge-msg" style="margin-top:6px; font-size:12px;"></p>
@@ -431,7 +476,7 @@ function swh_conversation_meta_box_html( $post ) {
 			<textarea id="swh-tech-reply-text" name="swh_tech_reply_text" style="width: 100%;" rows="5" placeholder="<?php esc_attr_e( 'Type reply here...', 'simple-wp-helpdesk' ); ?>"></textarea>
 			<p><label for="swh-tech-reply-files"><strong><?php esc_html_e( 'Attach Files (Optional):', 'simple-wp-helpdesk' ); ?></strong></label><br>
 			<input type="file" id="swh-tech-reply-files" name="swh_tech_reply_attachments[]" multiple accept=".jpg,.jpeg,.png,.gif,.pdf,.doc,.docx,.txt">
-			<br><small style="color:#666;"><?php esc_html_e( 'Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT.', 'simple-wp-helpdesk' ); ?></small>
+			<br><small class="swh-field-hint"><?php esc_html_e( 'Allowed file types: JPG, JPEG, PNG, GIF, PDF, DOC, DOCX, TXT.', 'simple-wp-helpdesk' ); ?></small>
 			</p>
 			<p style="margin-top:10px;">
 				<button type="button" id="swh-send-reply-btn" class="button button-primary"><?php esc_html_e( 'Send Reply', 'simple-wp-helpdesk' ); ?></button>
@@ -461,12 +506,12 @@ add_action( 'save_post_helpdesk_ticket', 'swh_save_ticket_data', 10, 3 );
  * The values remembered by `swh_capture_ticket_before_save()`, by ticket ID.
  *
  * @since 4.2.0
- * @return array<int, array{fields: array<string, mixed>, version: int}>
+ * @return array<int, array{fields: array<string, mixed>, bumps: int}>
  */
 function swh_ticket_save_states(): array {
 	$states = $GLOBALS['swh_ticket_save_state'] ?? array();
 	// phpcs:ignore Generic.Commenting.DocComment.MissingShort -- Type hint for static analysis.
-	/** @var array<int, array{fields: array<string, mixed>, version: int}> $states */
+	/** @var array<int, array{fields: array<string, mixed>, bumps: int}> $states */
 	return is_array( $states ) ? $states : array();
 }
 
@@ -507,8 +552,8 @@ function swh_capture_ticket_before_save( $post_id ) {
 		swh_ticket_save_states(),
 		array(
 			$post_id => array(
-				'fields'  => swh_ticket_fields_snapshot( $post_id ),
-				'version' => \SWH\Concurrency\TicketVersion::current( $post_id ),
+				'fields' => swh_ticket_fields_snapshot( $post_id ),
+				'bumps'  => \SWH\Concurrency\TicketVersion::bumps_so_far( $post_id ),
 			),
 		)
 	);
@@ -535,7 +580,7 @@ function swh_finish_ticket_save( $post_id ) {
 	if ( null === $state || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || wp_is_post_revision( $post_id ) ) {
 		return;
 	}
-	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['version'] );
+	swh_bump_version_if_fields_changed( $post_id, $state['fields'], $state['bumps'] );
 }
 add_action( 'save_post_helpdesk_ticket', 'swh_finish_ticket_save', 99, 1 );
 /**
@@ -625,7 +670,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 	// When ticket is reassigned, clear the post lock and suppress lock reads for
 	// 3 minutes. A simple delete_post_meta is not enough because the previous
 	// editor's browser heartbeat can re-set the lock before the page reloads.
-	if ( $assigned_to !== $old_assigned_to ) {
+	if ( $post_id > 0 && $assigned_to !== $old_assigned_to ) {
 		delete_post_meta( $post_id, '_edit_lock' );
 		set_transient( 'swh_lock_clear_' . $post_id, 1, 3 * MINUTE_IN_SECONDS );
 		add_filter(
@@ -747,7 +792,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		);
 		if ( ! $note_saved ) {
 			// Tell the staff member after the redirect; the note text is gone with the request.
-			add_filter( 'redirect_post_location', 'swh_add_note_failed_arg', 20 );
+			add_filter( 'redirect_post_location', swh_last_reply_error_is_too_long() ? 'swh_add_note_too_long_arg' : 'swh_add_note_failed_arg', 20 );
 		}
 	}
 
@@ -769,9 +814,11 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// pre-uploaded URL set so the admin path remains the one place that
 		// owns the $_FILES pipeline.
 		$tech_skipped = 0;
+		// Measured as the helper stores it; refused before any file is uploaded.
+		$reply_too_long = swh_reply_too_long( wp_kses_post( $reply_text ) );
 		// $_FILES array is validated and sanitized inside swh_handle_multiple_uploads(); cannot apply sanitize_text_field() to a file array.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$attach_urls = ! empty( $files_raw ) ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
+		$attach_urls = ! empty( $files_raw ) && ! $reply_too_long ? swh_handle_multiple_uploads( $files_raw, $tech_orignames, $tech_skipped ) : array();
 
 		// v4.1.0 Phase 4: route through the canonical reply-insert helper
 		// (invariant #20). dispatch_email=false because the admin path emits
@@ -779,7 +826,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 		// Only mark $just_replied true when the canonical insert helper
 		// confirms success — otherwise email branching below would fire
 		// "user reply" messages without an actual reply persisted.
-		$reply_result = swh_insert_helpdesk_reply(
+		$reply_result = $reply_too_long ? false : swh_insert_helpdesk_reply(
 			$post_id,
 			array(
 				'body'             => $reply_text,
@@ -805,7 +852,7 @@ function swh_save_ticket_data( $post_id, $post, $update ) {
 			swh_discard_uploads( $attach_urls );
 			$attach_urls = array();
 			// Tell the staff member after the redirect; the reply text is gone with the request.
-			add_filter( 'redirect_post_location', 'swh_add_reply_failed_arg', 20 );
+			add_filter( 'redirect_post_location', $reply_too_long || swh_last_reply_error_is_too_long() ? 'swh_add_reply_too_long_arg' : 'swh_add_reply_failed_arg', 20 );
 		}
 	}
 

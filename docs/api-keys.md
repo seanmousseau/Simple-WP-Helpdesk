@@ -79,7 +79,11 @@ Found in the **Existing keys** table on the same page.
 
 Revocation is **permanent** — there is no unrevoke. If you revoke by mistake, generate a new key and update your integration to use it.
 
-Revoked keys stay in the table (greyed-out) for audit purposes. Future versions of the plugin may add a per-key access log; the revoked rows are the anchor for that.
+Revoked keys stay in the table (greyed-out) until you remove them. Once a key is revoked you can clean it up:
+
+1. Click **Delete** on the revoked row. Active keys have no Delete button; revoke them first.
+2. Confirm in the modal ("Delete key permanently?").
+3. The row disappears. This removes the record and cannot be undone. Entries in a ticket's API access log keep the key's name and id as they were.
 
 ## Security best practices
 

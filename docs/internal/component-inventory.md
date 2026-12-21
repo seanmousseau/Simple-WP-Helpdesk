@@ -68,12 +68,13 @@ swh_render_empty_state( string $title, string $desc, string $icon_svg_path, stri
 **JS build:** `simple-wp-helpdesk/assets/dist/toast.js` (+ `toast.asset.php`)
 **PHP enqueue helper:** `swh_enqueue_toast_script()` in `includes/helpers.php:853+`
 **Since:** v3.5.0 (CSS + inline `swhToast()`); rebuilt with `@wordpress/scripts` in v3.7.0 (legacy inline implementation removed — call `window.swhToast()` which is loaded via the built module).
-**Tokens consumed:** `--swh-space-lg`, `--swh-space-sm`, `--swh-space-md`, `--swh-color-surface`, `--swh-color-border`, `--swh-radius-md`, `--swh-radius-sm`, `--swh-shadow-md`, `--swh-z-toast`, `--swh-transition-normal`, `--swh-ease-out`, `--swh-color-success-accent`, `--swh-color-danger`, `--swh-color-primary`, `--swh-color-text`, `--swh-color-muted`, `--swh-color-focus`
+**Tokens consumed:** `--swh-space-lg`, `--swh-space-sm`, `--swh-space-md`, `--swh-color-surface`, `--swh-color-border`, `--swh-radius-md`, `--swh-radius-sm`, `--swh-shadow-md`, `--swh-z-toast`, `--swh-transition-normal`, `--swh-ease-out`, `--swh-color-success-accent`, `--swh-color-danger`, `--swh-color-warning-ui`, `--swh-color-primary`, `--swh-color-text`, `--swh-color-muted`, `--swh-color-focus`
 
 **Variants:**
 - `.swh-toast--success` — green left border
 - `.swh-toast--error` — red left border
 - `.swh-toast--info` — primary blue left border
+- `.swh-toast--warning` (4.2.3) — amber left border (`--swh-color-warning-ui`, `#b86e00`, defined in `swh-shared.css`); `swhToast()` keeps it for 8000 ms instead of 4000. Used for a success that carries a warning. Contrast is recorded in `accessibility.md`. The footer offset applies only on pages with `body.swh-helpdesk-admin`: there every toast sits `40px` higher (`bottom: calc( var( --swh-space-lg ) + 40px )`). The 40px is a fixed measurement of `#wpfooter` at 375 px and 1280 px, not read from the page, so a footer of another height (a plugin adding to it) is not tracked.
 - `.swh-toast--visible` — applied by JS to fade/slide the toast in
 
 **A11y notes:**
@@ -95,7 +96,7 @@ swh_render_empty_state( string $title, string $desc, string $icon_svg_path, stri
 **JS API (v3.7.0+):**
 
 ```js
-window.swhToast( 'Settings saved.', 'success' ); // 'success' | 'error' | 'info'
+window.swhToast( 'Settings saved.', 'success' ); // 'success' | 'error' | 'info' | 'warning'
 ```
 
 PHP-side, enqueue the script through `swh_enqueue_toast_script()` — it
@@ -325,7 +326,7 @@ relying on colour alone.
 
 ```html
 <section class="swh-danger-zone">
-  <h3>Delete all data on uninstall</h3>
+  <h3>Delete all Plugin Data when uninstalled</h3>
   <p id="dz-desc">Removes every ticket, attachment, and setting.</p>
   <label><input type="checkbox" name="swh_delete_on_uninstall" aria-describedby="dz-desc"> Yes, delete on uninstall</label>
 </section>
@@ -384,7 +385,11 @@ relying on colour alone.
 `--swh-color-surface`, `--swh-color-bg-highlight`, `--swh-color-border`,
 `--swh-color-border-input`, `--swh-color-border-subtle`,
 `--swh-color-text`, `--swh-color-text-secondary`, `--swh-color-muted`,
-`--swh-color-primary`, `--swh-color-track`.
+`--swh-color-primary`, `--swh-color-track`, `--swh-color-danger-text` (v4.2.3: `#d63638` in light, red-300 `#fca5a5` in dark, so it holds 4.5:1 on the tinted email-template rows). Inbox row checkboxes in the dark schemes are custom boxes driven by `--swh-inbox-check-bg/-border/-on/-ink` (v4.2.3).
+
+In dark, `--swh-color-muted` is slate-400 `#94a3b8` (it was slate-500, 3.1:1 on the surface; v4.2.3), so muted small text such as the portal file hint, the API-key suffix and the "Revoked" label reaches 4.5:1. `--swh-color-danger-text` colours the settings "Reset to default" link and the required asterisk; the editor's inline hint colours are the `.swh-field-hint` class. The ticket editor's Comments list, Categories box and internal-note box are restyled with these tokens under `body.swh-helpdesk-admin.swh-admin-theme-dark`. Verified by `test_93` and `test_94`.
+
+**Settings form controls and buttons in admin dark (v4.2.3):** inside `.wrap`, `input`/`select`/`textarea` in `.swh-settings-group` and `.form-table` get `color-scheme: dark`, `--swh-color-bg-subtle` background, `--swh-color-text` text and a `--swh-color-text-secondary` border (the `border-input` token is only 2.4:1 on the canvas, so it cannot meet the 3:1 UI-border rule). Secondary `.button`s take `--swh-color-primary` for text and border; delete buttons use the literal `#fca5a5` (the value `swh-webhooks.css` already uses for its dark delete buttons) with the same hover/focus treatment; inputs, selects, textareas and buttons get a 2px `--swh-color-primary` focus outline with a 2px offset (WP's 1px box-shadow is about 2.9:1 there); `.widefat`/`.striped` tables take the page tokens. No new colours. Verified by `test_93` per tab.
 
 **A11y notes:**
 - All dark-mode mappings target WCAG-AA contrast or better against the
@@ -396,7 +401,33 @@ relying on colour alone.
 
 ---
 
+**Portal v2 ticket view, dark (4.2.3).** `.swh-portal-v2` reads `--swh-surface-card`, `--swh-surface-elev`, `--swh-text-*`, `--swh-border`, `--swh-primary`; in dark these come from the `--swh-color-*` set via `:where()` (violet overrides win). New local tokens: `--swh-border-strong` (staff bubble border, 3:1), `--swh-warn-bg`/`--swh-warn-fg` (`.swh-pill-priority`) and `--swh-notice-bg`/`--swh-notice-fg` (composer-error banner); in light they fall back to `--swh-color-warning-bg`/`-text` (4.96:1). No new colours. Checked by `test_94`.
+
+**Portal anchor buttons, violet (4.2.3).** The violet link rule is `a:not(:where(.swh-btn))` (`:where()` keeps its specificity at 0,2,1 so the portal v2 `.swh-alert a` override still wins); `.swh-btn` anchors (the "My tickets" View buttons) take `--swh-primary` / `--swh-primary-fg`, with `--swh-primary-hover` on hover and focus, so the label always contrasts with its own fill in light and dark. Checked by `test_94`.
+
+**Inbox rows, dark (4.2.3).** `.swh-inbox-row` and its id, email and age cells change colour under `body.swh-admin-theme-dark` (classic and Midnight) and `.swh-theme-violet` tokens (violet dark). Contrast is checked by `test_93`. The chips row, left rail (view links, add, default toggle) and focus rings follow the same palette; test_93 sweeps the whole `.swh-inbox`.
+
+**Inbox row indicators (4.2.3).** An unread row (`.is-unread`) has a dot (`.swh-inbox-row-unread-dot`, 8 px, `--swh-primary`, light blue in classic dark) before the title with a visually hidden "Unread" (`.screen-reader-text`), and a bold title (`.swh-inbox-row-title-text`, which truncates while the dot and pill keep their size). An SLA state shows a pill `swh-badge swh-badge-sla-warn|breach` with the words "SLA warning" or "SLA breach". `swh-shared.css` is not loaded on the inbox page, so `admin-inbox/style.scss` gives the pill its own shape and colour pair (the shared `--swh-color-*` tokens, with the same values as fallbacks). `test_96` checks the pill text at 4.5:1 and the dot at 3:1 in light, classic dark and violet dark.
+
+**Legacy list indicators (4.2.3).** The `ticket_status` cell of the `WP_List_Table` list shows `.swh-unread-dot` (8 px, `--swh-color-primary`, `aria-hidden`) followed by a visually hidden "Unread" when `_swh_unread` is `1`, then the status badge, then `swh-badge swh-badge-sla-warn|breach` ("SLA warning" or "SLA breach") from `_ticket_sla_status`. Rows `.swh-sla-warn` and `.swh-sla-breach` get a 3 px left border in `--swh-color-warning` or `--swh-color-danger` (`swh-rtl.css` flips it to the right). The shared `.swh-badge` styles load on this page, so no new badge CSS.
+
 ## v4.1 primitives
+
+### Report change chip (`.swh-report-delta`)
+
+**Status:** Shipped in 4.2.3 (#596).
+**Used by:** Tickets → Reports cards (status, weekly trend, resolution time, first-response time).
+**Files:** `simple-wp-helpdesk/assets/src/reports-v2/index.js`, `simple-wp-helpdesk/assets/src/reports-v2/style.scss`.
+
+A pill with an arrow (`↑`, `↓`, `→`), a percentage and a hidden `.screen-reader-text` suffix (better, worse, no change). Modifiers: `.is-good` (success tokens), `.is-bad` (error tokens), `.is-neutral` (grey). The pill carries its own background and text colour, so it reads the same in the light, dark and midnight schemes. Hook for tests: `data-delta-for="<report type>"`.
+
+### Portal download chip (`.swh-msg-file`)
+
+**Status:** Shipped in 4.2.3 (#596).
+**Used by:** Portal v2 thread (`.swh-msg-files` list under a message bubble), server-rendered by `_message.php` and built by `createBubble()` for a reply just sent.
+**Files:** `simple-wp-helpdesk/frontend/templates/portal-v2/_message.php`, `simple-wp-helpdesk/assets/src/portal-v2/index.js`, `simple-wp-helpdesk/assets/src/portal-v2/style.scss`.
+
+A pill link with the file's original name. It uses existing tokens only (`--swh-surface-card`, `--swh-border-strong`, `--swh-text-body`, `--swh-primary` for the focus ring), so the dark and violet schemes need no colour override. The focus ring uses `--swh-primary` in light and dark (a rule at the specificity of the shared `.swh-helpdesk-wrapper a:focus` ring in `swh-shared.css`), because the shared `--swh-color-focus` (#005fcc) is 2.98:1 on the dark surface; in light it changed from #005fcc to the primary token. Test hook: `a.swh-msg-file`.
 
 ### Webhook table and status badge (`.swh-webhooks-table`, `.swh-webhook-status`)
 
@@ -511,10 +542,10 @@ risk needing a token rewrite.
 
 ### `.swh-drawer` (quick-reply)
 
-**Status:** Not yet built.
-**Tracking issue:** [#350 — Quick-reply drawer from inbox preview](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)
-**Recommended base:** No `@wordpress/components` equivalent; closest is a custom slide-in panel. Likely needs to be built from scratch using token primitives — start from `--swh-shadow-lg`, `--swh-z-modal`, and reuse `.swh-panel-group` for sectioning.
-**Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
+**Status:** Shipped in v4.0 ([#350](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/350)); focus handling added in v4.2.3.
+**Source:** `assets/src/admin-inbox/components/TicketDrawer.jsx` and its children (`DrawerHeader`, `MetaRow`, `Thread`, `Composer`, `ConflictBanner`).
+**Shape:** `<aside class="swh-drawer" role="dialog" aria-modal="true" tabindex="-1">` inside a `.swh-drawer-backdrop`. No `@wordpress/components` base; it is a custom slide-in panel.
+**Focus:** `useConstrainedTabbing()` from `@wordpress/compose` (merged with `useMergeRefs`). The dialog takes focus once on open and traps Tab. On every close (Esc, backdrop, the x button, store `CLOSE`) one effect returns focus: to the opener if it is still attached and is not another ticket's row, else to the current ticket's row, the first row, or `#swh-inbox-root`. `useFocusReturn()` is not used: it skips the return when focus has already left the dialog, as it has after a backdrop click. See the "Inbox drawer" checklist in `accessibility.md`.
 
 ### `.swh-virtual-list` (inbox virtualization)
 
@@ -523,12 +554,14 @@ risk needing a token rewrite.
 **Recommended base:** Consider `@tanstack/react-virtual` or a small bespoke virtualizer; `@wordpress/components` does not ship virtualization. Token surface will reuse `.swh-ticket-card-list` styling.
 **Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)) and the v4.0 settings-schema migration ([#356](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/356)) for saved-view persistence.
 
-### `.swh-command-bar` (Ctrl/Cmd+K palette)
+### Command palette (`.swh-palette-modal`, Ctrl/Cmd+K)
 
-**Status:** Not yet built.
-**Tracking issue:** [#351 — Command palette (Ctrl/Cmd+K)](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/351)
-**Recommended base:** `@wordpress/components` `ComboboxControl` + `Modal` handle most of the UX; only the action-runner layer and keybinding capture need custom code.
-**Depends on:** indigo-refresh ([#355](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/355)).
+**Status:** Shipped in v4.0 ([#351](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/351)); keyboard model added in v4.2.3.
+**Source:** `assets/src/admin-inbox/components/CommandPalette.jsx`, `palette.scss`.
+**Built on:** `@wordpress/components` `Modal` and `TextControl`. The input is the combobox, the results are a `role="listbox"` of `.swh-palette-item` buttons (`role="option"`, `tabIndex={-1}`). One ordered `items` list (bulk commands, tickets, views) drives both click and keyboard, so they cannot drift apart.
+**State:** the selected option is `aria-selected="true"` and gets a hover-coloured background plus a 2 px inset outline (a non-colour cue). Violet recolours both.
+**Dark schemes (4.2.3):** the `Modal` renders in a portal under `<body>`, outside `#swh-inbox-root`, so the dark rules hang off the body class (`body.swh-admin-theme-dark:not(.swh-theme-violet)` in `palette.scss` for classic dark and Midnight; `.swh-theme-violet.swh-admin-theme-dark` in `theme-violet/components.scss`, which reads the `--swh-surface-*`, `--swh-text-*`, `--swh-border` tokens). They colour the window frame (`.swh-palette-modal.components-modal__frame`), input, placeholder, group labels, rows (hover, selected, primary), id and meta text, loading text and footer, using the same values as the inbox rows. No new tokens. The light muted grey changed from `#787c82` to `#646970` (4.2:1 became 5.7:1 on white). Checked by `test_93` in light, classic dark, Midnight and violet dark.
+**Keys and ARIA:** see the "Command palette" checklist in `accessibility.md`.
 
 ### `.swh-tabs` (saved views)
 

@@ -15,7 +15,7 @@
 .swh-palette-group:last-child { border-bottom: none; }
 .swh-palette-group-label {
 	padding: 6px 18px 4px;
-	color: #787c82;
+	color: #646970;
 	font-size: 10px;
 	text-transform: uppercase;
 	letter-spacing: 0.5px;
@@ -28,22 +28,61 @@
 	display: flex; gap: 10px; align-items: center;
 	font-size: 13px;
 	color: #1d2327;
-	&:hover { background: #f0f0f1; }
+	&:hover,
+	&[aria-selected="true"] { background: #f0f0f1; }
+	// Non-colour cue for the keyboard cursor.
+	&[aria-selected="true"] { outline: 2px solid #2271b1; outline-offset: -2px; }
 	&:focus { outline: 2px solid #2271b1; outline-offset: -2px; }
 }
+.swh-palette-item-stale { opacity: 0.55; pointer-events: none; }
 .swh-palette-item-primary {
 	background: #e9f1fb; border-left: 3px solid #2271b1;
 }
 .swh-palette-id { color: #2271b1; font-weight: 600; font-family: monospace; min-width: 50px; }
 .swh-palette-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swh-palette-meta { color: #787c82; font-size: 11px; }
-.swh-palette-loading { padding: 12px 18px; color: #787c82; font-size: 12px; }
+.swh-palette-meta { color: #646970; font-size: 11px; }
+.swh-palette-loading { padding: 12px 18px; color: #646970; font-size: 12px; }
 .swh-palette-footer {
 	padding: 8px 18px;
 	border-top: 1px solid #dcdcde;
 	background: #fafafa;
 	display: flex; justify-content: space-between;
-	font-size: 10px; color: #787c82;
+	font-size: 10px; color: #646970;
+}
+
+// Dark admin schemes (v4.2.3 Task 7.7). The Modal renders in a portal under
+// <body>, outside #swh-inbox-root, so the scope is the body class the inbox
+// dark CSS already uses. Classic dark/Midnight use the inbox values below;
+// violet-dark takes its own tokens in theme-violet/components.scss.
+body.swh-admin-theme-dark:not(.swh-theme-violet) {
+	.swh-palette-modal.components-modal__frame {
+		background: #1e293b;
+		color: #f1f5f9;
+	}
+	.swh-palette-modal .components-text-control__input {
+		background: #0f172a;
+		color: #f1f5f9;
+		border-bottom-color: #334155;
+		&::placeholder { color: #cbd5e1; opacity: 1; }
+	}
+	.swh-palette-group { border-bottom-color: #334155; }
+	.swh-palette-group-label { color: #cbd5e1; }
+	.swh-palette-item {
+		color: #f1f5f9;
+		&:hover,
+		&[aria-selected="true"] { background: #1e3a5f; }
+		&[aria-selected="true"],
+		&:focus { outline-color: #93c5fd; }
+	}
+	.swh-palette-item-primary { background: #1e3a5f; border-left-color: #93c5fd; }
+	.swh-palette-id { color: #93c5fd; }
+	.swh-palette-meta,
+	.swh-palette-loading { color: #cbd5e1; }
+	.swh-palette-footer {
+		background: #0f172a;
+		border-top-color: #334155;
+		color: #cbd5e1;
+	}
 }
 
 .swh-bulk-bar {

@@ -2,7 +2,7 @@
 /**
  * Single Portal v2 message bubble (rendered inside swh_portal_render_thread()).
  *
- * Variables in scope: $msg array with id, author, body, date_gmt, is_staff.
+ * Variables in scope: $msg array with id, author, body, date_gmt, is_staff, files (name and proxy url each).
  *
  * @package Simple_WP_Helpdesk
  */
@@ -20,6 +20,17 @@ $body_html = nl2br( esc_html( (string) $msg['body'] ) );
 ?>
 <article class="swh-msg <?php echo esc_attr( $cls ); ?>" data-message-id="<?php echo esc_attr( (string) $msg['id'] ); ?>" data-message-author="<?php echo esc_attr( $author ); ?>">
 	<div class="swh-msg-bubble"><?php echo $body_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped via esc_html() then nl2br ?></div>
+	<?php if ( ! empty( $msg['files'] ) && is_array( $msg['files'] ) ) : ?>
+		<ul class="swh-msg-files">
+			<?php
+			foreach ( $msg['files'] as $file ) :
+				/* translators: %s: file name */
+				$file_label = sprintf( __( 'Download %s', 'simple-wp-helpdesk' ), (string) $file['name'] );
+				?>
+				<li><a class="swh-msg-file" href="<?php echo esc_url( (string) $file['url'] ); ?>" aria-label="<?php echo esc_attr( $file_label ); ?>"><?php echo esc_html( (string) $file['name'] ); ?></a></li>
+			<?php endforeach; ?>
+		</ul>
+	<?php endif; ?>
 	<div class="swh-msg-meta">
 		<strong><?php echo esc_html( (string) $msg['author'] ); ?></strong>
 		<?php if ( $msg['is_staff'] ) : ?>

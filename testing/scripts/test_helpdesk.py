@@ -31,36 +31,10 @@ import websockets
 # Tried in order: repo-root-relative path, then CWD-relative path.
 # Values are set only if not already present in the environment.
 
-def _load_dotenv():
-    candidates = [
-        os.path.join(os.path.dirname(__file__), "..", ".env"),
-        "testing/.env",
-        ".env",
-    ]
-    for path in candidates:
-        path = os.path.normpath(path)
-        if not os.path.isfile(path):
-            continue
-        with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key = key.strip()
-                # Strip surrounding quotes if present
-                val = val.strip()
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-                    val = val[1:-1]
-                if key and key not in os.environ:
-                    os.environ[key] = val
-        print(f"Loaded env from: {path}")
-        return
-    print("WARNING: testing/.env not found — using existing environment variables.")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from env_loader import load_env  # noqa: E402
 
-_load_dotenv()
+load_env()
 
 # ── Configuration (from environment) ─────────────────────────────────────────
 

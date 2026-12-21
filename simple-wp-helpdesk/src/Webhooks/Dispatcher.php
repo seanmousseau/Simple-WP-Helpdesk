@@ -309,7 +309,9 @@ final class Dispatcher {
 		}
 		if ( ! $enabled ) {
 			// The pause stands even when a queued delivery could not be failed now: may_send() fails the rest on the next run.
-			self::$cleanup_complete = Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
+			// A request already in flight is marked too, so its failure is the pause's, not the endpoint's.
+			$marked                 = Deliveries::mark_sending_paused( $subscription_id );
+			self::$cleanup_complete = Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED ) && $marked;
 		}
 		self::sync_schedule();
 		return true;
@@ -367,9 +369,15 @@ final class Dispatcher {
 			}
 		}
 		// Stored before the webhook was paused and resumed: it belongs to the time before the pause.
-		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] && Deliveries::predates_resume( $subscription_id, $listed['created_at'] ) ) {
-			Deliveries::fail_paused( $id );
-			return $subscription_id;
+		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] ) {
+			$predates = Deliveries::predates_resume( $subscription_id, $listed['created_at'] );
+			if ( null === $predates ) {
+				return $subscription_id; // The resume time could not be read: not now, never "send".
+			}
+			if ( $predates ) {
+				Deliveries::fail_paused( $id );
+				return $subscription_id;
+			}
 		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;
@@ -523,6 +531,11 @@ final class Dispatcher {
 			return;
 		}
 		if ( ! Deliveries::finish( $id, Deliveries::FAILED, $result ) || $is_ping || Deliveries::PAUSED === $result['error'] ) {
+			return;
+		}
+		if ( Deliveries::is_abandoned( $id ) ) {
+			// Paused while the request was open: finish() kept the pause mark. Not an endpoint failure, so neither
+			// counted nor announced.
 			return;
 		}
 		if ( Subscriptions::record_failure( $subscription_id, $result['url'] ?? null ) ) {

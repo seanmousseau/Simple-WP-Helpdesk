@@ -169,7 +169,7 @@ def api_request(
 # ── Teardown helpers ────────────────────────────────────────────────────────
 
 def revoke_all_test_keys(page: Page) -> None:
-    """Revoke every key with label starting ``test_``.
+    """Revoke, then delete, every key with label starting ``test_``.
 
     Drives the UI to validate the revoke flow alongside the data state. Falls
     back to a CLI-level wipe if the UI couldn't be reached (admin auth lost,
@@ -206,6 +206,28 @@ def revoke_all_test_keys(page: Page) -> None:
             modal.wait_for(state="visible", timeout=3000)
             page.click("#swh-apikey-revoke-confirm")
             modal.wait_for(state="hidden", timeout=3000)
+
+        # Revoked test keys (just revoked above, or revoked by their own
+        # section) are then deleted so they do not pile up between runs.
+        del_rows = page.locator(
+            "tr[data-swh-apikey-id]:has(.swh-api-key-delete-btn[data-swh-apikey-label^='test_'])"
+        )
+        del_ids = [
+            kid for kid in (
+                del_rows.nth(i).get_attribute("data-swh-apikey-id")
+                for i in range(del_rows.count())
+            ) if kid
+        ]
+        for kid in del_ids:
+            btn = page.locator(f".swh-api-key-delete-btn[data-swh-apikey-id='{kid}']")
+            if btn.count() == 0:
+                continue
+            btn.scroll_into_view_if_needed()
+            btn.click()
+            del_modal = page.locator("#swh-apikey-delete-modal")
+            del_modal.wait_for(state="visible", timeout=3000)
+            page.click("#swh-apikey-delete-confirm")
+            del_modal.wait_for(state="hidden", timeout=3000)
     except Exception as ui_err:
         # UI path failed (likely because the suite is mid-teardown). Fall back
         # to CLI wipe. revoke_api_keys_with_label_prefix is idempotent. If the

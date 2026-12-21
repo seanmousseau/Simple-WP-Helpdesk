@@ -99,13 +99,13 @@
 	color: var(--swh-text-muted, #50575e);
 
 	&.is-good {
-		background: #d4f4dd;
-		color: #1e7137;
+		background: var(--swh-color-success-bg, #d4edda);
+		color: var(--swh-color-success-text, #155724);
 	}
 
 	&.is-bad {
-		background: #fcd6d6;
-		color: #8a2222;
+		background: var(--swh-color-error-bg, #f8d7da);
+		color: var(--swh-color-error-text, #721c24);
 	}
 
 	&.is-neutral {

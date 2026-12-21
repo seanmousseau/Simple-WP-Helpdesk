@@ -16,15 +16,18 @@ export const Inbox = () => {
 	useEffect( () => {
 		const onKey = ( e ) => {
 			if ( ( e.metaKey || e.ctrlKey ) && e.key.toLowerCase() === 'k' ) {
+				// Capture phase + stopImmediatePropagation so core's own
+				// Command Palette (also Ctrl/Cmd+K) does not open on top of ours.
 				e.preventDefault();
+				e.stopImmediatePropagation();
 				openPalette();
 			}
 			if ( e.key === 'Escape' ) {
 				clearSelected();
 			}
 		};
-		window.addEventListener( 'keydown', onKey );
-		return () => window.removeEventListener( 'keydown', onKey );
+		window.addEventListener( 'keydown', onKey, true );
+		return () => window.removeEventListener( 'keydown', onKey, true );
 	}, [] ); // eslint-disable-line react-hooks/exhaustive-deps
 
 	return (

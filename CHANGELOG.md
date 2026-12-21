@@ -8,6 +8,79 @@ starting from the next release after 1.8.
 
 ---
 
+## [4.2.3] — 2026-12-21 — Polish
+
+### Added
+
+- A Satisfaction (CSAT) tile in Reports (average rating and number of ratings for tickets created in the range).
+- Portal v2 lists each reply's attachments, with their original file names.
+- A closed ticket in the portal shows a "Reopen ticket" notice in place of the reply box.
+- Site Health reports tickets whose attachment list was damaged.
+- New filter `swh_file_search_dirs` adds folders to search for old ticket files.
+- The inbox and the legacy ticket list show unread and SLA warning or breach indicators.
+- Revoked API keys can be deleted.
+- "Send Test Email" has a template picker, so a sample of any of the 16 emails can be sent to your own address.
+
+### Changed
+
+- A second rating of a closed ticket is refused (HTTP 409) and the portal shows the stored rating ("Your rating: N of 5"). The Reports CSAT tile no longer counts a ticket that was merged into another.
+- Report change chips now show green or red (with an arrow and hidden text) for open backlog, resolution time and first-response time; "(30d)" labels removed.
+- The ticket status, closed, reopened and assigned hooks now fire after a versioned change is fully stored, so listeners see all of it. New filter `swh_ticket_write_transactions` turns the transaction off (#630).
+- Saving a webhook with a new URL resets its failure count (#630).
+
+### Fixed
+
+- The inbox's Ctrl/Cmd+K shortcut no longer also opens WordPress's own command palette on top of the helpdesk one.
+- The inbox command palette has an accessible name on WordPress 6.0.
+- On WordPress 6.0, primary buttons on the Midnight admin colour scheme meet 4.5:1 contrast on helpdesk screens.
+- On WordPress 6.0, the Settings routing tab no longer scrolls the whole page sideways at 375 px.
+- The API reference page makes no third-party requests.
+- Routing no longer shows "No rules configured" beside a newly added rule.
+- The command palette window follows the dark admin colour schemes.
+- In the dark themes, small text meets 4.5:1 contrast: the ticket editor's Comments list, Categories terms and "Add Internal Note" box, the settings "Reset to default" and "Learn more" links, required asterisk, "requests / minute" and "Revoked" labels, and the portal "Allowed file types" hint.
+- In the dark themes, the ticket editor's status bar (word count, last edited), the Publish box links, the client email link and "Add Media" are readable, "Reset to default" meets 4.5:1 on the tinted email-template rows, and the inbox page header is a dark surface with dark, visibly checked row checkboxes (violet dark also fixes the bulk-bar "selected" count).
+- Replies longer than 64 KB (65,535 bytes) are refused with a clear message in the admin, the portal, the inbox drawer and REST; an over-long inbound email is saved shortened with a note.
+- Updating to 4.2.3 removes a satisfaction rating left on a ticket that was reopened before this version, so it can be rated again after its next close.
+- A closed ticket can be rated once; reopening it allows a new rating after the next close.
+- Portal v2 close and reopen now run the anti-spam check and refuse a ticket that is already in the target state.
+- Permanently deleting or emptying the trash of tickets now deletes their uploaded files.
+- Files of old tickets are found again after the uploads folder was renamed or the site became multisite.
+- Uninstall removes personal inbox views and ticket categories.
+- Merging tickets keeps the HTML of replies and notes, and a merged ticket's old file link keeps the original file name.
+- Greek labels ending in a capital sigma now match their lower-case form. `ς` and `σ` count as one letter, and a settings list that holds both forms of one label is refused as a collision.
+- In the command palette, Enter opens the highlighted result and the arrow keys move through the list.
+- Inbox ticket rows show a visible focus ring.
+- The ticket drawer takes keyboard focus when it opens, keeps Tab inside it and returns focus to the row when it closes.
+- Dark mode now darkens the whole plugin admin area, so settings headings, tabs, dialogs, the ticket editor and the inbox rows are readable; the portal form and ticket view follow the Dark and Auto theme, and "My tickets" View buttons are legible. The settings page no longer scrolls sideways on narrow screens.
+- Reports charts and averages painted blank because the page read the old data shape; the KPI tiles now follow the 7, 30 and 90 day buttons.
+- A ticket change made with a version number is now stored all at once on InnoDB databases: other readers never see the new version before the new fields, and a failed save leaves nothing half-written (#630).
+- A damaged ticket version, a version read error on a no-change save, two first saves of an old ticket at once, and a save racing another writer no longer give a permanent 409, a wrong 409, two winners or a missing version bump (#630).
+- A bulk action that hits a database error now says so for each ticket (#630).
+- Webhook saves no longer raise MySQL warning 1287; the stored-value compare uses CAST( … AS BINARY ) (#630).
+- A webhook paused while a delivery is in flight no longer counts or announces that delivery's failure, or sends it after a resume; after a URL edit, a failure from the old URL is not counted; damaged delivery rows are repaired without overwriting a pause (#630).
+- The resend message says when the copy has already failed or been delivered; a rate-limited resend sends Retry-After; the delivery log refreshes after Pause or Resume and shows a dash for a missing event (#593).
+- A warning after deleting a webhook is shown as a warning, long enough to read, and no longer covers the admin footer (#596).
+- A backslash in a reply, an inbound email, a system note or an attachment's file name is now stored unchanged (#593).
+- A staff-only note stored with a flag other than `1` is now hidden from the client portal and from read-only API keys, and REST reports it as `is_internal_note: true` (#596).
+
+### Documentation
+
+- The README, the docs site, the FAQ, `readme.txt`, the plugin header, `composer.json` and the OpenAPI document now give the licence the `LICENSE` file has always held: AGPL-3.0-or-later, not GPLv2.
+
+- Docs: the user guide and settings contract use the labels the Tools tab shows (`Purge Old Attachments`, `Purge Old Tickets`, `Delete Client Data`). The `swh_ticket_created` docblock matches `docs/hooks.md`, and `swh_webhook_failed` is described as reporting one delivery, not endpoint health. `webhook_roundtrip.py --expect-rejection no_ticket_id` builds its own untagged subject. Runbooks 4.4, 5.3, 8.6 and 8.7.1 describe what 4.2.3 ships, the CHANGELOG compare links are complete, and the visual-baseline rule is written down (#593, #630).
+
+### Internal
+
+- The wp-phpunit integration suite now runs: the bootstrap finds its framework, `bin/install-wp-tests.sh` downloads a pinned, SHA-256-checked WordPress 6.9.12 and creates the database itself, and CI runs it on MySQL 8.0 and MariaDB 10.6 and 11.4. `make test-integration-docker` runs it locally. A shared `DbTestCase` gives real-database race tests a second connection, a deterministic interleave, a two-process race runner and a MyISAM switch (#597).
+- Developer tooling: PHPStan now runs against `php-stubs/wordpress-stubs` 7.2, with the type errors fixed in code (#632). The gate's Semgrep Python dependencies are hash-pinned and `SEMGREP_CONFIG` / `SEMGREP_TARGET` cannot be overridden from the environment. `@redocly/cli` is pinned and `bin/openapi-sync.sh` no longer expands paths into Python source (#593).
+- Tests: tests that only passed in a full run now pass alone, harnesses restore global state after a failure, risky tests were given assertions and `failOnRisky` is on. Section 86 checks the real `https://` message, the Python sample receiver is threaded with a 10-second read timeout, `capture_screenshots.py` signs in on one host and switches the real theme settings, each npm override names its advisory and parent, and one OpenBao-aware loader reads the test secrets (#593, #630, #544). The test scripts share one env loader that reads OpenBao field names through `bao-env`.
+
+### Removed
+
+- **"Coming soon: Native integrations" placeholder:** the Integrations tab no longer lists Slack, Microsoft Teams, Discord and Zapier as coming in v4.3. They are no longer planned. Outbound webhooks, the REST API and the action hooks connect the helpdesk to those services instead; the FAQ explains how.
+
+---
+
 ## [4.2.2] — 2026-12-18 — Concurrency & security
 
 ### Changed
@@ -1023,7 +1096,14 @@ Theme: **Dark Mode Expansion & Accessibility Round 2.** Pure UX/a11y polish — 
 
 ---
 
-[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.6...HEAD
+[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.3...HEAD
+[4.2.3]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.2...v4.2.3
+[4.2.2]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.1...v4.2.2
+[4.2.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.0...v4.2.1
+[4.2.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.1.1...v4.2.0
+[4.1.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.1.0...v4.1.1
+[4.1.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.7...v4.1.0
+[4.0.7]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.6...v4.0.7
 [4.0.6]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.5...v4.0.6
 [4.0.5]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.4...v4.0.5
 [4.0.4]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.3...v4.0.4

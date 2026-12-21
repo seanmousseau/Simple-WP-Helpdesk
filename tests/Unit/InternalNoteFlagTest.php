@@ -17,6 +17,27 @@ require_once dirname( __DIR__ ) . '/Support/ReplyPathHarness.php';
 final class InternalNoteFlagTest extends TestCase {
 	use ReplyPathHarness;
 
+	/** @var mixed */
+	private $previous_wpdb;
+
+	private string $previous_error_log = '';
+
+	public function setUp(): void {
+		parent::setUp();
+		$this->previous_wpdb      = $GLOBALS['wpdb'] ?? null;
+		$this->previous_error_log = (string) ini_get( 'error_log' );
+	}
+
+	public function tearDown(): void {
+		ini_set( 'error_log', $this->previous_error_log );
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
+		parent::tearDown();
+	}
+
 	private function boot(): void {
 		$this->load_reply_path_files();
 		require_once SWH_PLUGIN_DIR . 'includes/class-cron.php';
@@ -48,11 +69,10 @@ final class InternalNoteFlagTest extends TestCase {
 		$this->comment_meta_fails   = fn( string $key ): bool => '_is_internal_note' === $key;
 		$this->delete_comment_fails = true;
 		$log                        = tempnam( sys_get_temp_dir(), 'swhlog' );
-		$previous                   = ini_set( 'error_log', (string) $log );
+		ini_set( 'error_log', (string) $log );
 
 		$id = swh_insert_helpdesk_reply( 80, array( 'body' => 'Secret staff text', 'author_user_id' => 7, 'is_internal_note' => true ) );
 
-		ini_set( 'error_log', (string) $previous );
 		$written = (string) file_get_contents( (string) $log );
 		unlink( (string) $log );
 		$this->assertFalse( $id );
@@ -136,6 +156,11 @@ final class InternalNoteFlagTest extends TestCase {
 			public function get_var( string $sql ): ?string {
 				return '1';
 			}
+
+			/** @return array<int, object> */
+			public function get_results( string $sql ): array {
+				return array( (object) array( 'meta_id' => '1', 'meta_value' => '1' ) );
+			}
 		};
 		$this->options['swh_autoclose_days']  = 3;
 		$this->options['swh_settings_general'] = array( 'resolved_status' => 'Resolved', 'closed_status' => 'Closed' );
@@ -155,5 +180,19 @@ final class InternalNoteFlagTest extends TestCase {
 	/** @return array<int, array<int, mixed>> Post meta writes and deletes on one ticket. */
 	private function meta_events_for_ticket( int $ticket_id ): array {
 		return array_values( array_filter( $this->events, fn( $e ) => in_array( $e[0], array( 'post_meta', 'delete_post_meta' ), true ) && $ticket_id === $e[1] ) );
+	}
+
+	/** A note longer than a comment can hold is cut to the limit, at a character boundary, and still written. */
+	public function test_retention_note_is_cut_to_the_limit(): void {
+		$this->boot();
+
+		swh_add_retention_note( 80, str_repeat( "\u{1F600}", 17000 ) );
+
+		$inserted = $this->events_of( 'insert' );
+		$this->assertCount( 1, $inserted, 'The note is still written.' );
+		$content = $inserted[0][2]['comment_content'];
+		$this->assertLessThanOrEqual( 65535, strlen( $content ) );
+		$this->assertGreaterThan( 65000, strlen( $content ) );
+		$this->assertTrue( mb_check_encoding( $content, 'UTF-8' ), 'No character is split.' );
 	}
 }

@@ -515,6 +515,54 @@ function swh_report_first_response_time_query( string $start, string $end ): arr
 }
 
 /**
+ * Average CSAT rating and rating count for tickets created in a window.
+ *
+ * Only ratings of 1 to 5 count. A ticket that was merged into another is left out, so
+ * a conversation is rated once, by the ticket that carries it on. The window is the ticket's created date,
+ * because the rating is stored on the ticket with no timestamp of its own.
+ *
+ * @since 4.2.3 (#596)
+ *
+ * @param string $start ISO date (Y-m-d), inclusive.
+ * @param string $end   ISO date (Y-m-d), inclusive.
+ * @return array{avg_rating: float, count: int} Average rounded to one decimal; 0.0 and 0 when none.
+ */
+function swh_report_csat_query( string $start, string $end ): array {
+	global $wpdb;
+
+	$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->prepare(
+			"SELECT AVG( CAST( m.meta_value AS UNSIGNED ) ) AS avg_rating, COUNT( * ) AS cnt
+			FROM {$wpdb->posts} p
+			INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_ticket_csat'
+			WHERE p.post_type = %s
+			  AND p.post_status = 'publish'
+			  AND CAST( m.meta_value AS UNSIGNED ) BETWEEN 1 AND 5
+			  AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} x WHERE x.post_id = p.ID AND x.meta_key = '_swh_merged_into' )
+			  AND p.post_date BETWEEN %s AND %s",
+			'helpdesk_ticket',
+			$start . ' 00:00:00',
+			$end . ' 23:59:59'
+		)
+	);
+
+	if ( ! is_object( $row ) ) {
+		return array(
+			'avg_rating' => 0.0,
+			'count'      => 0,
+		);
+	}
+
+	$count = isset( $row->cnt ) && is_numeric( $row->cnt ) ? (int) $row->cnt : 0;
+	$avg   = isset( $row->avg_rating ) && is_numeric( $row->avg_rating ) ? (float) $row->avg_rating : 0.0;
+
+	return array(
+		'avg_rating' => $count > 0 ? round( $avg, 1 ) : 0.0,
+		'count'      => $count,
+	);
+}
+
+/**
  * Returns top-level KPI summary data for the reporting dashboard.
  *
  * @since 3.4.0
@@ -524,7 +572,7 @@ function swh_report_first_response_time_query( string $start, string $end ): arr
  * @param string|null $range_end   ISO date; null → today.
  * @param bool        $compare     Whether to compute and return prior-range data.
  * @param string      $range_mode  Prior comparison mode: 'shift' (default) or 'ytd'.
- * @return array{data: array{total:int,open:int,avg_resolution:int,avg_first_response:int}, range: array{start:string,end:string}, prior: array{total:int,open:int,avg_resolution:int,avg_first_response:int}|null, prior_range: array{start:string,end:string}|null}
+ * @return array{data: array{total:int,open:int,avg_resolution:int,avg_first_response:int,csat_avg:float,csat_count:int}, range: array{start:string,end:string}, prior: array{total:int,open:int,avg_resolution:int,avg_first_response:int,csat_avg:float,csat_count:int}|null, prior_range: array{start:string,end:string}|null}
  */
 function swh_report_kpi_data( ?string $range_start = null, ?string $range_end = null, bool $compare = true, string $range_mode = 'shift' ): array {
 	if ( null === $range_start || null === $range_end ) {
@@ -567,7 +615,7 @@ function swh_report_kpi_data( ?string $range_start = null, ?string $range_end = 
  *
  * @param string $start ISO date (Y-m-d), inclusive.
  * @param string $end   ISO date (Y-m-d), inclusive.
- * @return array{total: int, open: int, avg_resolution: int, avg_first_response: int}
+ * @return array{total: int, open: int, avg_resolution: int, avg_first_response: int, csat_avg: float, csat_count: int}
  */
 function swh_report_kpi_data_query( string $start, string $end ): array {
 	$defs            = swh_get_defaults();
@@ -623,6 +671,8 @@ function swh_report_kpi_data_query( string $start, string $end ): array {
 	$resolution     = swh_report_avg_resolution_time_query( $start, $end );
 	$first_response = swh_report_first_response_time_query( $start, $end );
 
+	$csat = swh_report_csat_query( $start, $end );
+
 	$avg_res_raw  = $resolution['avg_seconds'] ?? null;
 	$avg_fres_raw = $first_response['avg_seconds'] ?? null;
 	return array(
@@ -630,6 +680,8 @@ function swh_report_kpi_data_query( string $start, string $end ): array {
 		'open'               => $open,
 		'avg_resolution'     => is_int( $avg_res_raw ) ? $avg_res_raw : 0,
 		'avg_first_response' => is_int( $avg_fres_raw ) ? $avg_fres_raw : 0,
+		'csat_avg'           => $csat['avg_rating'],
+		'csat_count'         => $csat['count'],
 	);
 }
 

@@ -157,7 +157,7 @@ final class Reply {
 		}
 
 		$is_internal_raw  = get_comment_meta( $id, '_is_internal_note', true );
-		$is_internal_note = is_scalar( $is_internal_raw ) && '1' === (string) $is_internal_raw;
+		$is_internal_note = \swh_is_internal_note_flag( $is_internal_raw );
 
 		$created_at = 0;
 		if ( '' !== $comment->comment_date_gmt ) {

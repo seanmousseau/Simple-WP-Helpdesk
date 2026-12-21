@@ -30,6 +30,20 @@ v4.1 REST API ([#362](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/
 
 ---
 
+## Native Slack, Microsoft Teams and Discord integrations
+
+**What it was:** v4.3.0 milestone ([#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21)): [#379](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/379) Slack, [#380](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/380) Teams, [#381](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/381) Discord, each a pre-formatted message to the service's incoming webhook. Removed 2026-12-19 by maintainer decision; the issues are closed as not planned.
+
+**Why removed:** maintainer decision. Points recorded with it:
+- Each one is its own payload format (Slack blocks, Adaptive Cards, Discord embeds) to keep up with as the providers change them.
+- The v4.2 signed webhooks already reach these services through the operator's own receiver or an automation service (Make, n8n, Zapier's "Catch Hook").
+
+**What would bring it back:** a maintainer decision, for example a community contributor willing to own a provider's integration, or clear demand that webhooks plus an automation service don't meet.
+
+**Successor / alternative:** outbound webhooks (`docs/developer/webhooks.md`), the REST API, and the action hooks. The FAQ entry "Can I integrate with Slack / Teams / Discord / Zapier?" tells operators how.
+
+---
+
 ## Candidates to consider parking
 
 These are still on the roadmap but worth a deliberate keep/park decision before they land. Not parked yet — listed here so the question is in front of us.
@@ -42,19 +56,6 @@ See:
 - Design spec: `docs/superpowers/specs/2026-05-22-v4.0.0-violet-theme-design.md`
 - Implementation plan: `docs/superpowers/plans/2026-05-22-v4.0.0-violet-theme.md`
 - CHANGELOG entry under v4.0.0
-
-### Microsoft Teams integration ([#380](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/380))
-
-- Adaptive Cards format is heavier than Slack/Discord webhooks.
-- Smaller user overlap (WP + Teams shop) than Slack.
-- **Option A:** keep — completionist (cover the big three).
-- **Option B:** park — ship Slack + Discord first, add Teams if requested.
-
-### Discord webhook ([#381](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/381))
-
-- Same question as Teams from a different angle. Discord users are a niche segment for a WordPress helpdesk.
-- **Option A:** keep — easy lift on top of the v4.2 webhook layer.
-- **Option B:** park — community can build it via the public webhook API.
 
 ---
 

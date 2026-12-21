@@ -29,13 +29,17 @@ Python standard library — no install needed.
 
 ## Before every run
 
-Source the secrets file in your current shell. Every script reads credentials
-exclusively from environment variables; nothing is hard-coded.
+Every script loads its environment through `testing/scripts/env_loader.py`;
+nothing is hard-coded. Precedence, highest first: the real environment (including
+what `bao-env` injects) > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`.
+OpenBao field names (`USER`, `PASS`, `TECH1_USER`, ...) are aliased onto the
+`WP_TESTING_*` names. Values are never printed. Run the scripts under the wrapper:
 
 ```bash
-set -a; source ~/.claude/dev-secrets.env; set +a
+~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- \
+  python3 testing/extended/verify_env.py
 
-# Three extra vars not in dev-secrets.env yet — for the wp-cli bridge:
+# Three extra vars for the wp-cli bridge (export them first, or put them in testing/.env):
 export SSH_TARGET=<user>@<host>
 # Optional: a key whose <key>-cert.pub certificate the host accepts
 # export SSH_KEY_FILE=<path-to-private-key>
@@ -157,8 +161,12 @@ python3 email_delivery_check.py --help
 
 ### `capture_screenshots.py`
 
-Drives a headless Chromium through the admin inbox, settings, and reports
-pages in each of light / dark / auto theme. Saves PNGs to
+Signs in once (on the host the login form posts to) and drives a headless Chromium through the admin inbox,
+settings and reports pages and the portal lookup page in light / dark / auto
+theme, switching themes via **Settings → Portal → Theme**. `auto` is captured
+with the admin colour set to `midnight` and the portal with a dark and a light
+colour scheme (13 PNGs in all; the portal needs `WP_PORTAL_PAGE`). The original
+theme settings and admin colour are restored afterwards. Saves PNGs to
 `screenshots/<timestamp>/` for visual sanity review in section 7.4 of the
 runbook.
 
@@ -166,7 +174,8 @@ runbook.
 pip install playwright && playwright install chromium   # one-time
 python3 capture_screenshots.py
 python3 capture_screenshots.py --headed                  # watch it work
-python3 capture_screenshots.py --only inbox,settings     # subset
+python3 capture_screenshots.py --only inbox,portal       # subset
+python3 capture_screenshots.py --self-check              # also assert DOM hooks, exit 1 if missing
 ```
 
 ### `cleanup.py`
@@ -227,3 +236,9 @@ this directory should:
 3. Print a `PASS` / `FAIL` line as the LAST line of stdout when finished so the
    runbook operator can copy-paste the result into the PR.
 4. Be re-runnable. No "this only works once per session" state.
+
+## Loader tests
+
+`testing/.venv/bin/python -m pytest testing/scripts/test_env_loader.py` checks the
+precedence, the aliases, the skipped lines and that no value is printed (no browser
+or WordPress target needed).

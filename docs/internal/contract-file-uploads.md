@@ -83,6 +83,8 @@ Validation sequence:
 6. Send `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` before `Content-Type` (`swh_file_response_headers()`, 4.2.1).
 7. Stream via `readfile()` with correct `Content-Type` and `Content-Disposition: attachment`.
 
+The portal v2 thread shows the same files as download chips (4.2.3, #596). The chips apply the gate's rules exactly (see `contract-portal.md`): files of internal notes (any `_is_internal_note` value but `''` and `'0'`), of replies or tickets that retention parked (`_swh_retention_retry_after`), and URLs outside `swh-helpdesk/` are never listed, and every chip links the token proxy below.
+
 Download URLs use plain query args, not a REST route:
 
 ```text
@@ -125,11 +127,37 @@ Retention, the per-email delete, the purge, factory reset and uninstall all deci
 | Media Library item in `_ticket_attachment_id` (before 1.0) | Deleted with its item, unless it is attached to another post or another ticket or reply uses its file. The check does not see another pre-1.0 ticket that points at the same item |
 | Outside the uploads folder | Never touched |
 
+The same rules apply when a ticket is deleted for good outside the plugin's tools: *Delete permanently*, *Empty trash* and `wp post delete --force` (any permanent `wp_delete_post()` of a ticket; custom post types are never sent to the trash by it). See "Delete permanently and Empty trash" below.
+
 `swh_delete_ticket_and_files()` plans every file and pre-1.0 item of the ticket and its replies before it deletes any. If a check fails with a database error, the tool stops and nothing of that ticket has been deleted. When a file cannot be deleted, the ticket is still deleted, the ticket ID (never the file name) is written to the PHP error log, and the function returns false; the settings page shows "Some files may remain". If `wp_delete_post()` does not return the post, the function throws. If `wp_delete_post()` fails after the files were deleted, the ticket stays listed with references to files that are gone; a retry finishes it. The cron jobs that delete only files keep the reference of a file that stayed and park the row for a day (see `contract-cron.md`).
+
+### Delete permanently and Empty trash
+
+*Since 4.2.3.* `swh_delete_files_before_ticket_delete()` runs on `before_delete_post` at priority 9 and deletes the files of a `helpdesk_ticket` post through `swh_delete_ticket_files()`, the first half of `swh_delete_ticket_and_files()`. Core runs the hook before it removes the post, its comments and its meta, so the attachment lists of the ticket and of every reply (internal notes too) can still be read. Only the helpers above delete: `swh_resolve_upload_url()`, `swh_is_ticket_file_in_use()` and the Media Library check. A file another ticket or reply lists stays; the ticket being deleted and its own replies do not count as users. Trashing runs `wp_trash_post`, never `before_delete_post`, so a trashed or restored ticket keeps its files.
+
+- `swh_delete_ticket_and_files()` stays the entry for Tools and cron. It deletes the files first, then marks the ticket (`swh_ticket_delete_in_progress()`, per ticket ID, cleared in `finally`) so that its own `wp_delete_post()` does not run the hook again. A failure cannot leave the mark set for the rest of the request.
+- A database error in the hook (`RuntimeException`) is logged with the ticket ID only and core's delete goes on. Nothing of that ticket has been deleted by then, so its files stay on disk for a manual clean-up.
+- A file that cannot be deleted is logged with the ticket ID only, and core's delete goes on.
 
 Stored URLs are matched by the path after the uploads folder, so files are still found after the site moves to `https`, another domain or a subfolder.
 
 An attachment list that cannot be read (for example after a plain search and replace in the database) is logged with the ticket number only. The settings page then warns that files may remain, and attachment retention says so in its internal note. Such a list on another ticket still protects the files it names.
+
+**Site Health (4.2.3).** The log line alone is easy to miss, so the ticket is also recorded in the option `swh_damaged_attachment_lists` (see `data-dictionary.md`). `swh_record_damaged_attachment_list()` is called from the two attachment-retention branches and from `swh_delete_ticket_files()`, which covers Delete permanently, Empty trash and `wp post delete`; the delete path records `deleted: true`. It is never called from a read path, because `swh_query_file_urls()` also runs on every download. The Site Health test "Helpdesk attachment lists" (`admin/class-site-health.php`) shows the tickets with their edit links and says to check the `uploads/swh-helpdesk` folder. An entry drops when the ticket's lists read fine again, and expires after 90 days when the ticket was deleted or retention already removed the damaged list; a list that is still damaged stays. Uninstall stays log-only: no code remains afterwards to show anything, and the option is deleted with the other settings.
+
+---
+
+## Where files are looked up
+
+*Since 4.2.3.* After the uploads folder was renamed or moved, or a site became multisite, older files can still sit in another uploads folder. `swh_file_search_dirs()` lists the folders, once per request: (1) the current `wp_get_upload_dir()['basedir']`; (2) on multisite, `wp-content/blogs.dir/<blog id>/files`; (3) `wp-content/uploads`, except on a subsite (a subsite never searches another site's folder, for reading or deleting, because the access check only knows this site's tickets and a bare name could otherwise reach the main site's file); (4) anything added through the `swh_file_search_dirs` filter. Folders that do not exist and duplicates (by `realpath()`) are dropped.
+
+`swh_locate_plugin_file( $name )` decides where an already authorised name lives. It runs after the access decision (`swh_ticket_has_file()` by name, token, expiry, internal-note and parked rules), which is unchanged.
+
+1. The name must be a bare file name: no path separator, no `..`, no NUL, and `basename()` leaves it unchanged. Anything else is refused before the filesystem is touched.
+2. Folders are tried in list order. A later folder is consulted only when the path does not exist in the earlier ones. A path that exists but resolves outside its `swh-helpdesk/` folder (a link out of the tree) is refused and the search stops.
+3. The `realpath()` of the file must be inside the `realpath()` of that folder's `swh-helpdesk/` (`swh_file_is_inside()`).
+
+The same list is used by the file fingerprint, by `swh_resolve_upload_url()` (so retention, permanent delete and the REST reply delete find a file in a fallback folder) and by the uninstall clean-up of the folder guard files. Fallback folders are searched only for the plugin's own files, which are exactly `swh-helpdesk/<bare name>`; a stored URL with a `..` segment, a backslash or a NUL is refused before any filesystem call, and a Media Library file is looked for in the current uploads folder alone. Uninstall skips a folder whose `swh-helpdesk` is a link.
 
 ---
 
@@ -152,6 +180,7 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 3. **Anonymous access requires a valid portal token** (constant-time compared).
 4. **Staff access requires `edit_posts` on the parent ticket** — not just `read_post`.
 5. **A token opens only that ticket's files** (4.2.0, `swh_resolve_file_request()`): files in its own list, in the list of a reply a client can see (approved or pending, not trashed, spam or internal notes — the portal thread's rule), or moved by a merge into a ticket in an intact chain (grant in `_swh_merged_files`). Anything damaged or unreadable is refused.
+   The name offered in `Content-Disposition` is found after that decision and never changes it: `swh_original_file_name()` reads the maps of the ticket, and, for a file the source holds a `_swh_merged_files` grant for, those of the tickets it was merged into (the chain, at most 25), so a merged source's old link keeps the original name (4.2.3). Internal-note labels are skipped for a client on the target too. Names are written with `wp_slash()` because meta writes unslash, so a backslash in a name survives.
 5. **Files of tickets and replies are deleted only through `swh_delete_ticket_file()`.** `swh_delete_file_by_url()` is only for a file that the same request uploaded.
 6. **Retention runs in micro-batches** (no whole-table scans inside a single cron tick).
 

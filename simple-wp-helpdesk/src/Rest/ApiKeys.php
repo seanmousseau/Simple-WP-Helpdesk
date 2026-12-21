@@ -199,6 +199,32 @@ final class ApiKeys {
 	}
 
 	/**
+	 * Delete a REVOKED entry by id. Active keys are refused: revoke first.
+	 *
+	 * Like {@see self::revoke()}, this is an unlocked read-modify-write of the
+	 * options row; two simultaneous admin actions can overwrite each other.
+	 *
+	 * @since 4.2.3
+	 * @param string $id Stable entry id (e.g. 'k_<uuid>').
+	 * @return bool True if the entry was removed, false if the id is unknown or the key is still active.
+	 */
+	public static function delete( string $id ): bool {
+		$entries = self::all();
+		foreach ( $entries as $i => $entry ) {
+			if ( ( $entry['id'] ?? '' ) !== $id ) {
+				continue;
+			}
+			if ( null === ( $entry['revoked_at'] ?? null ) ) {
+				return false;
+			}
+			unset( $entries[ $i ] );
+			return self::persist( $entries );
+		}
+
+		return false;
+	}
+
+	/**
 	 * Update `last_used_at` on the matching entry, rate-limited to once per 5
 	 * minutes per id via a transient guard. Prevents write amplification when a
 	 * key is used frequently.

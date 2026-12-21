@@ -72,14 +72,12 @@ function swh_violet_enqueue(): void {
 	}
 
 	$asset_file = SWH_PLUGIN_DIR . 'assets/dist/theme-violet.asset.php';
-	$deps       = array( 'swh-shared' );
-	$version    = SWH_VERSION;
+	// Style handles only: the manifest's `dependencies` are script handles and do not apply to a stylesheet.
+	$deps    = array( 'swh-shared' );
+	$version = SWH_VERSION;
 	if ( file_exists( $asset_file ) ) {
 		$asset = include $asset_file; // phpcs:ignore WordPressVIPMinimum.Files.IncludingFile.UsingVariable
 		if ( is_array( $asset ) ) {
-			if ( isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ) {
-				$deps = array_merge( $deps, array_values( array_filter( $asset['dependencies'], 'is_string' ) ) );
-			}
 			if ( isset( $asset['version'] ) && is_string( $asset['version'] ) ) {
 				$version = $asset['version'];
 			}

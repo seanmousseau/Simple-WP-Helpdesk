@@ -195,6 +195,9 @@ function swh_process_retention_attachments() {
  * @throws RuntimeException When the database fails. The ticket then still lists its files.
  */
 function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
+	if ( $ticket_id < 1 ) {
+		return false;
+	}
 	global $wpdb;
 	$except  = array( 'ticket' => $ticket_id );
 	$damaged = false;
@@ -259,6 +262,7 @@ function swh_purge_ticket_attachments( int $ticket_id, int $days ): bool {
 		return true;
 	}
 	if ( $damaged ) {
+		swh_record_damaged_attachment_list( $ticket_id, false );
 		swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 	} elseif ( $urls || $legacy_id ) {
 		/* translators: %d: number of days for retention */
@@ -304,6 +308,9 @@ function swh_clear_orphan_retention_markers(): void {
 		$rows  = swh_deletion_query( (string) $wpdb->prepare( "SELECT r.meta_id FROM {$t['m']} r WHERE r.meta_key = '_swh_retention_retry_after' AND r.meta_id > %d AND r.meta_value + 0 <= %d AND NOT EXISTS ( SELECT 1 FROM {$t['m']} k WHERE k.{$t['id']} = r.{$t['id']} AND k.meta_key IN ( {$t['keys']} ) ) ORDER BY r.meta_id ASC LIMIT 10", $after, $now ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		foreach ( $rows as $meta_id ) {
 			foreach ( swh_deletion_query( (string) $wpdb->prepare( "SELECT {$t['id']} FROM {$t['m']} WHERE meta_id = %d", (int) $meta_id ) ) as $owner ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				if ( (int) $owner < 1 ) {
+					continue;
+				}
 				$ok = 'post' === $type ? delete_post_meta( (int) $owner, '_swh_retention_retry_after' ) : delete_comment_meta( (int) $owner, '_swh_retention_retry_after' );
 				if ( ! $ok ) {
 					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
@@ -352,12 +359,15 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 	);
 	foreach ( $comment_ids as $id ) {
 		$comment_id = (int) $id;
-		$comment    = get_comment( $comment_id );
-		$ticket_id  = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
-		$damaged    = false;
-		$urls       = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
-		$deleted    = true;
-		$failed     = array();
+		if ( $comment_id < 1 ) {
+			continue;
+		}
+		$comment   = get_comment( $comment_id );
+		$ticket_id = $comment instanceof WP_Comment ? (int) $comment->comment_post_ID : 0;
+		$damaged   = false;
+		$urls      = swh_query_file_urls( (string) $wpdb->prepare( "SELECT meta_value FROM {$wpdb->commentmeta} WHERE comment_id = %d AND meta_key IN ( '_attachments', '_attachment_url' )", $comment_id ), $ticket_id, $damaged );
+		$deleted   = true;
+		$failed    = array();
 		// Mark the reply before the first deletion; see swh_purge_ticket_attachments().
 		if ( ! swh_mark_retention_row( 'comment', $comment_id, 0 ) ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
@@ -403,6 +413,7 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
 			continue;
 		}
 		if ( $damaged ) {
+			swh_record_damaged_attachment_list( $ticket_id, false );
 			swh_add_retention_note( $ticket_id, swh_damaged_list_note() );
 		} elseif ( $urls ) {
 			/* translators: 1: date and time of the reply, 2: number of days for retention */
@@ -427,6 +438,9 @@ function swh_purge_next_reply_attachments( string $threshold_date, int $days ): 
  * @return bool False when a list could not be written.
  */
 function swh_keep_only_failed_files( string $type, int $id, array $failed, bool $damaged = false ): bool {
+	if ( $id < 1 ) {
+		return false;
+	}
 	$post = 'post' === $type;
 	$keys = $post
 		? array(
@@ -441,7 +455,8 @@ function swh_keep_only_failed_files( string $type, int $id, array $failed, bool 
 		);
 	$ok   = true;
 	$get  = static fn( string $key ) => $post ? get_post_meta( $id, $key, true ) : get_comment_meta( $id, $key, true );
-	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, $value ) : false !== update_comment_meta( $id, $key, $value );
+	// Meta values are unslashed on write: slash first so a backslash in a kept name survives.
+	$put  = static fn( string $key, $value ): bool => $post ? false !== update_post_meta( $id, $key, wp_slash( $value ) ) : false !== update_comment_meta( $id, $key, wp_slash( $value ) );
 	$drop = static fn( string $key ): bool => $post ? delete_post_meta( $id, $key ) : delete_comment_meta( $id, $key );
 
 	$failed = array_values( array_unique( $failed ) );
@@ -501,6 +516,7 @@ function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool
  *
  * A failed trim or a failed write never removes the marker: the value written before the
  * purge (0) stays, so the row stays selectable and its files stay hidden from clients.
+ * A failed trim is logged once, by swh_keep_only_failed_files(); this function logs only a failed write.
  *
  * @since 4.2.2
  * @param string $type      `post` (a ticket) or `comment` (a reply).
@@ -511,13 +527,10 @@ function swh_park_retention_row( string $type, int $id, int $ticket_id = 0, bool
  */
 function swh_defer_retention_row( string $type, int $id, bool $trimmed, int $ticket_id = 0 ): void {
 	$what = 'post' === $type ? 'ticket' : 'reply';
-	if ( ! $trimmed ) {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-		error_log( sprintf( 'Simple WP Helpdesk: the file list of %s %d (ticket %d) was not cut down; its marker stays.', $what, $id, 0 === $ticket_id ? $id : $ticket_id ) );
-	}
+	// A failed trim was logged by swh_keep_only_failed_files(); only the retry-time write is logged here.
 	if ( ! swh_mark_retention_row( $type, $id, time() + DAY_IN_SECONDS ) ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; nobody watches a cron job.
-		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %s %d could not be stored; it is tried again on the next run.', $what, $id ) );
+		error_log( sprintf( 'Simple WP Helpdesk: the retry time of %1$s %2$d (ticket %3$d) could not be stored; it is tried again on the next run.%4$s', $what, $id, 0 === $ticket_id ? $id : $ticket_id, $trimmed ? '' : ' Its file list is not cut either, so its files stay hidden from clients.' ) );
 	}
 }
 
@@ -560,6 +573,8 @@ function swh_mark_retention_row( string $type, int $id, int $value ): bool {
  * @return void
  */
 function swh_add_retention_note( int $ticket_id, string $text ): void {
+	// A note longer than a comment can hold is cut (never splitting a character) rather than lost.
+	$text       = swh_utf8_cut( $text, SWH_REPLY_MAX_BYTES );
 	$comment_id = wp_insert_comment(
 		array(
 			'comment_post_ID'  => $ticket_id,
@@ -824,3 +839,82 @@ function swh_process_sla_check() {
 
 	delete_transient( $lock_key );
 }
+
+// ==============================================================================
+// FIRST SEEDING OF TICKET VERSIONS (4.2.3, #630)
+// ==============================================================================
+
+/**
+ * Seeds `_swh_version` = 1 on up to $batch helpdesk tickets that have no row.
+ *
+ * Only tickets without a row get one, so a second run changes nothing. A ticket seeded at the
+ * same moment by a claim can end up with two rows: the next claim or bump reduces them to the
+ * lowest (`TicketVersion::prepare_row()`).
+ *
+ * @since 4.2.3
+ * @param int $batch Most rows to insert.
+ * @return int|false Rows inserted, or false on a database error.
+ */
+function swh_seed_missing_versions( int $batch = 1000 ) {
+	global $wpdb;
+	// A plain read first, then a plain insert: an INSERT ... SELECT over postmeta would read the table inside a write (the shape that deadlocked in 4.2.2).
+	$ids         = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->prepare(
+			"SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type = %s AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key = %s ) ORDER BY p.ID LIMIT %d",
+			'helpdesk_ticket',
+			'_swh_version',
+			max( 1, $batch )
+		)
+	);
+	$read_failed = swh_wpdb_failed();
+	if ( $read_failed || ! is_array( $ids ) ) {
+		swh_log_version_seeding_failure();
+		return false;
+	}
+	if ( array() === $ids ) {
+		return 0;
+	}
+	$values = array();
+	foreach ( $ids as $id ) {
+		$values[] = $wpdb->prepare( '(%d, %s, %s)', is_scalar( $id ) ? (int) $id : 0, '_swh_version', '1' );
+	}
+	$inserted = $wpdb->query( "INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value) VALUES " . implode( ', ', $values ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Each row is prepared above.
+	if ( false === $inserted || swh_wpdb_failed() ) {
+		swh_log_version_seeding_failure();
+		return false;
+	}
+	return count( $ids );
+}
+
+/** True when the last database statement left an error. */
+function swh_wpdb_failed(): bool {
+	global $wpdb;
+	return '' !== (string) $wpdb->last_error;
+}
+
+/** Logs a failed ticket version backfill (no ticket data). */
+function swh_log_version_seeding_failure(): void {
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the cron event retries.
+	error_log( 'Simple WP Helpdesk: seeding ticket versions failed with a database error.' );
+}
+
+/**
+ * Cron callback: seeds one batch, then reschedules itself or finishes.
+ *
+ * A full batch (1000) or a database error schedules the next run 60 seconds later; a smaller
+ * batch means no ticket is left without a row, and sets the flag.
+ *
+ * @since 4.2.3
+ * @return void
+ */
+function swh_process_seed_missing_versions() {
+	$count = swh_seed_missing_versions( 1000 );
+	if ( false === $count || $count >= 1000 ) {
+		if ( ! wp_next_scheduled( 'swh_seed_missing_versions' ) ) {
+			wp_schedule_single_event( time() + 60, 'swh_seed_missing_versions' );
+		}
+		return;
+	}
+	update_option( 'swh_version_seeded_v1', '1' );
+}
+add_action( 'swh_seed_missing_versions', 'swh_process_seed_missing_versions' );

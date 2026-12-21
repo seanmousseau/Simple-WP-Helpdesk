@@ -23,8 +23,9 @@ use function wp_unslash;
  * Endpoints:
  *   - `wp_ajax_swh_api_key_generate` — create a new key, return plaintext ONCE.
  *   - `wp_ajax_swh_api_key_revoke`   — revoke a key permanently.
+ *   - `wp_ajax_swh_api_key_delete`   — remove a revoked key's record.
  *
- * Both endpoints require:
+ * Every endpoint require:
  *   1. A valid nonce (`swh_api_keys` action via the `_nonce` field).
  *   2. `manage_options` capability.
  *
@@ -59,13 +60,14 @@ final class ApiKeysAjax {
 	/**
 	 * Wire up the AJAX action hooks. Idempotent — safe to call multiple times.
 	 *
-	 * Both actions are gated to `manage_options`; the `nopriv` variants are
-	 * intentionally NOT registered (anonymous callers must not reach either
+	 * Every action is gated to `manage_options`; the `nopriv` variants are
+	 * intentionally NOT registered (anonymous callers must not reach any
 	 * endpoint).
 	 */
 	public static function boot(): void {
 		add_action( 'wp_ajax_swh_api_key_generate', array( self::class, 'handle_generate' ) );
 		add_action( 'wp_ajax_swh_api_key_revoke', array( self::class, 'handle_revoke' ) );
+		add_action( 'wp_ajax_swh_api_key_delete', array( self::class, 'handle_delete' ) );
 	}
 
 	/**
@@ -141,6 +143,28 @@ final class ApiKeysAjax {
 		}
 
 		wp_send_json_success( array( 'revoked_at' => time() ) );
+	}
+
+	/**
+	 * `wp_ajax_swh_api_key_delete` handler. Removes a REVOKED key's record;
+	 * active keys are refused here regardless of what the UI offers.
+	 *
+	 * @since 4.2.3
+	 * @return void Exits via wp_send_json_*.
+	 */
+	public static function handle_delete(): void {
+		self::assert_request();
+
+		$id = self::read_string( 'id' );
+		if ( '' === $id || 1 !== preg_match( self::ID_PATTERN, $id ) ) {
+			self::error( 'swh_apikey_id_invalid', esc_html__( 'Invalid key id.', 'simple-wp-helpdesk' ), 400, array( 'field' => 'id' ) );
+		}
+
+		if ( ! ApiKeys::delete( $id ) ) {
+			self::error( 'swh_apikey_delete_failed', esc_html__( 'Only revoked keys can be deleted.', 'simple-wp-helpdesk' ), 400 );
+		}
+
+		wp_send_json_success( array( 'deleted' => true ) );
 	}
 
 	/**

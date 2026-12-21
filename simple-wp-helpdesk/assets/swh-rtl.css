@@ -33,6 +33,17 @@
 	border-right: 3px solid var( --swh-color-primary );
 }
 
+/* Admin: SLA rows — flip left indicator to right */
+[dir="rtl"] .swh-sla-warn {
+	border-left: none;
+	border-right: 3px solid var( --swh-color-warning );
+}
+
+[dir="rtl"] .swh-sla-breach {
+	border-left: none;
+	border-right: 3px solid var( --swh-color-danger );
+}
+
 /* Admin: conversation bubbles — flip left accent to right */
 [dir="rtl"] .swh-bubble {
 	border-left: none;
