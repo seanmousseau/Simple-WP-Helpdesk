@@ -183,7 +183,7 @@ add_filter( 'swh_file_search_dirs', function( array $dirs ): array {
 
 ### `swh_ticket_write_transactions`
 
-*Since 4.2.3.* Turn off the database transaction that saves a ticket edit and its new version together. It is on by default and only used when the ticket tables are InnoDB, so most sites never need this. Turn it off if your host's database cannot take the extra locking and you see edits fail with a database error.
+*Since 4.2.3.* Turn off the database transaction that saves a ticket edit and its new version together. It is on by default and only used when the ticket tables are InnoDB, so most sites never need this. Turn it off if your host's database cannot take the extra locking and you see edits fail with a database error. Off, the claim is taken first and the writes follow it, each stored on its own (the 4.2.2 order). A write that fails is still reported as a failure (a `500`), and the writes made before the error are kept.
 
 ```php
 add_filter( 'swh_ticket_write_transactions', '__return_false' );

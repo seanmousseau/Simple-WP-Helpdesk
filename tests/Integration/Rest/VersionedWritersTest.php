@@ -164,6 +164,7 @@ class VersionedWritersTest extends DbTestCase {
 		$this->assertSame( array( array( '1', 'Medium' ) ), $seen );
 		$this->assertSame( array( '2', 'High' ), $this->committed( $id ) );
 		$this->assertSame( 2, $response->get_data()['version'], 'The response is read after the COMMIT.' );
+		$this->assertFalse( TicketVersion::claimed( $id ) );
 	}
 
 	public function test_a_drawer_patch_whose_write_throws_is_a_500_and_leaves_the_version_unchanged(): void {
@@ -190,6 +191,7 @@ class VersionedWritersTest extends DbTestCase {
 		$this->assertSame( array( $id ), $data['succeeded'] );
 		$this->assertSame( array( array( '1', 'Medium' ) ), $seen );
 		$this->assertSame( array( '2', 'High' ), $this->committed( $id ) );
+		$this->assertFalse( TicketVersion::claimed( $id ) );
 	}
 
 	public function test_a_bulk_write_that_throws_is_a_server_error_for_that_ticket_and_leaves_the_version_unchanged(): void {

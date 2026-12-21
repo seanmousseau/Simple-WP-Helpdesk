@@ -205,8 +205,8 @@ final class TicketTransaction {
 				self::clean_caches( $ticket_id ); // A reader may have cached the old rows while the transaction was open.
 			}
 		} catch ( \Throwable $e ) {
-			self::abandon( $ticket_id, $depth );
-			throw new \RuntimeException( 'Ticket write transaction failed.', 0, $e ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The cause is only chained for the log, never printed.
+			self::abandon( $ticket_id, $depth, $e );
+			throw new \RuntimeException( 'Ticket write transaction failed.', 0, $e ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The cause is chained for callers and logged by abandon() as class and file:line, never printed.
 		}
 		if ( $lost ) {
 			self::after_loss( $ticket_id, $wrote );
@@ -335,7 +335,7 @@ final class TicketTransaction {
 	}
 
 	/** Rolls back after a failure: best effort, because the connection may be gone. A rollback that fails closes the connection and opens a new one. */
-	private static function abandon( int $ticket_id, int $depth ): void {
+	private static function abandon( int $ticket_id, int $depth, \Throwable $cause ): void {
 		global $wpdb;
 		if ( isset( self::$stack[ $depth ] ) ) {
 			self::$stack[ $depth ]['queue'] = array();
@@ -351,7 +351,7 @@ final class TicketTransaction {
 			$wpdb->query( 'SET autocommit = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
 		self::clean_caches( $ticket_id );
-		self::log( $ticket_id );
+		self::log( $ticket_id, $cause );
 	}
 
 	private static function clean_caches( int $ticket_id ): void {
@@ -419,9 +419,11 @@ final class TicketTransaction {
 		throw new \RuntimeException( 'Ticket write transaction failed.' );
 	}
 
-	private static function log( int $ticket_id ): void {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a failed ticket transaction. ID only.
-		error_log( 'Simple WP Helpdesk: ticket transaction failed (ticket ' . $ticket_id . ').' );
+	/** Logs the ticket ID and, when known, where the failure came from: class and file:line only, never the message (it may hold customer data). */
+	private static function log( int $ticket_id, ?\Throwable $cause = null ): void {
+		$where = null === $cause ? '' : ' Cause: ' . get_class( $cause ) . ' at ' . basename( $cause->getFile() ) . ':' . $cause->getLine() . '.';
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a failed ticket transaction. ID, class and file:line only.
+		error_log( 'Simple WP Helpdesk: ticket transaction failed (ticket ' . $ticket_id . ').' . $where );
 	}
 
 	private static function clear_error(): void {
@@ -441,7 +443,7 @@ final class TicketTransaction {
 		/**
 		 * Filters whether a ticket write commits together with its version claim in one database transaction.
 		 *
-		 * False restores the 4.2.2 behaviour exactly: the claim, then autocommitted writes.
+		 * False restores the 4.2.2 order: the claim, then autocommitted writes (a write error is still reported as a failure, and the writes made before it are kept).
 		 *
 		 * @since 4.2.3
 		 * @param bool $use       Default true.

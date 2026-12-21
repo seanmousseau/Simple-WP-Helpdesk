@@ -37,14 +37,16 @@ trait PlainTicketWrites {
 	 * @param callable $fn The rival's work.
 	 */
 	private function as_another_request( callable $fn ): void {
-		$stack = new \ReflectionProperty( \SWH\Concurrency\TicketTransaction::class, 'stack' );
-		$saved = $stack->getValue();
+		$stack   = new \ReflectionProperty( \SWH\Concurrency\TicketTransaction::class, 'stack' );
+		$claimed = new \ReflectionProperty( \SWH\Concurrency\TicketVersion::class, 'claimed' );
+		$kept    = array( $stack->getValue(), $claimed->getValue() );
 		$stack->setValue( null, array() );
+		$claimed->setValue( null, array() );
 		try {
 			$fn();
 		} finally {
-			$stack->setValue( null, $saved );
-			\SWH\Concurrency\TicketVersion::forget_claims(); // The loser is a different request.
+			$stack->setValue( null, $kept[0] );
+			$claimed->setValue( null, $kept[1] );
 		}
 	}
 }

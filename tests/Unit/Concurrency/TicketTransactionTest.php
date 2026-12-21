@@ -211,6 +211,7 @@ final class TicketTransactionTest extends TestCase {
 			$this->db->query( "UPDATE wp_postmeta SET meta_value = '99' WHERE meta_key = '_swh_version'" );
 			throw new \LogicException( 'boom' );
 		};
+		$thrown_at = __LINE__ - 2;
 
 		try {
 			TicketTransaction::run( 42, 3, $write );
@@ -228,7 +229,8 @@ final class TicketTransactionTest extends TestCase {
 		$this->assertSame( array( 'clean_post_cache', 'clean_object_term_cache' ), $this->cleaned );
 		$this->assertContains( array( 'wp_cache_delete', 42, 'post_meta' ), $this->store->calls_to( 'wp_cache_delete' ) );
 		$this->assertStringContainsString( 'ticket 42', $this->log() );
-		$this->assertStringNotContainsString( 'boom', $this->log(), 'The log carries the ticket ID only.' );
+		$this->assertStringNotContainsString( 'boom', $this->log(), 'The log carries no message text.' );
+		$this->assertStringContainsString( 'Cause: LogicException at TicketTransactionTest.php:' . $thrown_at, $this->log(), 'The cause is logged as class and file:line.' );
 	}
 
 	public function test_the_seed_runs_before_the_transaction_starts(): void {
