@@ -348,6 +348,27 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( array( 0, 1 ), array( $state['failures'], $state['url_epoch'] ), 'The old result is not counted.' );
 	}
 
+	public function test_an_old_url_failure_cannot_auto_pause_after_an_edit(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$fired = false;
+		// The first read of the state inside record_failure(): the admin saves a new URL right then.
+		$this->store->before_get = function ( string $key ) use ( &$fired, $id ): void {
+			if ( ! $fired && 'swh_webhook_state_' . $id === $key ) {
+				$fired = true;
+				Subscriptions::update( $id, array( 'target_url' => 'https://other.example.com/new' ) );
+			}
+		};
+
+		$paused = Subscriptions::record_failure( $id, self::URL );
+
+		$this->assertTrue( $fired, 'Setup: the edit ran inside the failure.' );
+		$state = Subscriptions::state( $id );
+		$this->assertFalse( $paused, 'A failure from the old URL does not announce a pause.' );
+		$this->assertFalse( $state['auto_paused'], 'The new URL is not auto-paused by the old one.' );
+		$this->assertSame( 0, $state['failures'], 'The old failure is not counted, though the threshold is 1.' );
+	}
+
 	public function test_a_failure_recorded_just_after_an_admin_pause_does_not_auto_pause(): void {
 		$id = $this->make()['subscription']['id'];
 		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
