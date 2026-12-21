@@ -58,7 +58,7 @@ class InsertIfAbsentTest extends DbTestCase {
 		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_swh_webhook_error'", $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
-	public function test_two_concurrent_inserts_if_absent_leave_one_row_and_no_deadlock(): void {
+	public function test_two_concurrent_inserts_if_absent_leave_one_row_and_no_caller_visible_error(): void {
 		global $wpdb;
 		$this->skip_unless_innodb( $wpdb->postmeta );
 		$this->skip_unless_innodb( $wpdb->posts );
@@ -89,8 +89,7 @@ class InsertIfAbsentTest extends DbTestCase {
 		foreach ( $rows as $i => $pair ) {
 			foreach ( $pair as $side => $result ) {
 				$this->assertArrayHasKey( 'rows', $result, "Iteration $i side $side: " . wp_json_encode( $result ) );
-				$this->assertStringNotContainsStringIgnoringCase( 'deadlock', $result['error'], "Iteration $i side $side: deadlock" );
-				$this->assertNotFalse( $result['rows'], "Iteration $i side $side: database error " . $result['error'] );
+				$this->assertNotFalse( $result['rows'], "Iteration $i side $side: database error " . $result['error'] ); // An absorbed 1213 is retried inside; the caller sees none.
 			}
 			$this->assertSame( 1, $pair[0]['rows'] + $pair[1]['rows'], "Iteration $i: exactly one side inserts" );
 		}

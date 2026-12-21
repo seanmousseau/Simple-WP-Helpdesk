@@ -733,7 +733,13 @@ final class Deliveries {
 				$repaired = true;
 				foreach ( array_diff( $chunk, $have ) as $missing ) {
 					// Only to a row that is still queued: one claimed meanwhile keeps its own result.
-					if ( false === self::insert_meta_if_absent( $missing, self::META_ERROR, $code, self::QUEUED ) ) {
+					$added = self::insert_meta_if_absent( $missing, self::META_ERROR, $code, self::QUEUED );
+					if ( 0 === $added ) {
+						// A row appeared meanwhile: give it the reason too, while the delivery is still queued.
+						$added = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", $code, self::META_ERROR, $missing, $status ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+						self::forget( $missing );
+					}
+					if ( false === $added ) {
 						$repaired = false;
 					}
 				}
@@ -1044,6 +1050,9 @@ final class Deliveries {
 	 * One statement, so the database decides: a row written by another process in between is left as it is
 	 * (a pause mark above all). Never use update_post_meta() for this: it overwrites.
 	 *
+	 * Autocommit only: never call this inside TicketTransaction::run(). The retry below rests on a deadlock rolling
+	 * back just this statement; inside a transaction a 1213 rolls back the whole transaction.
+	 *
 	 * @param int         $id          Delivery post ID.
 	 * @param string      $key         Meta key.
 	 * @param string      $value       Meta value.
@@ -1065,7 +1074,9 @@ final class Deliveries {
 			// The probe of NOT EXISTS takes shared next-key locks on the range under REPEATABLE READ, so two inserters
 			// for one delivery can wait on each other's insert (ERROR 1213, MySQL 8.0 in about two runs of three). The
 			// server rolls this one statement back and nothing was written, so one more run is safe: it now sees the
-			// other's row and inserts nothing. A second failure is reported and the callers leave the status alone.
+			// other's row and inserts nothing. That holds in autocommit only (never inside TicketTransaction::run(),
+			// where a 1213 rolls back the whole transaction). A second failure is reported and the callers leave the
+			// status alone.
 			$rows = $wpdb->query( $prepared ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 		}
 		self::forget( $id );

@@ -300,7 +300,7 @@ The full list of WP/PHP code-level gotchas lives in `CLAUDE.md` → "Common Pitf
 
 **What bit us:** `Deliveries::insert_meta_if_absent()` adds a missing `_swh_webhook_error` row in one statement that reads `wp_postmeta` for the row it is about to add. Under REPEATABLE READ the probe takes shared next-key locks on the range, so two concurrent inserters for one delivery each held a shared lock and waited for the other's insert (ERROR 1213). `InsertIfAbsentTest` hit it in two of three runs on MySQL 8.0.
 
-**Lesson:** the single-statement form is the only one that never overwrites a pause mark (a plain SELECT then INSERT can leave two rows, and the first one wins on read), so keep it and run it once more when the server picks it as the deadlock victim: nothing was written, and the retry finds the other row. Check the error number on the connection (`$wpdb->dbh->errno`), not the message text.
+**Lesson:** the single-statement form is the one that cannot overwrite a pause mark (a plain SELECT then INSERT can leave two rows, and the first one wins on read; `abandon()`'s own read-then-add can still leave a second row behind the inserted one, a very rare race that predates this), so keep it and run it once more when the server picks it as the deadlock victim: nothing was written, and the retry finds the other row. This holds in autocommit only: never inside `TicketTransaction::run()`. Check the error number on the connection (`$wpdb->dbh->errno`), not the message text.
 
 ---
 

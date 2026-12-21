@@ -1220,11 +1220,25 @@ final class DeliveriesTest extends TestCase {
 			}
 		};
 
-		Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' );
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
 
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $missing ), $this->meta( $missing, 'error' ) ) );
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $present ), $this->meta( $present, 'error' ) ) );
 		$this->assertSame( array( 'swh_sending', null ), array( $this->status_of( $sending ), $this->meta( $sending, 'error' ) ), 'A row that left the queue gets no reason.' );
+	}
+
+	public function test_fail_queued_gives_a_row_that_appeared_meanwhile_the_pause_reason(): void {
+		$id = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$this->db->before_query = function ( string $sql ) use ( $id ): void {
+			if ( str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				$this->db->before_query = null;
+				$this->write_meta( $id, '_swh_webhook_error', 'http_503' ); // Another process adds its own row first.
+			}
+		};
+
+		$this->assertTrue( Deliveries::fail_queued( $this->sub['id'], 'subscription_paused' ) );
+
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ), 'Not the stale http_503.' );
 	}
 
 	public function test_fail_paused_adds_the_reason_when_the_error_row_is_missing(): void {
@@ -1269,10 +1283,17 @@ final class DeliveriesTest extends TestCase {
 
 	public function test_a_second_deadlock_leaves_the_status_alone(): void {
 		$id              = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries           = 0;
 		$this->db->dbh   = (object) array( 'errno' => 1213 );
-		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'INSERT INTO wp_postmeta' );
+		$this->db->fails = function ( $sql ) use ( &$tries ): bool {
+			$insert = str_starts_with( $sql, 'INSERT INTO wp_postmeta' );
+			$tries += $insert ? 1 : 0;
+			return $insert;
+		};
 
 		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
 
 		$this->assertSame( array( 'swh_queued', null ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
 	}
