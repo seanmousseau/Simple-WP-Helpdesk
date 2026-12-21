@@ -535,8 +535,8 @@ The version claim and the field write commit together (invariant #18). A mocked 
 ### 8.8.1 — Race tests on MySQL 8.0, MariaDB 10.6 and MariaDB 11.4
 
 - **Do:** Open the release PR's `integration` CI job (one leg per database) and read the `TicketTransactionRaceTest` results. To run it yourself: `make test-integration-docker` (MySQL) or `vendor/bin/phpunit --configuration phpunit-integration.xml --filter TicketTransactionRaceTest` against another server.
-- **Expect:** All nine tests pass on every leg: one winner in each of 50 pairs, no deadlock (1213) or lock timeout (1205), a reader on another connection never sees the new version with the old fields, and a failed or rolled-back write leaves the ticket as it was.
-- **Verify:** Playwright section 77 repeats the race over HTTP (20 pairs, a polling reader, one `ticket.closed` delivery).
+- **Expect:** All eight tests pass on every leg: one winner in each of 50 pairs, no deadlock (1213) or lock timeout (1205), a reader on another connection never sees the new version with the old fields, and a failed or rolled-back write leaves the ticket as it was.
+- **Verify:** Playwright section 77 repeats the race over HTTP (20 pairs, a polling reader, two racing closes and one `ticket.closed` delivery).
 
 ## Section 9 — Post-run cleanup (≈2 min)
 

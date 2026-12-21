@@ -2,10 +2,22 @@
 /**
  * Two PHP processes race on one ticket: the version claim and the field write commit together (invariant #18).
  *
- * Real InnoDB (and one MyISAM case), real concurrency through DbTestCase::run_pair(): the 4.2.2 order deadlocked in
- * about 29 % of pairs, so the counts here are chosen to make a miss negligible. The tests that read from another
- * session while a write is open prove the window is closed; the rollback tests prove nothing half-written survives.
- * Each test fails with the `swh_ticket_write_transactions` filter off (the 4.2.2 path).
+ * Real InnoDB (and one MyISAM case), real concurrency through DbTestCase::run_pair(). What each test proves:
+ *
+ * With the `swh_ticket_write_transactions` filter off (the 4.2.2 path) these fail, so they prove the transaction:
+ * 2 (a reader sees the claimed version with the old field), 3 (a failing write is not rolled back), 5 (the loser
+ * does not wait for the winner's commit) and 8 (a rollback mid-write is not detected).
+ *
+ * These pass on that path and guard other things:
+ * 1 a deadlock returning: the 4.2.2 derived-table subquery in TicketVersion::update() (lessons-learned, 4.2.2) and
+ *   lock-order deadlocks in the transaction path. Fifty pairs, because 4.2.2 deadlocked in about 29 % of pairs;
+ *   a 50-pair run misses that with probability near 4 x 10^-8.
+ * 6 the no-transaction path on MyISAM: no autocommit statement, and still one winner.
+ * 7 the foreign-transaction probe: run() leaves a caller's open transaction alone and does not commit it.
+ * 9 two first seeds of a ticket without a version row: one row and one winner.
+ *
+ * The deferred-hook read from another session is in Db/TicketTransactionTest
+ * (test_status_hooks_see_the_priority_written_later_in_the_same_patch).
  *
  * @package Simple_WP_Helpdesk
  */
@@ -99,46 +111,51 @@ class TicketTransactionRaceTest extends DbTestCase {
 	 * @param int    $ticket_id Ticket.
 	 * @param string $priority  What to write.
 	 * @param int    $sleep_ms  Hold the write open this long.
-	 * @return array{won: bool, priority: string, seconds: float}
+	 * @return array{won: bool, priority: string, seconds: float, slept_until: float|null, finished: float}
 	 */
 	private static function side( int $ticket_id, string $priority, int $sleep_ms = 0 ): array {
 		global $wpdb;
 		TicketVersion::forget_claims();
 		$expected = (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::EXPECTED_OPTION ) );
 		$start    = microtime( true );
+		$slept    = null;
 		$outcome  = TicketTransaction::run(
 			$ticket_id,
 			$expected,
-			static function () use ( $ticket_id, $priority, $sleep_ms ) {
+			static function () use ( $ticket_id, $priority, $sleep_ms, &$slept ) {
 				update_post_meta( $ticket_id, '_ticket_priority', $priority );
 				if ( $sleep_ms > 0 ) {
 					usleep( $sleep_ms * 1000 );
+					$slept = microtime( true ); // Absolute: both children share the host clock.
 				}
 			}
 		);
+		$finished = microtime( true );
 		return array(
-			'won'      => $outcome['won'],
-			'priority' => $priority,
-			'seconds'  => microtime( true ) - $start,
+			'won'         => $outcome['won'],
+			'priority'    => $priority,
+			'seconds'     => $finished - $start,
+			'slept_until' => $slept,
+			'finished'    => $finished,
 		);
 	}
 
-	/** @return array{won: bool, priority: string, seconds: float} */
+	/** @return array{won: bool, priority: string, seconds: float, slept_until: float|null, finished: float} */
 	public static function side_high( int $ticket_id ): array {
 		return self::side( $ticket_id, 'high' );
 	}
 
-	/** @return array{won: bool, priority: string, seconds: float} */
+	/** @return array{won: bool, priority: string, seconds: float, slept_until: float|null, finished: float} */
 	public static function side_urgent( int $ticket_id ): array {
 		return self::side( $ticket_id, 'urgent' );
 	}
 
-	/** @return array{won: bool, priority: string, seconds: float} */
+	/** @return array{won: bool, priority: string, seconds: float, slept_until: float|null, finished: float} */
 	public static function side_slow_high( int $ticket_id ): array {
 		return self::side( $ticket_id, 'high', 1000 );
 	}
 
-	/** @return array{won: bool, priority: string, seconds: float} */
+	/** @return array{won: bool, priority: string, seconds: float, slept_until: float|null, finished: float} */
 	public static function side_slow_urgent( int $ticket_id ): array {
 		return self::side( $ticket_id, 'urgent', 1000 );
 	}
@@ -179,6 +196,7 @@ class TicketTransactionRaceTest extends DbTestCase {
 		}
 	}
 
+	/** Guards against a deadlock coming back (see the class docblock): 1213 or 1205 would show as an error entry. */
 	public function test_two_patches_with_one_expected_version_give_exactly_one_winner(): void {
 		$id     = $this->ticket();
 		$stored = array();
@@ -240,31 +258,6 @@ class TicketTransactionRaceTest extends DbTestCase {
 		$this->assertSame( $before, did_action( 'swh_ticket_status_changed' ), 'The held hook never ran.' );
 	}
 
-	public function test_deferred_hooks_see_committed_state_from_another_session(): void {
-		$id   = $this->ticket();
-		$seen = array();
-		$hook = function () use ( $id, &$seen ) {
-			$seen[] = $this->committed( $id );
-		};
-		add_action( 'swh_ticket_status_changed', $hook );
-
-		try {
-			$outcome = TicketTransaction::run(
-				$id,
-				1,
-				static function () use ( $id ) {
-					swh_set_ticket_status( $id, 'Closed' );
-					update_post_meta( $id, '_ticket_priority', 'high' );
-				}
-			);
-		} finally {
-			remove_action( 'swh_ticket_status_changed', $hook );
-		}
-
-		$this->assertTrue( $outcome['won'] );
-		$this->assertSame( array( array( '2', 'high' ) ), $seen, 'The listener ran after the COMMIT: another session sees the new version and the new priority.' );
-	}
-
 	public function test_a_loser_waits_for_the_winner_and_gets_a_conflict(): void {
 		$id   = $this->ticket();
 		$rows = $this->run_pair(
@@ -279,9 +272,12 @@ class TicketTransactionRaceTest extends DbTestCase {
 
 		$this->assertArrayHasKey( 'won', $rows[0][0], wp_json_encode( $rows[0][0] ) );
 		$this->assertArrayHasKey( 'won', $rows[0][1], wp_json_encode( $rows[0][1] ) );
-		$losers = array_values( array_filter( $rows[0], static fn( $side ) => false === $side['won'] ) );
+		$losers  = array_values( array_filter( $rows[0], static fn( $side ) => false === $side['won'] ) );
+		$winners = array_values( array_filter( $rows[0], static fn( $side ) => true === $side['won'] ) );
 		$this->assertCount( 1, $losers, 'One loser, no error entry.' );
-		$this->assertGreaterThanOrEqual( 0.9, $losers[0]['seconds'], 'The loser waited for the winner to commit.' );
+		$this->assertCount( 1, $winners );
+		$this->assertNotNull( $winners[0]['slept_until'], 'The winner ran its write.' );
+		$this->assertGreaterThan( $winners[0]['slept_until'], $losers[0]['finished'], 'The loser answered only after the winner finished its write: it waited for the commit.' );
 		$this->assertLessThan( 10.0, $losers[0]['seconds'] );
 	}
 
@@ -322,7 +318,7 @@ class TicketTransactionRaceTest extends DbTestCase {
 		$this->assert_one_winner_each( $rows, array_slice( $stored, 1 ) );
 	}
 
-	public function test_mariadb_skips_the_transaction_inside_a_foreign_transaction(): void {
+	public function test_a_foreign_transaction_stays_open_and_owns_the_writes(): void {
 		global $wpdb;
 		$id  = $this->ticket();
 		$log = array();
@@ -382,12 +378,14 @@ class TicketTransactionRaceTest extends DbTestCase {
 		global $wpdb;
 		$id     = $this->ticket();
 		$counts = array();
+		$stored = array();
 		$rows   = $this->run_pair(
 			self::class . '::seed_side_high',
 			self::class . '::seed_side_urgent',
 			30,
-			function () use ( $id, $wpdb, &$counts ) {
+			function () use ( $id, $wpdb, &$counts, &$stored ) {
 				$counts[] = (int) $this->scalar( sprintf( "SELECT COUNT(*) FROM `%s` WHERE post_id = %d AND meta_key = '%s'", $wpdb->postmeta, $id, TicketVersion::META_KEY ) );
+				$stored[] = $this->committed( $id )[1];
 				$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = 'low' WHERE post_id = %d AND meta_key = '_ticket_priority'", $id ) );
 				$wpdb->delete( $wpdb->postmeta, array( 'post_id' => $id, 'meta_key' => TicketVersion::META_KEY ) );
 				wp_cache_delete( $id, 'post_meta' );
@@ -396,11 +394,8 @@ class TicketTransactionRaceTest extends DbTestCase {
 		);
 		$counts[] = (int) $this->scalar( sprintf( "SELECT COUNT(*) FROM `%s` WHERE post_id = %d AND meta_key = '%s'", $wpdb->postmeta, $id, TicketVersion::META_KEY ) );
 
-		foreach ( $rows as $i => $pair ) {
-			$this->assertArrayHasKey( 'won', $pair[0], "Pair $i side A: " . wp_json_encode( $pair[0] ) );
-			$this->assertArrayHasKey( 'won', $pair[1], "Pair $i side B: " . wp_json_encode( $pair[1] ) );
-			$this->assertCount( 1, array_filter( $pair, static fn( $side ) => true === $side['won'] ), "Pair $i: exactly one winner (" . wp_json_encode( $pair ) . ')' );
-		}
+		$stored[] = $this->committed( $id )[1];
+		$this->assert_one_winner_each( $rows, array_slice( $stored, 1 ) );
 		$this->assertSame( array_fill( 0, 30, 1 ), array_slice( $counts, 1 ), 'Every pair ended with one version row.' );
 	}
 }

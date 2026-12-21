@@ -6472,6 +6472,7 @@ def test_77_rest_tickets_crud(page: Page):
                     try:
                         seen = _get_ticket()
                     except (requests.RequestException, ValueError):
+                        time.sleep(0.01)
                         continue
                     if seen.get("version") == v_race + 1 and seen.get("priority") == "Medium":
                         torn.append((n, seen.get("version"), seen.get("priority")))
@@ -6492,26 +6493,51 @@ def test_77_rest_tickets_crud(page: Page):
             winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
             won_priority = {"a": "Low", "b": "High"}.get(winner or "")
             final = _get_ticket()
-            ok = (statuses == [200, 409] and final.get("priority") == won_priority
-                  and final.get("version") == v_race + 1)
-            pair_results.append((n, "ok" if ok else "bad", statuses, final.get("priority"), won_priority, final.get("version"), v_race))
-        bad = [r for r in pair_results if r[1] != "ok"]
+            pair_results.append((
+                n, statuses, final.get("priority") == won_priority and final.get("version") == v_race + 1,
+                final.get("priority"), won_priority, final.get("version"), v_race,
+            ))
+        bad_status = [r for r in pair_results if r[1] != [200, 409]]
+        bad_final = [r for r in pair_results if not r[2]]
         check("77 rest crud: 20 pairs of parallel PATCHes with one expected_version → each pair one 200 and one 409, never a 500",
-              len(pair_results) == 20 and not bad, f"first failure: {bad[:1]!r}; pairs run: {len(pair_results)}")
+              len(pair_results) == 20 and not bad_status, f"first failure: {bad_status[:1]!r}; pairs run: {len(pair_results)}")
         check("77 rest crud: each pair's final ticket is the 200 request's and its version rose once",
-              len(pair_results) == 20 and not bad, f"first failure: {bad[:1]!r}")
+              len(pair_results) == 20 and not bad_final,
+              f"first failure (pair, statuses, ok, priority, winner priority, version, expected): {bad_final[:1]!r}")
         check("77 rest crud: a reader never saw the new version with the old priority",
               not torn, f"first torn read (pair, version, priority): {torn[:1]!r}")
 
-        # ── One delivery per closure (#630): the racing PATCHes must not duplicate a webhook ──
+        # ── One delivery per closure (#630): two racing closes must not duplicate a webhook ──
         sub_id = _php_eval(
             "$r = \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-77-race-hook', 'https://hooks.example.com/claude-test-77', array( 'ticket.closed' ), true ); "
             "echo $r['subscription']['id'];"
         ).strip()
         if re.fullmatch(r"[0-9a-f-]{36}", sub_id):
             try:
-                r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"], body={"status": "Closed"})
-                check("77 rest crud: PATCH to Closed → 200", r.status == 200, f"got {r.status}: {r.text()[:200]}")
+                v_close = _get_ticket().get("version")
+                close_out: dict = {}
+                close_gate = threading.Barrier(2)
+
+                def _close(label: str) -> None:
+                    close_gate.wait()
+                    try:
+                        resp = requests.patch(
+                            url, timeout=30,
+                            json={"status": "Closed", "expected_version": v_close},
+                            headers=_headers(race_write),
+                        )
+                        close_out[label] = (resp.status_code, resp.json() if resp.content else {})
+                    except (requests.RequestException, ValueError) as exc:
+                        close_out[label] = (0, {"error": type(exc).__name__})
+
+                closers = [threading.Thread(target=_close, args=(lbl,)) for lbl in ("a", "b")]
+                for t in closers:
+                    t.start()
+                for t in closers:
+                    t.join()
+                close_statuses = sorted(code for code, _ in close_out.values())
+                check("77 rest crud: two parallel PATCHes to Closed with one expected_version → one 200, one 409",
+                      isinstance(v_close, int) and close_statuses == [200, 409], f"got {close_statuses!r}: {close_out!r}")
                 count_php = (
                     "echo count( get_posts( array( 'post_type' => 'swh_webhook_delivery', "
                     "'post_status' => array( 'swh_queued', 'swh_sending', 'swh_delivered', 'swh_failed' ), "
@@ -6520,10 +6546,10 @@ def test_77_rest_tickets_crud(page: Page):
                     "array( 'key' => '_swh_webhook_event', 'value' => 'ticket.closed' ) ) ) ) );"
                 )
                 deliveries = _php_eval(count_php).strip()
-                check("77 rest crud: closing the ticket stores exactly one ticket.closed delivery",
+                check("77 rest crud: the two racing closes store exactly one ticket.closed delivery",
                       deliveries == "1", f"got {deliveries!r}")
             finally:
-                _php_eval("\\SWH\\Webhooks\\Subscriptions::delete( '" + sub_id + "' );")
+                _php_eval("\\SWH\\Webhooks\\Deliveries::delete_for_subscription( '" + sub_id + "' ); \\SWH\\Webhooks\\Subscriptions::delete( '" + sub_id + "' );")
                 api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"], body={"status": "In Progress"})
         else:
             check("77 rest crud: test webhook subscription created", False, f"got {sub_id!r}")

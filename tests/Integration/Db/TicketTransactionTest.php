@@ -65,6 +65,14 @@ class TicketTransactionTest extends DbTestCase {
 		return array( $one( $version ), $one( $field ) );
 	}
 
+	/** The priority another connection reads. */
+	private function other_session_priority( int $id ): string {
+		global $wpdb;
+		$result = $this->connection( 'reader' )->query( sprintf( "SELECT meta_value FROM `%s` WHERE post_id = %d AND meta_key = '_ticket_priority' ORDER BY meta_id LIMIT 1", $wpdb->postmeta, $id ) );
+		$row    = $result instanceof \mysqli_result ? $result->fetch_row() : null;
+		return is_array( $row ) ? (string) $row[0] : '';
+	}
+
 	public function test_a_won_run_commits_the_claim_and_the_field_write_together(): void {
 		global $wpdb;
 		$id = $this->ticket();
@@ -103,6 +111,7 @@ class TicketTransactionTest extends DbTestCase {
 			$seen[] = array(
 				'priority' => get_post_meta( $ticket_id, '_ticket_priority', true ),
 				'version'  => $this->committed( (int) $ticket_id )[0], // Another connection: the commit has happened.
+				'other'    => $this->other_session_priority( (int) $ticket_id ), // The same, for the field written after the status.
 			);
 		};
 		add_action( 'swh_ticket_status_changed', $hook );
@@ -117,7 +126,7 @@ class TicketTransactionTest extends DbTestCase {
 		}
 
 		$this->assertTrue( $outcome['won'] );
-		$this->assertSame( array( array( 'priority' => 'High', 'version' => '2' ) ), $seen, 'The listener ran after the COMMIT and saw every field of the patch.' );
+		$this->assertSame( array( array( 'priority' => 'High', 'version' => '2', 'other' => 'High' ) ), $seen, 'The listener ran after the COMMIT and saw every field of the patch, also from another session.' );
 	}
 
 	public function test_an_exception_in_the_write_rolls_back_the_claim_and_the_write(): void {
