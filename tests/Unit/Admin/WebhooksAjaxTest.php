@@ -454,7 +454,7 @@ final class WebhooksAjaxTest extends TestCase {
 		$id     = $this->enqueue_for( $this->sub );
 		$before = $this->status_of( $id );
 
-		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed' ) ), array( 'enabled' => 1 ) ) );
+		$stop = $this->call( 'handle_save', array_diff_key( $this->form( array( 'id' => $this->sub['id'], 'label' => 'Renamed', 'target_url' => Subscriptions::find( $this->sub['id'], true )['target_url'] ) ), array( 'enabled' => 1 ) ) );
 
 		$this->assertTrue( $stop->is_success );
 		$state = Subscriptions::state( $this->sub['id'] );

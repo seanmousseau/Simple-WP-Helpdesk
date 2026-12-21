@@ -150,7 +150,7 @@ The staggered offsets are deliberate. Don't change them without recomputing coll
 
 | Result | What happens |
 |---|---|
-| 2xx | Delivered. Resets the subscription's failure count |
+| 2xx | Delivered. Resets the subscription's failure count (for the URL the delivery was sent to: a result for a URL that was edited meanwhile is not counted) |
 | 429, 5xx, DNS or connection error, or an exception from another plugin's hook | Queued again after 1 min, 5 min, 30 min, 2 h, then 6 h, counted from the end of the attempt. After the sixth attempt it fails for good |
 | Anything else | Fails for good |
 

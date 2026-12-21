@@ -27,6 +27,13 @@ use function wp_cache_set;
  * the network check (`UrlGuard`) before saving, and the sender checks again on
  * every attempt, because DNS can change.
  *
+ * **A URL edit starts the count over.** After the list is saved with a different URL,
+ * {@see update()} writes the state: `failures` 0 and `url_epoch` + 1. Because the state write
+ * compares the whole stored state, a result read before that write loses its write, is
+ * computed again, and {@see still_sent_to()} then refuses it. A result that lands between the
+ * two writes is refused the same way; one that lands before the list write is counted and
+ * then zeroed. `auto_paused` is not touched.
+ *
  * **Pausing never touches the subscription.** {@see record_success()} and
  * {@see record_failure()} write only the state option, so a delivery that runs for
  * minutes cannot undo an admin's edit. An auto-pause is the `auto_paused` flag
@@ -50,7 +57,7 @@ use function wp_cache_set;
  * they target and keep a malformed entry as it is.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
- * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, resumed_at: int}
+ * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, resumed_at: int, url_epoch: int}
  *
  * @since 4.2.0
  */
@@ -286,9 +293,18 @@ final class Subscriptions {
 		// caller asking for it. Saving without `enabled` never resets.
 		$switch_on = true === ( $fields['enabled'] ?? null );
 		if ( $switch_on && ! $sub['enabled'] ) {
-			return self::reset_failures( $id ) && null !== self::apply( $id, $fields );
+			if ( ! self::reset_failures( $id ) ) {
+				return false;
+			}
+			$previous = null;
+			return null !== self::apply( $id, $fields, $previous ) && self::restart_count_after_url_edit( $id, $fields, $previous );
 		}
-		if ( null === self::apply( $id, $fields ) ) {
+		$previous = null;
+		if ( null === self::apply( $id, $fields, $previous ) ) {
+			return false;
+		}
+		// List first, state second: a result for the old URL that lands between the two is refused by still_sent_to().
+		if ( ! self::restart_count_after_url_edit( $id, $fields, $previous ) ) {
 			return false;
 		}
 		if ( ! $switch_on ) {
@@ -296,6 +312,35 @@ final class Subscriptions {
 		}
 		$paused = self::read_state( $id, true )['auto_paused'];
 		return ! self::read_failed() && ( ! $paused || self::reset_failures( $id ) );
+	}
+
+	/**
+	 * After a URL edit, start the failure count over and bump `url_epoch`.
+	 *
+	 * Does nothing unless the list now holds a URL other than the one it held when it was saved
+	 * (`$previous`, read inside the list write; the string stored by {@see apply()}, so a save that
+	 * keeps the URL resets nothing). The bump changes the stored state, so an in-flight
+	 * {@see record_success()} or {@see record_failure()} whose read predates it fails its
+	 * compare-and-set and runs again, and {@see still_sent_to()} then refuses it. `auto_paused` stays.
+	 *
+	 * @param string               $id       Subscription ID.
+	 * @param array<string, mixed> $fields   Fields just saved.
+	 * @param string|null          $previous URL the entry had before the save; null when unknown.
+	 * @return bool False when the state could not be written.
+	 */
+	private static function restart_count_after_url_edit( string $id, array $fields, ?string $previous ): bool {
+		if ( ! isset( $fields['target_url'] ) || null === $previous || $previous === $fields['target_url'] ) {
+			return true;
+		}
+		return self::write_state(
+			$id,
+			static function ( array $raw ): array {
+				$state             = self::normalise_state( $raw );
+				$state['failures'] = 0;
+				++$state['url_epoch'];
+				return $state;
+			}
+		);
 	}
 
 	/**
@@ -411,6 +456,7 @@ final class Subscriptions {
 			'auto_paused'      => false,
 			'ever_delivered'   => false,
 			'resumed_at'       => 0,
+			'url_epoch'        => 0,
 		);
 		if ( isset( $raw['last_delivery_at'] ) && is_int( $raw['last_delivery_at'] ) && $raw['last_delivery_at'] > 0 ) {
 			$state['last_delivery_at'] = $raw['last_delivery_at'];
@@ -422,6 +468,10 @@ final class Subscriptions {
 		$state['ever_delivered'] = isset( $raw['ever_delivered'] ) && true === $raw['ever_delivered'];
 		if ( isset( $raw['resumed_at'] ) && is_int( $raw['resumed_at'] ) && $raw['resumed_at'] > 0 ) {
 			$state['resumed_at'] = $raw['resumed_at'];
+		}
+		// Counts the URL edits. Absent (state stored before 4.2.3) reads as 0.
+		if ( isset( $raw['url_epoch'] ) && is_int( $raw['url_epoch'] ) && $raw['url_epoch'] > 0 ) {
+			$state['url_epoch'] = $raw['url_epoch'];
 		}
 		return $state;
 	}
@@ -624,17 +674,21 @@ final class Subscriptions {
 	 * Only the given fields change, so a concurrent edit to any other field survives.
 	 *
 	 * @param string               $id     Subscription ID.
-	 * @param array<string, mixed> $fields Fields to set.
+	 * @param array<string, mixed> $fields   Fields to set.
+	 * @param string|null          $previous Set to the URL the entry held in the read the save was based on.
 	 * @return array<string, mixed>|null The saved entry, or null when it is gone or not saved.
 	 */
-	private static function apply( string $id, array $fields ): ?array {
-		$entry = null;
-		$saved = self::mutate(
-			static function ( array $raw ) use ( $id, $fields, &$entry ): ?array {
-				$entry = null;
+	private static function apply( string $id, array $fields, ?string &$previous = null ): ?array {
+		$entry    = null;
+		$previous = null;
+		$saved    = self::mutate(
+			static function ( array $raw ) use ( $id, $fields, &$entry, &$previous ): ?array {
+				$entry    = null;
+				$previous = null;
 				foreach ( $raw as $key => $item ) {
 					$sub = self::normalise( $item );
 					if ( null !== $sub && $sub['id'] === $id ) {
+						$previous    = $sub['target_url'];
 						$raw[ $key ] = array_merge( $sub, $fields );
 						$entry       = $raw[ $key ];
 						return $raw;

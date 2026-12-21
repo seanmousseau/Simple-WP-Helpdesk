@@ -216,7 +216,7 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 | Field | Description |
 |---|---|
 | **Label** | A name for you, 1 to 60 characters. |
-| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. |
+| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. Saving a new URL resets the failure count. An auto-pause stays until you resume. |
 | **Events** | One or more of: ticket created, reply added, status changed, ticket assigned, ticket closed, ticket reopened, SLA breached, satisfaction rating submitted. |
 | **Send events to this webhook** | Untick to keep the webhook saved but paused. |
 

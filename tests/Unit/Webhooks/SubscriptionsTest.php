@@ -227,7 +227,7 @@ final class SubscriptionsTest extends TestCase {
 		$state = Subscriptions::state( $id );
 		$this->assertGreaterThan( 0, $state['resumed_at'], 'Enabling notes the moment, so that older deliveries are not sent.' );
 		$this->assertSame(
-			array( 'last_delivery_at' => 50, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ),
+			array( 'last_delivery_at' => 50, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true, 'url_epoch' => 0 ),
 			array_diff_key( $state, array( 'resumed_at' => 0 ) )
 		);
 		$this->assertTrue( Subscriptions::find( $id )['enabled'] ?? false );
@@ -241,6 +241,111 @@ final class SubscriptionsTest extends TestCase {
 		Subscriptions::update( $id, array( 'label' => 'New', 'enabled' => true ) );
 
 		$this->assertSame( 7, Subscriptions::state( $id )['failures'] );
+	}
+
+	// ---- A URL edit invalidates results still in flight (4.2.3) ------------
+
+	public function test_a_url_edit_resets_the_failure_count_but_not_auto_pause(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state(
+			$id,
+			array(
+				'last_delivery_at' => 9,
+				'failures'         => 20,
+				'auto_paused'      => true,
+				'ever_delivered'   => true,
+			)
+		);
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'target_url' => 'https://other.example.com/hook' ) ) );
+
+		$state = Subscriptions::state( $id );
+		$this->assertSame( array( 0, true, 1, 9, true ), array( $state['failures'], $state['auto_paused'], $state['url_epoch'], $state['last_delivery_at'], $state['ever_delivered'] ) );
+		$this->assertSame( 'https://other.example.com/hook', Subscriptions::find( $id, true )['target_url'] ?? null );
+	}
+
+	public function test_a_save_without_a_url_change_keeps_the_failure_count(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state(
+			$id,
+			array(
+				'last_delivery_at' => 0,
+				'failures'         => 7,
+				'auto_paused'      => false,
+				'ever_delivered'   => false,
+			)
+		);
+
+		foreach ( array( self::URL, '  ' . self::URL . "\n" ) as $same ) {
+			$this->assertTrue(
+				Subscriptions::update(
+					$id,
+					array(
+						'target_url' => $same,
+						'label'      => 'Again',
+					)
+				)
+			);
+			$state = Subscriptions::state( $id );
+			$this->assertSame( array( 7, 0 ), array( $state['failures'], $state['url_epoch'] ), 'Same URL (whitespace trimmed as it is stored): nothing resets.' );
+		}
+		$this->assertTrue( Subscriptions::update( $id, array( 'label' => 'No url key' ) ) );
+		$this->assertSame( array( 7, 0 ), array( Subscriptions::state( $id )['failures'], Subscriptions::state( $id )['url_epoch'] ) );
+	}
+
+	public function test_url_epoch_survives_a_state_write(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state(
+			$id,
+			array(
+				'last_delivery_at' => 0,
+				'failures'         => 0,
+				'auto_paused'      => false,
+				'ever_delivered'   => false,
+				'url_epoch'        => 4,
+			)
+		);
+
+		Subscriptions::record_failure( $id );
+		Subscriptions::record_success( $id, false );
+		Subscriptions::update( $id, array( 'enabled' => true ) );
+		$this->assertSame( 4, Subscriptions::state( $id )['url_epoch'] );
+
+		$this->assertTrue( Subscriptions::update( $id, array( 'target_url' => 'https://other.example.com/a' ) ) );
+		$this->assertSame( 5, Subscriptions::state( $id )['url_epoch'] );
+
+		foreach ( array( -1, '3', 1.5, null ) as $bad ) {
+			$this->seed_state( $id, array( 'url_epoch' => $bad ) );
+			$this->assertSame( 0, Subscriptions::state( $id )['url_epoch'], 'An invalid epoch reads as 0.' );
+		}
+	}
+
+	public function test_a_url_edit_between_the_url_check_and_the_state_write_does_not_let_the_old_result_count(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state(
+			$id,
+			array(
+				'last_delivery_at' => 0,
+				'failures'         => 0,
+				'auto_paused'      => false,
+				'ever_delivered'   => false,
+			)
+		);
+		$fired = false;
+		// The first read of the state inside record_failure(): the admin saves a new URL right then.
+		$this->store->before_get = function ( string $key ) use ( &$fired, $id ): void {
+			if ( ! $fired && 'swh_webhook_state_' . $id === $key ) {
+				$fired = true;
+				Subscriptions::update( $id, array( 'target_url' => 'https://other.example.com/new' ) );
+			}
+		};
+
+		$paused = Subscriptions::record_failure( $id, self::URL );
+
+		$this->assertTrue( $fired, 'Setup: the edit ran inside the failure.' );
+		$state = Subscriptions::state( $id );
+		$this->assertFalse( $paused );
+		$this->assertSame( array( 0, 1 ), array( $state['failures'], $state['url_epoch'] ), 'The old result is not counted.' );
 	}
 
 	// ---- Storage robustness ------------------------------------------------
@@ -359,7 +464,7 @@ final class SubscriptionsTest extends TestCase {
 
 	public function test_a_malformed_state_option_reads_as_defaults(): void {
 		$id = $this->make()['subscription']['id'];
-		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false, 'resumed_at' => 0 );
+		$defaults = array( 'last_delivery_at' => 0, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => false, 'resumed_at' => 0, 'url_epoch' => 0 );
 
 		foreach ( array( 'junk', 3, null, array( 'failures' => 'many', 'auto_paused' => 'yes' ) ) as $corrupt ) {
 			$this->store->seed( 'swh_webhook_state_' . $id, $corrupt );
@@ -630,7 +735,7 @@ final class SubscriptionsTest extends TestCase {
 
 		$this->assertTrue( Subscriptions::update( $id, array( 'enabled' => true ) ) );
 
-		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true ), array_diff_key( Subscriptions::state( $id ), array( 'resumed_at' => 0 ) ) );
+		$this->assertSame( array( 'last_delivery_at' => 9, 'failures' => 0, 'auto_paused' => false, 'ever_delivered' => true, 'url_epoch' => 0 ), array_diff_key( Subscriptions::state( $id ), array( 'resumed_at' => 0 ) ) );
 		$this->assertTrue( Subscriptions::is_active( $id ) );
 	}
 
@@ -721,7 +826,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertNull( $this->store->before_write, 'Setup: the other process ran.' );
 		$this->assertSame( $slow ? array( $id ) : array(), Subscriptions::slow() );
 		$this->assertFalse( Subscriptions::is_active( $id ) );
-		$this->assertSame( $paused + array( 'resumed_at' => 0 ), Subscriptions::state( $id ) );
+		$this->assertSame( $paused + array( 'resumed_at' => 0, 'url_epoch' => 0 ), Subscriptions::state( $id ) );
 	}
 
 	public function test_slow_mark_is_written_only_when_it_changes(): void {

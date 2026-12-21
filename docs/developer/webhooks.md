@@ -1158,6 +1158,8 @@ See [Troubleshooting](../troubleshooting#outbound-webhooks-arrive-late-or-not-at
 - A factory reset, and uninstalling with **Delete all Plugin Data when uninstalled**, delete every webhook and delivery. Deleting a ticket deletes its deliveries. If the site database fails while a delivery is stored or deleted, nothing is sent from a half-stored delivery, and a delivery of a deleted ticket that was left behind is deleted instead of sent. A factory reset or uninstall checks that every webhook option and delivery is gone: if some are left it stops and says so (the factory reset shows the "deletion stopped" notice; the uninstall keeps the plugin), and you run it again. When you delete a webhook and part of its delivery log cannot be removed, the webhook is deleted and the screen warns you; those entries stay until a factory reset. When you pause a webhook and some queued deliveries cannot be marked failed at once, it is paused and the next run (within a minute) fails them.
 - The plugin stores each delivery, with its body, in the site's database. It keeps the newest 100 finished deliveries of each webhook and deletes older ones. Deliveries that are still waiting are kept.
 
+**Changing the URL.** Saving a new URL resets the failure count. An auto-pause stays until you resume. A request that is still on its way to the old URL when you save is not counted, whatever it returns.
+
 ---
 
 ## Common pitfalls

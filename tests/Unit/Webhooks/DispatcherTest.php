@@ -682,6 +682,28 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( 'swh_failed', $this->status_of( $first ) );
 	}
 
+	public function test_a_failure_from_the_old_url_after_an_edit_is_not_counted(): void {
+		$id = $this->sub['id'];
+		Subscriptions::mutate_state(
+			$id,
+			static fn(): array => array(
+				'failures'  => 3,
+				'url_epoch' => 0,
+			)
+		);
+		$delivery             = $this->enqueue();
+		$this->http->response = function () use ( $id ): array {
+			Subscriptions::update( $id, array( 'target_url' => 'https://new.example.com/y' ) );
+			return array( 'response' => array( 'code' => 410 ) );
+		};
+
+		Dispatcher::run();
+
+		$state = Subscriptions::state( $id );
+		$this->assertSame( array( 0, 1, false ), array( $state['failures'], $state['url_epoch'], $state['auto_paused'] ), 'The edit reset the count and the late failure did not add one.' );
+		$this->assertSame( 'swh_failed', $this->status_of( $delivery ) );
+	}
+
 	/** Run a callback once, right after the claim of a delivery. */
 	private function after_claim( callable $callback ): void {
 		$claimed                = false;
