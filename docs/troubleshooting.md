@@ -146,6 +146,12 @@ If you write the receiving service, read [Receiving webhooks](developer/webhooks
 
 ---
 
+## Saving a ticket sometimes fails with a server error
+
+Inside the save transaction, a tag change holds the shared term-count rows until COMMIT, so two tag edits on different tickets at the same moment can deadlock. The save is rolled back and answered as a server error (`503`, or `server_error` in a bulk action). Saving again works, and no data is lost. If it happens often, turn the transaction off with the [`swh_ticket_write_transactions`](hooks#swh_ticket_write_transactions) filter.
+
+---
+
 ## Old attachments say "File not found" after I moved the uploads folder or went multisite
 
 The plugin looks for ticket files in the current uploads folder, then in `wp-content/uploads` and, on multisite, in `wp-content/blogs.dir/<id>/files`. A subsite never looks in another site's folder. If the files are somewhere else, add that folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. The folder must contain a `swh-helpdesk/` folder with the files. Files are served only from inside it.

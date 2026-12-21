@@ -271,7 +271,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 
 ### 5.3 — Saved views (read-only in 4.2.x)
 
-- **Do:** Open the views list in the left rail (headed `Saved views`). Select a built-in view, then each shared view that has been set up, if any.
+- **Do:** Open the views list in the left rail (headed `Saved views`). Select a built-in view, then each shared view that has been set up, if any. Shared views come only from REST, so a fresh site has none.
 - **Expect:** The built-in views and any shared (admin-defined) views are listed, and selecting one filters the list.
 - **Verify:** The list matches the selected view. The `+ Add view` button is hidden in 4.2.x: creating a view has no inbox UI yet (the REST routes exist), and there is no Settings screen for shared views. A personal view made through REST shows under `My views` with a `⋯` menu to rename or delete it. Mark creating a view as N/A in the sign-off.
 
