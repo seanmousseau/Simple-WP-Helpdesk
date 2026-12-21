@@ -55,6 +55,10 @@ starting from the next release after 1.8.
 - The resend message says when the copy has already failed or been delivered; a rate-limited resend sends Retry-After; the delivery log refreshes after Pause or Resume and shows a dash for a missing event (#593).
 - A warning after deleting a webhook is shown as a warning, long enough to read, and no longer covers the admin footer (#596).
 
+### Documentation
+
+- Docs: the user guide and settings contract use the labels the Tools tab shows (`Purge Old Attachments`, `Purge Old Tickets`, `Delete Client Data`). The `swh_ticket_created` docblock matches `docs/hooks.md`, and `swh_webhook_failed` is described as reporting one delivery, not endpoint health. `webhook_roundtrip.py --expect-rejection no_ticket_id` builds its own untagged subject. Runbooks 4.4, 5.3, 8.6 and 8.7.1 describe what 4.2.3 ships, the CHANGELOG compare links are complete, and the visual-baseline rule is written down (#593, #630).
+
 ### Internal
 
 - The wp-phpunit integration suite now runs: the bootstrap finds its framework, `bin/install-wp-tests.sh` downloads a pinned, SHA-256-checked WordPress 6.9.12 and creates the database itself, and CI runs it on MySQL 8.0 and MariaDB 10.6 and 11.4. `make test-integration-docker` runs it locally. A shared `DbTestCase` gives real-database race tests a second connection, a deterministic interleave, a two-process race runner and a MyISAM switch (#597).
