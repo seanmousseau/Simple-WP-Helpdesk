@@ -4,15 +4,21 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Rest;
 
 use SWH\Rest\BulkController;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 2 ) . '/Support/PlainTicketWrites.php';
+
 final class BulkControllerTest extends TestCase {
+	use PlainTicketWrites;
+
 	private ?\SWH\Tests\Support\MetaStore $store = null;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 	}
 	protected function tearDown(): void {

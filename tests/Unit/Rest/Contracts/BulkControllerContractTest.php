@@ -11,16 +11,22 @@ namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\BulkController;
 use SWH\Tests\Support\VersionWpdb;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 3 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class BulkControllerContractTest extends TestCase {
+	use PlainTicketWrites;
+
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 	}
 

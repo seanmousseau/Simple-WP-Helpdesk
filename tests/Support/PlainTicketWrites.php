@@ -1,0 +1,50 @@
+<?php
+/**
+ * Puts a controller unit test on the plain claim path of TicketTransaction::run().
+ *
+ * The transaction itself is covered by TicketTransactionTest (stand-in database) and the integration suite (InnoDB);
+ * these tests only need the claim and the write to run, with the held hooks replayed afterwards.
+ *
+ * @package Simple_WP_Helpdesk
+ */
+
+declare(strict_types=1);
+
+namespace SWH\Tests\Support;
+
+use WP_Mock;
+
+trait PlainTicketWrites {
+
+	/** Call from setUp(), after WP_Mock::setUp(). */
+	private function use_plain_ticket_writes(): void {
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
+		WP_Mock::userFunction( 'wp_installing', array( 'return' => true ) );
+		WP_Mock::userFunction(
+			'do_action_ref_array',
+			array(
+				'return' => static function ( string $tag, array $args ): void {
+					do_action( $tag, ...$args );
+				},
+			)
+		);
+	}
+
+	/**
+	 * Runs $fn as another request would: with no write of this process in flight and no claim held.
+	 * A test that fires a rival write from inside a query (`before_query`) needs it, or the rival counts as nested in the first one.
+	 *
+	 * @param callable $fn The rival's work.
+	 */
+	private function as_another_request( callable $fn ): void {
+		$stack = new \ReflectionProperty( \SWH\Concurrency\TicketTransaction::class, 'stack' );
+		$saved = $stack->getValue();
+		$stack->setValue( null, array() );
+		try {
+			$fn();
+		} finally {
+			$stack->setValue( null, $saved );
+			\SWH\Concurrency\TicketVersion::forget_claims(); // The loser is a different request.
+		}
+	}
+}

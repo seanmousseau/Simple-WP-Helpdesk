@@ -15,16 +15,22 @@ namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\TicketController;
 use SWH\Tests\Support\VersionWpdb;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 3 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class TicketControllerContractTest extends TestCase {
+	use PlainTicketWrites;
+
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
