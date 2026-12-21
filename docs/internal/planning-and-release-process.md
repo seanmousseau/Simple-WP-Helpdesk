@@ -165,7 +165,7 @@ Every gate is **non-negotiable**. A gate that hasn't been met means no merge —
 4. All CI failures and PR comments addressed.
 5. Local test suites pass — PHP and E2E.
 6. **Functional review:** confirm everything was delivered, nothing was missed, what landed makes sense and works.
-7. **Documentation review:** confirm every relevant doc (internal, end-user, CLAUDE.md, README.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, etc.) is updated, accurate, and coherent.
+7. **Documentation review:** confirm every relevant doc (internal, end-user, CLAUDE.md, README.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, etc.) is updated, accurate, and coherent. The CHANGELOG footer has a compare link for the new version, and `[Unreleased]` points at it.
 8. **Test-suite review:** confirm tests were added for every new feature, every functionality change, and every bug fix.
 9. **User approval to merge granted.**
 

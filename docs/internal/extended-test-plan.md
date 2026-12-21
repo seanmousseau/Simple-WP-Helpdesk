@@ -148,7 +148,7 @@ This is the most-critical-and-most-likely-to-break surface. We have a dedicated 
 
 ### 2.5 — No `[TKT-XXXX]` in subject is rejected
 
-- **Do:** `python3 testing/extended/webhook_roundtrip.py --subject-override "Plain subject no tag" --expect-rejection no_ticket_id`. **The `--subject-override` is required for this test** — without it the script falls back to `Re: [TKT-NNNN] roundtrip` and the webhook (correctly) accepts the message. Unlike `ticket_not_found` (which auto-crafts a `[TKT-999999]` subject), `no_ticket_id` requires the caller to supply a subject that genuinely lacks the tag.
+- **Do:** `python3 testing/extended/webhook_roundtrip.py --expect-rejection no_ticket_id`. The script builds its own subject without a `[TKT-` tag (`Plain subject, no tag <marker>`), as `ticket_not_found` builds a `[TKT-999999]` one. `--subject-override` is still accepted if you want a particular subject.
 - **Expect:** `PASS — webhook correctly rejected no_ticket_id (no comment appeared within 60s).`
 - **Verify:** Paste output.
 
@@ -230,7 +230,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 
 - **Do:** From the portal, close the ticket. The page should display a 1–5 satisfaction prompt.
 - **Expect:** Prompt is visible, keyboard-focusable. Submit a rating of 4.
-- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4. Reports shows a Satisfaction (CSAT) tile with the average and the number of ratings. Reload the portal link: the rating shows as `Your rating: 4 of 5` and no widget. Reopen the ticket and close it again: the widget is back and a new rating replaces the old one (reopening clears it); a second rating on the same closure is refused.
+- **Verify:** In Reports, with a range that covers the ticket's created date, the Satisfaction (CSAT) tile shows the average rating and the number of ratings (one rated ticket: `4.0`, 1 rating). A second rated ticket updates both. A second rating on the same closed ticket is refused. Reload the portal link: the rating shows as `Your rating: 4 of 5` and no widget. Reopen the ticket: the tile drops the rating until the ticket is closed and rated again, and the widget is back after the next close.
 
 ### 4.4a — CSAT can be disabled (v4.0.3 #471)
 
@@ -269,11 +269,11 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Expect:** The active view label flips to `Open` (or equivalent) and the table updates to show only open tickets. The URL bar does **not** change — filter state is client-side only.
 - **Verify:** Inspect the left rail's active view label and confirm the rendered rows match the filter. Reload the page and confirm the view **snaps back to "All"** — this is intentional per the section 5.1 default-view contract (the v4.0.0 fix that locked the default to "All"). URL-hash filter persistence is not a v4.1 behavior; if it ever lands, it would be re-introduced as a scoped feature decision (see #504).
 
-### 5.3 — Saved view CRUD
+### 5.3 — Saved views (read-only in 4.2.x)
 
-- **Do:** Click `+ Add view`, name it `CLAUDE-TEST-VIEW`, save. Switch to it. Switch back to All. Delete it via the ⋯ menu.
-- **Expect:** View appears under "My views" after save. Switching activates it. Deletion removes it and the confirmation dialog appears.
-- **Verify:** After delete, `My views` no longer shows the row. (If `+ Add view` is hidden because v4.1 features are still deferred, mark this step as N/A and note in the sign-off.)
+- **Do:** Open the views list in the left rail (headed `Saved views`). Select a built-in view, then each shared view that has been set up, if any.
+- **Expect:** The built-in views and any shared (admin-defined) views are listed, and selecting one filters the list.
+- **Verify:** The list matches the selected view. The `+ Add view` button is hidden in 4.2.x: creating a view has no inbox UI yet (the REST routes exist), and there is no Settings screen for shared views. A personal view made through REST shows under `My views` with a `⋯` menu to rename or delete it. Mark creating a view as N/A in the sign-off.
 
 ### 5.4 — Bulk actions
 
@@ -482,6 +482,19 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 - **Expect:** Saving shows "Enabled", and the receiver shows one `ping` request with the five `X-SWH-*` headers plus `Content-Type` and `User-Agent`.
 - **Verify:** Recompute the signature from `X-SWH-Timestamp` and the raw body with the secret. It matches `X-SWH-Signature`.
 
+### 8.6.1a — No public receiver? (private-network site)
+
+Webhooks refuse plain HTTP and private or loopback addresses, so a receiver on a private network is refused. To test against one, add the receiver's exact host name through `swh_webhook_allowed_hosts` in a small mu-plugin:
+
+```php
+add_filter( 'swh_webhook_allowed_hosts', fn( $h ) => array_merge( $h, array( 'receiver.internal' ) ) );
+```
+
+- **Do:** Save the mu-plugin, then add a webhook for the receiver's URL as in 8.6.1. Remove the mu-plugin after the test. `docker/webhook-allowed-hosts.php` is a working example (it exempts the mock receiver of the Docker test stack).
+- **Expect:** The host is matched exactly, with any port; there is no wildcard or CIDR. For that host the HTTPS and public-address checks are skipped, so the receiver gets the `ping` over plain HTTP. See [`swh_webhook_allowed_hosts`](../hooks.md#swh_webhook_allowed_hosts).
+- **Verify:** After you remove the mu-plugin, a test event to the same URL fails again (`blocked_address` or `https_required` in the delivery log).
+- **Warning:** The filter lets anyone who manages webhooks make the server send a request to that host. Use it on a test site and remove it afterwards.
+
 ### 8.6.2 — Real system cron delivers a ticket event
 
 - **Do:** First check that a system cron is configured for the site, and that `DISABLE_WP_CRON` is `true` in `wp-config.php`. Otherwise a page visit can deliver the event and the test proves nothing about the system cron. Submit a ticket through the public form. Wait for the next cron run (one minute with a system cron).
@@ -506,7 +519,7 @@ Unit tests fake the database. This step checks a real update from an old release
 
 ### 8.7.1 — Update a 4.0.1 site
 
-- **Do:** On a disposable site, restore a database snapshot taken on 4.0.1 that has a ticket assigned through the inbox. Install 4.2.2 over it and open any admin page.
+- **Do:** On a **disposable site or a restored snapshot** (never the shared dev site): (1) install the v4.0.1 release ZIP from `https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/tag/v4.0.1` (the asset is `simple-wp-helpdesk.zip`; confirm with `gh release view v4.0.1 --json assets`); (2) create a ticket and assign it in the inbox; (3) upload the current version's ZIP over it (Plugins, Add New, Upload Plugin, Replace current with uploaded); (4) open any admin page.
 - **Expect:** The ticket shows its assignee in the inbox and in the ticket editor.
 - **Verify:** `wp option get swh_db_version` prints the new version, `wp option get swh_settings_version` prints `4.1.0`, and `wp option get swh_assignee_merge_v1` prints `1`.
 
@@ -573,6 +586,7 @@ Section results:
 
 Findings:
 - <none / list any failures, partial passes, deferred items>
+- 5.3 creating a saved view: N/A in 4.2.x (no inbox UI to create one)
 
 Screenshots attached:
 - light-mode-inbox.png

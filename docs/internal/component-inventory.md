@@ -326,7 +326,7 @@ relying on colour alone.
 
 ```html
 <section class="swh-danger-zone">
-  <h3>Delete all data on uninstall</h3>
+  <h3>Delete all Plugin Data when uninstalled</h3>
   <p id="dz-desc">Removes every ticket, attachment, and setting.</p>
   <label><input type="checkbox" name="swh_delete_on_uninstall" aria-describedby="dz-desc"> Yes, delete on uninstall</label>
 </section>
