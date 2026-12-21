@@ -366,7 +366,11 @@ final class WebhooksAjax {
 			return __( 'The copy was delivered.', 'simple-wp-helpdesk' );
 		}
 		if ( Deliveries::FAILED === $status ) {
-			$reason = self::delivery_error_text( self::code( $copy['error'] ?? '' ) );
+			// Some reasons are whole sentences that end in a full stop: the message adds its own.
+			$reason = rtrim( self::delivery_error_text( self::code( $copy['error'] ?? '' ) ), '.' );
+			if ( '' === $reason ) {
+				$reason = __( 'unknown error', 'simple-wp-helpdesk' );
+			}
 			return sprintf(
 				/* translators: %s: reason the delivery failed. */
 				__( 'The copy was queued but has already failed: %s. See the delivery log.', 'simple-wp-helpdesk' ),

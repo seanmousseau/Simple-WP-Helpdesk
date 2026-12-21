@@ -1400,7 +1400,22 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertStringContainsString( 'already failed', $stop->payload['message'] );
 		$this->assertStringContainsString( 'HTTP 503', $stop->payload['message'] );
 		$this->assertStringContainsString( 'See the delivery log.', $stop->payload['message'] );
+		$this->assertStringNotContainsString( '..', $stop->payload['message'] );
 		$this->assertStringNotContainsString( 'next scheduled run', $stop->payload['message'] );
+	}
+
+	public function test_a_resend_whose_copy_failed_with_a_sentence_reason_has_no_double_full_stop(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_failed', 'interrupted' );
+
+		$this->assertStringContainsString( 'so the result is unknown. See the delivery log.', $stop->payload['message'] );
+		$this->assertStringNotContainsString( '..', $stop->payload['message'] );
+	}
+
+	public function test_a_resend_whose_copy_failed_without_a_reason_names_an_unknown_error(): void {
+		$stop = $this->resend_with_copy_settled( 'swh_failed', '' );
+
+		$this->assertStringContainsString( 'already failed: unknown error. See the delivery log.', $stop->payload['message'] );
+		$this->assertStringNotContainsString( '..', $stop->payload['message'] );
 	}
 
 	public function test_a_resend_whose_copy_was_delivered_says_so(): void {
