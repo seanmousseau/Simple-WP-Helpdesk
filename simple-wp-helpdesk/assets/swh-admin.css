@@ -890,6 +890,41 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-key-row--revoked > td:not(
 }
 
 /*
+ * Ticket editor chrome in the dark schemes (v4.2.3). Core styles these for a light canvas: the editor box
+ * and its status bar and Add Media strip stay light, so they take a dark ink; the Publish box and the client
+ * email link sit on the dark metabox surface, so their links take the primary token. Each needs 4.5:1 (the
+ * Add Media border 3:1) on its real background.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark #post-status-info,
+body.swh-helpdesk-admin.swh-admin-theme-dark #post-status-info td,
+body.swh-helpdesk-admin.swh-admin-theme-dark #wp-word-count,
+body.swh-helpdesk-admin.swh-admin-theme-dark #last-edit {
+	color: #3c434a;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #wp-content-editor-tools #insert-media-button {
+	color: #0a4b78;
+	border-color: #0a4b78;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #submitdiv .misc-pub-section a,
+body.swh-helpdesk-admin.swh-admin-theme-dark #submitdiv .misc-pub-section a span,
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-panel-meta a,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap a.page-title-action {
+	color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #submitdiv #major-publishing-actions {
+	background: var( --swh-color-surface );
+	border-top-color: var( --swh-color-border );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #submitdiv #delete-action a.submitdelete {
+	color: var( --swh-color-danger-text );
+}
+/* WordPress 6.0 gives the page action a light fill; newer core has none. Keep it transparent on the dark canvas. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap a.page-title-action {
+	background: transparent;
+	border-color: var( --swh-color-primary );
+}
+
+/*
  * Midnight admin scheme, WordPress 6.0-6.x (test_93).
  * Older core's midnight primary button is #e14d43, which gives white text only
  * 3.93:1. Newer core uses #cf4339 (>= 4.5:1); use the same values on the

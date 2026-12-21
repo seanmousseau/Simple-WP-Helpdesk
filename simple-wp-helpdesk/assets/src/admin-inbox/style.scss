@@ -405,6 +405,48 @@ body.swh-admin-theme-dark:not(.swh-theme-violet) {
 	}
 }
 
+// Row checkboxes in the dark schemes (v4.2.3). The native box renders white, so it gets a dark fill, a border
+// that stands out >= 3:1 from the row, and a filled checked state with a dark tick. Classic dark and Midnight
+// use the defaults below; violet dark sets the --swh-inbox-check-* variables in theme-violet/components.scss.
+body.swh-admin-theme-dark {
+	.swh-inbox-row-check {
+		background: transparent;
+		border: 0;
+	}
+
+	.swh-inbox-row-check input[type='checkbox'] {
+		appearance: none;
+		-webkit-appearance: none;
+		position: relative;
+		box-sizing: border-box;
+		width: 16px;
+		height: 16px;
+		min-width: 16px;
+		margin: 0;
+		border-radius: 2px;
+		box-shadow: none;
+		color: var(--swh-inbox-check-ink, #f1f5f9); // an input's own ink is read as text by contrast sweeps; keep it the row's
+		background: var(--swh-inbox-check-bg, #0f172a);
+		border: 1px solid var(--swh-inbox-check-border, #94a3b8);
+
+		&:checked {
+			background: var(--swh-inbox-check-on, #93c5fd);
+			border-color: var(--swh-inbox-check-on, #93c5fd);
+		}
+
+		&:checked::before {
+			content: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path d='M14.83 4.89l1.34.94-5.81 8.38H9.02L5.78 9.67l1.34-1.25 2.57 2.4z' fill='%230f172a'/></svg>");
+			position: absolute;
+			left: -3px;
+			top: -3px;
+			width: 20px;
+			height: 20px;
+			margin: 0;
+			float: none;
+		}
+	}
+}
+
 // Synthetic view chip — shown at top of LeftRail when drill-down from reports. v4.0.0 #359.
 .swh-inbox-synthetic-view {
 	margin: 8px 0;

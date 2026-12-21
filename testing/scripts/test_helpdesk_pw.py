@@ -8225,6 +8225,27 @@ def _assert_focus_ring(page: Page, label: str, selector: str, nth: int) -> None:
               f"{st['c']} vs canvas {canvas} = {r1:.2f}, vs control {st['bg']} = {r2:.2f}")
 
 
+def _inbox_checkbox_checks(page: Page, tag: str, row: str, *, checked: bool) -> None:
+    """v4.2.3: an inbox row checkbox is a dark control: a border and a fill that both stand out >= 3:1 from the row."""
+    state = "checked" if checked else "unchecked"
+    sel = f"{row} .swh-inbox-row-check input[type=checkbox]"
+    if not ch.must_exist(page, f"93 {tag}: inbox row checkbox ({state}) exists", sel):
+        return
+    st = page.evaluate(
+        """(sel) => { const e = document.querySelector(sel); const cs = getComputedStyle(e);
+        return { bg: cs.backgroundColor, bd: cs.borderTopColor, on: e.checked }; }""", sel)
+    row_bg = ch.effective_background(page, f"{row} .swh-inbox-row-check")
+    if not checked:
+        ch.report(f"93 {tag}: inbox row checkbox (unchecked) is not a white box", _luminance(st["bg"]) < 0.45,
+                  f"checkbox fill {st['bg']}, luminance {_luminance(st['bg']):.3f} (need < 0.45)")
+    ch.report(f"93 {tag}: inbox row checkbox ({state}) border >= 3:1 against its row",
+              _rgb_ratio(st["bd"], row_bg) >= 3.0, f"border {st['bd']} on row {row_bg} = {_rgb_ratio(st['bd'], row_bg):.2f}:1")
+    if checked:
+        ch.report(f"93 {tag}: inbox row checkbox is checked", bool(st["on"]), f"checked={st['on']}")
+        ch.report(f"93 {tag}: inbox row checkbox (checked) fill >= 3:1 against its row",
+                  _rgb_ratio(st["bg"], row_bg) >= 3.0, f"fill {st['bg']} on row {row_bg} = {_rgb_ratio(st['bg'], row_bg):.2f}:1")
+
+
 def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
     """Assert the admin named elements in one theme combination."""
     wpcli(f"option update swh_admin_theme {admin_theme}")
@@ -8263,6 +8284,12 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                         r, fg, bg = ch.contrast_ratio(page, sel)
                         check(f"93 {tag}: emails {kind} row header >= 4.5:1", r >= 4.5,
                               f"{fg} on {bg} = {r:.2f}")
+                    # v4.2.3: "Reset to default" measured on each tinted row's real background (it was 4.16:1 on the info row).
+                    rsel = f"#tab-emails tr.swh-email-row--{kind} a.swh-reset-field"
+                    if ch.must_exist(page, f"93 {tag}: emails {kind} row 'Reset to default' exists", rsel):
+                        ch.assert_contrast(page, f"93 {tag}: emails {kind} row 'Reset to default'", rsel)
+                ch.sweep_contrast(page, f"93 {tag}: emails every 'Reset to default' link", "#tab-emails",
+                                  "a.swh-reset-field")
             if tab == "tools" and ch.must_exist(page, f"93 {tag}: tools danger zone paragraph exists",
                                                 "#tab-tools .swh-danger-zone p"):
                 r, fg, bg = ch.contrast_ratio(page, "#tab-tools .swh-danger-zone p")
@@ -8317,6 +8344,13 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                 for part in ("title", "email", "age", "id"):
                     ch.assert_contrast(page, f"93 {tag}: inbox row {i} {part}",
                                        f".swh-inbox-row .swh-inbox-row-{part}", nth=i)
+            # v4.2.3: the page header is a dark surface and the row checkboxes are dark controls in every dark scheme.
+            top_bg = ch.effective_background(page, ".swh-inbox-topbar")
+            ch.report(f"93 {tag}: inbox 'Tickets' header is a dark surface", _luminance(top_bg) < 0.12,
+                      f"header background {top_bg}, luminance {_luminance(top_bg):.3f} (need < 0.12)")
+            ch.assert_contrast(page, f"93 {tag}: inbox header title", ".swh-inbox-title")
+            ch.assert_contrast(page, f"93 {tag}: inbox header palette hint", ".swh-inbox-palette-hint")
+            _inbox_checkbox_checks(page, tag, ".swh-inbox-row:nth-child(2)", checked=False)
             # Everything inside the inbox (chips row, sort, left rail, rows, states).
             ch.sweep_contrast(page, f"93 {tag}: whole inbox text", ".swh-inbox",
                               "*:not(.swh-inbox-view-default-toggle:not(.is-default))")
@@ -8348,6 +8382,9 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                     for part in ("title", "email", "age", "id"):
                         ch.assert_contrast(page, f"93 {tag}: selected inbox row {part}",
                                            f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
+                    _inbox_checkbox_checks(page, tag, ".swh-inbox-row.is-selected", checked=True)
+                    if ch.must_exist(page, f"93 {tag}: inbox bulk bar count exists", ".swh-bulk-bar-count"):
+                        ch.assert_contrast(page, f"93 {tag}: inbox bulk bar count", ".swh-bulk-bar-count")
 
 
 def test_91_palette_keyboard(page: Page):
@@ -8810,6 +8847,8 @@ def test_93_admin_dark_contrast(page: Page):
         if raw.isdigit():
             ticket_id = raw
             wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            wpcli(f"post meta update {ticket_id} _ticket_uid 'contrast93'")  # not "new": shows the client email link
+            wpcli(f"post meta update {ticket_id} _ticket_email 'client93@example.com'")
             php = (
                 "foreach ( array( array('Client reply','_is_user_reply'), array('Tech reply',''), "
                 "array('Internal note','_is_internal_note'), array('TICKET CLOSED BY CLIENT','_swh_status_marker') ) as $r ) { "
@@ -8852,6 +8891,21 @@ def test_93_admin_dark_contrast(page: Page):
                                            "#helpdesk_categorydiv label.selectit")
                         ch.sweep_contrast(page, f"93 editor {tag}: Categories box", "#helpdesk_categorydiv",
                                           "label, a:not(.screen-reader-text)")
+                    # v4.2.3: the status bar, Publish box links, client email link, Add Media and the page action.
+                    for sel, nm in (("#wp-word-count", "status bar 'Word count'"), ("#last-edit", "status bar 'Last edited'"),
+                                    ("#submitdiv a.edit-post-status", "Publish 'Edit' status link"),
+                                    ("#submitdiv a.edit-visibility", "Publish 'Edit' visibility link"),
+                                    ("#submitdiv a.edit-timestamp", "Publish 'Edit' published-on link"),
+                                    ("#submitdiv #delete-action a", "Publish 'Move to Trash' link"),
+                                    (".swh-panel-meta a", "client email link"),
+                                    ("#insert-media-button", "'Add Media' button"),
+                                    ("a.page-title-action", "'Add New Ticket' action")):
+                        if ch.must_exist(page, f"93 editor {tag}: {nm} exists", sel):
+                            ch.assert_contrast(page, f"93 editor {tag}: {nm}", sel)
+                    ch.assert_contrast(page, f"93 editor {tag}: 'Add Media' button border (3:1)", "#insert-media-button",
+                                       min_ratio=3.0, prop="borderTopColor")
+                    ch.sweep_contrast(page, f"93 editor {tag}: Publish box", "#submitdiv",
+                                      "a, p, span:not(.screen-reader-text), label, strong, button")
                     ch.assert_contrast(page, f"93 editor {tag}: 'Add Internal Note' label", ".swh-note-area label")
                     ch.assert_contrast(page, f"93 editor {tag}: internal-note hint", ".swh-note-area p")
                     ch.assert_contrast(page, f"93 editor {tag}: 'Save Note' button", "#swh-save-note-btn")
