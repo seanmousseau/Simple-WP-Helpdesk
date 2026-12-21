@@ -764,7 +764,7 @@ final class PortalReplyPathsTest extends TestCase {
 
 		$this->post_meta[ self::TICKET ]['_ticket_status'] = 'Closed';
 		$this->assertSame( 'redirect', $this->v2( 'reopen' )->how, 'The refusal released the lock.' );
-		$this->assertNotSame( 'Closed', $this->post_meta[ self::TICKET ]['_ticket_status'] );
+		$this->assertSame( 'Open', $this->post_meta[ self::TICKET ]['_ticket_status'] );
 	}
 
 	/** Pins the expiry check (already present) on close and reopen, beside the reply path. */

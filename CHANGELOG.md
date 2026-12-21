@@ -54,6 +54,8 @@ starting from the next release after 1.8.
 - A webhook paused while a delivery is in flight no longer counts or announces that delivery's failure, or sends it after a resume; after a URL edit, a failure from the old URL is not counted; damaged delivery rows are repaired without overwriting a pause (#630).
 - The resend message says when the copy has already failed or been delivered; a rate-limited resend sends Retry-After; the delivery log refreshes after Pause or Resume and shows a dash for a missing event (#593).
 - A warning after deleting a webhook is shown as a warning, long enough to read, and no longer covers the admin footer (#596).
+- A backslash in a reply, an inbound email, a system note or an attachment's file name is now stored unchanged (#593).
+- A staff-only note stored with a flag other than `1` is now hidden from the client portal and from read-only API keys, and REST reports it as `is_internal_note: true` (#596).
 
 ### Documentation
 
