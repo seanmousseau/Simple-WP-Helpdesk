@@ -30,6 +30,10 @@ starting from the next release after 1.8.
 
 ### Fixed
 
+- The inbox's Ctrl/Cmd+K shortcut no longer also opens WordPress's own command palette on top of the helpdesk one.
+- The inbox command palette has an accessible name on WordPress 6.0.
+- On WordPress 6.0, primary buttons on the Midnight admin colour scheme meet 4.5:1 contrast on helpdesk screens.
+- On WordPress 6.0, the Settings routing tab no longer scrolls the whole page sideways at 375 px.
 - The API reference page makes no third-party requests.
 - Routing no longer shows "No rules configured" beside a newly added rule.
 - The command palette window follows the dark admin colour schemes.

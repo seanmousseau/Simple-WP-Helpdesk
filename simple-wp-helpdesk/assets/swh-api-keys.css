@@ -78,6 +78,12 @@
 .swh-table-scroll {
 	max-width: 100%;
 	overflow-x: auto;
+	/*
+	 * Containing block for absolutely positioned descendants (the th
+	 * .screen-reader-text). Without it they escape the overflow clip and
+	 * stretch the page's scroll width on WordPress 6.0 (#593).
+	 */
+	position: relative;
 }
 
 .swh-table-scroll:focus-visible {

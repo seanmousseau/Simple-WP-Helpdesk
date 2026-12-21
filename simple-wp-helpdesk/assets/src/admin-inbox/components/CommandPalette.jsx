@@ -207,6 +207,7 @@ export const CommandPalette = () => {
 	return (
 		<Modal
 			title={ __( 'Command palette', 'simple-wp-helpdesk' ) }
+			contentLabel={ __( 'Command palette', 'simple-wp-helpdesk' ) }
 			onRequestClose={ close }
 			shouldCloseOnEsc
 			shouldCloseOnClickOutside

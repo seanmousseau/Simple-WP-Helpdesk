@@ -7371,6 +7371,12 @@ def test_83_webhooks_crud(page: Page):
             page.wait_for_timeout(200)
             box = warn.first.bounding_box()
             foot = page.locator("#wpfooter").bounding_box()
+            if box and not foot and page.evaluate(
+                "() => { const f = document.getElementById('wpfooter'); return !!f && getComputedStyle(f).display === 'none'; }"
+            ):
+                # WordPress 6.0 hides #wpfooter on narrow screens: there is no footer to cover.
+                print(f"      [{tag}] #wpfooter is not rendered (display: none); toast y={box['y']:.0f}")
+                return True
             if not box or not foot:
                 return False
             overlap = not (box["y"] + box["height"] <= foot["y"] or foot["y"] + foot["height"] <= box["y"]
@@ -8382,6 +8388,9 @@ def test_91_palette_keyboard(page: Page):
     try:
         with as_user(page, ADMIN_USER, ADMIN_PASS):
             box = open_palette()
+            check("91 palette: Ctrl+K opens exactly one dialog named 'Command palette' (not core's too)",
+                  page.get_by_role("dialog", name="Command palette").count() == 1,
+                  f"{page.get_by_role('dialog', name='Command palette').count()} dialogs")
             check("91 palette: input has role combobox with aria-expanded true and aria-controls",
                   box.get_attribute("aria-expanded") == "true"
                   and box.get_attribute("aria-controls") == "swh-palette-listbox"

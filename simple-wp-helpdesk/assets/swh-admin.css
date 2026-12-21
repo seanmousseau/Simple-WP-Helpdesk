@@ -820,3 +820,25 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-note {
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-tech {
 	color: var( --swh-color-info-text );
 }
+
+/*
+ * Midnight admin scheme, WordPress 6.0-6.x (test_93).
+ * Older core's midnight primary button is #e14d43, which gives white text only
+ * 3.93:1. Newer core uses #cf4339 (>= 4.5:1); use the same values on the
+ * plugin's own screens so older cores meet WCAG 1.4.3 as well. On current core
+ * these match what it already ships, so nothing changes there.
+ */
+body.swh-helpdesk-admin.admin-color-midnight .wp-core-ui .button-primary,
+body.swh-helpdesk-admin.admin-color-midnight .button-primary {
+	background: #cf4339;
+	border-color: #cf4339;
+}
+body.swh-helpdesk-admin.admin-color-midnight .button-primary:hover,
+body.swh-helpdesk-admin.admin-color-midnight .button-primary:focus {
+	background: #c0382f;
+	border-color: #c0382f;
+}
+body.swh-helpdesk-admin.admin-color-midnight .button-primary:active {
+	background: #ab322a;
+	border-color: #ab322a;
+}
