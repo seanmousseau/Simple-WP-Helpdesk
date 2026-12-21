@@ -1082,7 +1082,13 @@ Theme: **Dark Mode Expansion & Accessibility Round 2.** Pure UX/a11y polish — 
 
 ---
 
-[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.6...HEAD
+[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.2...HEAD
+[4.2.2]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.1...v4.2.2
+[4.2.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.0...v4.2.1
+[4.2.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.1.1...v4.2.0
+[4.1.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.1.0...v4.1.1
+[4.1.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.7...v4.1.0
+[4.0.7]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.6...v4.0.7
 [4.0.6]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.5...v4.0.6
 [4.0.5]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.4...v4.0.5
 [4.0.4]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.0.3...v4.0.4
