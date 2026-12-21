@@ -1524,4 +1524,40 @@ final class DispatcherTest extends TestCase {
 		$this->assertGreaterThanOrEqual( time() - 1, Subscriptions::state( $this->sub['id'] )['resumed_at'] );
 		$this->assertSame( 'swh_failed', $this->status_of( $old ) );
 	}
+
+	public function test_an_unreadable_resume_time_leaves_the_delivery_queued_and_sends_nothing(): void {
+		$id    = $this->enqueue();
+		$key   = 'swh_webhook_state_' . $this->sub['id'];
+		$store = $this->store;
+		$this->set_column( $id, 'post_date_gmt', gmdate( 'Y-m-d H:i:s', time() - 100 ) );
+		$store->external_write( $key, array( 'resumed_at' => time() - 50 ) );
+		// The subscription checks pass; the state fails to read from the ticket check onwards, which is where the resume time is read.
+		$this->db->before_query = function ( string $sql ) use ( $store, $key ): void {
+			if ( str_starts_with( $sql, "SELECT ID FROM wp_posts WHERE ID = 42 AND post_type = 'helpdesk_ticket'" ) ) {
+				$store->read_fails_prefix = $key;
+			}
+		};
+
+		Dispatcher::run();
+
+		$this->db->before_query   = null;
+		$store->read_fails_prefix = null;
+		$this->assertSame( array(), $this->http->posts, 'An unreadable resume time is "not now", never "send".' );
+		$this->assertSame( array( 'swh_queued', 0, '', 0 ), $this->result_of( $id ), 'Still queued, not failed, no attempt counted.' );
+		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+
+		Dispatcher::run(); // Readable again: the delivery is from before the resume, so it fails as paused.
+		$this->assertSame( array(), $this->http->posts );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+	}
+
+	public function test_a_never_resumed_webhook_sends_normally(): void {
+		$id = $this->enqueue();
+		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['resumed_at'] );
+
+		Dispatcher::run();
+
+		$this->assertSame( array( $this->uuid( $id ) ), $this->sent_ids() );
+		$this->assertSame( 'swh_delivered', $this->status_of( $id ) );
+	}
 }

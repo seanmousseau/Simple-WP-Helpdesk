@@ -188,6 +188,7 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | A pause cannot fail every queued delivery | `set_enabled( $id, false )` still returns true: the webhook is paused. `Dispatcher::last_cleanup_complete()` is false, and the screen warns `queue_cleanup_pending`. | `may_send()` fails the rest on the next run, within a minute. |
 | A deleted webhook's log cannot be cleared | The webhook is gone and the screen warns `log_not_cleared`. | Left until a factory reset (an orphan sweep is planned for v4.2.2, #593). |
 | A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
+| The resume time of a webhook cannot be read (4.2.3, #630) | `Subscriptions::resumed_at()` returns null and `Deliveries::predates_resume()` returns null, not "never resumed". `Dispatcher::process()` returns without sending, and `Deliveries::add_to_queue()` leaves the delivery queued; nothing is failed on a guess. | The next run reads it again: a delivery stored before the last resume then fails as `subscription_paused`, any other is sent. |
 
 **Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
 

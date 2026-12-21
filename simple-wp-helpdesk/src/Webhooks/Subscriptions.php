@@ -809,10 +809,15 @@ final class Subscriptions {
 	 * When the subscription was last switched on again, as a Unix time; 0 when never.
 	 *
 	 * A delivery stored before that moment belongs to the time before a pause and is never sent.
-	 * Read from the database, not the cache. A database error reads as 0: see {@see read_failed()}.
+	 * Read from the database, not the cache.
+	 *
+	 * @param string $id Subscription ID.
+	 * @return int|null Null when the state could not be read: that is not "never resumed", and the caller must not send.
 	 */
-	public static function resumed_at( string $id ): int {
-		return self::read_state( $id, true )['resumed_at'];
+	public static function resumed_at( string $id ): ?int {
+		self::clear_error();
+		$resumed = self::read_state( $id, true )['resumed_at'];
+		return self::read_failed() ? null : $resumed;
 	}
 
 	/**

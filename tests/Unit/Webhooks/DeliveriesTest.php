@@ -1424,4 +1424,98 @@ final class DeliveriesTest extends TestCase {
 		Deliveries::reclaim_stale( time() );
 		$this->assertGreaterThan( $runs, count( $this->db->queries_like( 'DELETE FROM wp_postmeta WHERE meta_id IN' ) ), 'A failed sweep does not set the day marker.' );
 	}
+
+	public function test_predates_resume_is_null_when_the_state_cannot_be_read(): void {
+		$id = $this->sub['id'];
+		$this->store->external_write( 'swh_webhook_state_' . $id, array( 'resumed_at' => 2000 ) );
+		$this->assertTrue( Deliveries::predates_resume( $id, 1999 ) );
+		$this->assertFalse( Deliveries::predates_resume( $id, 2000 ), 'A tie counts as after the resume.' );
+		$this->assertFalse( Deliveries::predates_resume( $id, 0 ), 'An unknown age is not a reason to fail it.' );
+
+		$this->store->read_fails_prefix = 'swh_webhook_state_';
+		$this->assertNull( Deliveries::predates_resume( $id, 1999 ), 'Unknown, not "never resumed".' );
+		$this->assertNull( Subscriptions::resumed_at( $id ) );
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( 2000, Subscriptions::resumed_at( $id ), 'A later read is not poisoned by the failed one.' );
+		$this->assertFalse( Deliveries::predates_resume( $id, 2500 ) );
+	}
+
+	public function test_a_never_resumed_subscription_does_not_predate_anything(): void {
+		$this->assertFalse( Deliveries::predates_resume( $this->sub['id'], 1 ) );
+		$this->assertSame( 0, Subscriptions::resumed_at( $this->sub['id'] ) );
+	}
+
+	public function test_an_unreadable_resume_time_leaves_a_stored_delivery_queued(): void {
+		$sub = $this->sub;
+		$this->store->external_write( 'swh_webhook_state_' . $sub['id'], array( 'resumed_at' => time() + 1000 ) );
+		$store = $this->store;
+		$key   = 'swh_webhook_state_' . $sub['id'];
+		$this->db->before_query = function ( string $sql ) use ( $store, $key ): void {
+			// After the move to queued, only the resume time is read.
+			if ( str_starts_with( $sql, 'SELECT post_date_gmt' ) ) {
+				$store->read_fails_prefix = $key;
+			}
+		};
+
+		$id = $this->enqueue();
+
+		$this->db->before_query         = null;
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( 'swh_queued', $this->status_of( $id ), 'Not failed as paused on a guess: the dispatcher asks again before it sends.' );
+		$this->assertSame( '', (string) $this->meta( $id, 'error' ) );
+	}
+
+	public function test_settle_fails_when_the_conditional_pause_aware_meta_update_fails(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->fails = fn( $sql ) => str_starts_with( $sql, 'UPDATE wp_postmeta SET meta_value' ) && str_contains( $sql, '_swh_webhook_error' );
+		$this->meta_write_fails = fn() => true;
+
+		$this->assertFalse( Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'error' => 'http_error' ) ) );
+
+		$this->db->fails        = null;
+		$this->meta_write_fails = null;
+		$this->assertSame( 'swh_sending', $this->status_of( $id ), 'The row stays claimed, so the sweep settles it.' );
+		$this->assertNotContains( $id, Deliveries::due( time() + 3600, 10 ), 'Nothing was queued.' );
+	}
+
+	public function test_a_pause_between_the_error_write_and_the_final_move_fails_the_row_as_paused(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$paused                 = false;
+		$this->db->before_query = function ( string $sql ) use ( &$paused ): void {
+			if ( ! $paused && str_starts_with( $sql, 'UPDATE wp_posts' ) && str_contains( $sql, "'swh_queued'" ) ) {
+				$paused                 = true;
+				$this->db->before_query = null;
+				Deliveries::abandon( $this->sub['id'] );
+			}
+		};
+
+		$result = Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'error' => 'http_error' ) );
+
+		$this->assertTrue( $paused, 'Setup: the pause landed right before the final move.' );
+		$this->assertTrue( $result );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_abandon_during_finish_keeps_the_pause_reason(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->assertTrue( Deliveries::abandon( $this->sub['id'] ) ); // Paused during the send: the attempt then ends as a failure.
+		$again                  = false;
+		$this->db->before_query = function ( string $sql ) use ( &$again ): void {
+			if ( ! $again && str_starts_with( $sql, 'UPDATE wp_posts' ) && str_contains( $sql, "'swh_failed'" ) ) {
+				$again                  = true;
+				$this->db->before_query = null;
+				Deliveries::abandon( $this->sub['id'] ); // And once more, right before the final move.
+			}
+		};
+
+		$this->assertTrue( Deliveries::reschedule( $id, time() + 60, array( 'code' => 503, 'duration_ms' => 12, 'error' => 'http_error' ) ) );
+
+		$this->assertTrue( $again, 'Setup: the second pause landed right before the final move.' );
+		$got = Deliveries::get( $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused', 503 ), array( $got['status'], $got['error'], $got['code'] ) );
+		$this->assertSame( array( 0, array() ), array( Subscriptions::state( $this->sub['id'] )['failures'], $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
 }

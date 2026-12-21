@@ -367,9 +367,15 @@ final class Dispatcher {
 			}
 		}
 		// Stored before the webhook was paused and resumed: it belongs to the time before the pause.
-		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] && Deliveries::predates_resume( $subscription_id, $listed['created_at'] ) ) {
-			Deliveries::fail_paused( $id );
-			return $subscription_id;
+		if ( '' !== $subscription_id && Payload::PING !== $listed['event'] ) {
+			$predates = Deliveries::predates_resume( $subscription_id, $listed['created_at'] );
+			if ( null === $predates ) {
+				return $subscription_id; // The resume time could not be read: not now, never "send".
+			}
+			if ( $predates ) {
+				Deliveries::fail_paused( $id );
+				return $subscription_id;
+			}
 		}
 		if ( ! Deliveries::claim( $id, self::now() ) ) {
 			return $subscription_id;

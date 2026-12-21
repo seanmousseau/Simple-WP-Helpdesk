@@ -272,8 +272,9 @@ final class Deliveries {
 				self::remove( array( $id ) );
 				throw new \RuntimeException( 'save_failed' );
 			}
-		} elseif ( Payload::PING !== $event && self::predates_resume( $subscription_id, self::created_at( $id ) ) ) {
+		} elseif ( Payload::PING !== $event && true === self::predates_resume( $subscription_id, self::created_at( $id ) ) ) {
 			// Stored before the pause, queued after the resume: it never goes out. A pause may fail it first.
+			// An unreadable resume time (null) leaves it queued: the dispatcher asks again before it sends.
 			self::fail_paused( $id );
 		}
 		return $id;
@@ -320,9 +321,14 @@ final class Deliveries {
 	 *
 	 * @param string $subscription_id Subscription ID.
 	 * @param int    $created_at      Unix time the delivery was stored; 0 when unknown.
+	 * @return bool|null Null when the resume time could not be read: the answer is not known, so the delivery is not sent.
 	 */
-	public static function predates_resume( string $subscription_id, int $created_at ): bool {
-		return $created_at > 0 && $created_at < Subscriptions::resumed_at( $subscription_id );
+	public static function predates_resume( string $subscription_id, int $created_at ): ?bool {
+		if ( $created_at <= 0 ) {
+			return false;
+		}
+		$resumed = Subscriptions::resumed_at( $subscription_id );
+		return null === $resumed ? null : $created_at < $resumed;
 	}
 
 	/** Unix time a delivery was stored, read fresh; 0 when unknown. */
