@@ -5,6 +5,38 @@
  * and the Violet opt-in theme (#355).
  */
 
+/* Dark: map the shared dark --swh-color-* set (swh-shared.css) onto the surface,
+   text and border tokens this file reads. Wrapped in :where() so the violet
+   theme's own dark values (higher specificity) still win. Light keeps the
+   fallbacks below untouched. */
+@mixin swh-portal-v2-dark {
+	--swh-surface-card: var(--swh-color-bg-subtle);
+	--swh-surface-elev: var(--swh-color-bg);
+	--swh-text-body: var(--swh-color-text);
+	--swh-text-strong: var(--swh-color-text);
+	--swh-text-muted: var(--swh-color-text-secondary);
+	--swh-border: var(--swh-color-border);
+	--swh-border-strong: var(--swh-color-text-secondary); /* UI borders need 3:1 */
+	--swh-primary: var(--swh-color-primary);
+	--swh-primary-fg: #0f172a;
+	--swh-primary-soft-bg: var(--swh-color-border);
+	--swh-primary-soft-fg: var(--swh-color-text);
+	--swh-warn-bg: var(--swh-color-bg);
+	--swh-warn-fg: var(--swh-color-warning);
+	--swh-notice-bg: var(--swh-color-bg);
+	--swh-notice-fg: var(--swh-color-text);
+}
+:where(.swh-portal-v2[data-swh-theme="dark"]) { @include swh-portal-v2-dark; }
+@media (prefers-color-scheme: dark) {
+	:where(.swh-portal-v2:not([data-swh-theme="light"])) { @include swh-portal-v2-dark; }
+}
+/* Alerts keep their own light colours in dark (CSAT widget); a link inside one
+   must follow the alert text, not the dark-theme link colour. */
+.swh-portal-v2[data-swh-theme="dark"] .swh-alert a { color: inherit; text-decoration: underline; }
+@media (prefers-color-scheme: dark) {
+	.swh-portal-v2:not([data-swh-theme="light"]) .swh-alert a { color: inherit; text-decoration: underline; }
+}
+
 .swh-portal-v2 {
 	max-width: 720px;
 	margin: 0 auto;
@@ -45,7 +77,10 @@
 	background: var(--swh-primary-soft-bg, #e0e7ff);
 	color: var(--swh-primary-soft-fg, #2271b1);
 }
-.swh-pill-priority { background: #fef3c7; color: #92400e; }
+.swh-pill-priority {
+	background: var(--swh-warn-bg, var(--swh-color-warning-bg));
+	color: var(--swh-warn-fg, var(--swh-color-warning-text));
+}
 
 .swh-portal-v2-menu-wrap { position: relative; }
 .swh-portal-v2-menu-trigger {
@@ -125,8 +160,39 @@
 .swh-msg-staff .swh-msg-bubble {
 	background: var(--swh-surface-card, #fff);
 	color: var(--swh-text-body, #1d2327);
-	border: 1px solid var(--swh-border, #c3c4c7);
+	border: 1px solid var(--swh-border-strong, var(--swh-border, #c3c4c7));
 	border-bottom-left-radius: var(--swh-radius-sm, 4px);
+}
+.swh-msg-files {
+	list-style: none;
+	margin: 6px 0 0;
+	padding: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.swh-msg-customer .swh-msg-files { justify-content: flex-end; }
+.swh-msg-file {
+	display: inline-block;
+	max-width: 100%;
+	padding: 3px 10px;
+	background: var(--swh-surface-card, #fff);
+	border: 1px solid var(--swh-border-strong, var(--swh-border, #c3c4c7));
+	border-radius: 999px;
+	font-size: 12px;
+	color: var(--swh-text-body, #1d2327);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+	&:hover { text-decoration: underline; }
+	&:focus-visible {
+		outline: 2px solid var(--swh-primary, #2271b1);
+		outline-offset: 2px;
+	}
+}
+/* The shared focus rule (swh-shared.css, #005fcc) is not dark-aware: it is 2.98:1 on the dark
+   surface. Same specificity as it, and later in the cascade, so the portal token wins. */
+.swh-helpdesk-wrapper a.swh-msg-file:focus {
+	outline-color: var(--swh-primary, #2271b1);
 }
 .swh-msg-meta {
 	font-size: 11px;
@@ -173,6 +239,45 @@
 		}
 	}
 }
+/* Closed ticket: a notice and a Reopen button take the composer's place. */
+.swh-portal-v2-closed {
+	border-top: 1px solid var(--swh-border, #c3c4c7);
+	padding: 12px 16px;
+	background: var(--swh-surface-card, #fff);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	.swh-portal-v2-closed-text {
+		flex: 1 1 200px;
+		margin: 0;
+		color: var(--swh-text-body, #1d2327);
+		font-size: 14px;
+	}
+	.swh-portal-v2-closed-rating {
+		flex: 1 1 100%;
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		font-size: 14px;
+		color: var(--swh-text-body, #1d2327);
+		.swh-portal-v2-closed-stars { color: #b26200; letter-spacing: 2px; }
+	}
+	.swh-portal-v2-closed-reopen {
+		background: var(--swh-primary, #2271b1);
+		color: var(--swh-primary-fg, #fff);
+		border: none;
+		border-radius: var(--swh-radius-md, 8px);
+		padding: 8px 16px;
+		font-size: 14px;
+		font-weight: 600;
+		cursor: pointer;
+		&:hover { background: var(--swh-primary-hover, #135e96); }
+		&:focus-visible { outline: 2px solid var(--swh-primary, #2271b1); outline-offset: 2px; }
+	}
+}
 .swh-portal-v2-composer-toolbar { flex: 1 1 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .swh-portal-v2-attach-hint {
 	font-size: 11px;
@@ -216,8 +321,8 @@
 	box-sizing: border-box;
 	margin: 0;
 	padding: 6px 10px;
-	background: #fff4e5;
-	color: #663c00;
+	background: var(--swh-notice-bg, var(--swh-color-warning-bg));
+	color: var(--swh-notice-fg, var(--swh-color-warning-text));
 	border-left: 3px solid #ed6c02;
 	border-radius: 4px;
 	font-size: 12px;

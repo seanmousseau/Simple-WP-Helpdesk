@@ -44,6 +44,8 @@ The `composer install` post-script wires up `core.hooksPath .githooks` so the pr
 ```bash
 make test-docker           # required before every push (pre-push hook enforces)
 make e2e-docker            # E2E suite in self-contained Docker
+make phpunit-isolated      # each unit test file in its own process (CI runs it too)
+make test-integration-docker  # wp-phpunit suite against a real database, in Docker
 ```
 
 If you edit the OpenAPI spec at `docs/openapi.yaml`, regenerate the JSON artifacts (`docs/openapi.json` + `simple-wp-helpdesk/openapi.json`) with `bash bin/openapi-sync.sh` before committing. CI's `openapi` job runs `git diff --exit-code` and will fail if the YAML and JSON drift.
@@ -112,6 +114,7 @@ Every code change must come with documentation updates. The full table is in [`C
 Tests are not optional. Every PR adds or updates tests in the relevant suites:
 
 - **PHP suite** (`make phpunit`): unit + WP-mocked tests in `tests/Unit/`.
+- **Integration suite** (`make test-integration-docker`): real-database tests in `tests/Integration/`, needed for concurrency fixes.
 - **E2E suite** (`make e2e-docker`): Playwright sections in `testing/scripts/test_helpdesk_pw.py`.
 - **Extended test suite**: release-candidate sign-off runbook — [`docs/internal/extended-test-plan.md`](docs/internal/extended-test-plan.md).
 - **Manual visual regression**: per-page screenshot suite — [`docs/internal/visual-regression-suite.md`](docs/internal/visual-regression-suite.md). Required before `dev → main`.

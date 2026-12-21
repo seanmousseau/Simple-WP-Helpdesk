@@ -263,6 +263,12 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 		$is_api_key_reply = 'rest_v1' === ( $context['source'] ?? '' ) && ! empty( $context['api_key_id'] );
 		$comment_content  = '' !== trim( $body ) ? $body : __( 'Attached file(s)', 'simple-wp-helpdesk' );
 
+		// A longer body cannot be stored whole, so it is refused before anything is written.
+		if ( swh_reply_too_long( $comment_content ) ) {
+			$GLOBALS['_swh_insert_reply_last_error'] = array( 'body' => swh_reply_too_long_message() );
+			return false;
+		}
+
 		$comment_args = array(
 			'comment_post_ID'      => $ticket_id,
 			'comment_author'       => $author_name,
@@ -275,7 +281,9 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 			$comment_args['user_id'] = $author_user_id;
 		}
 
-		$comment_id = wp_insert_comment( $comment_args );
+		// wp_insert_comment() expects slashed data and removes one level, which would eat every
+		// backslash in the reply, so the values (already unslashed here) are slashed once.
+		$comment_id = wp_insert_comment( wp_slash( $comment_args ) );
 		if ( ! $comment_id ) {
 			$GLOBALS['_swh_insert_reply_last_error'] = array( 'comment' => __( 'Failed to insert reply.', 'simple-wp-helpdesk' ) );
 			return false;
@@ -309,7 +317,8 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 				return false;
 			}
 			if ( ! empty( $attachment_names ) ) {
-				update_comment_meta( $comment_id, '_swh_reply_orignames', $attachment_names );
+				// Meta values are unslashed on write: slash first so a backslash in a name survives.
+				update_comment_meta( $comment_id, '_swh_reply_orignames', wp_slash( $attachment_names ) );
 			}
 		}
 

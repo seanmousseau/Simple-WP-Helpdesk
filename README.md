@@ -4,7 +4,7 @@
 
 A lightweight, full-featured ticketing system built natively for WordPress. No third-party services required — all data stays on your server.
 
-**Version:** 4.2.2 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
+**Version:** 4.2.3 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
 
 ## Features
 
@@ -81,4 +81,4 @@ Bug reports, security disclosures, and feature requests are welcome.
 
 ## License
 
-This project is licensed under the GNU General Public License v2.0. See [LICENSE](LICENSE) for details.
+This project is licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE) for details.

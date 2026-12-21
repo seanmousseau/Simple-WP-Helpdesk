@@ -34,6 +34,7 @@ final class BootstrapTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		$this->transients = array();
 		$this->options    = array();
 

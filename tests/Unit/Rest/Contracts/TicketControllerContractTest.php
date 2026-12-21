@@ -15,16 +15,25 @@ namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\TicketController;
 use SWH\Tests\Support\VersionWpdb;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 3 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class TicketControllerContractTest extends TestCase {
+	use PlainTicketWrites;
+
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 		require_once SWH_PLUGIN_DIR . 'includes/ticket-update-fields.php';
 	}
@@ -202,6 +211,7 @@ final class TicketControllerContractTest extends TestCase {
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => '' ) );
 		WP_Mock::userFunction( 'get_comments', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'wp_get_post_terms', array( 'return' => array() ) );
+		WP_Mock::userFunction( 'wp_kses_post', array( 'return' => fn( $v ) => $v ) );
 
 		$req = new WP_REST_Request( 'POST', '/swh/v1/tickets/42/reply' );
 		$req->set_param( 'id', 42 );
@@ -301,6 +311,7 @@ final class TicketControllerContractTest extends TestCase {
 	 * is not a content change other clients reconcile against).
 	 */
 	public function test_update_item_mark_read_deletes_unread_meta(): void {
+		$this->claim_db( 1 ); // A mark-read-only patch reads the version from the database.
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
 		WP_Mock::userFunction(
 			'get_post',
@@ -328,11 +339,14 @@ final class TicketControllerContractTest extends TestCase {
 
 		// The load-bearing assertion: delete_post_meta MUST be called with the
 		// _swh_unread key when mark_read is in the patch.
+		$deleted = array();
 		WP_Mock::userFunction(
 			'delete_post_meta',
 			array(
-				'args'  => array( 42, '_swh_unread' ),
-				'times' => 1,
+				'return' => function ( ...$args ) use ( &$deleted ) {
+					$deleted[] = $args;
+					return true;
+				},
 			)
 		);
 
@@ -342,6 +356,8 @@ final class TicketControllerContractTest extends TestCase {
 		$req->set_param( 'patch', array( 'mark_read' => true ) );
 
 		( new TicketController() )->update_item( $req );
+
+		$this->assertSame( array( array( 42, '_swh_unread' ) ), $deleted );
 	}
 
 	public function test_create_reply_404_envelope(): void {

@@ -31,6 +31,19 @@ if ( ! class_exists( 'WP_UnitTestCase' ) ) {
  */
 class PermissionCallbackTest extends \WP_UnitTestCase {
 
+	public function set_up(): void {
+		parent::set_up();
+		$this->assertNotEmpty( get_option( 'swh_db_version' ), 'The bootstrap must have activated the plugin (swh_db_version is set).' );
+		swh_test_clear_rate_limits();
+	}
+
+	public function tear_down(): void {
+		delete_option( 'swh_settings_routing' );
+		delete_option( 'swh_restrict_to_assigned' );
+		swh_test_clear_rate_limits();
+		parent::tear_down();
+	}
+
 	public function test_inbox_endpoint_rejects_anonymous_request(): void {
 		wp_set_current_user( 0 );  // explicit anonymous
 		$request  = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
@@ -94,10 +107,8 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		// on a specific ticket must NOT be able to read it via REST. This is
 		// the exact path that the mocked Contract tests can't exercise
 		// because they bypass permission_callback entirely.
-		update_option(
-			'swh_settings_routing',
-			array( 'restrict_to_assigned' => 'yes' )
-		);
+		$this->assertContains( 'swh-admin/v1', rest_get_server()->get_namespaces(), 'The swh-admin/v1 namespace must be registered.' );
+		swh_set_option( 'routing', 'restrict_to_assigned', 'yes' );
 
 		$user_a = $this->factory()->user->create( array( 'role' => 'technician' ) );
 		$user_b = $this->factory()->user->create( array( 'role' => 'technician' ) );
@@ -121,8 +132,9 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		$missing->set_param( 'id', 999999999 );
 		$missing_response = rest_do_request( $missing );
 		$this->assertEquals( 404, $response->get_status(), 'Restricted technician must get not-found for an unassigned ticket.' );
-		$this->assertEquals( $missing_response->get_status(), $response->get_status() );
-		$this->assertEquals( $missing_response->get_data()['code'] ?? null, $response->get_data()['code'] ?? null );
+		$this->assertSame( $missing_response->get_status(), $response->get_status() );
+		$this->assertNotEmpty( $missing_response->get_data()['code'] ?? null, 'The missing-ticket response must carry an error code.' );
+		$this->assertSame( $missing_response->get_data(), $response->get_data(), 'An unreachable ticket must carry the same error payload (code, message, data) as a missing one.' );
 
 		// swh-admin/v1 (drawer): refused by the per-ticket edit_post gate.
 		$drawer = new WP_REST_Request( 'GET', "/swh-admin/v1/tickets/{$ticket}" );
@@ -134,8 +146,5 @@ class PermissionCallbackTest extends \WP_UnitTestCase {
 		$own = new WP_REST_Request( 'GET', "/swh/v1/tickets/{$ticket}" );
 		$own->set_param( 'id', $ticket );
 		$this->assertEquals( 200, rest_do_request( $own )->get_status() );
-
-		// Cleanup so other tests don't inherit the setting.
-		delete_option( 'swh_settings_routing' );
 	}
 }

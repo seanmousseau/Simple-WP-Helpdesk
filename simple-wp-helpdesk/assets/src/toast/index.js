@@ -19,13 +19,14 @@
  * Displays a transient toast notification in the bottom-right corner.
  *
  * @param {string}                     message    Text to display.
- * @param {'success'|'error'|'info'}   [type]     Visual variant. Defaults to 'success'.
- * @param {number}                     [duration] Auto-dismiss delay in milliseconds. Defaults to 4000.
+ * @param {'success'|'error'|'info'|'warning'} [type] Visual variant. Defaults to 'success'.
+ * @param {number}                     [duration] Auto-dismiss delay in milliseconds. Defaults to 4000, or 8000 for 'warning'.
  */
 function swhToast( message, type, duration ) {
-	const allowed = [ 'success', 'error', 'info' ];
+	const allowed = [ 'success', 'error', 'info', 'warning' ];
 	type = ( allowed.indexOf( type ) !== -1 ) ? type : 'success';
-	duration = duration || 4000;
+	// A warning is longer than the other kinds, so it can be read before it goes.
+	duration = duration || ( 'warning' === type ? 8000 : 4000 );
 
 	const dismissLabel = ( typeof swhAdmin !== 'undefined' && swhAdmin.i18n && swhAdmin.i18n.dismissNotification )
 		? swhAdmin.i18n.dismissNotification

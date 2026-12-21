@@ -17,18 +17,16 @@ const PRESETS = {
 	ytd: () => ( { start: yearStart(), end: today(), mode: 'ytd' } ),
 };
 
-// Whether higher numbers are "good" (green) or "bad" (red) per report type.
-// For categorical reports, semantics vary per segment (handled in renderDeltaChip).
-const DIRECTION = {
-	'status_breakdown:open': 'bad',
-	'status_breakdown:in_progress': 'neutral',
-	'status_breakdown:resolved': 'good',
-	'status_breakdown:closed': 'good',
-	avg_resolution_time: 'bad',
-	first_response_time: 'bad',
-	weekly_trend: 'neutral',
-	kpi: 'neutral',
-};
+// Report types where a lower number is better (green on a decrease). Everything
+// else (total and weekly volume) stays neutral grey whichever way it moves.
+const LOWER_IS_BETTER = [
+	'avg_resolution_time',
+	'first_response_time',
+	'status_breakdown',
+];
+
+// A change smaller than this many percent reads as "no change".
+const NO_CHANGE_PCT = 0.05;
 
 const today = () => new Date().toISOString().slice( 0, 10 );
 const daysAgo = ( n ) => {
@@ -63,30 +61,18 @@ const deltaArrow = ( pct ) => {
 	return '→';
 };
 
-const formatDelta = ( pct ) => {
-	if ( pct === null || pct === undefined ) {
-		return '— no prior data';
-	}
-	return `${ deltaArrow( pct ) } ${ Math.abs( pct ).toFixed( 1 ) }%`;
-};
+const getI18n = () => ( window.swhReports && window.swhReports.i18n ) || {};
 
-const directionClass = ( reportType, segment, delta ) => {
-	if ( delta === null || delta === undefined || delta === 0 ) {
+const directionClass = ( key, pct ) => {
+	if (
+		typeof pct !== 'number' ||
+		! Number.isFinite( pct ) ||
+		Math.abs( pct ) < NO_CHANGE_PCT ||
+		! LOWER_IS_BETTER.includes( key )
+	) {
 		return 'is-neutral';
 	}
-	const key = segment ? `${ reportType }:${ segment }` : reportType;
-	const dir = DIRECTION[ key ] || DIRECTION[ reportType ] || 'neutral';
-	if ( dir === 'neutral' ) {
-		return 'is-neutral';
-	}
-	// If "higher is bad" → positive delta = bad, negative = good.
-	if ( dir === 'bad' ) {
-		return delta > 0 ? 'is-bad' : 'is-good';
-	}
-	if ( dir === 'good' ) {
-		return delta > 0 ? 'is-good' : 'is-bad';
-	}
-	return 'is-neutral';
+	return pct < 0 ? 'is-good' : 'is-bad';
 };
 
 const fetchReport = async ( type, range ) => {
@@ -117,7 +103,8 @@ const fetchReport = async ( type, range ) => {
 	}
 	const json = await response.json();
 	if ( ! json.success ) {
-		throw new Error( ( json.data && json.data.message ) || 'Server error' );
+		const i18n = getI18n();
+		throw new Error( ( json.data && json.data.message ) || i18n.serverError || 'Server error' );
 	}
 	return json.data;
 };
@@ -127,6 +114,49 @@ const setNoPriorData = ( slot ) => {
 	slot.className = 'swh-report-delta is-neutral';
 };
 
+// Paint a chip: "<prefix>arrow pct%" plus hidden text saying whether the change
+// is better, worse or none, so direction never rests on colour alone.
+const paintChip = ( slot, key, pct, prefix = '' ) => {
+	const cls = directionClass( key, pct );
+	const i18n = getI18n();
+	const same = Math.abs( pct ) < NO_CHANGE_PCT;
+	let hidden = '';
+	if ( same ) {
+		hidden = i18n.delta_same || ' — no change';
+	} else if ( cls === 'is-good' ) {
+		hidden = i18n.delta_better || ' — better';
+	} else if ( cls === 'is-bad' ) {
+		hidden = i18n.delta_worse || ' — worse';
+	}
+	slot.textContent = `${ prefix }${ deltaArrow(
+		same ? 0 : pct
+	) } ${ Math.abs( pct ).toFixed( 1 ) }%`;
+	if ( hidden ) {
+		const sr = document.createElement( 'span' );
+		sr.className = 'screen-reader-text';
+		sr.textContent = hidden;
+		slot.appendChild( sr );
+	}
+	slot.className = `swh-report-delta ${ cls }`;
+};
+
+const pctChange = ( current, prior ) =>
+	prior === 0 ? null : ( ( current - prior ) / prior ) * 100;
+
+// Sum of a status_breakdown map over exactly the statuses the Open KPI counts:
+// everything except the closed and resolved statuses (swhReports.doneStatuses).
+const openCount = ( counts ) => {
+	const done = ( window.swhReports && window.swhReports.doneStatuses ) || [];
+	return Object.entries( counts ).reduce(
+		( sum, [ status, n ] ) =>
+			done.includes( status ) ? sum : sum + ( Number( n ) || 0 ),
+		0
+	);
+};
+
+const sumOpened = ( weeks ) =>
+	weeks.reduce( ( sum, w ) => sum + ( Number( w && w.opened ) || 0 ), 0 );
+
 const renderDeltaChip = ( reportType, payload ) => {
 	const slot = document.querySelector( `[data-delta-for="${ reportType }"]` );
 	if ( ! slot ) {
@@ -135,89 +165,128 @@ const renderDeltaChip = ( reportType, payload ) => {
 
 	const data = payload && payload.data;
 	const prior = payload && payload.prior;
+	let current = null;
+	let before = null;
+	let prefix = '';
 
-	if ( data === null || data === undefined ) {
+	if ( typeof data === 'number' ) {
+		current = data;
+		before = typeof prior === 'number' ? prior : null;
+	} else if ( Array.isArray( data ) ) {
+		// weekly_trend: [ { week, opened, closed } ]; volume, so always neutral.
+		prefix = `${ getI18n().opened || 'Opened' } `;
+		current = sumOpened( data );
+		before = Array.isArray( prior ) ? sumOpened( prior ) : null;
+	} else if ( data && typeof data === 'object' && 'avg_seconds' in data ) {
+		// avg_resolution_time / first_response_time: { avg_seconds, count }.
+		current = data.avg_seconds;
+		before =
+			prior && typeof prior === 'object' && 'avg_seconds' in prior
+				? prior.avg_seconds
+				: null;
+	} else if ( data && typeof data === 'object' ) {
+		// status_breakdown: { status: count }; compares the Open KPI's set.
+		prefix = `${ getI18n().open || 'Open' } `;
+		current = openCount( data );
+		before =
+			prior && typeof prior === 'object' && ! Array.isArray( prior )
+				? openCount( prior )
+				: null;
+	}
+
+	const pct =
+		current === null || before === null
+			? null
+			: pctChange( current, before );
+	if ( pct === null ) {
 		setNoPriorData( slot );
 		return;
 	}
-
-	if ( typeof data === 'number' ) {
-		const priorNum = typeof prior === 'number' ? prior : null;
-		if ( priorNum === null || priorNum === 0 ) {
-			setNoPriorData( slot );
-			return;
-		}
-		const delta = ( ( data - priorNum ) / priorNum ) * 100;
-		slot.textContent = formatDelta( delta );
-		slot.className = `swh-report-delta ${ directionClass(
-			reportType,
-			null,
-			delta
-		) }`;
-		return;
-	}
-
-	// Nested data object (avg_resolution_time returns { avg_seconds, count }).
-	if ( typeof data === 'object' && data !== null && 'avg_seconds' in data ) {
-		const priorObj =
-			prior && typeof prior === 'object' && 'avg_seconds' in prior
-				? prior
-				: null;
-		if ( ! priorObj || priorObj.avg_seconds === 0 ) {
-			setNoPriorData( slot );
-			return;
-		}
-		const delta =
-			( ( data.avg_seconds - priorObj.avg_seconds ) /
-				priorObj.avg_seconds ) *
-			100;
-		slot.textContent = formatDelta( delta );
-		slot.className = `swh-report-delta ${ directionClass(
-			reportType,
-			null,
-			delta
-		) }`;
-		return;
-	}
-
-	// Plain object (e.g. status_breakdown returns { open: N, resolved: M, ... }).
-	if (
-		typeof data === 'object' &&
-		data !== null &&
-		prior &&
-		typeof prior === 'object'
-	) {
-		const currentTotal = Object.values( data ).reduce(
-			( a, b ) => a + ( Number( b ) || 0 ),
-			0
-		);
-		const priorTotal = Object.values( prior ).reduce(
-			( a, b ) => a + ( Number( b ) || 0 ),
-			0
-		);
-		if ( priorTotal === 0 ) {
-			setNoPriorData( slot );
-			return;
-		}
-		const delta = ( ( currentTotal - priorTotal ) / priorTotal ) * 100;
-		slot.textContent = `Total ${ formatDelta( delta ) }`;
-		slot.className = `swh-report-delta ${ directionClass(
-			reportType,
-			null,
-			delta
-		) }`;
-		return;
-	}
-
-	setNoPriorData( slot );
+	paintChip( slot, reportType, pct, prefix );
 };
 
 const getPriorSpan = () => document.querySelector( '[data-prior]' );
 const getCurrentSpan = () => document.querySelector( '[data-current]' );
 
+const KPI_IDS = [ 'total', 'open', 'resolution', 'first-response', 'csat' ];
+
+// Mark a report as loading: KPI skeletons + aria-busy on the grid, aria-busy
+// on a card. Cleared by the swh-reports.js renderer when the event arrives.
+const markLoading = ( type, card ) => {
+	if ( type === 'kpi' ) {
+		const grid = document.getElementById( 'swh-kpi-grid' );
+		if ( grid ) {
+			grid.setAttribute( 'aria-busy', 'true' );
+		}
+		KPI_IDS.forEach( ( id ) => {
+			const skel = document.getElementById( `swh-kpi-${ id }-skeleton` );
+			const val = document.getElementById( `swh-kpi-${ id }` );
+			if ( skel ) {
+				skel.removeAttribute( 'hidden' );
+			}
+			if ( val ) {
+				val.setAttribute( 'hidden', '' );
+			}
+		} );
+		const csatCount = document.getElementById( 'swh-kpi-csat-count' );
+		if ( csatCount ) {
+			csatCount.setAttribute( 'hidden', '' );
+		}
+	} else if ( card ) {
+		card.setAttribute( 'aria-busy', 'true' );
+	}
+};
+
+// Bumped by every refreshAll(); a response from an older generation is dropped
+// so a slow 7d reply can't overwrite a newer 90d paint or clear its aria-busy.
+let generation = 0;
+
+// Single fetcher for the page: swh-reports.js only renders what this
+// dispatches (detail = { type, payload }; payload is the server envelope or
+// { __error }).
+const refreshReport = async ( type, card, range, priSpan, gen ) => {
+	markLoading( type, card );
+	let payload;
+	try {
+		payload = await fetchReport( type, range );
+		if ( gen !== generation ) {
+			return;
+		}
+	} catch ( err ) {
+		if ( gen !== generation ) {
+			return;
+		}
+		// eslint-disable-next-line no-console
+		console.error( '[swh-reports] report fetch failed', { type, err } );
+		const i18n = ( window.swhReports && window.swhReports.i18n ) || {};
+		payload = {
+			__error:
+				( err && err.message ) ||
+				i18n.requestFailed ||
+				'Request failed.',
+		};
+	}
+	if ( ! payload.__error ) {
+		// A chip failure must not stop the chart/tile render below.
+		try {
+			renderDeltaChip( type, payload );
+			if ( payload.prior_range && priSpan ) {
+				priSpan.textContent = `${ payload.prior_range.start } → ${ payload.prior_range.end }`;
+			}
+		} catch ( err ) {
+			// eslint-disable-next-line no-console
+			console.error( '[swh-reports] delta chip failed', { type, err } );
+		}
+	}
+	document.dispatchEvent(
+		new CustomEvent( 'swh:report-refresh', { detail: { type, payload } } )
+	);
+};
+
 const refreshAll = async ( range ) => {
-	const cards = document.querySelectorAll(
-		'.swh-report-card[data-report-type]'
+	const gen = ++generation;
+	const cards = Array.from(
+		document.querySelectorAll( '.swh-report-card[data-report-type]' )
 	);
 	const curSpan = getCurrentSpan();
 	const priSpan = getPriorSpan();
@@ -228,32 +297,18 @@ const refreshAll = async ( range ) => {
 		priSpan.textContent = '…';
 	}
 
-	const fetches = Array.from( cards ).map( ( card ) => {
-		const type = card.getAttribute( 'data-report-type' );
-		return fetchReport( type, range )
-			.then( ( payload ) => {
-				renderDeltaChip( type, payload );
-				if ( payload.prior_range && priSpan ) {
-					priSpan.textContent = `${ payload.prior_range.start } → ${ payload.prior_range.end }`;
-				}
-				// Notify any chart hooks that fresh data is available.
-				// The existing chart-renderer code subscribes via `swh:report-refresh`.
-				card.dispatchEvent(
-					new CustomEvent( 'swh:report-refresh', {
-						detail: { type, payload, range },
-						bubbles: true,
-					} )
-				);
-			} )
-			.catch( ( err ) => {
-				// eslint-disable-next-line no-console
-				console.error( '[swh-reports] report fetch failed', {
-					type,
-					err,
-				} );
-			} );
-	} );
-	await Promise.all( fetches );
+	await Promise.all( [
+		refreshReport( 'kpi', null, range, priSpan, gen ),
+		...cards.map( ( card ) =>
+			refreshReport(
+				card.getAttribute( 'data-report-type' ),
+				card,
+				range,
+				priSpan,
+				gen
+			)
+		),
+	] );
 };
 
 const setActiveRange = ( key, range ) => {
@@ -267,7 +322,10 @@ const setActiveRange = ( key, range ) => {
 	if ( custom ) {
 		custom.hidden = key !== 'custom';
 	}
-	refreshAll( range );
+	refreshAll( range ).catch( ( err ) => {
+		// eslint-disable-next-line no-console
+		console.error( '[swh-reports] refresh failed', err );
+	} );
 };
 
 const wireRangeSelector = () => {
@@ -365,6 +423,9 @@ const init = () => {
 		setActiveRange( initialKey, preset ? preset() : PRESETS[ '30d' ]() );
 	}
 };
+
+// Pure helpers exposed for the Playwright suite (no JS unit runner here).
+window.swhReportsV2 = { directionClass, LOWER_IS_BETTER };
 
 if ( document.readyState === 'loading' ) {
 	document.addEventListener( 'DOMContentLoaded', init );

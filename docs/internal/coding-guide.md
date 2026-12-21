@@ -51,6 +51,7 @@ Each rule below is enforced by automation, code review, or both. See `security-m
 | File serving | Always through `swh_serve_file()`. Path must resolve inside `wp_get_upload_dir()['basedir']`. |
 | Anti-spam | Public POST handlers call `swh_check_antispam( $check_captcha )` before persisting. |
 | Rate limiting | Public POST handlers call `swh_is_rate_limited( $per_action_key )` before persisting. |
+| Moving a comment | Do not use `wp_update_comment()` for a one-field change on helpdesk comments without keeping the stored content: it runs kses again and strips HTML for users without `unfiltered_html`. Merge restores it through `swh_keep_stored_comment_content()` (see `swh_merge_tickets()`). |
 | Closed-defaults | Misconfigured reCAPTCHA / Turnstile fails **closed** — see `helpers.php:392-393, 404`. |
 
 ## Sanitization and escaping

@@ -14,12 +14,6 @@
 	margin-top: 20px;
 }
 
-/*
- * Text that sits on the page itself inherits the WordPress colour. The dark
- * schemes change the shared tokens but not the page, so a token colour there
- * would be light on light. Panels, the table and the modals set their own
- * background, so they may use the tokens.
- */
 .swh-webhooks-subheading {
 	margin: 18px 0 10px;
 	font-size: 14px;

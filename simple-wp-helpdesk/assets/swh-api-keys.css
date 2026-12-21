@@ -74,6 +74,23 @@
 	margin-bottom: 0;
 }
 
+/* Seven columns do not fit at 375 px; the region scrolls instead of the page (WCAG 1.4.10). */
+.swh-table-scroll {
+	max-width: 100%;
+	overflow-x: auto;
+	/*
+	 * Containing block for absolutely positioned descendants (the th
+	 * .screen-reader-text). Without it they escape the overflow clip and
+	 * stretch the page's scroll width on WordPress 6.0 (#593).
+	 */
+	position: relative;
+}
+
+.swh-table-scroll:focus-visible {
+	outline: 2px solid var( --swh-color-primary, #2271b1 );
+	outline-offset: 1px;
+}
+
 .swh-api-keys-table {
 	margin-top: 8px;
 }
@@ -286,6 +303,23 @@ body.swh-admin-theme-dark .swh-apikey-plaintext-input {
 .swh-helpdesk-admin.swh-admin-theme-dark .swh-apikey-modal-footer,
 body.swh-admin-theme-dark .swh-apikey-modal-footer {
 	border-top-color: #45454a;
+}
+
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-keys-subheading,
+body.swh-admin-theme-dark .swh-api-keys-subheading,
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-keys-section legend,
+body.swh-admin-theme-dark .swh-api-keys-section legend {
+	color: inherit;
+}
+
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-apikey-modal-dialog :is(h1, h2, h3, h4, label, strong, p),
+body.swh-admin-theme-dark .swh-apikey-modal-dialog :is(h1, h2, h3, h4, label, strong, p) {
+	color: inherit;
+}
+
+.swh-helpdesk-admin.swh-admin-theme-dark .swh-apikey-modal-warning,
+body.swh-admin-theme-dark .swh-apikey-modal-warning {
+	color: var( --swh-color-warning-text, #856404 );
 }
 
 /* Body scroll lock while a modal is open (best-effort). */

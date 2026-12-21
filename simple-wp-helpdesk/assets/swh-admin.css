@@ -54,6 +54,26 @@ button.nav-tab:focus {
 	font-weight: 600;
 }
 
+/* Ticket list status cell: unread dot (v4.2.3, matches the inbox row). */
+.swh-unread-dot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	margin-inline-end: 6px;
+	border-radius: 50%;
+	background: var( --swh-color-primary );
+	vertical-align: middle;
+}
+
+/* Ticket list rows: SLA state, token left border (the badge in the status cell carries the text). */
+.swh-sla-warn {
+	border-left: 3px solid var( --swh-color-warning );
+}
+
+.swh-sla-breach {
+	border-left: 3px solid var( --swh-color-danger );
+}
+
 .swh-ticket-uid {
 	font-size: 16px;
 	font-weight: bold;
@@ -122,7 +142,16 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 .swh-bubble-timestamp {
 	font-weight: normal;
 	font-size: 0.8em;
-	color: var( --swh-color-muted );
+	color: var( --swh-color-text-secondary );
+}
+
+/* Tech and note bubbles keep their light backgrounds in both themes, so their
+   timestamp uses the matching dark token (the grey muted token measured 4.3:1). */
+.swh-bubble-tech .swh-bubble-timestamp {
+	color: var( --swh-color-info-text );
+}
+.swh-bubble-note .swh-bubble-timestamp {
+	color: var( --swh-color-warning-text );
 }
 
 .swh-bubble-attachments {
@@ -284,6 +313,8 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 	border-top: 1px solid var( --swh-color-border );
 	padding: 0;
 	margin: 0 0 var( --swh-space-xl ) 0;
+	/* A fieldset defaults to min-width: min-content; a wide table or long select would stretch it past the viewport. */
+	min-width: 0;
 }
 
 .swh-settings-group legend {
@@ -313,7 +344,7 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 /* ── Reporting KPI cards (#318) ──────────────────────────────────────────── */
 .swh-kpi-grid {
 	display: grid;
-	grid-template-columns: repeat( 4, 1fr );
+	grid-template-columns: repeat( auto-fit, minmax( 180px, 1fr ) );
 	gap: var( --swh-space-md );
 	margin-bottom: var( --swh-space-lg );
 }
@@ -329,6 +360,10 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
 	color: inherit;
 	text-decoration: none;
 	transition: transform 100ms ease, box-shadow 100ms ease;
+}
+/* display:block above would otherwise beat the UA [hidden] rule (CSAT tile). */
+.swh-kpi-card[hidden] {
+	display: none;
 }
 a.swh-kpi-card:hover {
 	transform: translateY(-1px);
@@ -366,6 +401,12 @@ a.swh-kpi-card:focus-visible {
 	margin: var( --swh-space-xs ) 0;
 	color: var( --swh-color-primary );
 	line-height: 1.1;
+}
+
+.swh-kpi-count {
+	margin: 0;
+	color: var( --swh-color-muted );
+	font-size: 0.875rem;
 }
 
 .swh-kpi-card--warning .swh-kpi-value { color: var( --swh-color-warning ); }
@@ -523,6 +564,12 @@ a.swh-kpi-card:focus-visible {
 .swh-toast--success { border-left: 3px solid var( --swh-color-success-accent ); }
 .swh-toast--error   { border-left: 3px solid var( --swh-color-danger ); }
 .swh-toast--info    { border-left: 3px solid var( --swh-color-primary ); }
+.swh-toast--warning { border-left: 3px solid var( --swh-color-warning-ui, #b86e00 ); } /* 3:1 or more on every toast surface; --swh-color-warning is 2.8:1 on the light one */
+
+/* The WordPress admin footer sits in the bottom-right corner; keep a toast clear of it. */
+body.swh-helpdesk-admin .swh-toast {
+	bottom: calc( var( --swh-space-lg ) + 40px );
+}
 
 .swh-toast__message {
 	flex: 1;
@@ -550,6 +597,20 @@ a.swh-kpi-card:focus-visible {
 	outline-offset: 2px;
 }
 
+/*
+ * Emails tab rows that mark a related group (4.2.3). The light values are the
+ * ones the rows carried inline before; the dark block below swaps them for the
+ * existing dark surfaces so the row headers stay readable.
+ */
+.swh-canned-item,
+.swh-tmpl-item {
+	background: #f9f9f9;
+	border: 1px solid #ddd;
+}
+.swh-email-row--muted { background: #f9f9f9; }
+.swh-email-row--info { background: #e6f7ff; }
+.swh-email-row--warning { background: #fff3cd; }
+
 /* ── Admin dark mode component overrides (#339) ──────────────────────────── */
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-panel,
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-conversation,
@@ -561,6 +622,7 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state {
 	border-color: var( --swh-color-border );
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-canned-item,
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-tmpl-item,
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-rule-row {
 	background-color: var( --swh-color-bg );
 	border-color: var( --swh-color-border );
@@ -574,6 +636,126 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state-title {
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state-desc {
 	color: var( --swh-color-text-secondary );
+}
+
+/*
+ * Dark canvas (v4.2.3, #596 / #593). The dark schemes only flip the shared
+ * tokens, so without this the WordPress canvas stays #f0f0f1 and the light
+ * text lands on it. One rule darkens the canvas, scoped to plugin screens by
+ * the body classes, so /wp-admin/index.php and other screens are untouched.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark #wpcontent,
+body.swh-helpdesk-admin.swh-admin-theme-dark #wpbody-content {
+	background: var( --swh-color-bg );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap {
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap h1,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap h2,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap h3,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap h4,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap legend,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table th,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap label {
+	color: inherit;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap p.description,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .description {
+	color: var( --swh-color-text-secondary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab-wrapper {
+	border-bottom-color: var( --swh-color-border );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab {
+	background: var( --swh-color-bg-subtle );
+	border-color: var( --swh-color-border );
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab:hover,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab:focus {
+	background: var( --swh-color-bg-highlight );
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab-active,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .nav-tab-active:hover {
+	background: var( --swh-color-bg );
+	border-color: var( --swh-color-border );
+	color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--muted,
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--warning {
+	background: var( --swh-color-bg-subtle );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-email-row--info {
+	background: var( --swh-color-bg-highlight );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-danger-zone {
+	background: var( --swh-color-bg-subtle );
+}
+/*
+ * Settings leftovers (v4.2.3, #596 / #593). WordPress buttons keep the admin
+ * colour scheme's blue/red text, which fails on the dark canvas; secondary
+ * buttons take the dark primary token. Form controls and list tables take the
+ * dark tokens; control borders use the secondary text token for >= 3:1.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button:not(.button-primary):not(.button-link-delete) {
+	background: transparent;
+	color: var( --swh-color-primary );
+	border-color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button:not(.button-primary):not(.button-link-delete):hover,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button:not(.button-primary):not(.button-link-delete):focus {
+	background: var( --swh-color-bg-highlight );
+	color: var( --swh-color-text );
+	border-color: var( --swh-color-primary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete {
+	background: transparent;
+	color: #fca5a5;
+	border-color: #fca5a5;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete:hover,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .button.button-link-delete:focus {
+	background: var( --swh-color-bg-highlight );
+	color: #fca5a5;
+	border-color: #fca5a5;
+}
+/* Visible focus ring (WCAG 2.4.7 / 1.4.11): WP's 1px box-shadow is only ~2.9:1 here. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(input, select, textarea, .button):focus,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(input, select, textarea, .button):focus-visible {
+	outline: 2px solid var( --swh-color-primary );
+	outline-offset: 2px;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-settings-group :is(input, select, textarea),
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table :is(input, select, textarea) {
+	color-scheme: dark;
+	background-color: var( --swh-color-bg-subtle );
+	color: var( --swh-color-text );
+	border-color: var( --swh-color-text-secondary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.widefat, .striped) {
+	color: var( --swh-color-text );
+	background-color: var( --swh-color-bg );
+	border-color: var( --swh-color-border );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.widefat, .striped) :is(th, td) {
+	color: inherit;
+}
+/* The factory-reset button carries an inline red background; keep its label white. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-danger-zone .button-primary {
+	color: #fff;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .striped > tbody > :nth-child( odd ) {
+	background-color: var( --swh-color-bg-subtle );
+}
+/* WordPress core's default notice text colour; notices keep their white background. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .notice {
+	color: #3c434a;
+}
+body.swh-theme-violet.swh-helpdesk-admin.swh-admin-theme-dark #wpcontent,
+body.swh-theme-violet.swh-helpdesk-admin.swh-admin-theme-dark #wpbody-content {
+	background: var( --swh-surface-page );
 }
 
 /* ── #347: ≥44×44 touch targets (WCAG 2.5.5 AA) ─────────────────────────── */
@@ -610,4 +792,53 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state-desc {
 }
 .swh-status-filter + .swh-status-filter {
 	margin-left: 8px;
+}
+
+/*
+ * Classic ticket editor in dark (v4.2.3, #596). Metabox titles and the user
+ * bubble follow the dark tokens. Tech and note bubbles keep their light
+ * backgrounds, so their text uses the matching dark token instead.
+ */
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox {
+	background: var( --swh-color-bg-subtle );
+	border-color: var( --swh-color-border );
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox .hndle,
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox-header h2 {
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .postbox-header {
+	border-bottom-color: var( --swh-color-border );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-user {
+	color: var( --swh-color-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-note {
+	color: var( --swh-color-warning-text );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-bubble-tech {
+	color: var( --swh-color-info-text );
+}
+
+/*
+ * Midnight admin scheme, WordPress 6.0-6.x (test_93).
+ * Older core's midnight primary button is #e14d43, which gives white text only
+ * 3.93:1. Newer core uses #cf4339 (>= 4.5:1); use the same values on the
+ * plugin's own screens so older cores meet WCAG 1.4.3 as well. On current core
+ * these match what it already ships, so nothing changes there.
+ */
+body.swh-helpdesk-admin.admin-color-midnight .wp-core-ui .button-primary,
+body.swh-helpdesk-admin.admin-color-midnight .button-primary {
+	background: #cf4339;
+	border-color: #cf4339;
+}
+body.swh-helpdesk-admin.admin-color-midnight .button-primary:hover,
+body.swh-helpdesk-admin.admin-color-midnight .button-primary:focus {
+	background: #c0382f;
+	border-color: #c0382f;
+}
+body.swh-helpdesk-admin.admin-color-midnight .button-primary:active {
+	background: #ab322a;
+	border-color: #ab322a;
 }

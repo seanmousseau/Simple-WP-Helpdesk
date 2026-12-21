@@ -50,6 +50,92 @@ function swh_file_is_inside( string $real_path, string $real_dir ): bool {
 }
 
 /**
+ * Lists the uploads folders that may hold the plugin's `swh-helpdesk/` folder, best first.
+ *
+ * The current uploads folder comes first. After the uploads folder was renamed, or the site
+ * became multisite, older files can still be in the main site's folder, in
+ * `wp-content/blogs.dir/<id>/files` or in `wp-content/uploads`. The list is built once per
+ * request. Folders that do not exist are left out, and so are duplicates (compared by realpath).
+ * Only decides WHERE an already authorised file lives; it never grants access.
+ *
+ * @since 4.2.3
+ * @param bool $refresh True to build the list again (tests, or after the uploads folder moved).
+ * @return string[] Real paths of the uploads folders.
+ */
+function swh_file_search_dirs( bool $refresh = false ): array {
+	static $cache = null;
+	static $for   = '';
+	$base         = (string) wp_get_upload_dir()['basedir'];
+	// Built once per request; built again only if the current uploads folder is another one now.
+	if ( null !== $cache && ! $refresh && $for === $base ) {
+		return $cache;
+	}
+	$dirs    = array( $base );
+	$content = defined( 'WP_CONTENT_DIR' ) ? rtrim( (string) WP_CONTENT_DIR, '/\\' ) : '';
+	$multi   = is_multisite();
+	$subsite = $multi && ! is_main_site();
+	if ( $multi && '' !== $content ) {
+		$dirs[] = $content . '/blogs.dir/' . get_current_blog_id() . '/files';
+	}
+	// A subsite never looks in another site's folder: the access check only knows this site's
+	// tickets, so a bare name such as `screenshot.png` could otherwise open or delete a file of
+	// the main site. The main site's own folder is wp-content/uploads already.
+	if ( ! $subsite && '' !== $content ) {
+		$dirs[] = $content . '/uploads';
+	}
+	/**
+	 * Filters the uploads folders searched for ticket files.
+	 *
+	 * Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that
+	 * folder, whichever folder it is found in.
+	 *
+	 * @since 4.2.3
+	 * @param string[] $dirs Uploads folders, the current one first.
+	 */
+	$dirs  = apply_filters( 'swh_file_search_dirs', $dirs );
+	$found = array();
+	foreach ( is_array( $dirs ) ? $dirs : array() as $dir ) {
+		$real = is_string( $dir ) && '' !== $dir ? realpath( $dir ) : false;
+		if ( false !== $real && ! in_array( $real, $found, true ) ) {
+			$found[] = $real;
+		}
+	}
+	$for   = $base;
+	$cache = $found;
+	return $cache;
+}
+
+/**
+ * Finds where a ticket file lives on disk.
+ *
+ * Call only after the access decision (swh_ticket_has_file(), token, expiry) was made. The name
+ * must be a bare file name. Folders are tried in the order of swh_file_search_dirs(); a later
+ * folder is consulted only when the file does not exist in the earlier ones. A file that exists
+ * but resolves outside its `swh-helpdesk/` folder (a link out of the tree) is refused, and the
+ * search stops there.
+ *
+ * @since 4.2.3
+ * @param string $name File name in `swh-helpdesk/`.
+ * @return string Real path of the file, or '' when it is not found or not allowed.
+ */
+function swh_locate_plugin_file( string $name ): string {
+	if ( '' === $name || '.' === $name || '..' === $name || basename( $name ) !== $name
+		|| str_contains( $name, '/' ) || str_contains( $name, '\\' ) || str_contains( $name, chr( 0 ) ) ) {
+		return '';
+	}
+	foreach ( swh_file_search_dirs() as $dir ) {
+		$candidate = $dir . '/swh-helpdesk/' . $name;
+		// Looked up on disk first: PHP's realpath cache can still hold a path that has moved away.
+		if ( ! file_exists( $candidate ) && ! is_link( $candidate ) ) {
+			continue; // Not in this folder: try the next.
+		}
+		$real = realpath( $candidate );
+		return false !== $real && swh_file_is_inside( $real, (string) realpath( $dir . '/swh-helpdesk' ) ) ? $real : '';
+	}
+	return '';
+}
+
+/**
  * Lists the response headers for a served attachment, in the order they are sent.
  *
  * Cache-Control and nosniff come first. The file is private: a shared cache or the browser
@@ -104,7 +190,7 @@ function swh_content_disposition( string $disposition, string $stored, string $o
 }
 
 /**
- * Finds the original name of a stored file from the ticket's and its replies' name maps.
+ * Finds the original name of a stored file in one ticket's own name maps (its list and its replies').
  *
  * A key matches only when it is the same file in the plugin's folder (swh_plugin_file_name()),
  * not just a file with the same last part: the served file always lives in `swh-helpdesk/`, so a
@@ -117,7 +203,7 @@ function swh_content_disposition( string $disposition, string $stored, string $o
  * @param bool   $include_internal True for staff; false skips internal notes.
  * @return string The original name, or an empty string when none is recorded.
  */
-function swh_original_file_name( int $ticket_id, string $stored, bool $include_internal = false ): string {
+function swh_original_file_name_in( int $ticket_id, string $stored, bool $include_internal ): string {
 	$maps     = array( get_post_meta( $ticket_id, '_swh_attachment_orignames', true ) );
 	$comments = get_comments(
 		array(
@@ -130,9 +216,7 @@ function swh_original_file_name( int $ticket_id, string $stored, bool $include_i
 	);
 	foreach ( is_array( $comments ) ? $comments : array() as $comment_id ) {
 		$comment_id = $comment_id instanceof WP_Comment ? (int) $comment_id->comment_ID : absint( $comment_id );
-		// Same rule as swh_client_visible_reply_sql(): any value except '' and '0' is internal.
-		$internal = get_comment_meta( $comment_id, '_is_internal_note', true );
-		if ( ! $include_internal && ! in_array( is_scalar( $internal ) ? (string) $internal : '', array( '', '0' ), true ) ) {
+		if ( ! $include_internal && swh_is_internal_note_flag( get_comment_meta( $comment_id, '_is_internal_note', true ) ) ) {
 			continue;
 		}
 		$maps[] = get_comment_meta( $comment_id, '_swh_reply_orignames', true );
@@ -145,6 +229,47 @@ function swh_original_file_name( int $ticket_id, string $stored, bool $include_i
 			if ( is_string( $url ) && is_string( $name ) && '' !== $name && swh_plugin_file_name( $url ) === $stored ) {
 				return $name;
 			}
+		}
+	}
+	return '';
+}
+
+/**
+ * Finds the original name of a stored file for a ticket.
+ *
+ * Looks in the ticket's own name maps first. A merged source ticket no longer holds the maps (the
+ * merge moved them), so when nothing is found and the ticket has a merge grant for this very file,
+ * the tickets it was merged into (the chain, at most 25) are searched the same way, with the same
+ * internal-note rule. This only chooses the label: access was decided before, by swh_serve_file(),
+ * and nothing here grants or widens it.
+ *
+ * @since 4.2.2
+ * @param int    $ticket_id        Ticket post ID.
+ * @param string $stored           Stored file name (the file in `swh-helpdesk/`).
+ * @param bool   $include_internal True for staff; false skips internal notes.
+ * @return string The original name, or an empty string when none is recorded.
+ */
+function swh_original_file_name( int $ticket_id, string $stored, bool $include_internal = false ): string {
+	$name = swh_original_file_name_in( $ticket_id, $stored, $include_internal );
+	if ( '' !== $name ) {
+		return $name;
+	}
+	// Only the grant list is read, not swh_merged_grant_holds(): access is already decided.
+	$grants = get_post_meta( $ticket_id, '_swh_merged_files', true );
+	$named  = false;
+	foreach ( is_array( $grants ) ? $grants : array() as $grant ) {
+		if ( is_array( $grant ) && ( $grant['name'] ?? null ) === $stored ) {
+			$named = true;
+			break;
+		}
+	}
+	if ( ! $named ) {
+		return '';
+	}
+	foreach ( swh_merge_chain( $ticket_id ) ?? array() as $target_id ) {
+		$name = swh_original_file_name_in( $target_id, $stored, $include_internal );
+		if ( '' !== $name ) {
+			return $name;
 		}
 	}
 	return '';
@@ -180,12 +305,8 @@ function swh_proxy_attachments( array $urls, int $ticket_id, array $names ): arr
  * @return string Hex digest, or '' when there is no such readable file.
  */
 function swh_file_fingerprint( string $name ): string {
-	if ( '' === $name || basename( $name ) !== $name || str_contains( $name, '\\' ) || '..' === $name ) {
-		return '';
-	}
-	$path = (string) realpath( trailingslashit( wp_get_upload_dir()['basedir'] ) . 'swh-helpdesk/' . $name );
-	$dir  = (string) realpath( wp_get_upload_dir()['basedir'] . '/swh-helpdesk' );
-	if ( ! swh_file_is_inside( $path, $dir ) ) {
+	$path = swh_locate_plugin_file( $name ); // Also refuses a name that is not a bare file name.
+	if ( '' === $path ) {
 		return '';
 	}
 	$hash = sha1_file( $path );
@@ -457,14 +578,10 @@ function swh_resolve_file_request( int $ticket_id, string $filename, string $tok
 		}
 	}
 
-	// Resolve file path within the protected upload directory.
-	$upload_dir = wp_get_upload_dir();
-	$file_path  = trailingslashit( $upload_dir['basedir'] ) . 'swh-helpdesk/' . $filename;
-
-	// Path traversal prevention.
-	$real_path    = (string) realpath( $file_path );
-	$expected_dir = (string) realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! swh_file_is_inside( $real_path, $expected_dir ) ) {
+	// Where the file lives is decided only now, for a name the checks above allowed.
+	// Path traversal prevention: swh_locate_plugin_file() uses realpath() and the folder boundary.
+	$real_path = swh_locate_plugin_file( $filename );
+	if ( '' === $real_path ) {
 		return $deny( 404, __( 'File not found.', 'simple-wp-helpdesk' ) );
 	}
 	return array(
@@ -509,10 +626,16 @@ function swh_serve_file() {
 	}
 	// The decision already checked the path. Checked again here, next to the read,
 	// so that a change in the decision code can never serve a file from outside the folder.
-	$upload_dir   = wp_get_upload_dir();
-	$real_path    = (string) realpath( $decision['path'] );
-	$expected_dir = (string) realpath( $upload_dir['basedir'] . '/swh-helpdesk' );
-	if ( ! swh_file_is_inside( $real_path, $expected_dir ) ) {
+	$real_path = (string) realpath( $decision['path'] );
+	$inside    = false;
+	foreach ( swh_file_search_dirs() as $search_dir ) {
+		$expected_dir = (string) realpath( $search_dir . '/swh-helpdesk' );
+		if ( swh_file_is_inside( $real_path, $expected_dir ) ) {
+			$inside = true;
+			break;
+		}
+	}
+	if ( ! $inside ) {
 		wp_die( esc_html__( 'File not found.', 'simple-wp-helpdesk' ), 404 );
 	}
 
@@ -918,22 +1041,31 @@ function swh_upload_url_to_relative_path( string $url, string $base_url ): strin
 function swh_resolve_upload_url( string $url ): ?array {
 	$upload_dir = wp_get_upload_dir();
 	$relative   = swh_upload_url_to_relative_path( $url, $upload_dir['baseurl'] );
-	$path       = '' === $relative ? false : realpath( $upload_dir['basedir'] . '/' . $relative );
-	if ( false === $path || ! is_file( $path ) ) {
+	// No `..` segment, backslash or NUL, before any filesystem call.
+	if ( '' === $relative || str_contains( $relative, '\\' ) || str_contains( $relative, chr( 0 ) ) || in_array( '..', explode( '/', $relative ), true ) ) {
 		return null;
 	}
-	// The plugin's folder first: it may be a link to a place outside the uploads folder.
-	foreach ( array( 'swh-helpdesk/', '' ) as $folder ) {
-		$real = realpath( $upload_dir['basedir'] . '/' . $folder );
-		if ( false !== $real && swh_file_is_inside( $path, $real ) ) {
-			return array(
-				'path'   => $path,
-				'name'   => $folder . str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $real ) + 1 ) ),
-				'stored' => $relative,
-			);
-		}
+	// A plugin file is exactly `swh-helpdesk/<bare name>`. It is looked for in every folder of
+	// swh_file_search_dirs(), always inside that folder's `swh-helpdesk/`.
+	if ( 1 === preg_match( '#^swh-helpdesk/([^/]+)$#', $relative, $match ) ) {
+		$path = swh_locate_plugin_file( $match[1] );
+		return '' === $path ? null : array(
+			'path'   => $path,
+			'name'   => 'swh-helpdesk/' . $match[1],
+			'stored' => $relative,
+		);
 	}
-	return null;
+	// Anything else (a Media Library file) is looked for in the current uploads folder alone.
+	$base = realpath( $upload_dir['basedir'] );
+	$path = false === $base ? false : realpath( $base . '/' . $relative );
+	if ( false === $path || ! swh_file_is_inside( $path, $base ) ) {
+		return null;
+	}
+	return array(
+		'path'   => $path,
+		'name'   => str_replace( DIRECTORY_SEPARATOR, '/', substr( $path, strlen( $base ) + 1 ) ),
+		'stored' => $relative,
+	);
 }
 
 /**
@@ -1007,6 +1139,36 @@ function swh_read_file_urls( string $value ): ?array {
 		return str_contains( $value, '/' ) ? null : array();
 	}
 	return array_values( array_filter( $stored, static fn( $url ): bool => is_string( $url ) && '' !== $url ) );
+}
+
+/**
+ * Remembers that the attachment list of a ticket was damaged, so Site Health can show it.
+ *
+ * Called only where files are deleted (the retention jobs and the ticket delete helper), never
+ * from a read path. The option keeps the 50 newest tickets, one entry each; it holds IDs and
+ * times only, never a file name.
+ *
+ * @since 4.2.3
+ * @param int  $ticket_id Ticket post ID.
+ * @param bool $deleted   True when the ticket is deleted, so that it has no edit screen.
+ */
+function swh_record_damaged_attachment_list( int $ticket_id, bool $deleted ): void {
+	if ( $ticket_id < 1 ) {
+		return;
+	}
+	$stored = get_option( 'swh_damaged_attachment_lists', array() );
+	$record = array();
+	foreach ( is_array( $stored ) ? $stored : array() as $entry ) {
+		if ( is_array( $entry ) && isset( $entry['ticket_id'] ) && is_numeric( $entry['ticket_id'] ) && (int) $entry['ticket_id'] !== $ticket_id ) {
+			$record[] = $entry;
+		}
+	}
+	$record[] = array(
+		'ticket_id' => $ticket_id,
+		'at'        => time(),
+		'deleted'   => $deleted,
+	);
+	update_option( 'swh_damaged_attachment_lists', array_slice( $record, -50 ), false );
 }
 
 /**
@@ -1342,24 +1504,24 @@ function swh_find_client_ticket_ids( string $email ): array {
 }
 
 /**
- * Permanently deletes a ticket post and all associated files (main and reply attachments).
+ * Deletes the files of a ticket and of its replies (internal notes too), and changes nothing else.
  *
  * Works in every post status. Handles both the current multi-URL meta format and
  * legacy single-URL meta keys. A file that another ticket or reply uses stays; see
- * swh_plan_ticket_file_deletion().
+ * swh_plan_ticket_file_deletion(). The ticket itself does not count as a user of its files.
  *
  * Every file and legacy item is planned first, so that a database error changes
- * nothing. Then `$proceed` gets the last word, then the files go, then the ticket.
+ * nothing. Then `$proceed` gets the last word, then the files go.
  *
+ * @since 4.2.3
  * @param int           $ticket_id The ticket post ID.
  * @param callable|null $proceed   Called after planning and before the first deletion. When it
- *                                 returns false, nothing is deleted and the result is true.
- * @return bool False when an attachment list was damaged or a file could not be deleted, so that
- *              files may remain. The ticket is deleted anyway.
- * @throws RuntimeException When the database fails or the ticket cannot be deleted. Nothing
- *                          is deleted when this happens while planning.
+ *                                 returns false, nothing is deleted and the result is null.
+ * @return bool|null False when an attachment list was damaged or a file could not be deleted, so
+ *                   that files may remain. Null when `$proceed` stopped the delete.
+ * @throws RuntimeException When the database fails. Nothing is deleted when this happens.
  */
-function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): bool {
+function swh_delete_ticket_files( int $ticket_id, ?callable $proceed = null ): ?bool {
 	global $wpdb;
 	$except = array(
 		'ticket'     => $ticket_id,
@@ -1386,7 +1548,10 @@ function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): b
 		}
 	}
 	if ( null !== $proceed && false === $proceed() ) {
-		return true;
+		return null;
+	}
+	if ( $damaged ) {
+		swh_record_damaged_attachment_list( $ticket_id, true );
 	}
 	$left = $damaged;
 	foreach ( array_keys( $paths ) as $path ) {
@@ -1395,21 +1560,102 @@ function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): b
 		if ( file_exists( $path ) ) {
 			$left = true;
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the settings notice points to this log. Ticket ID only.
-			error_log( sprintf( 'Simple WP Helpdesk: a file of ticket %d could not be deleted. Check the uploads folder.', (int) $ticket_id ) );
+			error_log( sprintf( 'Simple WP Helpdesk: a file of ticket %d could not be deleted. Check the uploads folder.', $ticket_id ) );
 		}
 	}
 	foreach ( $legacy as $item_id ) {
 		if ( ! wp_delete_attachment( $item_id, true ) ) {
 			$left = true;
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the settings notice points to this log. IDs only.
-			error_log( sprintf( 'Simple WP Helpdesk: Media Library item %d of ticket %d could not be deleted.', $item_id, (int) $ticket_id ) );
+			error_log( sprintf( 'Simple WP Helpdesk: Media Library item %d of ticket %d could not be deleted.', $item_id, $ticket_id ) );
 		}
-	}
-	if ( ! ( wp_delete_post( $ticket_id, true ) instanceof WP_Post ) ) {
-		throw new RuntimeException( sprintf( 'Ticket %d could not be deleted.', (int) $ticket_id ) );
 	}
 	return ! $left;
 }
+
+/**
+ * Tells whether swh_delete_ticket_and_files() is deleting a ticket right now, or marks it so.
+ *
+ * Scoped to one ticket ID, so that a failure cannot leave other tickets of the request unhandled.
+ *
+ * @since 4.2.3
+ * @param int       $ticket_id Ticket post ID.
+ * @param bool|null $set       True to mark the ticket, false to clear the mark, null to only read it.
+ * @return bool Whether the ticket is marked.
+ */
+function swh_ticket_delete_in_progress( int $ticket_id, ?bool $set = null ): bool {
+	static $active = array();
+	if ( true === $set ) {
+		$active[ $ticket_id ] = true;
+	} elseif ( false === $set ) {
+		unset( $active[ $ticket_id ] );
+	}
+	return isset( $active[ $ticket_id ] );
+}
+
+/**
+ * Permanently deletes a ticket post and all associated files (main and reply attachments).
+ *
+ * See swh_delete_ticket_files() for which files go. Then the ticket is deleted.
+ *
+ * @param int           $ticket_id The ticket post ID.
+ * @param callable|null $proceed   Called after planning and before the first deletion. When it
+ *                                 returns false, nothing is deleted and the result is true.
+ * @return bool False when an attachment list was damaged or a file could not be deleted, so that
+ *              files may remain. The ticket is deleted anyway.
+ * @throws RuntimeException When the database fails or the ticket cannot be deleted. Nothing
+ *                          is deleted when this happens while planning.
+ */
+function swh_delete_ticket_and_files( $ticket_id, ?callable $proceed = null ): bool {
+	$ticket_id = (int) $ticket_id;
+	$clean     = swh_delete_ticket_files( $ticket_id, $proceed );
+	if ( null === $clean ) {
+		return true;
+	}
+	// The files are gone: core's delete must not look for them again.
+	swh_ticket_delete_in_progress( $ticket_id, true );
+	try {
+		$deleted = wp_delete_post( $ticket_id, true );
+	} finally {
+		swh_ticket_delete_in_progress( $ticket_id, false );
+	}
+	if ( ! ( $deleted instanceof WP_Post ) ) {
+		throw new RuntimeException( sprintf( 'Ticket %d could not be deleted.', (int) $ticket_id ) );
+	}
+	return $clean;
+}
+
+/**
+ * Deletes the files of a ticket that is being deleted for good (Delete permanently, Empty trash,
+ * `wp post delete --force`, any permanent `wp_delete_post()` of a ticket; custom post types are
+ * never sent to the trash by it).
+ *
+ * Runs before core removes the post, so the attachment lists of the ticket and of every reply
+ * (internal notes too) can still be read. Trashing does not run this hook: the files stay until
+ * the ticket is deleted for good. A database error is logged with the ticket ID only and core's
+ * delete goes on; the files then stay for a manual clean-up.
+ *
+ * @since 4.2.3
+ * @param int     $post_id Post ID.
+ * @param WP_Post $post    The post that is about to be deleted.
+ * @return void
+ */
+function swh_delete_files_before_ticket_delete( $post_id, $post ): void {
+	if ( ! ( $post instanceof WP_Post ) || 'helpdesk_ticket' !== $post->post_type ) {
+		return;
+	}
+	$ticket_id = (int) $post_id;
+	if ( swh_ticket_delete_in_progress( $ticket_id ) ) {
+		return;
+	}
+	try {
+		swh_delete_ticket_files( $ticket_id );
+	} catch ( RuntimeException $e ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional. Ticket ID only.
+		error_log( sprintf( 'Simple WP Helpdesk: the files of ticket %d could not be checked before it was deleted. Check the uploads folder.', $ticket_id ) );
+	}
+}
+add_action( 'before_delete_post', 'swh_delete_files_before_ticket_delete', 9, 2 );
 
 /**
  * Excludes helpdesk reply comments from standard WordPress comment queries.
@@ -1448,6 +1694,63 @@ function swh_exclude_helpdesk_comments( $clauses, $query ) {
 	return $clauses;
 }
 
+/** Result of swh_record_csat(): the per-ticket lock could not be taken, nothing was stored. */
+const SWH_CSAT_BUSY = -1;
+/** Result of swh_record_csat(): the write failed and no rating is on file. */
+const SWH_CSAT_FAILED = -2;
+
+/**
+ * Stores a ticket's CSAT rating once per closure and fires `swh_csat_submitted`.
+ *
+ * The first rating is final: a second one is refused and changes nothing. Leaving
+ * Closed removes the rating (swh_set_ticket_status()), so the next closure can be
+ * rated again.
+ *
+ * @since 4.2.3
+ * @param int $ticket_id Ticket post ID.
+ * @param int $rating    Rating, 1 to 5.
+ * @return int 0 when this call stored the rating; 1 to 5 when a rating was already stored (that rating);
+ *             SWH_CSAT_BUSY when the lock could not be taken (nothing stored); SWH_CSAT_FAILED when the
+ *             write failed with no rating on file.
+ */
+function swh_record_csat( int $ticket_id, int $rating ): int {
+	global $wpdb;
+
+	// add_post_meta( ..., true ) checks and then inserts, so two first ratings sent together
+	// could both be stored. A database lock per ticket (and per site) makes them take turns.
+	$lock   = $wpdb->prefix . 'swh_csat_' . $ticket_id;
+	$locked = 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 5 )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	if ( ! $locked ) {
+		// Without the lock the one-rating rule cannot be kept, so nothing is stored.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; a rating was not stored.
+		error_log( sprintf( 'SWH CSAT: could not take the rating lock for ticket %d.', $ticket_id ) );
+		return SWH_CSAT_BUSY;
+	}
+	$added = add_post_meta( $ticket_id, '_ticket_csat', $rating, true );
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	if ( ! $added ) {
+		wp_cache_delete( $ticket_id, 'post_meta' );
+		$kept = get_post_meta( $ticket_id, '_ticket_csat', true );
+		if ( is_scalar( $kept ) && (int) $kept >= 1 && (int) $kept <= 5 ) {
+			return (int) $kept;
+		}
+		// No rating on file: the insert failed (database error or a filter), so this is not "already rated".
+		return SWH_CSAT_FAILED;
+	}
+	/**
+	 * Fires after a client submits a CSAT satisfaction rating for a closed ticket.
+	 *
+	 * Once per closure: a ticket that is already rated refuses a second rating, and
+	 * reopening the ticket clears the rating.
+	 *
+	 * @since 3.7.0
+	 * @param int $ticket_id Ticket post ID.
+	 * @param int $rating    Submitted rating (1–5).
+	 */
+	do_action( 'swh_csat_submitted', $ticket_id, $rating );
+	return 0;
+}
+
 /**
  * Handles the AJAX request to submit a CSAT satisfaction rating after a ticket is closed.
  *
@@ -1483,15 +1786,22 @@ function swh_submit_csat_ajax() {
 		wp_send_json_error( array( 'message' => __( 'Ticket is not closed.', 'simple-wp-helpdesk' ) ), 400 );
 	}
 
-	update_post_meta( $ticket_id, '_ticket_csat', $rating );
-	/**
-	 * Fires after a client submits a CSAT satisfaction rating for a closed ticket.
-	 *
-	 * @since 3.7.0
-	 * @param int $ticket_id Ticket post ID.
-	 * @param int $rating    Submitted rating (1–5).
-	 */
-	do_action( 'swh_csat_submitted', (int) $ticket_id, (int) $rating );
+	$stored = swh_record_csat( $ticket_id, $rating );
+	if ( SWH_CSAT_BUSY === $stored ) {
+		wp_send_json_error( array( 'message' => __( 'Please try again in a moment.', 'simple-wp-helpdesk' ) ), 503 );
+	}
+	if ( SWH_CSAT_FAILED === $stored ) {
+		wp_send_json_error( array( 'message' => __( 'Your rating could not be saved. Please try again.', 'simple-wp-helpdesk' ) ), 500 );
+	}
+	if ( 0 !== $stored ) {
+		wp_send_json_error(
+			array(
+				'message' => __( 'This ticket has already been rated.', 'simple-wp-helpdesk' ),
+				'rating'  => $stored,
+			),
+			409
+		);
+	}
 	wp_send_json_success();
 }
 

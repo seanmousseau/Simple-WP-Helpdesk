@@ -93,7 +93,7 @@ These belong to the **Tools** form (separate nonce — see `design-document.md` 
 |---|---|---|---|---|
 | `swh_retention_attachments_days` | `0` | int | Tools | Attachment retention window. `0` disables. |
 | `swh_retention_tickets_days` | `0` | int | Tools | Ticket retention window. `0` disables. |
-| `swh_delete_on_uninstall` | `no` | `yes`/`no` | Tools | When `yes`, uninstall wipes all options, posts, files, and the Technician role. |
+| `swh_delete_on_uninstall` | `no` | `yes`/`no` | Tools | When `yes`, uninstall wipes all options, posts, files, personal views (user meta), ticket categories, and the Technician role (4.2.3 adds the views and categories). The factory reset keeps views and categories. |
 
 ### Email Templates
 
@@ -182,9 +182,19 @@ UI: Settings → Portal tab. Groups frontend portal appearance and CSAT widget c
 | `swh_assignee_merge_v1` | One-time flag for the 4.0.2 assignee-key step (set by `swh_run_upgrade_routine()` after a run without errors; deleted at uninstall and factory reset). |
 | `swh_comment_type_v2` | One-time migration flag (set at `class-installer.php:104`; deleted at uninstall). |
 | `swh_tech_caps_v2` | One-time migration flag (set at `class-installer.php:176`; deleted at uninstall). |
+| `swh_damaged_attachment_lists` | Tickets whose attachment list was damaged, for the Site Health test "Helpdesk attachment lists" (autoload off; written by retention and ticket deletion, pruned by the Site Health test; deleted at uninstall and factory reset). Not a setting; there is nothing to configure. |
 | `swh_labels_repaired_v1` | One-time flag for the 4.2.0 repair of wrongly stored status and priority labels (set by `swh_run_upgrade_routine()` after an error-free run; deleted at uninstall and factory reset). |
+| `swh_csat_cleanup_v1` | One-time flag for the 4.2.3 removal of old satisfaction ratings from tickets that are not closed (set by `swh_run_upgrade_routine()` once the clean-up finished; deleted at uninstall and factory reset). |
 | `swh_rl_<hash>` | Rate-limit locks from `swh_is_rate_limited()`, stored as options. Deleted at uninstall. v4.1.0 Phase 7 (#367) adds two more transient families with the same prefix: `swh_rl_api_<key_id>` (per-API-key) and `swh_rl_ip_<hmac>` (per-IP) — all expire on a 60s TTL and need no explicit cleanup. |
 | `_swh_rl_<bucket>` | v4.1.0 Phase 7 (#367) `wp_options` floor for `SWH\Rest\RateLimiter` — written alongside the transient so the counter survives sites whose persistent cache evicts under memory pressure. No TTL on the option row, but the floor is window-validated on read (`now < window_start + 60`) so stale entries cannot block a fresh request. Operators on cache-less sites may see these rows accumulate slowly. Deleted at uninstall. |
+
+## Host tuning (filters)
+
+Filters that change how the plugin talks to the database or host, not settings. None has an admin screen.
+
+| Filter | Default | Effect |
+|---|---|---|
+| `swh_ticket_write_transactions` (4.2.3) | `true` | Ticket edits commit the version claim and the field writes together in one InnoDB transaction (`TicketTransaction::run()`). `false` gives the 4.2.2 claim-then-write order without a transaction: the claim first, then autocommitted writes. A write error is reported as a `500` / `server_error` on both paths; off, the writes made before the error are kept. The transaction is also skipped, whatever the filter says, when one of `postmeta`, `posts`, `term_relationships`, `term_taxonomy` is not InnoDB, when autocommit is already off or a MariaDB transaction is open, and while WordPress installs or imports. On a proxy database layer such as HyperDB or LudicrousDB, where `DATABASE()` is not the schema of these tables, the engine probe finds no rows, is never cached and costs two extra queries per write: turn the transaction off with the filter there. The engine check is cached per site in the transient `swh_tx_innodb` for a day. |
 
 ## Override pattern (wp-config constants)
 

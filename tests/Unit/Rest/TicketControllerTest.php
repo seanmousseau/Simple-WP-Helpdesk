@@ -5,25 +5,37 @@ namespace SWH\Tests\Unit\Rest;
 
 use SWH\Rest\TicketController;
 use SWH\Tests\Support\ReplyPathHarness;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use WP_REST_Response;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 2 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 2 ) . '/Support/ReplyPathHarness.php';
 
 final class TicketControllerTest extends TestCase {
 	use ReplyPathHarness;
+	use PlainTicketWrites;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		$this->load_reply_path_files();
 	}
 	protected function tearDown(): void { WP_Mock::tearDown(); }
 
 	public function test_register_routes_registers_3_routes(): void {
-		WP_Mock::userFunction( 'register_rest_route', [ 'times' => 3 ] );
+		$calls = array();
+		WP_Mock::userFunction( 'register_rest_route', [
+			'return' => function ( ...$args ) use ( &$calls ) {
+				$calls[] = $args;
+				return true;
+			},
+		] );
 		( new TicketController() )->register_routes();
+		$this->assertCount( 3, $calls );
 	}
 
 	public function test_get_item_returns_full_payload(): void {
@@ -102,6 +114,7 @@ final class TicketControllerTest extends TestCase {
 		// v4.1.0 Phase 3: PATCH path routes through swh_update_ticket_fields().
 		WP_Mock::userFunction( 'swh_update_ticket_fields', [ 'return' => [ 'ok' => true, 'errors' => [], 'applied' => [ 'status' ] ] ] );
 		WP_Mock::userFunction( 'get_current_user_id', [ 'return' => 1 ] );
+		WP_Mock::userFunction( 'update_post_meta', [ 'return' => true ] );
 
 		$req = new WP_REST_Request( 'PATCH', '/swh/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
@@ -243,6 +256,18 @@ final class TicketControllerTest extends TestCase {
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'empty_reply', $response->get_data()['error'] );
 		$this->assertSame( array(), $this->events, 'Nothing may be written or sent.' );
+	}
+
+	public function test_send_reply_over_the_limit_is_400_reply_too_long_and_does_not_claim_a_version(): void {
+		$this->fake_ticket();
+		$response = $this->send_reply( array( 'body' => str_repeat( 'a', 65536 ) ), array( 'attachments' => $this->one_file() ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'reply_too_long', $response->get_data()['error'] );
+		$this->assertStringContainsString( '64 KB', $response->get_data()['message'] );
+		$this->assertSame( 0, $this->version_bumps( 42 ), 'A refused reply must not claim the version (invariant #18).' );
+		$this->assertSame( 5, $this->post_meta[42]['_swh_version'] );
+		$this->assertSame( array(), $this->events, 'Nothing may be uploaded, written or sent.' );
 	}
 
 	public function test_drawer_file_without_text_is_accepted(): void {

@@ -18,6 +18,12 @@ const describeRefused = ( conflict ) => {
 			'You are not allowed to edit this ticket.',
 			'simple-wp-helpdesk'
 		);
+	} else if ( ! reason && conflict.error === 'server_error' ) {
+		// Older responses carry no message for a database error.
+		reason = __(
+			'The ticket could not be updated because of a database error. Try again.',
+			'simple-wp-helpdesk'
+		);
 	} else if ( ! reason ) {
 		reason = __( 'The ticket was not changed.', 'simple-wp-helpdesk' );
 	}

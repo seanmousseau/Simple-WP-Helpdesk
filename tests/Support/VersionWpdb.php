@@ -1,6 +1,6 @@
 <?php
 /**
- * A $wpdb for tests that keep post meta in an array: it understands the row-id read
+ * A $wpdb for tests that keep post meta in an array: it understands the version-row read
  * and the one UPDATE (after a plain read of the row id) TicketVersion issues and hands it to a callback.
  *
  * @package Simple_WP_Helpdesk
@@ -14,6 +14,12 @@ final class VersionWpdb {
 
 	public string $postmeta = 'wp_postmeta';
 
+	public string $posts = 'wp_posts';
+
+	public string $term_relationships = 'wp_term_relationships';
+
+	public string $term_taxonomy = 'wp_term_taxonomy';
+
 	public string $last_error = '';
 
 	/** @var array<int, string> Every statement, placeholders filled in. */
@@ -21,6 +27,9 @@ final class VersionWpdb {
 
 	/** @var callable(string): void|null Runs before a statement is applied, as another request would between this one's read and write. */
 	public $before_query = null;
+
+	/** @var callable(string): void|null Runs before every statement, at each one: lets a test see what was stored when the statement arrived. */
+	public $watch = null;
 
 	/** When true every statement fails with a database error. */
 	public bool $fails = false;
@@ -46,22 +55,40 @@ final class VersionWpdb {
 	}
 
 	/**
-	 * The canonical-row read. The fake keeps no meta_id, so the post ID stands in for it.
+	 * The version row read. The fake keeps no meta_id, so the post ID stands in for it, and the value is
+	 * the test's `get_post_meta()` answer for the ticket (1 when the test keeps none, or a value that is not a positive integer).
 	 *
-	 * @return string|null
+	 * @return array<int, object>|null
 	 */
-	public function get_var( string $sql ) {
+	public function get_results( string $sql ) {
 		$this->queries[]  = $sql;
 		$this->last_error = '';
 		if ( $this->fails ) {
 			$this->last_error = 'forced failure';
 			return null;
 		}
-		if ( 1 !== preg_match( "/^SELECT MIN\( meta_id \) FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version'\$/", $sql, $m ) ) {
+		if ( 1 !== preg_match( "/^SELECT meta_id, meta_value FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version' ORDER BY meta_id ASC LIMIT 2\$/", $sql, $m ) ) {
 			$this->last_error = 'unexpected statement';
 			return null;
 		}
-		return $m[1];
+		$value = function_exists( 'get_post_meta' ) ? get_post_meta( (int) $m[1], '_swh_version', true ) : '';
+		return array( (object) array( 'meta_id' => $m[1], 'meta_value' => is_scalar( $value ) && 1 === preg_match( '/\A[1-9][0-9]*\z/', (string) $value ) ? (string) $value : '1' ) );
+	}
+
+	/**
+	 * The read TicketTransaction makes after the writes: the claimed row, with the value the store holds now.
+	 *
+	 * @return object|null
+	 */
+	public function get_row( string $sql ) {
+		$this->queries[]  = $sql;
+		$this->last_error = '';
+		if ( 1 !== preg_match( "/^SELECT meta_id, meta_value FROM \S+ WHERE post_id = (\d+) AND meta_key = '_swh_version' ORDER BY meta_id ASC LIMIT 1\$/", $sql, $m ) ) {
+			$this->last_error = 'unexpected statement';
+			return null;
+		}
+		$value = function_exists( 'get_post_meta' ) ? get_post_meta( (int) $m[1], '_swh_version', true ) : '';
+		return (object) array( 'meta_id' => $m[1], 'meta_value' => is_scalar( $value ) ? (string) $value : '1' );
 	}
 
 	/** @return int|false Rows changed. */
@@ -71,11 +98,17 @@ final class VersionWpdb {
 			$this->before_query = null; // One shot: the interloper acts once.
 			$hook( $sql );
 		}
+		if ( is_callable( $this->watch ) ) {
+			( $this->watch )( $sql );
+		}
 		$this->queries[]  = $sql;
 		$this->last_error = '';
 		if ( $this->fails ) {
 			$this->last_error = 'forced failure';
 			return false;
+		}
+		if ( in_array( $sql, array( 'SET autocommit = 0', 'SET autocommit = 1', 'COMMIT', 'ROLLBACK' ), true ) ) {
+			return 0; // TicketTransaction's statements: recorded in $queries, nothing to apply.
 		}
 		if ( 1 !== preg_match( "/^UPDATE \S+ SET meta_value = meta_value \+ 1 WHERE meta_id = (\d+)(?: AND meta_value = '(.*)')?\$/", $sql, $m ) ) {
 			$this->last_error = 'unexpected statement';

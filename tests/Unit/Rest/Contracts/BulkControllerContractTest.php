@@ -11,16 +11,22 @@ namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\BulkController;
 use SWH\Tests\Support\VersionWpdb;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 3 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class BulkControllerContractTest extends TestCase {
+	use PlainTicketWrites;
+
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 	}
 
@@ -160,6 +166,44 @@ final class BulkControllerContractTest extends TestCase {
 			'error',
 			$conflict,
 			'pure version conflict entries must NOT carry an `error` key — that distinguishes them from auth/not-found conflicts'
+		);
+	}
+
+	public function test_a_database_error_entry_is_server_error_with_a_message(): void {
+		// A database error while claiming is neither a stale version nor a refusal of a value:
+		// the entry carries `error` = server_error and a `message` the inbox can show as it is.
+		$this->claim_db( 0 );
+		$GLOBALS['wpdb']->fails = true;
+		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
+		WP_Mock::userFunction(
+			'get_post',
+			array(
+				'args'   => array( 8 ),
+				'return' => (object) array(
+					'ID'        => 8,
+					'post_type' => 'helpdesk_ticket',
+				),
+			)
+		);
+		WP_Mock::userFunction( 'get_post_meta', array( 'return' => '10' ) );
+
+		$req = new WP_REST_Request( 'POST', '/swh/v1/bulk-action' );
+		$req->set_param( 'action', 'change_status' );
+		$req->set_param( 'ticket_ids', array( 8 ) );
+		$req->set_param( 'version_map', array( 8 => 10 ) );
+		$req->set_param( 'params', array() );
+
+		$prev_log = ini_set( 'error_log', '/dev/null' );
+		$data     = (array) ( new BulkController() )->bulk_action( $req )->get_data();
+		ini_set( 'error_log', (string) $prev_log );
+
+		$this->assertCount( 1, $data['conflicts'] );
+		$conflict = $data['conflicts'][0];
+		$this->assertSame( 'server_error', $conflict['error'] );
+		$this->assertArrayHasKey( 'message', $conflict, 'a server_error entry carries a message' );
+		$this->assertSame(
+			'The ticket could not be updated because of a database error. Try again.',
+			$conflict['message']
 		);
 	}
 }

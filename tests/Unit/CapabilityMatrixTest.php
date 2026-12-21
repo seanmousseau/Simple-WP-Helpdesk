@@ -59,6 +59,7 @@ final class CapabilityMatrixTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'admin/class-ticket-list.php';
 
+		WP_Mock::userFunction( 'get_post_status', array( 'return' => 'publish' ) );
 		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
 		WP_Mock::userFunction( 'esc_html__', array( 'return_arg' => 0 ) );
 

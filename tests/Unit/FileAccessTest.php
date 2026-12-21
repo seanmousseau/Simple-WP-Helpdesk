@@ -36,13 +36,24 @@ final class FileAccessTest extends TestCase {
 	/** @var array<int, array<string, mixed>> Comment ID => comment meta, for the original-name lookup. */
 	private array $comment_meta = array();
 
+	/** @var array<int,int> Comment ID => the ticket it belongs to, for the comments made by reply(). */
+	private array $comment_ticket = array();
+
 	/** @var mixed The $wpdb global before the test; null when there was none. */
 	private $saved_wpdb;
 
 	private string $saved_error_log = '';
 
+	/** Uploads folder that wp_get_upload_dir() reports now (the main site's inside switch_to_blog). */
+	private string $uploads_in_use = '';
+
+	private string $main_uploads = '';
+
+	private bool $multisite = false;
+
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once __DIR__ . '/_csat_absint_stub.php';
 		foreach ( array( 'helpers', 'deprecations', 'class-ticket' ) as $file ) {
 			require_once SWH_PLUGIN_DIR . "includes/$file.php";
 		}
@@ -51,12 +62,16 @@ final class FileAccessTest extends TestCase {
 		$GLOBALS['wpdb']  = $this->db;
 		$this->uploads   = sys_get_temp_dir() . '/swh-fileaccess-' . getmypid();
 		mkdir( $this->uploads . '/swh-helpdesk', 0755, true );
+		$this->uploads_in_use = $this->uploads;
+		$this->main_uploads   = $this->uploads . '-main';
+		$this->multisite      = false;
 		$this->staff      = false;
 		$this->token_days = 90;
 		$this->restricted = false;
 		$this->assignees  = array();
 		$this->meta         = array();
-		$this->comment_meta = array();
+		$this->comment_meta   = array();
+		$this->comment_ticket = array();
 
 		$stubs = array(
 			'get_post'            => function ( $id ) {
@@ -84,12 +99,29 @@ final class FileAccessTest extends TestCase {
 			'get_post_field'      => fn( $f, $id ) => 0,
 			'maybe_unserialize'   => fn( $v ) => is_string( $v ) && preg_match( '/^a:.*\}$/s', $v ) ? @unserialize( $v ) : $v,
 			'wp_get_upload_dir'   => fn() => array(
-				'basedir' => $this->uploads,
+				'basedir' => $this->uploads_in_use,
 				'baseurl' => 'https://example.com/up',
 			),
 			'trailingslashit'     => fn( $s ) => rtrim( $s, '/' ) . '/',
+			'is_multisite'        => fn() => $this->multisite,
+			'is_main_site'        => fn() => ! $this->multisite,
+			'get_current_blog_id' => fn() => 2,
+			'switch_to_blog'      => function ( $id ) {
+				$this->uploads_in_use = $this->main_uploads;
+				return true;
+			},
+			'restore_current_blog' => function () {
+				$this->uploads_in_use = $this->uploads;
+				return true;
+			},
 			'__'                  => fn( $s ) => $s,
-			'get_comments'        => fn( $args = array() ) => array_keys( array_filter( $this->comment_meta, fn( $m ) => isset( $m['_swh_reply_orignames'] ) ) ),
+			'get_comments'        => fn( $args = array() ) => array_keys(
+				array_filter(
+					$this->comment_meta,
+					fn( $m, $id ) => isset( $m['_swh_reply_orignames'] ) && ( $this->comment_ticket[ $id ] ?? ( $args['post_id'] ?? 0 ) ) === ( $args['post_id'] ?? 0 ),
+					ARRAY_FILTER_USE_BOTH
+				)
+			),
 			'get_comment_meta'    => fn( $id, $key = '', $single = false ) => $this->comment_meta[ $id ][ $key ] ?? '',
 		);
 		foreach ( $stubs as $name => $fn ) {
@@ -97,6 +129,7 @@ final class FileAccessTest extends TestCase {
 		}
 		$this->saved_error_log = (string) ini_get( 'error_log' );
 		ini_set( 'error_log', $this->uploads . '.log' );
+		swh_file_search_dirs( true );
 	}
 
 	protected function tearDown(): void {
@@ -113,6 +146,135 @@ final class FileAccessTest extends TestCase {
 		@rmdir( $this->uploads . '/swh-helpdesk' );
 		@rmdir( $this->uploads );
 		@unlink( $this->uploads . '.log' );
+		$this->remove_tree( $this->main_uploads );
+		$this->remove_tree( WP_CONTENT_DIR );
+		$this->remove_tree( $this->uploads . '-outside' );
+	}
+
+	private function remove_tree( string $dir ): void {
+		if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+			return;
+		}
+		foreach ( scandir( $dir ) ?: array() as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$path = $dir . '/' . $entry;
+			is_dir( $path ) && ! is_link( $path ) ? $this->remove_tree( $path ) : unlink( $path );
+		}
+		rmdir( $dir );
+	}
+
+	private function put( string $uploads, string $name, string $content ): string {
+		is_dir( $uploads . '/swh-helpdesk' ) || mkdir( $uploads . '/swh-helpdesk', 0755, true );
+		file_put_contents( $uploads . '/swh-helpdesk/' . $name, $content );
+		return (string) realpath( $uploads . '/swh-helpdesk/' . $name );
+	}
+
+	private function allowed_ticket(): void {
+		$this->ticket( 5, 'tok', array( '_ticket_attachments' => array( 'https://example.com/up/swh-helpdesk/old.txt' ) ) );
+	}
+
+	public function test_a_file_left_in_the_default_uploads_folder_is_found_after_the_uploads_folder_was_renamed(): void {
+		$real = $this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'x' );
+		$this->allowed_ticket();
+		swh_file_search_dirs( true );
+		$r = swh_resolve_file_request( 5, 'old.txt', 'tok' );
+		$this->assertSame( 200, $r['status'] );
+		$this->assertSame( $real, $r['path'] );
+	}
+
+	public function test_a_file_in_the_main_site_folder_is_not_found_for_a_subsite(): void {
+		$this->put( $this->main_uploads, 'old.txt', 'x' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'y' );
+		$this->allowed_ticket();
+		$this->multisite = true;
+		swh_file_search_dirs( true );
+		$r = swh_resolve_file_request( 5, 'old.txt', 'tok' );
+		$this->assertSame( 404, $r['status'], 'another site\'s folder is never searched' );
+		$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/swh-helpdesk/old.txt' ), 'and nothing there can be deleted' );
+		$this->assertSame( '', swh_file_fingerprint( 'old.txt' ) );
+		$this->assertFileExists( $this->main_uploads . '/swh-helpdesk/old.txt' );
+	}
+
+	public function test_a_subsite_still_finds_its_files_in_blogs_dir(): void {
+		$real = $this->put( WP_CONTENT_DIR . '/blogs.dir/2/files', 'old.txt', 'x' );
+		$this->multisite = true;
+		swh_file_search_dirs( true );
+		$this->assertSame( $real, swh_locate_plugin_file( 'old.txt' ) );
+		$this->assertSame( array( (string) realpath( $this->uploads ), (string) realpath( WP_CONTENT_DIR . '/blogs.dir/2/files' ) ), swh_file_search_dirs() );
+	}
+
+	public function test_the_search_list_drops_duplicates_and_missing_folders(): void {
+		\WP_Mock::onFilter( 'swh_file_search_dirs' )->with( array( $this->uploads ) )->reply(
+			array( $this->uploads, $this->uploads . '/../' . basename( $this->uploads ), $this->uploads . '/swh-helpdesk/..', $this->uploads . '-nowhere', '', 7 )
+		);
+		$this->assertSame( array( (string) realpath( $this->uploads ) ), swh_file_search_dirs( true ) );
+	}
+
+	public function test_a_path_with_dot_dot_is_never_resolved_to_a_file(): void {
+		$this->put( $this->uploads, 'a.txt', 'x' );
+		file_put_contents( $this->uploads . '/media.jpg', 'm' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'b.txt', 'x' );
+		file_put_contents( WP_CONTENT_DIR . '/uploads/media.jpg', 'm' );
+		swh_file_search_dirs( true );
+		foreach ( array( 'swh-helpdesk/../media.jpg', 'swh-helpdesk/..\\media.jpg', '../up/media.jpg', 'x/../media.jpg' ) as $rel ) {
+			$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/' . $rel ), $rel );
+		}
+		$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/swh-helpdesk/../media.jpg' ) );
+		// A plugin file is found in a fallback folder; a Media Library file only in the current one.
+		$this->assertSame( 'swh-helpdesk/b.txt', swh_resolve_upload_url( 'https://example.com/up/swh-helpdesk/b.txt' )['name'] ?? null );
+		$this->assertSame( 'media.jpg', swh_resolve_upload_url( 'https://example.com/up/media.jpg' )['name'] ?? null );
+		unlink( $this->uploads . '/media.jpg' );
+		$this->assertNull( swh_resolve_upload_url( 'https://example.com/up/media.jpg' ), 'a fallback folder is not searched for a Media Library file' );
+	}
+
+	public function test_a_swh_helpdesk_folder_that_is_a_link_serves_its_own_files_but_not_a_link_out_of_it(): void {
+		$target = $this->uploads . '-outside/store';
+		mkdir( $target, 0755, true );
+		file_put_contents( $target . '/in.txt', 'in' );
+		file_put_contents( $this->uploads . '-outside/secret.txt', 'secret' );
+		symlink( $target . '/../secret.txt', $target . '/leak.txt' );
+		mkdir( WP_CONTENT_DIR . '/uploads', 0755, true );
+		symlink( $target, WP_CONTENT_DIR . '/uploads/swh-helpdesk' );
+		swh_file_search_dirs( true );
+		$this->assertSame( (string) realpath( $target . '/in.txt' ), swh_locate_plugin_file( 'in.txt' ) );
+		$this->assertSame( '', swh_locate_plugin_file( 'leak.txt' ), 'a link out of the linked folder is refused' );
+	}
+
+	public function test_the_current_folder_wins_when_the_name_exists_in_both(): void {
+		$current = $this->put( $this->uploads, 'old.txt', 'new' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'old' );
+		swh_file_search_dirs( true );
+		$this->assertSame( $current, swh_locate_plugin_file( 'old.txt' ) );
+	}
+
+	public function test_a_file_that_is_a_symlink_out_of_the_tree_is_refused_and_the_fallback_is_not_used(): void {
+		$outside = $this->uploads . '-outside';
+		mkdir( $outside, 0755, true );
+		file_put_contents( $outside . '/secret.txt', 'secret' );
+		// The current folder has a link to a file outside the tree; the fallback has a real copy.
+		symlink( $outside . '/secret.txt', $this->uploads . '/swh-helpdesk/old.txt' );
+		$this->put( WP_CONTENT_DIR . '/uploads', 'old.txt', 'copy' );
+		swh_file_search_dirs( true );
+		// The link exists, so the fallback is not consulted (and the link is refused).
+		$this->assertSame( '', swh_locate_plugin_file( 'old.txt' ) );
+	}
+
+	public function test_a_name_that_is_not_a_bare_file_name_is_never_located(): void {
+		$this->put( $this->uploads, 'a.txt', 'x' );
+		foreach ( array( '', '.', '..', '../a.txt', 'sub/a.txt', 'sub\\a.txt', "a.txt\0" ) as $name ) {
+			$this->assertSame( '', swh_locate_plugin_file( $name ), json_encode( $name ) );
+		}
+	}
+
+	public function test_the_filter_can_add_a_folder(): void {
+		$extra = $this->uploads . '-extra';
+		$real  = $this->put( $extra, 'old.txt', 'x' );
+		\WP_Mock::onFilter( 'swh_file_search_dirs' )->with( array( $this->uploads, WP_CONTENT_DIR . '/uploads' ) )->reply( array( $this->uploads, $extra ) );
+		swh_file_search_dirs( true );
+		$this->assertSame( $real, swh_locate_plugin_file( 'old.txt' ) );
+		$this->remove_tree( $extra );
 	}
 
 	private function ticket( int $id, string $token = 'tok', array $meta = array() ): void {
@@ -127,6 +289,7 @@ final class FileAccessTest extends TestCase {
 
 	/** @param mixed $files Stored value of the reply's attachment key. */
 	private function reply( int $ticket, int $comment, $files, bool $internal = false, string $key = '_attachments', string $type = 'helpdesk_reply' ): void {
+		$this->comment_ticket[ $comment ] = $ticket;
 		$this->db->run( 'INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_type, comment_approved) VALUES (?, ?, ?, ?)', array( $comment, $ticket, $type, '1' ) );
 		$this->db->run( 'INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (?, ?, ?)', array( $comment, $key, is_array( $files ) ? serialize( $files ) : $files ) );
 		if ( $internal ) {
@@ -422,6 +585,39 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 404, $this->request( 1, 'other.pdf', 'src' )['status'] );
 	}
 
+	public function test_a_merged_source_link_offers_the_original_name_from_the_target_ticket_map(): void {
+		$this->merged_pair();
+		$this->meta[22]['_swh_attachment_orignames'] = array( $this->url( 'a.pdf' ) => 'Ünique report.txt' );
+		$this->assertSame( 'Ünique report.txt', swh_original_file_name( 1, 'a.pdf' ) );
+		$this->assertSame( 'Ünique report.txt', swh_original_file_name( 22, 'a.pdf' ) );
+		$this->assertSame( '', swh_original_file_name( 1, 'other.pdf' ), 'Only a file the source has a grant for.' );
+	}
+
+	public function test_a_merged_source_link_offers_the_original_name_of_a_moved_reply_file(): void {
+		$this->merged_pair();
+		$this->comment_meta[30] = array( '_swh_reply_orignames' => array( $this->url( 'r.pdf' ) => 'Moved reply.pdf' ) );
+		$this->assertSame( 'Moved reply.pdf', swh_original_file_name( 1, 'r.pdf' ) );
+	}
+
+	public function test_a_merged_source_link_never_offers_the_label_of_an_internal_note_of_the_target(): void {
+		$this->merged_pair();
+		$this->reply( 22, 31, array(), true );
+		$this->comment_meta[31] = array(
+			'_swh_reply_orignames' => array( $this->url( 'r.pdf' ) => 'Secret note name.pdf' ),
+			'_is_internal_note'    => '1',
+		);
+		$this->assertSame( '', swh_original_file_name( 1, 'r.pdf' ), 'A client gets no label from an internal note of the target.' );
+		$this->assertSame( 'Secret note name.pdf', swh_original_file_name( 1, 'r.pdf', true ), 'Staff keep it.' );
+	}
+
+	public function test_a_ticket_without_a_grant_does_not_search_the_chain(): void {
+		$this->file( 'a.pdf' );
+		$this->ticket( 1, 'src', array( '_swh_merged_into' => array( 22 ) ) );
+		$this->ticket( 22, 'tgt', array( '_ticket_attachments' => array( $this->url( 'a.pdf' ) ) ) );
+		$this->meta[22]['_swh_attachment_orignames'] = array( $this->url( 'a.pdf' ) => 'Target name.pdf' );
+		$this->assertSame( '', swh_original_file_name( 1, 'a.pdf' ) );
+	}
+
 	public function test_internal_note_on_the_target_with_the_same_file_name_grants_nothing(): void {
 		$this->file( 'n.pdf' );
 		$this->ticket(
@@ -599,7 +795,11 @@ final class FileAccessTest extends TestCase {
 		$this->assertSame( 404, $this->request( 4, 'a.pdf', 'td' )['status'] );
 	}
 
-	public function test_a_deleted_name_is_not_issued_again(): void {
+	/**
+	 * A deleted name is not reserved: the random suffix makes a repeat of it improbable (2^-64),
+	 * not impossible. The guard is probabilistic, not absolute.
+	 */
+	public function test_a_random_suffix_keeps_an_old_link_from_opening_a_newer_file(): void {
 		$dir   = $this->uploads . '/swh-helpdesk';
 		$first = swh_unique_upload_name( $dir, 'a.pdf', '.pdf' );
 		$this->file( $first );

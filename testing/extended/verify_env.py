@@ -15,8 +15,12 @@ and exits non-zero with a clear diagnostic on the first failure.
 
 Usage:
 
-    set -a; source ~/.claude/dev-secrets.env; set +a
-    python testing/extended/verify_env.py
+    bao-env secret/dev/wordpress-testing -- bao-env secret/dev/mail -- \\
+        python testing/extended/verify_env.py
+
+    The loader (testing/scripts/env_loader.py) also reads testing/.env, .env and
+    ~/.claude/dev-secrets.env, and maps OpenBao field names (USER, PASS, ...) onto
+    the WP_TESTING_* names, so aliased secrets are not reported as missing.
 
 Exit codes:
     0  All checks pass.
@@ -37,7 +41,9 @@ from typing import Optional
 
 import paramiko
 
-from _ssh import ssh_run
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from env_loader import load_env  # noqa: E402
+from _ssh import ssh_run  # noqa: E402
 
 # All variables the extended-test scripts read from the environment.
 REQUIRED_VARS = [
@@ -229,6 +235,7 @@ def check_smtp() -> Optional[str]:
 
 
 def main() -> int:
+    load_env()
     if not SECRETS_FILE.is_file():
         print(style(f"✗ {SECRETS_FILE} not found — can't verify lengths.", "yellow"))
         # Not fatal — env may have come from elsewhere.

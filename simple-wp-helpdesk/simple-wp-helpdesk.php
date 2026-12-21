@@ -2,12 +2,14 @@
 /**
  * Plugin Name: Simple WP Helpdesk
  * Description: A comprehensive helpdesk system with auto-close, custom templates, multi-file attachments, internal notes, anti-spam, deep uninstallation cleanup, and GitHub auto-updates.
- * Version: 4.2.2
+ * Version: 4.2.3
  * Requires at least: 6.0
  * Requires PHP: 8.0
  * Text Domain: simple-wp-helpdesk
  * Author: Sean Mousseau
  * Author URI: https://github.com/seanmousseau/Simple-WP-Helpdesk
+ * License: AGPL-3.0-or-later
+ * License URI: https://www.gnu.org/licenses/agpl-3.0.html
  *
  * @package Simple_WP_Helpdesk
  */
@@ -16,10 +18,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SWH_VERSION', '4.2.2' );
+define( 'SWH_VERSION', '4.2.3' );
 define( 'SWH_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SWH_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'SWH_PLUGIN_FILE', __FILE__ );
+
+// Longest reply or note body, in bytes: the size of the MySQL TEXT column that holds a comment. Not filterable.
+define( 'SWH_REPLY_MAX_BYTES', 65535 );
 
 // Bundled brand assets (served locally — no CDN dependency).
 define( 'SWH_ICON_1X', SWH_PLUGIN_URL . 'assets/icon-128x128.png' );
@@ -47,6 +52,7 @@ require_once SWH_PLUGIN_DIR . 'includes/theme-violet.php';
 // /wp-json/ calls where is_admin() is false, so guarding these behind
 // is_admin() means the routes never register and every endpoint 404s.
 require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
 // Outbound webhooks (v4.2): subscriptions, event body, request signing. Not admin-only:
 // deliveries are built and sent from front-end, REST and cron requests.
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Subscriptions.php';
@@ -123,6 +129,7 @@ if ( is_admin() ) {
 	require_once SWH_PLUGIN_DIR . 'admin/class-reporting.php';
 	require_once SWH_PLUGIN_DIR . 'admin/class-reporting-ui.php';
 	require_once SWH_PLUGIN_DIR . 'admin/class-plugin-action-links.php';
+	require_once SWH_PLUGIN_DIR . 'admin/class-site-health.php'; // v4.2.3 — damaged attachment lists in Site Health.
 }
 
 // Frontend includes.
@@ -139,6 +146,9 @@ add_action(
 	},
 	5
 );
+
+// Every new helpdesk ticket starts at version 1, whatever created it (4.2.3, #630).
+add_action( 'wp_insert_post', array( \SWH\Concurrency\TicketVersion::class, 'seed_new_ticket' ), 10, 3 );
 
 // Lifecycle hooks (must reference main plugin __FILE__).
 /** Runs on plugin activation: schedules cron events, registers CPT, seeds defaults. */
@@ -280,7 +290,7 @@ function swh_ajax_merge_ticket() {
 		wp_send_json_error( array( 'message' => __( 'Invalid ticket IDs.', 'simple-wp-helpdesk' ) ) );
 	}
 	if ( ! swh_merge_tickets( $source_id, $target_id ) ) {
-		wp_send_json_error( array( 'message' => __( 'Merge failed. Nothing was moved. Check that both tickets exist, then try again.', 'simple-wp-helpdesk' ) ) );
+		wp_send_json_error( array( 'message' => __( 'Merge failed. Check that both tickets exist, then try again. Running the merge again finishes any part that was left.', 'simple-wp-helpdesk' ) ) );
 	}
 	wp_send_json_success( array( 'message' => __( 'Tickets merged successfully.', 'simple-wp-helpdesk' ) ) );
 }

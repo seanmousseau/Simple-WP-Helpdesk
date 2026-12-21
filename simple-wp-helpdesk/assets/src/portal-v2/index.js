@@ -11,7 +11,13 @@
 
 import './style.scss';
 
-const createBubble = ( text, kind, timeLabel ) => {
+const createBubble = (
+	text,
+	kind,
+	timeLabel,
+	files = [],
+	downloadLabel = 'Download %s'
+) => {
 	const article = document.createElement( 'article' );
 	article.className = `swh-msg swh-msg-${ kind }`;
 	// Mirror the PHP template's data-message-author hook so E2E selectors
@@ -27,6 +33,24 @@ const createBubble = ( text, kind, timeLabel ) => {
 	meta.className = 'swh-msg-meta';
 	meta.textContent = timeLabel;
 	article.appendChild( bubble );
+	if ( Array.isArray( files ) && files.length > 0 ) {
+		const list = document.createElement( 'ul' );
+		list.className = 'swh-msg-files';
+		files.forEach( ( file ) => {
+			const item = document.createElement( 'li' );
+			const link = document.createElement( 'a' );
+			link.className = 'swh-msg-file';
+			link.href = file.url;
+			link.setAttribute(
+				'aria-label',
+				downloadLabel.replace( '%s', () => file.name )
+			);
+			link.textContent = file.name;
+			item.appendChild( link );
+			list.appendChild( item );
+		} );
+		article.appendChild( list );
+	}
 	article.appendChild( meta );
 	return article;
 };
@@ -62,7 +86,10 @@ const appendHiddenField = ( form, name, value ) => {
 const runMenuAction = ( root, action ) => {
 	const ticketId = root.querySelector( 'input[name="ticket_id"]' )?.value;
 	const token = root.querySelector( 'input[name="token"]' )?.value;
-	const composer = root.querySelector( '.swh-portal-v2-composer' );
+	// A Closed ticket has the notice form and no composer; both carry the same fields.
+	const composer = root.querySelector(
+		'.swh-portal-v2-composer, .swh-portal-v2-closed'
+	);
 	// getAttribute() — composer.action is shadowed by <input name="action">.
 	const actionURL = composer?.getAttribute( 'action' );
 	const nonceField = composer?.querySelector(
@@ -287,7 +314,9 @@ const init = () => {
 			const bubble = createBubble(
 				result.data?.body || text,
 				'customer',
-				'just now'
+				'just now',
+				result.data?.files,
+				form.dataset.downloadLabel || undefined
 			);
 			bubble.classList.add( 'swh-msg-sent' );
 			thread.appendChild( bubble );

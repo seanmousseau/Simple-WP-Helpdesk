@@ -158,8 +158,7 @@ final class RepliesController extends WP_REST_Controller {
 				continue;
 			}
 			if ( ! $can_see_internal ) {
-				$flag = self::comment_meta_value( (int) $c->comment_ID, '_is_internal_note' );
-				if ( '1' === $flag ) {
+				if ( \swh_is_internal_note_flag( \get_comment_meta( (int) $c->comment_ID, '_is_internal_note', true ) ) ) {
 					continue;
 				}
 			}
@@ -204,7 +203,7 @@ final class RepliesController extends WP_REST_Controller {
 		) {
 			return $not_found();
 		}
-		if ( '1' === self::comment_meta_value( $reply_id, '_is_internal_note' ) && ! $this->caller_has_write_scope( $request ) ) {
+		if ( \swh_is_internal_note_flag( \get_comment_meta( $reply_id, '_is_internal_note', true ) ) && ! $this->caller_has_write_scope( $request ) ) {
 			return $not_found();
 		}
 
@@ -412,22 +411,11 @@ final class RepliesController extends WP_REST_Controller {
 		return $post;
 	}
 
-	/**
-	 * Single-value comment meta accessor.
-	 *
-	 * @param int    $comment_id Comment ID.
-	 * @param string $key        Meta key.
-	 */
-	private static function comment_meta_value( int $comment_id, string $key ): string {
-		$v = \get_comment_meta( $comment_id, $key, true );
-		return is_scalar( $v ) ? (string) $v : '';
-	}
-
-	/**
-	 * Wrapper around `get_comment()` returning a WP_Comment or null.
-	 *
-	 * @param int $comment_id Comment ID.
-	 */
+		/**
+		 * Wrapper around `get_comment()` returning a WP_Comment or null.
+		 *
+		 * @param int $comment_id Comment ID.
+		 */
 	private static function resolve_comment( int $comment_id ): ?WP_Comment {
 		$c = \get_comment( $comment_id );
 		return $c instanceof WP_Comment ? $c : null;

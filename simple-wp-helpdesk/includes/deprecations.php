@@ -56,5 +56,5 @@ function swh_apply_deprecated_filter( $hook, $args, $version, $replacement = '',
  */
 function swh_do_deprecated_action( $hook, $args, $version, $replacement = '', $message = '' ) {
 	$msg = '' !== $message ? $message : sprintf( 'Use %s instead.', '' !== $replacement ? $replacement : 'the documented replacement' );
-	do_action_deprecated( $hook, $args, "SWH $version", $replacement, $msg );
+	do_action_deprecated( $hook, array_values( $args ), "SWH $version", $replacement, $msg );
 }

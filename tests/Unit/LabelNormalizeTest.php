@@ -36,6 +36,8 @@ final class LabelNormalizeTest extends TestCase {
 			'cyrillic'           => array( 'В Работе', 'в_работе' ),
 			'german'             => array( 'Überfällig', 'überfällig' ),
 			'french'             => array( 'Élevée', 'élevée' ),
+			'greek capitals ending in sigma' => array( 'ΚΛΕΙΣΤΟΣ', 'κλειστοσ' ),
+			'both sigma forms in one label' => array( 'ΣΤΟΣ  ß-ΚΛΕΙΣΤΟΣ', 'στοσ_ß_κλειστοσ' ),
 			'empty'              => array( '', '' ),
 			'invalid utf-8'      => array( "clos\xE9d", '' ),
 		);
@@ -46,16 +48,19 @@ final class LabelNormalizeTest extends TestCase {
 		$this->assertSame( $expected, swh_normalize_label( $label ) );
 	}
 
+	public function test_final_sigma_forms_normalise_alike(): void {
+		$this->assertSame( swh_normalize_label( 'ΚΛΕΙΣΤΟΣ' ), swh_normalize_label( 'κλειστος' ) );
+		$this->assertSame( swh_normalize_label( 'κλειστος' ), swh_normalize_label( 'κλειστοσ' ) );
+	}
+
 	/** @dataProvider cases */
 	public function test_the_api_key_is_the_normalised_label( string $label, string $expected ): void {
 		$m = new ReflectionMethod( TicketController::class, 'label_to_key' );
-		$m->setAccessible( true );
 		$this->assertSame( $expected, $m->invoke( null, $label ) );
 	}
 
 	public function test_keys_for_the_default_english_labels_are_unchanged(): void {
 		$m = new ReflectionMethod( TicketController::class, 'label_to_key' );
-		$m->setAccessible( true );
 		$keys = array();
 		foreach ( array( 'Open', 'In Progress', 'Resolved', 'Closed', 'Low', 'Medium', 'High' ) as $label ) {
 			$keys[] = $m->invoke( null, $label );

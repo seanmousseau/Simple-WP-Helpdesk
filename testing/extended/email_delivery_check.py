@@ -25,6 +25,10 @@ Usage:
         --to "$WP_TESTING_TECH_EMAIL_1" \\
         --subject-contains "assigned"
 
+Note (4.2.3): Settings -> Email Templates "Send Test Email" has a template picker, so any of
+the 16 emails can be sent to the admin address and checked here, e.g. pass
+--subject-contains "Your Open Tickets" for the lookup template.
+
 Exit codes:
     0  PASS (matching message arrived within timeout)
     1  FAIL (timeout — no matching message)
@@ -54,6 +58,9 @@ from email.header import decode_header, make_header
 from email.message import Message
 from typing import Optional
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from env_loader import env  # noqa: E402
+
 
 def _decoded_subject(msg: Message) -> str:
     """Subject header with MIME encoded-word segments decoded.
@@ -69,15 +76,6 @@ def _decoded_subject(msg: Message) -> str:
         return str(make_header(decode_header(raw)))
     except Exception:  # pragma: no cover — defensive
         return raw
-
-
-def env(name: str, default: Optional[str] = None) -> str:
-    val = os.environ.get(name, default)
-    if val is None or val == "":
-        print(f"ERROR: env var {name} is not set. Source ~/.claude/dev-secrets.env first.",
-              file=sys.stderr)
-        sys.exit(2)
-    return val
 
 
 def connect_imap(host: str, port: int, user: str, password: str) -> imaplib.IMAP4_SSL:

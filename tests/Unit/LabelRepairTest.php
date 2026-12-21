@@ -3,7 +3,7 @@
  * One-time repair of statuses and priorities that were stored as tokens (I7).
  *
  * The fake database applies the statements with MySQL's rules that matter here:
- * BINARY comparison is exact and case-sensitive. The SQL itself is also run once
+ * CAST( ... AS BINARY ) comparison is exact and case-sensitive. The SQL itself is also run once
  * against the real MySQL of the test stack (see the report).
  *
  * @package Simple_WP_Helpdesk
@@ -99,7 +99,7 @@ final class LabelRepairTest extends TestCase {
 				$this->last_error = '';
 				$q                = $this->quoted( $sql );
 				$is_ticket        = fn( int $id ) => 'helpdesk_ticket' === ( $this->t->posts[ $id ] ?? '' );
-				if ( str_starts_with( $sql, 'SELECT DISTINCT BINARY' ) ) {
+				if ( str_starts_with( $sql, 'SELECT DISTINCT CAST( m.meta_value AS BINARY )' ) ) {
 					$key = $q[ count( $q ) - 1 ];
 					foreach ( $this->t->rows as $r ) {
 						if ( $r[1] === $key && $is_ticket( $r[0] ) ) {
@@ -172,6 +172,8 @@ final class LabelRepairTest extends TestCase {
 			)
 		);
 		WP_Mock::userFunction( 'wp_next_scheduled', array( 'return' => 1 ) );
+		WP_Mock::userFunction( 'wp_clear_scheduled_hook', array( 'return' => 0 ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => true ) );
 		WP_Mock::userFunction( 'wp_mail', array( 'return' => $this->fail_mail() ) );
 	}
 
@@ -342,6 +344,12 @@ final class LabelRepairTest extends TestCase {
 		$this->assertSame( 'Closed', $this->value( 1 ) );
 	}
 
+	public function test_uninstall_and_factory_reset_remove_the_csat_cleanup_flag(): void {
+		$this->options->seed( 'swh_csat_cleanup_v1', '1' );
+		swh_delete_all_settings();
+		$this->assertArrayNotHasKey( 'swh_csat_cleanup_v1', $this->options->options );
+	}
+
 	public function test_uninstall_and_factory_reset_remove_the_flag(): void {
 		$this->options->seed( 'swh_labels_repaired_v1', '1' );
 		swh_delete_all_settings();
@@ -364,6 +372,13 @@ final class LabelRepairTest extends TestCase {
 		$this->assertSame( 'Élevée', $this->value( 2, '_ticket_priority' ) );
 		$this->assertSame( 'Überfällig', $this->value( 3 ) );
 		$this->assertSame( 'В работе', $this->value( 4 ), 'Runs of separators count as one.' );
+	}
+
+	public function test_a_stored_capital_greek_label_is_repaired_to_the_configured_lower_case_one(): void {
+		$this->options->seed( 'swh_ticket_statuses', 'Ανοιχτό, κλειστος' );
+		$this->ticket( 1, 'ΚΛΕΙΣΤΟΣ' );
+		swh_run_upgrade_routine();
+		$this->assertSame( 'κλειστος', $this->value( 1 ) );
 	}
 
 	public function test_two_labels_that_normalise_alike_leave_the_value_alone(): void {

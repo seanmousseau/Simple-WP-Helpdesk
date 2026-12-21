@@ -110,7 +110,14 @@ final class ApiReferencePage {
 					Redoc.init( el.getAttribute( 'data-spec-url' ), {
 						hideDownloadButton: false,
 						scrollYOffset: 32,
-						theme: { colors: { primary: { main: '#2271b1' } } }
+						theme: {
+							colors: { primary: { main: '#2271b1' } },
+							typography: {
+								fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+								headings: { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
+								code: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }
+							}
+						}
 					}, el );
 				} );
 			</script>

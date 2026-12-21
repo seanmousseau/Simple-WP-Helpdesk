@@ -96,6 +96,7 @@ final class TicketAccessTest extends TestCase {
 		WP_Mock::userFunction( 'get_post_type', array( 'return' => function ( int $id ) {
 			return $this->posts[ $id ]['type'] ?? false;
 		} ) );
+		WP_Mock::userFunction( 'get_post_status', array( 'return' => 'publish' ) );
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => function ( int $id, string $key ) {
 			return '_ticket_assigned_to' === $key ? ( $this->posts[ $id ]['assigned'] ?? '' ) : '';
 		} ) );

@@ -53,3 +53,6 @@ testing/testing/
 
 # Visual-regression screenshots are per-run output, not committed
 releases/*/visual/
+
+# Downloaded test fixtures (WordPress core for the integration suite)
+.cache/

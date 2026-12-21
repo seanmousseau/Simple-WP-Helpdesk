@@ -2,7 +2,10 @@
 #
 #   SWH_WEBHOOK_SECRET=swhs_... SWH_DEDUP_DB=/var/lib/swh/seen.sqlite python3 receive.py
 #
-# It checks the signature, drops repeated deliveries and answers quickly.
+# SWH_PORT (default 8000) sets the port it listens on, on 127.0.0.1.
+#
+# It checks the signature, drops repeated deliveries and answers quickly. It is threaded,
+# and a client that stops sending is dropped after 10 seconds, so it cannot hold up the others.
 # Run it behind HTTPS. A real receiver must serve the URL you give the plugin over TLS.
 
 import json
@@ -10,11 +13,12 @@ import os
 import sqlite3
 import sys
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from verify import verify
 
 MAX_BODY_BYTES = 1048576
+PORT = int(os.environ.get("SWH_PORT", "8000"))
 SECRET = os.environ.get("SWH_WEBHOOK_SECRET", "")
 # The database of seen delivery IDs. Keep it outside the folder that your web server serves:
 # a file inside it could be downloaded.
@@ -31,6 +35,8 @@ def handle_event(event, db):
 
 
 class Receiver(BaseHTTPRequestHandler):
+    timeout = 10  # seconds to wait for the client to send; a slower read is dropped
+
     def reply(self, status):
         self.send_response(status)
         self.send_header("Content-Length", "0")
@@ -43,7 +49,11 @@ class Receiver(BaseHTTPRequestHandler):
             return self.reply(411)
         if length < 0 or length > MAX_BODY_BYTES:
             return self.reply(413)
-        body = self.rfile.read(length)  # the raw bytes, before any JSON decoding
+        try:
+            body = self.rfile.read(length)  # the raw bytes, before any JSON decoding
+        except OSError:  # the read timed out or the client left: close without answering
+            self.close_connection = True
+            return
 
         timestamp = self.headers.get("X-SWH-Timestamp")
         signature = self.headers.get("X-SWH-Signature")
@@ -93,4 +103,4 @@ if __name__ == "__main__":
     if not SECRET or not DATABASE:
         sys.stderr.write("Set SWH_WEBHOOK_SECRET and SWH_DEDUP_DB.\n")
         sys.exit(2)
-    HTTPServer(("127.0.0.1", 8000), Receiver).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Receiver).serve_forever()

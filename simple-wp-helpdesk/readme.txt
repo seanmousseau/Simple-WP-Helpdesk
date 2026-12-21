@@ -3,10 +3,10 @@ Contributors: seanmousseau
 Tags: helpdesk, tickets, support, customer service, ticketing
 Requires at least: 6.0
 Tested up to: 6.7
-Stable tag: 4.2.2
+Stable tag: 4.2.3
 Requires PHP: 8.0
-License: GPLv2 or later
-License URI: https://www.gnu.org/licenses/gpl-2.0.html
+License: AGPL-3.0-or-later
+License URI: https://www.gnu.org/licenses/agpl-3.0.html
 
 A lightweight ticketing system built natively for WordPress. No third-party services — all data stays on your server.
 
@@ -73,6 +73,14 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 5. Settings page — Email Templates tab
 
 == Changelog ==
+
+= 4.2.3 =
+* Added: A Satisfaction tile in Reports; portal v2 lists each reply's attachments and shows a "Reopen ticket" notice on a closed ticket; unread and SLA indicators in the inbox; revoked API keys can be deleted; "Send Test Email" has a template picker. (#593, #596)
+* Added: Filter `swh_file_search_dirs` (folders to search for old ticket files) and filter `swh_ticket_write_transactions` (turns the ticket write transaction off).
+* Changed: The status, closed, reopened and assigned hooks fire after a versioned change is fully stored. Saving a webhook with a new URL resets its failure count. A second rating of a closed ticket is refused (409). (#630)
+* Fixed: Reports charts and tiles, dark mode across the admin and the portal, keyboard use of the command palette and ticket drawer, and replies over 64 KB (now refused with a message). (#593, #596)
+* Fixed: Ticket edits with a version are stored all at once; webhook pause, resume, URL edit and resend edge cases; permanent delete removes a ticket's files; a backslash in a reply is kept; staff-only notes stay hidden from the portal. (#593, #596, #630)
+* Removed: The "Coming soon: Native integrations" placeholder. Use outbound webhooks and the REST API instead.
 
 = 4.2.2 =
 * Security: New uploads get a random suffix in their stored name, so a deleted file's name is never reused and an old link cannot open another ticket's file. Downloads and emails still show the original name. (#619)
@@ -423,6 +431,9 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: Internationalization (i18n) support
 
 == Upgrade Notice ==
+
+= 4.2.3 =
+Ticket hooks now fire after the change is fully stored; a new filter turns that off. Updating removes a satisfaction rating left on a ticket reopened earlier, so it can be rated again. Back up first.
 
 = 4.2.2 =
 New uploads get a random suffix in their stored name; files uploaded earlier keep theirs. A ticket PATCH with expected_version that mixes valid and invalid fields is now refused whole. Safe drop-in upgrade.

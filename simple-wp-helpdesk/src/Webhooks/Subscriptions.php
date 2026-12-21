@@ -27,6 +27,14 @@ use function wp_cache_set;
  * the network check (`UrlGuard`) before saving, and the sender checks again on
  * every attempt, because DNS can change.
  *
+ * **A URL edit starts the count over.** After the list is saved with a different URL,
+ * {@see update()} writes the state: `failures` 0 and `url_epoch` + 1. Because the state write
+ * compares the whole stored state, a result read before that write loses its write, is
+ * computed again, and {@see still_sent_to()} then refuses it. A result that lands between the
+ * two writes is refused the same way; one that lands before the list write is counted and
+ * then zeroed, and if that result crossed the threshold it can also set `auto_paused`, which the zeroing leaves
+ * alone: an auto-pause stays.
+ *
  * **Pausing never touches the subscription.** {@see record_success()} and
  * {@see record_failure()} write only the state option, so a delivery that runs for
  * minutes cannot undo an admin's edit. An auto-pause is the `auto_paused` flag
@@ -36,8 +44,8 @@ use function wp_cache_set;
  * **Saves are compare-and-set.** Every write to the list or to a state option goes
  * through {@see mutate()} or {@see mutate_state()}: read the stored value from the
  * database (never the cache), compute the change from it, then store it only if
- * the value is still the one that was read, in a single `UPDATE ... AND BINARY
- * option_value = old` statement. A write that lost the race to another request is
+ * the value is still the one that was read, in a single `UPDATE ... AND CAST(
+ * option_value AS BINARY ) = CAST( old AS BINARY )` statement. A write that lost the race to another request is
  * redone on the fresh value, up to 5 tries, so two requests never overwrite each
  * other's change: a secret regenerated during a label save survives, two creates at
  * once keep both, two failures at once count two, and a pause and its count are one
@@ -47,10 +55,14 @@ use function wp_cache_set;
  *
  * **Damaged data.** Options may be missing, corrupt or the wrong type. Reads
  * return only well-formed entries and never throw. Writes touch only the entry
- * they target and keep a malformed entry as it is.
+ * they target and keep a malformed entry as it is. An id stored twice (ids are compared
+ * lower-cased) is one webhook: reads keep the first entry, and {@see delete()} removes every one.
+ *
+ * **Cache.** With a persistent object cache, a list read without `$fresh` can be stale until the
+ * next write. Every decision (sending, pausing, counting a failure) reads fresh.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
- * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, resumed_at: int}
+ * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, resumed_at: int, url_epoch: int}
  *
  * @since 4.2.0
  */
@@ -101,11 +113,14 @@ final class Subscriptions {
 	 * @return list<Subscription>
 	 */
 	private static function load( bool $fresh ): array {
-		$out = array();
+		$out  = array();
+		$seen = array();
 		foreach ( self::raw( $fresh ) as $entry ) {
 			$sub = self::normalise( $entry );
-			if ( null !== $sub ) {
-				$out[] = $sub;
+			// An id stored twice (a hand-edited or merged option) is one webhook: the first entry wins.
+			if ( null !== $sub && ! isset( $seen[ $sub['id'] ] ) ) {
+				$seen[ $sub['id'] ] = true;
+				$out[]              = $sub;
 			}
 		}
 		return $out;
@@ -155,6 +170,7 @@ final class Subscriptions {
 	 * @return Subscription|null
 	 */
 	private static function locate( string $id, bool $fresh ): ?array {
+		$id = strtolower( $id ); // Stored ids are lower-cased on read; so is the one asked for.
 		foreach ( self::load( $fresh ) as $sub ) {
 			if ( $sub['id'] === $id ) {
 				return $sub;
@@ -286,9 +302,18 @@ final class Subscriptions {
 		// caller asking for it. Saving without `enabled` never resets.
 		$switch_on = true === ( $fields['enabled'] ?? null );
 		if ( $switch_on && ! $sub['enabled'] ) {
-			return self::reset_failures( $id ) && null !== self::apply( $id, $fields );
+			if ( ! self::reset_failures( $id ) ) {
+				return false;
+			}
+			$previous = null;
+			return null !== self::apply( $id, $fields, $previous ) && self::restart_count_after_url_edit( $id, $fields, $previous );
 		}
-		if ( null === self::apply( $id, $fields ) ) {
+		$previous = null;
+		if ( null === self::apply( $id, $fields, $previous ) ) {
+			return false;
+		}
+		// List first, state second: a result for the old URL that lands between the two is refused by still_sent_to().
+		if ( ! self::restart_count_after_url_edit( $id, $fields, $previous ) ) {
 			return false;
 		}
 		if ( ! $switch_on ) {
@@ -296,6 +321,35 @@ final class Subscriptions {
 		}
 		$paused = self::read_state( $id, true )['auto_paused'];
 		return ! self::read_failed() && ( ! $paused || self::reset_failures( $id ) );
+	}
+
+	/**
+	 * After a URL edit, start the failure count over and bump `url_epoch`.
+	 *
+	 * Does nothing unless the list now holds a URL other than the one it held when it was saved
+	 * (`$previous`, read inside the list write; the string stored by {@see apply()}, so a save that
+	 * keeps the URL resets nothing). The bump changes the stored state, so an in-flight
+	 * {@see record_success()} or {@see record_failure()} whose read predates it fails its
+	 * compare-and-set and runs again, and {@see still_sent_to()} then refuses it. `auto_paused` stays.
+	 *
+	 * @param string               $id       Subscription ID.
+	 * @param array<string, mixed> $fields   Fields just saved.
+	 * @param string|null          $previous URL the entry had before the save; null when unknown.
+	 * @return bool False when the state could not be written.
+	 */
+	private static function restart_count_after_url_edit( string $id, array $fields, ?string $previous ): bool {
+		if ( ! isset( $fields['target_url'] ) || null === $previous || $previous === $fields['target_url'] ) {
+			return true;
+		}
+		return self::write_state(
+			$id,
+			static function ( array $raw ): array {
+				$state             = self::normalise_state( $raw );
+				$state['failures'] = 0;
+				++$state['url_epoch'];
+				return $state;
+			}
+		);
 	}
 
 	/**
@@ -316,19 +370,20 @@ final class Subscriptions {
 	 * Delete a subscription and its running state.
 	 */
 	public static function delete( string $id ): bool {
+		$id    = strtolower( $id );
 		$found = false;
 		$saved = self::mutate(
 			static function ( array $raw ) use ( $id, &$found ): ?array {
 				$found = false;
+				// Every entry with the id goes, so a duplicate cannot show up again once the first is gone.
 				foreach ( $raw as $key => $entry ) {
 					$sub = self::normalise( $entry );
 					if ( null !== $sub && $sub['id'] === $id ) {
 						unset( $raw[ $key ] );
 						$found = true;
-						return array_values( $raw );
 					}
 				}
-				return null;
+				return $found ? array_values( $raw ) : null;
 			}
 		);
 		// Keep the state when the list could not be saved: the subscription still exists.
@@ -388,6 +443,7 @@ final class Subscriptions {
 	 * @return State
 	 */
 	private static function read_state( string $id, bool $fresh ): array {
+		$id = strtolower( $id ); // State options are keyed by the lower-case id, whatever case the caller used.
 		if ( ! self::is_uuid( $id ) ) {
 			return self::normalise_state( array() );
 		}
@@ -411,6 +467,7 @@ final class Subscriptions {
 			'auto_paused'      => false,
 			'ever_delivered'   => false,
 			'resumed_at'       => 0,
+			'url_epoch'        => 0,
 		);
 		if ( isset( $raw['last_delivery_at'] ) && is_int( $raw['last_delivery_at'] ) && $raw['last_delivery_at'] > 0 ) {
 			$state['last_delivery_at'] = $raw['last_delivery_at'];
@@ -422,6 +479,10 @@ final class Subscriptions {
 		$state['ever_delivered'] = isset( $raw['ever_delivered'] ) && true === $raw['ever_delivered'];
 		if ( isset( $raw['resumed_at'] ) && is_int( $raw['resumed_at'] ) && $raw['resumed_at'] > 0 ) {
 			$state['resumed_at'] = $raw['resumed_at'];
+		}
+		// Counts the URL edits. Absent (state stored before 4.2.3) reads as 0.
+		if ( isset( $raw['url_epoch'] ) && is_int( $raw['url_epoch'] ) && $raw['url_epoch'] > 0 ) {
+			$state['url_epoch'] = $raw['url_epoch'];
 		}
 		return $state;
 	}
@@ -468,23 +529,26 @@ final class Subscriptions {
 	 * @return bool True only when this failure auto-paused the subscription.
 	 */
 	public static function record_failure( string $id, ?string $url = null ): bool {
-		$sub = self::locate( $id, true );
-		if ( null === $sub ) {
+		// A subscription that is gone, or that cannot be read, takes no count: a failed list read must not
+		// reach the state write at all.
+		if ( null === self::locate( $id, true ) ) {
 			return false;
 		}
-		$threshold = self::pause_threshold();
-		$pause     = false;
-		// The count and the pause are one write, decided on the state as stored at that moment.
+		$pause = false;
+		// The count and the pause are one write. Everything the decision needs (the subscription, its URL
+		// and enabled flag, the threshold) is read inside the callback, so a retry decides on what is stored
+		// now. The callback runs again on every lost try: it only reads, and sets `$pause`.
 		$stored = self::write_state(
 			$id,
-			static function ( array $raw ) use ( $sub, $threshold, $id, $url, &$pause ): ?array {
+			static function ( array $raw ) use ( $id, $url, &$pause ): ?array {
 				$pause = false;
-				if ( ! self::still_sent_to( $id, $url ) ) {
+				$sub   = self::locate( $id, true );
+				if ( null === $sub || ( null !== $url && $sub['target_url'] !== $url ) ) {
 					return null;
 				}
 				$state = self::normalise_state( $raw );
 				++$state['failures'];
-				$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= $threshold;
+				$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= self::pause_threshold();
 				if ( $pause ) {
 					$state['auto_paused'] = true;
 				}
@@ -624,17 +688,22 @@ final class Subscriptions {
 	 * Only the given fields change, so a concurrent edit to any other field survives.
 	 *
 	 * @param string               $id     Subscription ID.
-	 * @param array<string, mixed> $fields Fields to set.
+	 * @param array<string, mixed> $fields   Fields to set.
+	 * @param string|null          $previous Set to the URL the entry held in the read the save was based on.
 	 * @return array<string, mixed>|null The saved entry, or null when it is gone or not saved.
 	 */
-	private static function apply( string $id, array $fields ): ?array {
-		$entry = null;
-		$saved = self::mutate(
-			static function ( array $raw ) use ( $id, $fields, &$entry ): ?array {
-				$entry = null;
+	private static function apply( string $id, array $fields, ?string &$previous = null ): ?array {
+		$id       = strtolower( $id );
+		$entry    = null;
+		$previous = null;
+		$saved    = self::mutate(
+			static function ( array $raw ) use ( $id, $fields, &$entry, &$previous ): ?array {
+				$entry    = null;
+				$previous = null;
 				foreach ( $raw as $key => $item ) {
 					$sub = self::normalise( $item );
 					if ( null !== $sub && $sub['id'] === $id ) {
+						$previous    = $sub['target_url'];
 						$raw[ $key ] = array_merge( $sub, $fields );
 						$entry       = $raw[ $key ];
 						return $raw;
@@ -671,6 +740,7 @@ final class Subscriptions {
 	 * @return array<mixed>|null The stored state; null after a database error or 5 lost tries.
 	 */
 	public static function mutate_state( string $id, callable $change ): ?array {
+		$id = strtolower( $id ); // Same key as read_state().
 		if ( ! self::is_uuid( $id ) ) {
 			return null;
 		}
@@ -729,7 +799,7 @@ final class Subscriptions {
 				return $new; // MySQL reports 0 rows for an UPDATE that changes nothing; that is not a lost race.
 			}
 			self::clear_error();
-			$rows = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s", $serialized, $name, $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$rows = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND CAST( option_value AS BINARY ) = CAST( %s AS BINARY )", $serialized, $name, $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( false === $rows || self::read_failed() ) {
 				return null;
 			}
@@ -768,14 +838,17 @@ final class Subscriptions {
 	 * @return bool Whether the state was stored and the subscription still exists.
 	 */
 	private static function write_state( string $id, callable $change ): bool {
+		$id     = strtolower( $id );
 		$stored = null !== self::mutate_state( $id, $change );
 		// A delete can land between the existence check and this write. Never
-		// leave state behind for a subscription that is gone.
-		if ( null === self::locate( $id, true ) ) {
+		// leave state behind for a subscription that is gone. Only a read that succeeded and
+		// lacks the id says so: a failed list read must never delete the state (it holds
+		// `auto_paused`, `resumed_at` and `url_epoch`).
+		if ( self::is_gone( $id ) ) {
 			delete_option( self::STATE_PREFIX . $id );
 			return false;
 		}
-		return $stored;
+		return $stored && null !== self::locate( $id, true );
 	}
 
 	/**
@@ -809,10 +882,15 @@ final class Subscriptions {
 	 * When the subscription was last switched on again, as a Unix time; 0 when never.
 	 *
 	 * A delivery stored before that moment belongs to the time before a pause and is never sent.
-	 * Read from the database, not the cache. A database error reads as 0: see {@see read_failed()}.
+	 * Read from the database, not the cache.
+	 *
+	 * @param string $id Subscription ID.
+	 * @return int|null Null when the state could not be read: that is not "never resumed", and the caller must not send.
 	 */
-	public static function resumed_at( string $id ): int {
-		return self::read_state( $id, true )['resumed_at'];
+	public static function resumed_at( string $id ): ?int {
+		self::clear_error();
+		$resumed = self::read_state( $id, true )['resumed_at'];
+		return self::read_failed() ? null : $resumed;
 	}
 
 	/**

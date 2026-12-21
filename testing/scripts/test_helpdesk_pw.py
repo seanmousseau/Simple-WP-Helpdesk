@@ -28,6 +28,8 @@ Requirements (testing/.venv):
     pip install -r testing/requirements.txt
     playwright install chromium
 """
+import base64
+import calendar
 import json
 import os
 import re
@@ -41,7 +43,7 @@ from contextlib import contextmanager, suppress
 from urllib.parse import urlparse
 
 import pytest
-from playwright.sync_api import sync_playwright, Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright, Page, expect, TimeoutError as PlaywrightTimeoutError
 
 # Semantic selector helpers — see _selectors.py for the policy.
 from _selectors import (
@@ -68,35 +70,10 @@ from _selectors import (
 
 # ── Load .env file ────────────────────────────────────────────────────────────
 
-def _load_dotenv():
-    candidates = [
-        os.path.join(os.path.dirname(__file__), "..", ".env"),
-        "testing/.env",
-        ".env",
-    ]
-    for path in candidates:
-        path = os.path.normpath(path)
-        if not os.path.isfile(path):
-            continue
-        with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key = key.strip()
-                val = val.strip()
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-                    val = val[1:-1]
-                if key and key not in os.environ:
-                    os.environ[key] = val
-        print(f"Loaded env from: {path}")
-        return
-    print("WARNING: testing/.env not found — using existing environment variables.")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from env_loader import load_env  # noqa: E402
 
-_load_dotenv()
+load_env()
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -251,6 +228,15 @@ def _anon_status(page, url):
     ctx = page.context.browser.new_context()
     try:
         return ctx.request.get(url).status
+    finally:
+        ctx.close()
+
+
+def _anon_content_disposition(page, url):
+    """Content-Disposition header of a GET with no cookies ('' when none is sent)."""
+    ctx = page.context.browser.new_context()
+    try:
+        return ctx.request.get(url).headers.get("content-disposition", "")
     finally:
         ctx.close()
 
@@ -842,6 +828,12 @@ def test_10_portal_close_reopen(page: Page):
         page.wait_for_load_state("load", timeout=8000)
     page.wait_for_timeout(500)
     screenshot(page, "14_ticket_closed_portal")
+    # Decision 9 (v4.2.3): a Closed ticket shows a Reopen notice, not the reply box.
+    check("portal closed: reply box is gone", page.locator(".swh-portal-v2-composer").count() == 0)
+    check("portal closed: Reopen notice is shown",
+          page.locator(".swh-portal-v2-closed").count() == 1
+          and "This ticket is closed." in page.locator(".swh-portal-v2-closed").inner_text()
+          and page.locator(".swh-portal-v2-closed button[type=submit]").is_visible())
     # After close the ⋮ menu should show "Reopen ticket" instead of "Close ticket".
     trigger_after = portal_menu_trigger(page)
     if trigger_after.count() > 0:
@@ -890,6 +882,27 @@ def test_10_portal_close_reopen(page: Page):
     check("portal: immediate reopen stores Open status",
           reopened_status == "Open", f"got {reopened_status!r}")
     check("portal: reopen marks the ticket unread", _post_meta(pid, "_swh_unread") == "1")
+    check("portal reopened: the reply box is back and the notice is gone",
+          page.locator(".swh-portal-v2-composer").count() == 1
+          and page.locator(".swh-portal-v2-closed").count() == 0)
+
+    # Reopen from the notice button (not the header menu); the composer returns.
+    _clear_rate_limits()
+    wpcli(f"post meta update {pid} _ticket_status 'Closed'")
+    page.goto(state['portal_url'])
+    page.wait_for_load_state("load")
+    notice_btn = page.locator(".swh-portal-v2-closed button[type=submit]")
+    check("portal closed: notice Reopen button present", notice_btn.count() == 1)
+    if notice_btn.count() == 1:
+        notice_btn.click()
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_load_state("load", timeout=8000)
+        page.wait_for_timeout(500)
+        notice_status = _wait_post_meta(pid, "_ticket_status", "Open")
+        check("portal: notice button reopens the ticket", notice_status == "Open", f"got {notice_status!r}")
+        check("portal: composer returns after the notice reopen",
+              page.locator(".swh-portal-v2-composer").count() == 1
+              and page.locator(".swh-portal-v2-closed").count() == 0)
 
 
 def _get_restrict_setting() -> str:
@@ -1050,8 +1063,11 @@ def test_16_honeypot_spam(page: Page):
     print("\n[16] Anti-Spam: Honeypot Rejection")
 
     # Enable honeypot for this test regardless of the site's current setting
-    original_spam_method = wpcli("option get swh_spam_method 2>/dev/null") or "none"
-    wpcli("option update swh_spam_method honeypot")
+    # The method lives in the grouped bag swh_settings_tools (swh_check_antispam() reads it there).
+    original_spam_method = _php_eval(
+        "$o = get_option( 'swh_settings_tools', array() ); echo isset( $o['spam_method'] ) ? $o['spam_method'] : '__unset__';"
+    ).strip()
+    _php_eval("$o = get_option( 'swh_settings_tools', array() ); $o['spam_method'] = 'honeypot'; update_option( 'swh_settings_tools', $o );")
     wpcli("cache flush")  # clear object cache so the updated option is served immediately
 
     before_count = wpcli("post list --post_type=helpdesk_ticket --post_status=any --format=count")
@@ -1084,10 +1100,11 @@ def test_16_honeypot_spam(page: Page):
               f"count before={before_count} after={after_count}")
 
     # Restore original spam method
-    if original_spam_method in ("", "none"):
-        wpcli("option delete swh_spam_method 2>/dev/null")
-    else:
-        wpcli(f"option update swh_spam_method {original_spam_method}")
+    _php_eval(
+        "$o = get_option( 'swh_settings_tools', array() ); "
+        + ("unset( $o['spam_method'] ); " if original_spam_method == "__unset__" else f"$o['spam_method'] = '{original_spam_method}'; ")
+        + "update_option( 'swh_settings_tools', $o );"
+    )
 
 
 # ── New sections ──────────────────────────────────────────────────────────────
@@ -2048,6 +2065,49 @@ def test_33_csat_prompt(page: Page):
             else:
                 skip("CSAT star rating (re-close)", "CSAT widget not present after second close (v2 redirect path)")
 
+    # ── Once per closure (v4.2.3 Task 6.7): the first rating is final, reopening releases it ──
+    if ticket_id and wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "4":
+        ajax_once = WP_URL.rstrip('/') + '/wp-admin/admin-ajax.php'
+        page.goto(state['portal_url'])
+        portal_root(page).wait_for(timeout=10_000)
+        shown = page.locator(".swh-portal-v2-closed-rating-text")
+        check("CSAT once: a reload shows the stored rating", shown.count() == 1 and "Your rating: 4 of 5" in shown.inner_text(),
+              shown.all_inner_texts() if shown.count() else "no rating text")
+        check("CSAT once: a reload shows no rating widget", page.locator("#swh-csat").count() == 0)
+        once_nonce = wpcli(f"eval \"echo wp_create_nonce('swh_csat_{ticket_id}');\"").strip()
+        again = page.request.post(ajax_once, form={"action": "swh_submit_csat", "ticket_id": str(ticket_id),
+                                                   "rating": "1", "nonce": once_nonce})
+        again_json = again.json() if again.headers.get("content-type", "").startswith("application/json") else {}
+        check("CSAT once: a second rating -> 409", again.status == 409, f"HTTP {again.status}: {again.text()[:160]}")
+        check("CSAT once: the 409 names the stored rating", (again_json.get("data") or {}).get("rating") == 4, str(again_json))
+        check("CSAT once: the stored rating is unchanged",
+              wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "4")
+        # Reopen through the lifecycle mutator (it clears the rating), then close again: the widget is back.
+        wpcli(f"eval \"swh_set_ticket_status({ticket_id}, 'Open');\"")
+        check("CSAT once: reopening clears the rating",
+              wpcli(f"eval \"echo get_post_meta({ticket_id}, '_ticket_csat', true);\"").strip() == "")
+        wpcli(f"eval \"swh_set_ticket_status({ticket_id}, swh_get_string_option('swh_closed_status', 'Closed'));\"")
+        page.goto(state['portal_url'])
+        portal_root(page).wait_for(timeout=10_000)
+        check("CSAT once: closing again shows the widget again", page.locator("#swh-csat").is_visible())
+
+        # A busy reply (503) is shown in a live region and the stars stay clickable.
+        busy = "Please try again in a moment."
+        page.route("**/admin-ajax.php", lambda route: route.fulfill(
+            status=503, content_type="application/json",
+            body=json.dumps({"success": False, "data": {"message": busy}}))
+            if "swh_submit_csat" in (route.request.post_data or "") else route.continue_())
+        page.locator('.swh-csat-star[data-rating="3"]').click()
+        err = page.locator("#swh-csat .swh-csat-error")
+        with suppress(PlaywrightTimeoutError):
+            err.wait_for(timeout=4000)
+        check("CSAT busy: the 503 message is visible", err.count() == 1 and err.is_visible() and busy in err.inner_text(),
+              err.all_inner_texts() if err.count() else "no message")
+        check("CSAT busy: the message is an alert region", err.count() == 1 and err.get_attribute("role") == "alert")
+        check("CSAT busy: the widget stays and the stars are clickable",
+              page.locator("#swh-csat").is_visible() and page.locator('.swh-csat-star[data-rating="3"]').is_enabled())
+        page.unroute("**/admin-ajax.php")
+
     # ── Security boundary: invalid nonce and out-of-range ratings ────────────
 
     if ticket_id:
@@ -2719,6 +2779,7 @@ def test_43_ticket_merge(page: Page):
         '$u = wp_get_upload_dir();'
         f' update_post_meta( {source_id}, "_ticket_token", wp_generate_password( 20, false ) );'
         f' update_post_meta( {source_id}, "_ticket_attachments", array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" ) );'
+        f' update_post_meta( {source_id}, "_swh_attachment_orignames", wp_slash( array( $u["baseurl"] . "/swh-helpdesk/{merge_file}" => "\\u{{00DC}}nique report.txt" ) ) );'
         "'"
     )
     old_link = _file_link(source_id, merge_file)
@@ -2788,6 +2849,14 @@ def test_43_ticket_merge(page: Page):
         else:
             skip("ticket merge: the merged ticket's old link opens the moved file", "needs to write files into the uploads folder (Docker mode only)")
 
+        # 4.2.3: the old link keeps the original name, which now lives on the target ticket.
+        if files_checked:
+            disposition = _anon_content_disposition(page, old_link)
+            check("ticket merge: the merged ticket's old link offers the original file name",
+                  "filename*=UTF-8''%C3%9Cnique%20report.txt" in disposition, disposition)
+        else:
+            skip("ticket merge: the old link offers the original file name", "needs to write files into the uploads folder (Docker mode only)")
+
         # Verify target ticket has the merged reply
         target_comments = wpcli(
             f"comment list --post_id={target_id} --comment_type=helpdesk_reply "
@@ -2797,9 +2866,85 @@ def test_43_ticket_merge(page: Page):
               target_comments.isdigit() and int(target_comments) >= 1,
               f"target comment count: {target_comments!r}")
 
+        # 4.2.3: a member of staff without unfiltered_html merges a ticket whose note holds
+        # headings and a table. Their request runs kses on every comment update; the merge
+        # must keep the stored HTML. The WP-CLI --user flag gives that user to the request.
+        html_source = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f"--post_title='CLAUDE-TEST-PW Merge HTML {int(time.time())}' --post_author=1 --porcelain"
+        ).strip()
+        if html_source.isdigit():
+            try:
+                wpcli(f"post meta update {html_source} _ticket_status 'Open'")
+                wpcli(f"post meta update {html_source} _ticket_uid 'TKT-MERGE-{html_source}'")
+                note_html = "<h3>CLAUDE-TEST-Steps</h3><table><tr><td>A\\B</td></tr></table>"
+                note_id = wpcli(
+                    f"comment create --comment_post_ID={html_source} --comment_author='Staff' "
+                    "--comment_author_email='staff@example.com' "
+                    f"--comment_content='{note_html}' "
+                    "--comment_type=helpdesk_reply --comment_approved=1 --porcelain"
+                ).strip()
+                wpcli(f"comment meta update {note_id} _is_internal_note 1")
+                no_unfiltered = wpcli(
+                    f"eval \"echo current_user_can('unfiltered_html') ? 'yes' : 'no';\" --user={TECH1_USER}"
+                ).strip()
+                check("ticket merge: the technician has no unfiltered_html",
+                      no_unfiltered == "no", f"got {no_unfiltered!r}")
+                before = wpcli(f"comment get {note_id} --field=comment_content").strip()
+                wpcli(f"eval \"swh_merge_tickets( {html_source}, {target_id} );\" --user={TECH1_USER}")
+                stored = wpcli(f"comment get {note_id} --field=comment_content").strip()
+                moved_to = wpcli(f"comment get {note_id} --field=comment_post_ID").strip()
+                check("ticket merge: the note moved to the target thread", moved_to == str(target_id),
+                      f"post {moved_to!r}")
+                check("ticket merge: the note's headings and table survive for a user without unfiltered_html",
+                      "<h3>" in stored and "<table>" in stored and stored == before and "\\" in stored,
+                      f"before {before!r}, stored {stored!r}")
+            finally:
+                wpcli(f"post delete {html_source} --force 2>/dev/null")
+        else:
+            skip("ticket merge: HTML kept for a user without unfiltered_html", "could not create the source ticket")
+
     finally:
         wpcli(f"post delete {source_id} --force 2>/dev/null")
         _remove_test_files(merge_file)
+
+
+def _legacy_indicator_checks(page: Page, tag: str, ticket_id, *, sla: str = "", unread: bool = False) -> None:
+    """Legacy list (?legacy=1) status cell: SLA badge and "Unread" marker text, contrast in light and classic-dark.
+
+    sla is "breach", "warn" or "" (none); unread says whether the Unread marker must show.
+    """
+    saved_theme = _get_flat_option("swh_admin_theme")
+    saved_color = wpcli(f"user meta get {ADMIN_USER} admin_color").strip()
+    row = f"#the-list tr.post-{ticket_id}"
+    try:
+        for combo, theme in (("light", "light"), ("classic-dark", "dark")):
+            wpcli(f"option update swh_admin_theme {theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+            _navigate_admin_list(page)
+            if not page.locator(row).count():
+                page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&legacy=1&s={ticket_id}")
+                page.wait_for_selector("#the-list, .no-items")
+            cell = page.locator(f"{row} td.column-ticket_status")
+            text = cell.inner_text() if cell.count() else ""
+            full = cell.text_content() if cell.count() else ""
+            want = {"breach": "SLA breach", "warn": "SLA warning"}.get(sla)
+            check(f"{tag} legacy list {combo}: status cell shows {want or 'no SLA badge'}",
+                  (want in text) if want else ("SLA" not in text), f"cell text: {text!r}")
+            check(f"{tag} legacy list {combo}: Unread text {'present' if unread else 'absent'}",
+                  ("Unread" in (full or "")) == unread, f"cell textContent: {full!r}")
+            if want:
+                ch.assert_contrast(page, f"{tag} legacy list {combo}: SLA badge text >= 4.5:1",
+                                   f"{row} .swh-badge-sla-{sla}")
+            if unread:
+                dot = ch.effective_background(page, f"{row} .swh-unread-dot")
+                canvas = ch.effective_background(page, f"{row} td.column-ticket_status")
+                r = _rgb_ratio(dot, canvas)
+                check(f"{tag} legacy list {combo}: unread dot >= 3:1 against the row", r >= 3,
+                      f"{dot} on {canvas} = {r:.2f}")
+    finally:
+        wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved_color or 'fresh'}")
 
 
 def test_44_sla_breach_detection(page: Page):
@@ -2861,6 +3006,12 @@ def test_44_sla_breach_detection(page: Page):
               "swh-sla-breach" in row_classes,
               f"row classes: {row_classes!r}")
         screenshot(page, "54_sla_breach_row")
+        _legacy_indicator_checks(page, "sla breach", sla_ticket_id, sla="breach")
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status warn")
+        _legacy_indicator_checks(page, "sla warn", sla_ticket_id, sla="warn")
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status ''")
+        _legacy_indicator_checks(page, "sla none", sla_ticket_id)
+        wpcli(f"post meta update {sla_ticket_id} _ticket_sla_status breach")
 
         # Q10: warning time not earlier than breach time -> notice on the settings screen.
         settings_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-settings"
@@ -2908,6 +3059,39 @@ def test_45_assignment_rules(page: Page):
         state['test_category_name'] = cat_name
 
     term_id = state['test_category_term_id']
+
+    # ── Empty state follows the rows (v4.2.3) ─────────────────────────────────
+    # With no rules saved the empty state shows. Adding a row hides it, removing
+    # the row brings it back. With a saved rule it is hidden on load.
+
+    wpcli("eval \"swh_set_option( 'routing', 'assignment_rules', array() );\"")
+    _navigate_settings(page)
+    page.locator('#swh-tab-routing').click()
+    page.wait_for_selector('#swh-add-rule')
+    empty_row = page.locator('#swh-rules-empty')
+    check("assignment rules: empty state shows with no rules",
+          empty_row.is_visible(), "#swh-rules-empty not visible with no rules")
+    page.locator('#swh-add-rule').click()
+    check("assignment rules: empty state is hidden beside a new unsaved rule",
+          not empty_row.is_visible()
+          and page.locator('#swh-rules-body > tr.swh-rule-item').count() == 1,
+          "empty state still visible or rule row count != 1 after Add Rule")
+    page.locator('#swh-rules-body .swh-remove-rule').first.click()
+    check("assignment rules: empty state returns when the new rule is removed",
+          empty_row.is_visible()
+          and page.locator('#swh-rules-body > tr.swh-rule-item').count() == 0,
+          "empty state not visible after removing the only rule")
+    wpcli(
+        "eval \"swh_set_option( 'routing', 'assignment_rules', "
+        f"array( array( 'category_term_id' => {term_id}, 'assignee_user_id' => {admin_id} ) ) );\"")
+    _navigate_settings(page)
+    page.locator('#swh-tab-routing').click()
+    page.wait_for_selector('#swh-add-rule')
+    check("assignment rules: empty state is hidden on load with a saved rule",
+          page.locator('#swh-rules-empty').count() == 1
+          and not page.locator('#swh-rules-empty').is_visible(),
+          "#swh-rules-empty missing or visible with a saved rule")
+    wpcli("eval \"swh_set_option( 'routing', 'assignment_rules', array() );\"")
 
     # ── Save an assignment rule in Settings → Routing tab ─────────────────────
 
@@ -3423,6 +3607,8 @@ def test_50_unread_badge(page: Page):
               f"badge text: {badge_text!r}")
 
     screenshot(page, "60_unread_badge_visible")
+    wpcli(f"post meta update {ticket_id} _ticket_sla_status ''")
+    _legacy_indicator_checks(page, "unread badge", ticket_id, unread=True)
 
     # Open the ticket in the editor — this should clear the unread flag.
     _navigate_ticket_editor(page, ticket_id)
@@ -3469,6 +3655,9 @@ def test_51_unread_row_highlight(page: Page):
           f"row classes: {row_class!r}")
 
     screenshot(page, "62_unread_row_highlighted")
+
+    wpcli(f"post meta update {ticket_id} _ticket_sla_status ''")
+    _legacy_indicator_checks(page, "unread highlight", ticket_id, unread=True)
 
     # Open the ticket to clear the flag.
     _navigate_ticket_editor(page, ticket_id)
@@ -3544,6 +3733,31 @@ def test_52_email_test_button(page: Page):
         current_admin_email = wpcli(f"user get {ADMIN_USER} --field=user_email 2>/dev/null").strip()
         if current_admin_email:
             expect_email(current_admin_email, "Test email from Send Test Email button (Settings → Email Templates)")
+
+    # v4.2.3: the picker covers every email. Pick the lookup template and send it.
+    picker = page.locator('#swh-test-email-template')
+    check("email test button: template picker lists all 16 emails and defaults to admin_new",
+          picker.count() == 1 and picker.locator('option').count() == 16
+          and picker.input_value() == 'admin_new',
+          f"options: {picker.locator('option').count() if picker.count() else 'no select'}")
+    if picker.count() == 1:
+        picker.select_option('user_lookup')
+        with page.expect_request(
+                lambda r: 'admin-ajax.php' in r.url and 'swh_send_test_email' in (r.post_data or '')) as req_info:
+            btn.click()
+        sent_body = req_info.value.post_data or ''
+        check("email test button: request carries the selected template",
+              'template=user_lookup' in sent_body, f"post data: {sent_body!r}")
+        page.wait_for_function(
+            "() => { "
+            "var b = document.getElementById('swh-test-email-btn'); "
+            "var el = document.getElementById('swh-test-email-msg'); "
+            "return b && !b.disabled && el && el.textContent.trim().length > 0; }",
+            timeout=10000
+        )
+        lookup_msg = msg.inner_text().strip()
+        check("email test button: lookup template reports success",
+              '@' in lookup_msg or 'sent' in lookup_msg.lower(), f"message: {lookup_msg!r}")
 
 
 # ── v3.2.0 UX / A11y / DX verifications ──────────────────────────────────────
@@ -4121,6 +4335,95 @@ def test_61_skip_to_content(page: Page):
                   f"activeElement.id={focused_id!r}")
 
 
+def _tab_to(page: Page, selector: str, limit: int = 80) -> bool:
+    """Press Tab until the focused element matches selector (real keyboard focus, so :focus-visible applies)."""
+    page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        if page.evaluate("(s) => !!document.activeElement && document.activeElement.matches(s)", selector):
+            return True
+    return False
+
+
+def _assert_inbox_ring(page: Page, label: str, selector: str, own_background: bool) -> None:
+    """The focused element draws a >= 2px solid outline, >= 3:1 against the background it sits on.
+
+    The row ring is inset (negative offset), so it is measured on the row's own background;
+    the checkbox ring is measured on its parent (the row).
+    """
+    st = page.evaluate(
+        "(s) => { const cs = getComputedStyle(document.querySelector(s)); "
+        "return { w: parseFloat(cs.outlineWidth), s: cs.outlineStyle }; }", selector)
+    check(f"{label}: >= 2px solid outline", st["s"] == "solid" and st["w"] >= 2, str(st))
+    if own_background:
+        ring = page.evaluate("(s) => getComputedStyle(document.querySelector(s)).outlineColor", selector)
+        bg = ch.effective_background(page, selector)
+        ratio = _rgb_ratio(ring, bg)
+    else:
+        ratio, ring, bg = ch.focus_ring_contrast(page, selector)
+    ch.report(f"{label}: ring >= 3:1", ratio >= 3.0, f"{ring} on {bg} = {ratio:.2f}:1")
+
+
+def _inbox_row_focus_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool) -> None:
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        if not ch.must_exist(page, f"62 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2):
+            return
+        if tag == "light":
+            # A mouse click focuses the row but must not draw the ring (:focus-visible, not :focus).
+            # The drawer takes focus on open, so press the mouse down on the row and move the
+            # pointer off it before releasing (no click, so no drawer): focus lands on the row
+            # and must draw no ring.
+            first_row = page.locator(".swh-inbox-row").first
+            box = first_row.bounding_box()
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+            held = page.evaluate("() => document.activeElement === document.querySelector('.swh-inbox-row')")
+            clicked = page.evaluate("() => getComputedStyle(document.querySelector('.swh-inbox-row')).outlineStyle")
+            page.mouse.move(0, 0)
+            page.mouse.up()
+            check(f"62 {tag}: the row holds focus after a mouse press", held, "row is not document.activeElement")
+            check(f"62 {tag}: a mouse press on a row draws no outline", clicked == "none", f"outlineStyle {clicked!r}")
+            page.reload()
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        row = ".swh-inbox-row:focus-visible"
+        chk = ".swh-inbox-row-check:focus-visible"
+        # At rest, reached with Tab: the row, then its checkbox.
+        got = _tab_to(page, ".swh-inbox-row")
+        check(f"62 {tag}: Tab reaches an inbox row", got, "no .swh-inbox-row focused within the Tab limit")
+        if got:
+            _assert_inbox_ring(page, f"62 {tag}: row ring", row, True)
+            page.keyboard.press("Tab")
+            got_chk = page.evaluate("document.activeElement.matches('.swh-inbox-row-check')")
+            check(f"62 {tag}: Tab moves from the row to its checkbox", got_chk, "checkbox not focused")
+            if got_chk:
+                _assert_inbox_ring(page, f"62 {tag}: checkbox ring", chk, False)
+        # Hover state (second, even row).
+        rows = page.locator(".swh-inbox-row")
+        rows.nth(1).hover()
+        page.keyboard.press("Shift")
+        rows.nth(1).focus()
+        _assert_inbox_ring(page, f"62 {tag}: hovered row ring", row, True)
+        # Selected state.
+        rows.nth(0).locator(".swh-inbox-row-check").click()
+        selected = True
+        try:
+            expect(page.locator(".swh-inbox-row.is-selected").first).to_be_visible(timeout=5000)
+        except AssertionError:
+            selected = False
+        check(f"62 {tag}: a row is selected after ticking its checkbox", selected, "no .is-selected within 5s")
+        if selected:
+            page.mouse.move(0, 0)
+            page.keyboard.press("Shift")
+            page.locator(".swh-inbox-row.is-selected").first.focus()
+            _assert_inbox_ring(page, f"62 {tag}: selected row ring", ".swh-inbox-row.is-selected:focus-visible", True)
+
+
 def test_62_focus_visible_rings(page: Page):
     """v3.6.0 (#345) Mouse click suppresses focus ring; keyboard Tab shows it."""
     print("\n[62] Focus-Visible Rings — :focus-visible behaviour (#345)")
@@ -4171,6 +4474,33 @@ def test_62_focus_visible_rings(page: Page):
           rule_found,
           "no [role=\"tab\"]:focus rule found in stylesheets — focus ring may not render")
     wp_logout(page)
+
+    # v4.2.3 #596 (Task 5.2): inbox rows and their checkboxes show a >= 2px ring, >= 3:1, in every scheme.
+    saved_theme = _get_flat_option("swh_admin_theme")
+    saved_color = wpcli(f"user meta get {ADMIN_USER} admin_color").strip()
+    saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
+    ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                 f"--post_title='CLAUDE-TEST-focus-62-{n}' --post_author=1 --porcelain").strip() for n in (1, 2)]
+    for tid in ids:
+        if tid.isdigit():
+            wpcli(f"post meta update {tid} _ticket_status 'Open'")
+    try:
+        for tag, admin_theme, admin_color, violet in (
+            ("light", "light", "fresh", False),
+            ("classic-dark", "dark", "fresh", False),
+            ("midnight", "auto", "midnight", False),
+            ("violet-light", "light", "fresh", True),
+            ("violet-dark", "dark", "fresh", True),
+        ):
+            _inbox_row_focus_combo(page, tag, admin_theme, admin_color, violet)
+    finally:
+        for tid in ids:
+            if tid.isdigit():
+                wpcli(f"post delete {tid} --force")
+        wpcli(f"option update swh_admin_theme {saved_theme or 'auto'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved_color or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme",
+                        "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
 
 
 def test_63_csat_focus_management(page: Page):
@@ -4324,6 +4654,29 @@ def test_65_inbox_renders_and_switches_views(page: Page):
     ).count()
     check("inbox #349: list/empty/loading/error present", states > 0,
           f"count={states}")
+
+    # v4.2.3 #596: a row with unread + SLA breach meta shows both indicators.
+    ind = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                "--post_title='CLAUDE-TEST-inbox-indicators-65' --post_author=1 --porcelain").strip()
+    if ind.isdigit():
+        try:
+            wpcli(f"post meta update {ind} _ticket_status 'Open'")
+            wpcli(f"post meta update {ind} _swh_last_activity_at {int(time.time())}")
+            wpcli(f"post meta update {ind} _swh_unread 1")
+            wpcli(f"post meta update {ind} _ticket_sla_status breach")
+            page.reload()
+            with suppress(PlaywrightTimeoutError):
+                ticket_row(page, ind).wait_for(timeout=10000)
+            row = ticket_row(page, ind)
+            check("inbox v4.2.3: row shows the 'SLA breach' pill",
+                  row.count() > 0 and row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("inbox v4.2.3: unread row has the unread dot and hidden 'Unread' text",
+                  row.count() > 0 and row.locator(".swh-inbox-row-unread-dot").count() == 1
+                  and row.get_by_text("Unread", exact=True).count() == 1)
+        finally:
+            wpcli(f"post delete {ind} --force")
+    else:
+        check("inbox v4.2.3: indicator fixture created", False, f"wp post create returned {ind!r}")
 
     wp_logout(page)
 
@@ -4857,6 +5210,50 @@ def test_69_bulk_bar_closes_selected_tickets(page):
             wpcli(f"option update swh_ticket_priorities '{orig_prios}'")
         if ticket_c.isdigit():
             wpcli(f"post delete {ticket_c} --force")
+
+    # v4.2.3 #630: a database error is reported per ticket and says so. The bulk response is
+    # faked with one server_error entry that carries no message (an older server), so the
+    # inbox's own wording is what the notice shows.
+    ticket_d = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        '--post_title="Bulk D test_69" --porcelain'
+    ).strip()
+    bulk_route = re.compile(r"bulk-action")
+    try:
+        if ticket_d.isdigit():
+            wpcli(f"post meta update {ticket_d} _ticket_status open")
+            wpcli(f"post meta update {ticket_d} _swh_version 1")
+            wpcli(f"post meta update {ticket_d} _swh_last_activity_at {now_ts}")
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            row = ticket_row(page, ticket_d)
+            selected = False
+            with suppress(PlaywrightTimeoutError):
+                row.wait_for(timeout=10000)
+                row.get_by_role("button", name=re.compile(rf"Select ticket #{ticket_d}")).click(force=True)
+                selected = True
+            check("bulk #630: ticket row found for the database-error check", selected)
+            if selected:
+                page.route(bulk_route, lambda r: r.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps({"succeeded": [], "conflicts": [
+                        {"id": int(ticket_d), "version_now": 1, "error": "server_error"}]})))
+                dialogs = []
+                page.once("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+                bar = bulk_bar(page)
+                bar.wait_for(timeout=5000)
+                bar.get_by_role("button", name="Close").first.click()
+                for _ in range(20):
+                    if dialogs:
+                        break
+                    page.wait_for_timeout(250)
+                check("bulk #630: a database error is named in the notice",
+                      bool(dialogs) and "database error" in dialogs[0], f"notice {dialogs!r}")
+                page.unroute(bulk_route)
+        else:
+            skip("bulk #630: database error notice", "could not create the ticket")
+    finally:
+        if ticket_d.isdigit():
+            wpcli(f"post delete {ticket_d} --force")
     wp_logout(page)
 
 
@@ -5116,6 +5513,28 @@ def test_72_portal_v2_renders_conversation(page):
             portal_send_button(page).click()
         check("portal v2 test_72: reply with attachment accepted",
               resp.value.status == 200, f"HTTP {resp.value.status}")
+        # v4.2.3 #596 — the sent file is a download chip at once, and after a reload.
+        sent_chip = portal_message(page, "customer").last.locator("a.swh-msg-file")
+        with suppress(PlaywrightTimeoutError):
+            sent_chip.first.wait_for(timeout=10000)
+        check("portal v2 test_72: sent file shows as a chip at once",
+              sent_chip.count() == 1 and sent_chip.inner_text() == "portal-reply-log.txt",
+              f"{sent_chip.count()} chip(s)")
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        chip = portal_thread(page).locator("a.swh-msg-file", has_text="portal-reply-log.txt")
+        check("portal v2 test_72: the chip is there after a reload", chip.count() == 1, f"{chip.count()} chip(s)")
+        if chip.count() == 1:
+            check("portal v2 test_72: the chip has a Download name",
+                  chip.get_attribute("aria-label") == "Download portal-reply-log.txt")
+            href = chip.get_attribute("href") or ""
+            check("portal v2 test_72: the chip links the token proxy, not the raw file",
+                  "swh_file=" in href and "token=" in href and "/wp-content/uploads/" not in href, href)
+            dl = page.request.get(href)
+            check("portal v2 test_72: the chip downloads the file (200)", dl.status == 200, f"HTTP {dl.status}")
+            check("portal v2 test_72: the download carries the original name",
+                  "portal-reply-log.txt" in dl.headers.get("content-disposition", ""),
+                  dl.headers.get("content-disposition", ""))
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -5344,6 +5763,222 @@ def test_73_reports_range_and_drilldown(page: Page):
     wp_login(page, ADMIN_USER, ADMIN_PASS)
 
     reports_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-reports"
+
+    # ── #596: charts / KPI tiles / averages render from the range fetch ──────
+    # Seed one ticket created 60 days ago and resolved just now (counts in the
+    # 90d range and the resolution average), and one created today.
+    seed_ids = []
+    old_date = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 60 * 86400))
+    old_id = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        "--post_title='CLAUDE-TEST-reports-old' "
+        f"--post_date='{old_date}' --post_date_gmt='{old_date}' "
+        "--post_author=1 --porcelain"
+    ).strip()
+    new_id = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        "--post_title='CLAUDE-TEST-reports-new' --post_author=1 --porcelain"
+    ).strip()
+    if old_id.isdigit() and new_id.isdigit():
+        seed_ids = [old_id, new_id]
+        wpcli(f"post meta update {old_id} _ticket_status 'Resolved'")
+        wpcli(f"post meta update {old_id} _resolved_timestamp {int(time.time())}")
+        wpcli(f"post meta update {new_id} _ticket_status 'Open'")
+        # Resolving a ticket bumps post_modified, which the resolution average windows on;
+        # a ticket created with an explicit past date keeps that date as its modified time.
+        wpcli(f"post update {old_id} --post_title='CLAUDE-TEST-reports-old'")
+    else:
+        skip("reports #596: seeded fixtures", "could not create seed tickets")
+
+    try:
+        page.goto(reports_url)
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+
+        if seed_ids:
+            page.locator('#swh-chart-status:not([hidden])').wait_for(timeout=10000)
+            labels = page.evaluate(
+                "() => { const c = window.Chart && Chart.getChart(document.querySelector('#swh-chart-status')); "
+                "return c ? c.data.labels : null; }"
+            )
+            check("reports #596: status chart is a Chart with labels", bool(labels), f"labels={labels!r}")
+            envelope_keys = {"data", "range", "prior", "prior_range"}
+            check("reports #596: status chart labels are statuses, not envelope keys",
+                  bool(labels) and not envelope_keys.intersection(labels),
+                  f"labels={labels!r}")
+            check("reports #596: status chart empty-state hidden",
+                  page.locator('#swh-chart-status-empty').is_hidden())
+            avg_text = page.locator('#swh-avg-resolution').inner_text().strip()
+            check("reports #596: avg resolution is not N/A",
+                  avg_text not in ('N/A', '—', ''), f"text={avg_text!r}")
+
+            # Range click re-renders from the range fetch; 90d includes the old ticket.
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+            total_7d = page.locator('#swh-kpi-total').inner_text().strip()
+            with page.expect_request(
+                lambda r: 'admin-ajax.php' in r.url and 'type=kpi' in (r.post_data or '')
+                and 'range_start=' in (r.post_data or '')
+            ):
+                page.locator('.swh-range-btn[data-range="90d"]').click()
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+            total_90d = page.locator('#swh-kpi-total').inner_text().strip()
+            check("reports #596: KPI total changes between 7d and 90d",
+                  total_7d != total_90d, f"7d={total_7d!r} 90d={total_90d!r}")
+            canvases = page.locator('#swh-chart-status-wrap canvas').count()
+            check("reports #596: range click does not stack canvases", canvases == 1,
+                  f"canvases={canvases}")
+
+            # Stale responses: click 7d, 30d, 90d fast with the 30d replies held until
+            # the 90d paint is done; releasing them must not overwrite the 90d total.
+            held30 = []
+
+            def _hold_30d(route, request):
+                body = request.post_data or ''
+                start30 = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 30 * 86400))
+                if 'type=kpi' in body and f'range_start={start30}' in body:
+                    held30.append(route)
+                else:
+                    route.continue_()
+
+            page.route("**/admin-ajax.php", _hold_30d)
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.locator('.swh-range-btn[data-range="30d"]').click()
+            page.locator('.swh-range-btn[data-range="90d"]').click()
+            page.wait_for_timeout(1500)
+            total_before = page.locator('#swh-kpi-total').inner_text().strip()
+            for r in held30:
+                r.continue_()
+            page.unroute("**/admin-ajax.php")
+            page.wait_for_timeout(1000)
+            total_after = page.locator('#swh-kpi-total').inner_text().strip()
+            check("reports #596: stale 30d response does not overwrite the 90d paint",
+                  bool(held30) and total_before == total_90d and total_after == total_90d,
+                  f"held={len(held30)} before={total_before!r} after={total_after!r} 90d={total_90d!r}")
+
+            # Pending KPI request shows the skeleton and aria-busy.
+            held = []
+            page.route(
+                "**/admin-ajax.php",
+                lambda route, request: held.append(route)
+                if 'type=kpi' in (request.post_data or '') else route.continue_(),
+            )
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_function("() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'true'")
+            check("reports #596: KPI skeleton visible while request pending",
+                  page.locator('#swh-kpi-total-skeleton').is_visible())
+            check("reports #596: KPI grid aria-busy=true while pending",
+                  page.locator('#swh-kpi-grid').get_attribute('aria-busy') == 'true')
+            for r in held:
+                r.continue_()
+            page.unroute("**/admin-ajax.php")
+            page.wait_for_function(
+                "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+            )
+    finally:
+        for sid in seed_ids:
+            wpcli(f"post delete {sid} --force")
+
+    # ── #596: change chips carry direction (colour, arrow and hidden text) ───
+    # A custom 2-day range 12..10 days back and the 2 days before it. Prior window:
+    # one ticket resolved in 1h and one Open; current: one resolved in 5h and two
+    # Open, so resolution time is up (worse) and Open is up (worse).
+    def _day(n, hour):
+        return time.strftime('%Y-%m-%d', time.gmtime(time.time() - n * 86400)) + f" {hour:02d}:00:00"
+
+    chip_ids = []
+    spec = (
+        ("prior-fast", _day(13, 10), 'Closed', 3600),
+        ("prior-open", _day(13, 12), 'Open', None),
+        ("cur-slow", _day(11, 6), 'Closed', 5 * 3600),
+        ("cur-open-a", _day(11, 12), 'Open', None),
+        ("cur-open-b", _day(11, 13), 'Open', None),
+    )
+    try:
+        for label, created, status, took in spec:
+            raw = wpcli(
+                "post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='CLAUDE-TEST-chip-{label}' --post_date='{created}' "
+                f"--post_date_gmt='{created}' --post_author=1 --porcelain"
+            ).strip()
+            check(f"reports #596 chips: seeded {label}", raw.isdigit(), f"got {raw!r}")
+            if not raw.isdigit():
+                continue
+            chip_ids.append(raw)
+            wpcli(f"post meta update {raw} _ticket_status '{status}'")
+            if took:
+                resolved = calendar.timegm(time.strptime(created, '%Y-%m-%d %H:%M:%S')) + took
+                modified = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(resolved))
+                wpcli(f"post meta update {raw} _resolved_timestamp {resolved}")
+                wpcli(
+                    "eval \"global \\$wpdb; \\$wpdb->update(\\$wpdb->posts, "
+                    f"array('post_modified_gmt' => '{modified}', 'post_modified' => '{modified}'), "
+                    f"array('ID' => {raw}));\""
+                )
+        start = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 12 * 86400))
+        end = time.strftime('%Y-%m-%d', time.gmtime(time.time() - 10 * 86400))
+        page.goto(reports_url)
+        page.evaluate(
+            "r => localStorage.setItem('swh_reports_range', JSON.stringify(r))",
+            {"start": start, "end": end, "mode": "shift", "preset": "custom"},
+        )
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+        # A painted chip gains an is-* class (the unpainted placeholder has none).
+        page.wait_for_function(
+            "() => ['avg_resolution_time', 'weekly_trend', 'status_breakdown'].every("
+            "k => document.querySelector(`.swh-report-delta[data-delta-for=\"${k}\"]`).classList.length > 1)",
+            timeout=10000,
+        )
+        page.wait_for_timeout(500)
+
+        res_chip = page.locator('.swh-report-delta[data-delta-for="avg_resolution_time"]')
+        res_cls = res_chip.get_attribute('class') or ''
+        check("reports #596 chips: resolution chip is-bad when resolution slows",
+              'is-bad' in res_cls, f"class={res_cls!r} text={res_chip.inner_text()!r}")
+        check("reports #596 chips: resolution chip has hidden 'worse' text",
+              'worse' in (res_chip.locator('.screen-reader-text').text_content() or ''))
+        check("reports #596 chips: resolution chip shows an up arrow",
+              '↑' in res_chip.inner_text())
+        colours = page.evaluate(
+            "() => { const c = (el) => getComputedStyle(el).color + '|' + getComputedStyle(el).backgroundColor;"
+            "const bad = document.querySelector('.swh-report-delta.is-bad');"
+            "const probe = document.createElement('span'); probe.className = 'swh-report-delta is-neutral';"
+            "document.querySelector('.swh-report-grid').appendChild(probe);"
+            "const neutral = c(probe); probe.remove();"
+            "return { bad: bad ? c(bad) : null, neutral }; }"
+        )
+        check("reports #596 chips: is-bad colours differ from is-neutral",
+              bool(colours['bad']) and colours['bad'] != colours['neutral'], f"{colours!r}")
+
+        trend_chip = page.locator('.swh-report-delta[data-delta-for="weekly_trend"]')
+        trend_text = trend_chip.inner_text()
+        check("reports #596 chips: weekly_trend chip is neutral and reads Opened",
+              'is-neutral' in (trend_chip.get_attribute('class') or '') and trend_text.startswith('Opened'),
+              f"text={trend_text!r}")
+        status_chip = page.locator('.swh-report-delta[data-delta-for="status_breakdown"]')
+        status_text = status_chip.inner_text()
+        check("reports #596 chips: status_breakdown chip reads Open (not Total)",
+              status_text.startswith('Open') and 'is-bad' in (status_chip.get_attribute('class') or ''),
+              f"text={status_text!r} class={status_chip.get_attribute('class')!r}")
+
+        fns = page.evaluate(
+            "() => { const d = window.swhReportsV2.directionClass; return ["
+            "d('avg_resolution_time', 12), d('avg_resolution_time', -12), d('weekly_trend', 12),"
+            "d('avg_resolution_time', 0.01), d('first_response_time', 3), d('status_breakdown', -3)]; }"
+        )
+        check("reports #596 chips: directionClass pure function",
+              fns == ['is-bad', 'is-good', 'is-neutral', 'is-neutral', 'is-bad', 'is-good'], f"{fns!r}")
+    finally:
+        for sid in chip_ids:
+            wpcli(f"post delete {sid} --force")
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+
     page.goto(reports_url)
     page.wait_for_load_state("networkidle")
 
@@ -5361,6 +5996,19 @@ def test_73_reports_range_and_drilldown(page: Page):
         check(
             "reports #359: 90d button becomes active",
             page.locator('.swh-range-btn[data-range="90d"].is-active').count() > 0,
+        )
+        # Labels must not claim a fixed window once another range is picked.
+        page.wait_for_function(
+            "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+        )
+        label_text = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.swh-kpi-label, .swh-report-card-header h2'))"
+            ".map(e => e.textContent).join(' | ')"
+        )
+        check(
+            "reports #596: labels do not claim 30d / 30 Days / 8 Weeks after 90d",
+            not any(t in label_text for t in ('30d', '30 Days', '8 Weeks')),
+            f"labels={label_text!r}",
         )
     else:
         skip("reports #359: 90d button click", "button not found — range bar may not have rendered")
@@ -5516,6 +6164,66 @@ def test_75_integrations_tab(page: Page):
     page.wait_for_timeout(200)
     check("integrations tab #472: inbound_secret no longer on Email Templates tab",
           page.locator('#tab-emails input[name="swh_inbound_secret"]').count() == 0)
+
+    # v4.2.3: revoked API keys can be deleted; active keys cannot.
+    from rest_helpers import create_api_key, revoke_all_test_keys
+    key = create_api_key(page, scope="read", label="test_75_delete_key")
+    kid = key["id"]
+    row = page.locator(f"tr[data-swh-apikey-id='{kid}']")
+    check("75 api keys: active key has no Delete button",
+          row.locator(".swh-api-key-delete-btn").count() == 0)
+
+    # Server refuses an active key regardless of the UI.
+    nonce = page.evaluate("window.swhApiKeys && window.swhApiKeys.nonce")
+    refused = page.evaluate(
+        """async ([id, nonce]) => {
+            const r = await fetch(swhApiKeys.ajaxUrl, {
+                method: 'POST', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: new URLSearchParams({action: 'swh_api_key_delete', _nonce: nonce, id: id}),
+            });
+            const j = await r.json();
+            return {status: r.status, code: j.data && j.data.code};
+        }""",
+        [kid, nonce],
+    )
+    check("75 api keys: direct AJAX delete of an active key -> 400",
+          refused["status"] == 400 and refused["code"] == "swh_apikey_delete_failed",
+          f"got {refused}")
+    check("75 api keys: active key row survives the refused delete", row.count() == 1)
+
+    row.locator(".swh-api-key-revoke-btn").click()
+    page.wait_for_selector("#swh-apikey-revoke-modal", state="visible", timeout=3000)
+    page.click("#swh-apikey-revoke-confirm")
+    page.wait_for_selector("#swh-apikey-revoke-modal", state="hidden", timeout=3000)
+    delete_btn = row.locator(".swh-api-key-delete-btn")
+    check("75 api keys: revoked row shows a Delete button", delete_btn.count() == 1)
+    check("75 api keys: only the revoked row has Delete",
+          page.locator(".swh-api-key-row:not(.swh-api-key-row--revoked) .swh-api-key-delete-btn").count() == 0)
+
+    # Modal is keyboard accessible: opens with focus inside, Esc closes and
+    # focus returns to the opener.
+    delete_btn.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="visible", timeout=3000)
+    page.wait_for_timeout(200)
+    check("75 api keys: delete modal moves focus to Cancel",
+          page.evaluate("document.activeElement && document.activeElement.id") == "swh-apikey-delete-cancel")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="hidden", timeout=3000)
+    check("75 api keys: Esc returns focus to the Delete button",
+          page.evaluate("document.activeElement.classList.contains('swh-api-key-delete-btn')"))
+    check("75 api keys: Esc left the row in place", row.count() == 1)
+
+    delete_btn.click()
+    page.wait_for_selector("#swh-apikey-delete-modal", state="visible", timeout=3000)
+    page.click("#swh-apikey-delete-confirm")
+    page.wait_for_selector("#swh-apikey-delete-modal", state="hidden", timeout=3000)
+    check("75 api keys: confirmed delete removes the row", row.count() == 0)
+    if page.locator("tr[data-swh-apikey-id]").count() == 0:
+        check("75 api keys: emptied table shows the 'No API keys yet' row",
+              page.locator(".swh-api-keys-empty-row").count() == 1)
+    revoke_all_test_keys(page)
 
     screenshot(page, "75_integrations_tab")
     wp_logout(page)
@@ -5734,58 +6442,163 @@ def test_77_rest_tickets_crud(page: Page):
         check("77 rest crud: PATCH without expected_version → 200",
               r.status == 200, f"got {r.status}: {r.text()[:200]}")
 
-        # ── One winner (#590): two PATCHes holding the same version, sent at once ──
-        # Plain HTTP in two threads (the Playwright page is not thread-safe).
+        # ── Greek capitals ending in sigma (#593) ───────────────────────
+        original_priorities = wpcli("option get swh_ticket_priorities").strip()  # empty when the option is absent
+        try:
+            wpcli("option update swh_ticket_priorities 'Low, Medium, High, κλειστος'")
+            r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                            body={"priority": "ΚΛΕΙΣΤΟΣ"})
+            check("77 rest crud: PATCH priority given in Greek capitals ending in sigma → 200",
+                  r.status == 200, f"got {r.status}: {r.text()[:200]}")
+            r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
+            check("77 rest crud: the stored priority is the configured lower-case label",
+                  (r.json() if r.status == 200 else {}).get("priority") == "κλειστος",
+                  f"got {(r.json() if r.status == 200 else {}).get('priority')!r}")
+        finally:
+            if original_priorities:
+                wpcli(f"option update swh_ticket_priorities '{original_priorities}'")
+            else:
+                wpcli("option delete swh_ticket_priorities")
+            api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
+                        body={"priority": "Medium"})
+
+        # ── One winner (#590, #630): 20 pairs of PATCHes holding the same version, sent at once ──
+        # Plain HTTP in threads (the Playwright page is not thread-safe). Each pair starts behind a
+        # Barrier(2); a reader thread polls the ticket meanwhile and fails the pair if it ever sees
+        # the claimed version with the old priority (the claim and the write commit together).
         import threading
         import urllib.parse
 
         import requests
         from rest_helpers import _rest_url
 
-        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
-        v_race = (r.json() if r.status == 200 else {}).get("version")
-        check("77 rest crud: race setup read a version", isinstance(v_race, int), f"got {v_race!r}")
-        if not isinstance(v_race, int):
-            screenshot(page, "77_rest_tickets_crud")
-            return
+        race_write = create_api_key(page, scope="write", label="test_77_race_write", rate_limit=10000)
+        race_read = create_api_key(page, scope="read", label="test_77_race_read", rate_limit=10000)
         url = _rest_url(page, f"/tickets/{tid}")
         if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
             check("77 rest crud: race test URL is http or https", False, "got another scheme")
             screenshot(page, "77_rest_tickets_crud")
             return
-        outcome: dict = {}
-        gate = threading.Barrier(2)
 
-        def _patch(label: str, priority: str) -> None:
-            # requests speaks only HTTP(S) and verifies certificates by default.
-            gate.wait()
+        def _headers(key: dict) -> dict:
+            return {"Authorization": f"Bearer {key['plaintext']}"}
+
+        def _get_ticket() -> dict:
+            resp = requests.get(url, timeout=30, headers=_headers(race_read))
+            return resp.json() if resp.status_code == 200 else {}
+
+        pair_results: list = []
+        torn: list = []
+        for n in range(20):
+            # A priority neither racer writes, so "old priority" is unambiguous.
+            requests.patch(url, timeout=30, json={"priority": "Medium"}, headers=_headers(race_write))
+            before = _get_ticket()
+            v_race = before.get("version")
+            if not isinstance(v_race, int) or before.get("priority") != "Medium":
+                pair_results.append((n, "setup", before))
+                break
+            outcome: dict = {}
+            gate = threading.Barrier(2)
+            stop = threading.Event()
+
+            def _patch(label: str, priority: str) -> None:
+                gate.wait()
+                try:
+                    resp = requests.patch(
+                        url, timeout=30,
+                        json={"priority": priority, "expected_version": v_race},
+                        headers=_headers(race_write),
+                    )
+                    outcome[label] = (resp.status_code, resp.json() if resp.content else {})
+                except (requests.RequestException, ValueError) as exc:
+                    outcome[label] = (0, {"error": type(exc).__name__})
+
+            def _read() -> None:
+                while not stop.is_set():
+                    try:
+                        seen = _get_ticket()
+                    except (requests.RequestException, ValueError):
+                        time.sleep(0.01)
+                        continue
+                    if seen.get("version") == v_race + 1 and seen.get("priority") == "Medium":
+                        torn.append((n, seen.get("version"), seen.get("priority")))
+                    time.sleep(0.01)
+
+            reader = threading.Thread(target=_read)
+            racers = [threading.Thread(target=_patch, args=("a", "Low")),
+                      threading.Thread(target=_patch, args=("b", "High"))]
+            reader.start()
+            for t in racers:
+                t.start()
+            for t in racers:
+                t.join()
+            stop.set()
+            reader.join()
+
+            statuses = sorted(code for code, _ in outcome.values())
+            winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
+            won_priority = {"a": "Low", "b": "High"}.get(winner or "")
+            final = _get_ticket()
+            pair_results.append((
+                n, statuses, final.get("priority") == won_priority and final.get("version") == v_race + 1,
+                final.get("priority"), won_priority, final.get("version"), v_race,
+            ))
+        bad_status = [r for r in pair_results if r[1] != [200, 409]]
+        bad_final = [r for r in pair_results if not r[2]]
+        check("77 rest crud: 20 pairs of parallel PATCHes with one expected_version → each pair one 200 and one 409, never a 500",
+              len(pair_results) == 20 and not bad_status, f"first failure: {bad_status[:1]!r}; pairs run: {len(pair_results)}")
+        check("77 rest crud: each pair's final ticket is the 200 request's and its version rose once",
+              len(pair_results) == 20 and not bad_final,
+              f"first failure (pair, statuses, ok, priority, winner priority, version, expected): {bad_final[:1]!r}")
+        check("77 rest crud: a reader never saw the new version with the old priority",
+              not torn, f"first torn read (pair, version, priority): {torn[:1]!r}")
+
+        # ── One delivery per closure (#630): two racing closes must not duplicate a webhook ──
+        sub_id = _php_eval(
+            "$r = \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-77-race-hook', 'https://hooks.example.com/claude-test-77', array( 'ticket.closed' ), true ); "
+            "echo $r['subscription']['id'];"
+        ).strip()
+        if re.fullmatch(r"[0-9a-f-]{36}", sub_id):
             try:
-                resp = requests.patch(
-                    url, timeout=30,
-                    json={"priority": priority, "expected_version": v_race},
-                    headers={"Authorization": f"Bearer {write_key['plaintext']}"},
-                )
-                outcome[label] = (resp.status_code, resp.json() if resp.content else {})
-            except (requests.RequestException, ValueError) as exc:
-                outcome[label] = (0, {"error": type(exc).__name__})
+                v_close = _get_ticket().get("version")
+                close_out: dict = {}
+                close_gate = threading.Barrier(2)
 
-        threads = [threading.Thread(target=_patch, args=("a", "Low")),
-                   threading.Thread(target=_patch, args=("b", "High"))]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        statuses = sorted(code for code, _ in outcome.values())
-        check("77 rest crud: two parallel PATCHes with one expected_version → one 200, one 409",
-              statuses == [200, 409], f"got {statuses!r}: {outcome!r}")
-        winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
-        won_priority = {"a": "Low", "b": "High"}.get(winner or "")
-        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
-        final = r.json() if r.status == 200 else {}
-        check("77 rest crud: the final ticket is the 200 request's, and the version rose once",
-              final.get("priority") == won_priority and final.get("version") == v_race + 1,
-              f"got priority={final.get('priority')!r} version={final.get('version')!r}; "
-              f"winner priority={won_priority!r}, version was {v_race!r}")
+                def _close(label: str) -> None:
+                    close_gate.wait()
+                    try:
+                        resp = requests.patch(
+                            url, timeout=30,
+                            json={"status": "Closed", "expected_version": v_close},
+                            headers=_headers(race_write),
+                        )
+                        close_out[label] = (resp.status_code, resp.json() if resp.content else {})
+                    except (requests.RequestException, ValueError) as exc:
+                        close_out[label] = (0, {"error": type(exc).__name__})
+
+                closers = [threading.Thread(target=_close, args=(lbl,)) for lbl in ("a", "b")]
+                for t in closers:
+                    t.start()
+                for t in closers:
+                    t.join()
+                close_statuses = sorted(code for code, _ in close_out.values())
+                check("77 rest crud: two parallel PATCHes to Closed with one expected_version → one 200, one 409",
+                      isinstance(v_close, int) and close_statuses == [200, 409], f"got {close_statuses!r}: {close_out!r}")
+                count_php = (
+                    "echo count( get_posts( array( 'post_type' => 'swh_webhook_delivery', "
+                    "'post_status' => array( 'swh_queued', 'swh_sending', 'swh_delivered', 'swh_failed' ), "
+                    "'numberposts' => -1, 'fields' => 'ids', 'meta_query' => array( "
+                    "array( 'key' => '_swh_webhook_subscription_id', 'value' => '" + sub_id + "' ), "
+                    "array( 'key' => '_swh_webhook_event', 'value' => 'ticket.closed' ) ) ) ) );"
+                )
+                deliveries = _php_eval(count_php).strip()
+                check("77 rest crud: the two racing closes store exactly one ticket.closed delivery",
+                      deliveries == "1", f"got {deliveries!r}")
+            finally:
+                _php_eval("\\SWH\\Webhooks\\Deliveries::delete_for_subscription( '" + sub_id + "' ); \\SWH\\Webhooks\\Subscriptions::delete( '" + sub_id + "' );")
+                api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"], body={"status": "In Progress"})
+        else:
+            check("77 rest crud: test webhook subscription created", False, f"got {sub_id!r}")
 
     screenshot(page, "77_rest_tickets_crud")
 
@@ -6134,6 +6947,15 @@ def test_82_rest_openapi(page: Page):
 
     # ── Admin Redoc page — Tools → Helpdesk API Reference ───────────────
     wp_login(page, ADMIN_USER, ADMIN_PASS)
+    # Record every request the page makes, failed ones included (the browser may
+    # have no internet), so a third-party URL is caught even when it cannot load.
+    seen_hosts = set()
+
+    def _on_request(req):
+        if not req.url.startswith(("data:", "blob:")):
+            seen_hosts.add(urlparse(req.url).hostname or "")
+
+    page.on("request", _on_request)
     page.goto(f"{WP_ADMIN_URL}/tools.php?page=swh-api-reference")
     page.wait_for_load_state("load")
 
@@ -6148,6 +6970,13 @@ def test_82_rest_openapi(page: Page):
         rendered_online = False
     check("82 openapi: admin Redoc page renders (online)", rendered_online,
           "Redoc viewer never appeared on Tools page")
+    page.wait_for_timeout(1500)  # let late font/logo requests start
+    page.remove_listener("request", _on_request)
+    site_host = urlparse(WP_URL).hostname
+    # WordPress core's admin-bar avatar comes from Gravatar; that is not the plugin's request.
+    third_party = sorted(h for h in seen_hosts if h != site_host and not (h == "gravatar.com" or h.endswith(".gravatar.com")))
+    check("82 openapi: the API reference page makes no third-party requests (#596)",
+          not third_party, f"third-party hosts: {third_party}")
 
     # ── No-CDN invariant (issue #368 AC #3): vendored bundle only ───────
     # A full offline reload of wp-admin would also fail the wp-admin shell
@@ -6156,8 +6985,7 @@ def test_82_rest_openapi(page: Page):
     # confirm Redoc still hydrates. This proves the Redoc bundle is served
     # from the plugin (vendored) — not from cdn.jsdelivr.net or unpkg.
     if rendered_online:
-        from urllib.parse import urlparse
-        same_origin = urlparse(WP_URL).hostname
+        same_origin = site_host
 
         def _block_offsite(route):
             try:
@@ -6426,6 +7254,19 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: the log row says Test event and delivered",
               log_rows.count() == 1 and "test" in log_rows.first.inner_text().lower()
               and "delivered" in log_rows.first.inner_text().lower(), log_rows.first.inner_text() if log_rows.count() else "")
+        # #593: a delivery whose stored event is empty shows a dash, not an empty <code>.
+        ping_post = (wh.deliveries(wpcli, sub_id) or [{}])[0].get("id", 0)
+        wpcli(f"post meta update {ping_post} _swh_webhook_event ''")
+        page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-refresh").click()
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "(id) => { const c = document.querySelector('#swh-webhook-detail-' + id + ' .swh-webhook-log-event'); "
+                "return !!c && !!c.querySelector('.swh-webhook-log-none'); }",
+                arg=sub_id, timeout=10000)
+        event_cell = page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-event").first
+        check("83 crud: an empty stored event renders no <code>", event_cell.locator("code").count() == 0)
+        check("83 crud: an empty stored event shows the dash", event_cell.locator(".swh-webhook-log-none").count() == 1)
+        wpcli(f"post meta update {ping_post} _swh_webhook_event ping")
         # #599: a reload that gets no usable answer (HTTP 200, not JSON) leaves focus on Try again, not <body>.
         def _bad_log(route):
             if "swh_webhook_log" in (route.request.post_data or ""):
@@ -6499,9 +7340,57 @@ def test_83_webhooks_crud(page: Page):
               _wh_item(page, label2).count() == 1 and wh.subscription_state(wpcli, sub_id) is not None)
         _wh_item(page, label2).locator(".swh-webhook-delete").click()
         page.wait_for_selector("#swh-webhook-confirm-modal:not([hidden])", timeout=5000)
+        # 9.9 (#596): the delete answer carries the log_not_cleared warning. It is a warning toast,
+        # still on screen after 5 s, and clear of the admin footer at 375 px and 1280 px.
+        def _with_log_warning(route):
+            resp = route.fetch()
+            body = resp.json()
+            if isinstance(body, dict) and isinstance(body.get("data"), dict):
+                body["data"]["warnings"] = [{"code": "log_not_cleared", "message": "CLAUDE-TEST-log-not-cleared"}]
+            route.fulfill(response=resp, json=body)
+        page.route("**/admin-ajax.php", lambda route: _with_log_warning(route)
+                   if "swh_webhook_delete" in (route.request.post_data or "") else route.continue_())
         page.click("#swh-webhook-confirm-ok")
         page.wait_for_selector(f"#swh-webhook-item-{sub_id}", state="detached", timeout=15000)
+        page.unroute("**/admin-ajax.php")
         check("83 crud: confirming removes the row", _wh_item(page, label2).count() == 0)
+        any_toast = page.locator(".swh-toast", has_text="CLAUDE-TEST-log-not-cleared")
+        with suppress(PlaywrightTimeoutError):
+            any_toast.first.wait_for(state="attached", timeout=5000)
+        kinds = page.evaluate("""() => Array.from(document.querySelectorAll('.swh-toast')).map(t => t.className)""")
+        warn = page.locator(".swh-toast.swh-toast--warning.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared")
+        check("83 crud: a delete warning is a warning toast", warn.count() == 1, str(kinds))
+        check("83 crud: a delete warning is not an error toast",
+              page.locator(".swh-toast--error", has_text="CLAUDE-TEST-log-not-cleared").count() == 0, str(kinds))
+
+        def _toast_clear_of_footer(tag: str) -> bool:
+            if warn.count() == 0:
+                return False
+            # The footer is at the end of the page: scroll there, where a fixed toast can cover it.
+            page.evaluate("window.scrollTo( 0, document.documentElement.scrollHeight )")
+            page.wait_for_timeout(200)
+            box = warn.first.bounding_box()
+            foot = page.locator("#wpfooter").bounding_box()
+            if box and not foot and page.evaluate(
+                "() => { const f = document.getElementById('wpfooter'); return !!f && getComputedStyle(f).display === 'none'; }"
+            ):
+                # WordPress 6.0 hides #wpfooter on narrow screens: there is no footer to cover.
+                print(f"      [{tag}] #wpfooter is not rendered (display: none); toast y={box['y']:.0f}")
+                return True
+            if not box or not foot:
+                return False
+            overlap = not (box["y"] + box["height"] <= foot["y"] or foot["y"] + foot["height"] <= box["y"]
+                           or box["x"] + box["width"] <= foot["x"] or foot["x"] + foot["width"] <= box["x"])
+            print(f"      [{tag}] toast y={box['y']:.0f}..{box['y'] + box['height']:.0f} "
+                  f"footer y={foot['y']:.0f}..{foot['y'] + foot['height']:.0f}")
+            return not overlap
+        page.set_viewport_size({"width": 1280, "height": 800})
+        check("83 crud: the warning toast does not overlap #wpfooter at 1280 px", _toast_clear_of_footer("1280"))
+        page.wait_for_timeout(5000)
+        check("83 crud: the warning toast is still visible after 5 s", warn.count() == 1 and warn.first.is_visible())
+        page.set_viewport_size({"width": 375, "height": 800})
+        check("83 crud: the warning toast does not overlap #wpfooter at 375 px", warn.count() == 1 and _toast_clear_of_footer("375"))
+        page.set_viewport_size({"width": 1280, "height": 800})
         check("83 crud: delete is stored", wh.subscription_state(wpcli, sub_id) is None)
         check("83 crud: delete also removes the webhook's deliveries", wh.count_delivery_posts(wpcli, sub_id) == 0)
         screenshot(page, "83_webhooks_crud")
@@ -6848,6 +7737,30 @@ def test_85_webhooks_retry(page: Page):
         check("85 retry: a lost resend answer sent one request, not an automatic second one", sent["n"] == 1, str(sent["n"]))
         check("85 retry: the log was reloaded after the lost answer",
               page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row").count() >= 1)
+        # ── #593: Pause and Resume refresh an open log ───────────────────
+        # The last resend left a queued copy in the open log. Pausing fails it, and the log must say so without Refresh.
+        check("85 retry: setup: the open log shows a queued copy",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row--queued").count() >= 1)
+        page.locator(f"#swh-webhook-item-{sub_id} .swh-webhook-pause").click()
+        try:
+            page.wait_for_function(
+                "(id) => !document.querySelector('#swh-webhook-detail-' + id + ' .swh-webhook-log-row--queued')",
+                arg=sub_id, timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        log_text = page.locator(f"#swh-webhook-detail-{sub_id}").inner_text().lower()
+        check("85 retry: Pause turns the queued copy into Failed in the open log, without Refresh",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row--queued").count() == 0
+              and "paused" in log_text, log_text[:200])
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-resume", timeout=15000)
+        page.locator(f"#swh-webhook-item-{sub_id} .swh-webhook-resume").click()
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-pause", timeout=15000)
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "() => document.activeElement && document.activeElement.classList.contains('swh-webhook-pause')",
+                timeout=5000)
+        check("85 retry: after Resume and the log reload, focus is on Pause",
+              page.evaluate("!!document.activeElement && document.activeElement.classList.contains('swh-webhook-pause')"))
         screenshot(page, "85_webhooks_retry")
     finally:
         try:
@@ -6879,9 +7792,9 @@ def test_86_webhooks_ssrf(page: Page):
         posts_before = wh.count_delivery_posts(wpcli)
 
         cases = [
-            ("http://127.0.0.1/", "https://"), ("https://127.0.0.1/", "not allowed"),
-            ("http://169.254.169.254/", "https://"), ("https://169.254.169.254/", "not allowed"),
-            ("http://10.0.0.1/", "https://"), ("https://10.0.0.1/", "not allowed"),
+            ("http://127.0.0.1/", "The URL must start with https://"), ("https://127.0.0.1/", "not allowed"),
+            ("http://169.254.169.254/", "The URL must start with https://"), ("https://169.254.169.254/", "not allowed"),
+            ("http://10.0.0.1/", "The URL must start with https://"), ("https://10.0.0.1/", "not allowed"),
         ]
         for i, (url, needle) in enumerate(cases):
             page.locator("#swh-webhooks-add").click()
@@ -7153,6 +8066,1665 @@ def test_87_restrict_assigned_everywhere(page: Page):
 
 # ── Section registry ──────────────────────────────────────────────────────────
 
+def _csat_rekey(old: str, new: str) -> None:
+    """Rename a postmeta key in bulk (used to set existing CSAT ratings aside)."""
+    php = (
+        "global $wpdb; "
+        f"$wpdb->query( 'UPDATE ' . $wpdb->postmeta . ' SET meta_key=\"{new}\" WHERE meta_key=\"{old}\"' );"
+    )
+    # wpcli() runs the command through `sh -c`, so $ and " must survive double quotes.
+    wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+
+
+@pytest.mark.slow
+def test_90_reports_csat_tile(page: Page):
+    """v4.2.3 #596 — Reports shows a Satisfaction (CSAT) tile.
+
+    Three rated tickets (5, 4, 3), one out-of-range rating (7) and one unrated
+    ticket, all created today: the tile reads "4.0 / 5" and "3 ratings", and
+    keeps those values after switching to 7d and back. With portal.csat_enabled
+    off the tile still shows while ratings exist in the range, and is hidden
+    when there are none. Pre-existing ratings are set aside and put back.
+    """
+    print("\n[90] Reports CSAT tile (#596)")
+    wp_login(page, ADMIN_USER, ADMIN_PASS)
+    reports_url = f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&page=swh-reports"
+
+    csat_was = wpcli("eval \"echo var_export(swh_get_option('portal','csat_enabled',true),true);\"").strip()
+    _csat_rekey("_ticket_csat", "_ticket_csat_stash90")
+
+    seeded = []
+    for label, rating in (("5", "5"), ("4", "4"), ("3", "3"), ("7", "7"), ("none", None)):
+        raw = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            f"--post_title='CLAUDE-TEST-csat-{label}' --post_author=1 --porcelain"
+        ).strip()
+        if not raw.isdigit():
+            check(f"90 csat: ticket {label} created", False, f"wp post create returned {raw!r}")
+            continue
+        seeded.append(raw)
+        wpcli(f"post meta update {raw} _ticket_status 'Closed'")
+        if rating is not None:
+            wpcli(f"post meta update {raw} _ticket_csat {rating}")
+
+    def tile_text():
+        page.wait_for_function(
+            "() => document.querySelector('#swh-kpi-grid').getAttribute('aria-busy') === 'false'"
+        )
+        return (page.locator('#swh-kpi-csat').inner_text().strip(),
+                page.locator('#swh-kpi-csat-count').inner_text().strip())
+
+    def load_reports():
+        page.goto(reports_url)
+        page.evaluate("localStorage.removeItem('swh_reports_range')")
+        page.goto(reports_url)
+        page.wait_for_load_state("networkidle")
+
+    try:
+        check("90 csat: all five fixture tickets were created", len(seeded) == 5,
+              f"created {len(seeded)} of 5")
+        if len(seeded) == 5:
+            wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+            load_reports()
+            val, cnt = tile_text()
+            check("90 csat: tile shows the average", val == "4.0 / 5", f"got {val!r}")
+            check("90 csat: tile shows the rating count (7 ignored, unrated not counted)",
+                  cnt == "3 ratings", f"got {cnt!r}")
+            check("90 csat: tile is a polite live region",
+                  page.locator('[data-metric="csat"][aria-live="polite"][aria-atomic="true"]').count() == 1)
+
+            page.locator('.swh-range-btn[data-range="7d"]').click()
+            page.wait_for_timeout(500)
+            val7, cnt7 = tile_text()
+            page.locator('.swh-range-btn[data-range="30d"]').click()
+            page.wait_for_timeout(500)
+            val30, cnt30 = tile_text()
+            check("90 csat: same values after switching to 7d and back",
+                  (val7, cnt7, val30, cnt30) == ("4.0 / 5", "3 ratings", "4.0 / 5", "3 ratings"),
+                  f"7d=({val7!r},{cnt7!r}) 30d=({val30!r},{cnt30!r})")
+
+            # CSAT off, ratings present: still visible (R2).
+            wpcli("eval \"swh_set_option('portal','csat_enabled',false);\"")
+            load_reports()
+            tile_text()
+            check("90 csat: tile stays visible with CSAT off while ratings exist",
+                  page.locator('#swh-kpi-csat-card').is_visible())
+
+            # CSAT off, no ratings in range: hidden. Remove the ratings.
+            for sid in seeded:
+                wpcli(f"post meta delete {sid} _ticket_csat")
+            load_reports()
+            tile_text()
+            check("90 csat: tile hidden with CSAT off and no ratings",
+                  not page.locator('#swh-kpi-csat-card').is_visible())
+
+            # CSAT on, no ratings: visible with the empty message.
+            wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+            load_reports()
+            val0, cnt0 = tile_text()
+            check("90 csat: tile visible with CSAT on and no ratings",
+                  page.locator('#swh-kpi-csat-card').is_visible() and cnt0 == "No ratings yet",
+                  f"got {cnt0!r}")
+    finally:
+        for sid in seeded:
+            wpcli(f"post delete {sid} --force")
+        _csat_rekey("_ticket_csat_stash90", "_ticket_csat")
+        wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
+
+
+# ── v4.2.3 PR 4: dark mode and contrast sweeps (#596, #593) ──────────────────
+# Named-element contrast sweeps: every assertion is a hard check() that names
+# the selector, both colours and the measured ratio.
+
+import contrast_helpers as ch  # noqa: E402
+
+ch.configure(check, skip)
+
+_DARK_CANVAS = "#wpcontent"
+_SETTINGS_TABS = ("general", "routing", "portal", "emails", "messages",
+                  "spam", "integrations", "canned", "templates", "tools")
+_TEXT_SELECTORS = "label, legend, h2, h3, h4, th, td, .description, button, p, input, select, textarea, a.button, .swh-apikey-modal-warning"
+_CONTROL_SELECTORS = ("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]), select, textarea")
+
+
+def _set_swh_option(group: str, key: str, value: str) -> None:
+    wpcli(f"eval \"swh_set_option('{group}','{key}',{value});\"")
+
+
+def _get_flat_option(name: str) -> str:
+    return wpcli(f"option get {name}").strip()
+
+
+_TABS_WITH_CONTROLS = ("general", "routing", "portal", "emails", "messages", "spam", "integrations", "tools")
+
+
+def _luminance(rgb: str) -> float:
+    r, g, b = [int(float(x)) for x in re.findall(r"[\d.]+", rgb)[:3]]
+    f = lambda v: (v / 255 / 12.92) if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def _rgb_ratio(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _assert_focus_ring(page: Page, label: str, selector: str, nth: int) -> None:
+    """A focused control shows a >= 2px outline with >= 3:1 against canvas and control background."""
+    page.locator(selector).nth(nth).focus()
+    st = page.evaluate(
+        """([sel, n]) => { const el = document.querySelectorAll(sel)[n]; const cs = getComputedStyle(el);
+        return { c: cs.outlineColor, w: parseFloat(cs.outlineWidth), s: cs.outlineStyle, bg: cs.backgroundColor }; }""",
+        [selector, nth])
+    canvas = ch.canvas_background(page, "#wpcontent")
+    ok = st["s"] == "solid" and st["w"] >= 2
+    check(f"{label}: focused control has a >= 2px solid outline", ok, str(st))
+    if ok:
+        r1, r2 = _rgb_ratio(st["c"], canvas), _rgb_ratio(st["c"], st["bg"])
+        check(f"{label}: focus ring >= 3:1 on canvas and control background", r1 >= 3 and r2 >= 3,
+              f"{st['c']} vs canvas {canvas} = {r1:.2f}, vs control {st['bg']} = {r2:.2f}")
+
+
+def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
+    """Assert the admin named elements in one theme combination."""
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        _navigate_settings(page)
+        body = page.evaluate("document.body.className")
+        check(f"93 {tag}: body carries swh-admin-theme-dark", "swh-admin-theme-dark" in body, body)
+        ch.assert_contrast(page, f"93 {tag}: settings h1 on canvas", ".wrap h1")
+        ch.assert_contrast(page, f"93 {tag}: active tab label", '#swh-tabs [role="tab"][aria-selected="true"]')
+        ch.assert_contrast(page, f"93 {tag}: inactive tab label", '#swh-tabs [role="tab"][aria-selected="false"]')
+        for tab in _SETTINGS_TABS:
+            page.locator(f"#swh-tab-{tab}").click(force=True)
+            page.wait_for_timeout(150)
+            ch.sweep_contrast(page, f"93 {tag}: {tab} tab text", f"#tab-{tab}", _TEXT_SELECTORS)
+            # Form-control borders on every tab are UI components: 3:1. Every visible control is checked.
+            ctl = ", ".join(f"#tab-{tab} {c.strip()}" for c in _CONTROL_SELECTORS.split(","))
+            _visible = [i for i, v in enumerate(page.locator(ctl)
+                                                .evaluate_all("els => els.map(e => !!(e.offsetWidth || e.offsetHeight))")) if v]
+            if tab in _TABS_WITH_CONTROLS:
+                check(f"93 {tag}: {tab} tab has visible form controls", bool(_visible), f"{ctl!r} matched none visible")
+            for i in _visible:
+                ch.assert_contrast(page, f"93 {tag}: {tab} form-control border #{i}", ctl,
+                                   min_ratio=3.0, nth=i, prop="borderTopColor")
+            if tab in ("general", "routing") and _visible:
+                _assert_focus_ring(page, f"93 {tag}: {tab}", ctl, _visible[0])
+                btn = f"#tab-{tab} .button:not(.button-primary)"
+                if page.locator(btn).count():
+                    _assert_focus_ring(page, f"93 {tag}: {tab} button", btn, 0)
+            if tab == "emails":
+                # Hard checks: row headers inside the tinted rows keep readable text.
+                for kind in ("muted", "info", "warning"):
+                    sel = f"#tab-emails tr.swh-email-row--{kind} th"
+                    if ch.must_exist(page, f"93 {tag}: emails {kind} row header exists", sel):
+                        r, fg, bg = ch.contrast_ratio(page, sel)
+                        check(f"93 {tag}: emails {kind} row header >= 4.5:1", r >= 4.5,
+                              f"{fg} on {bg} = {r:.2f}")
+            if tab == "tools" and ch.must_exist(page, f"93 {tag}: tools danger zone paragraph exists",
+                                                "#tab-tools .swh-danger-zone p"):
+                r, fg, bg = ch.contrast_ratio(page, "#tab-tools .swh-danger-zone p")
+                check(f"93 {tag}: tools danger zone paragraph >= 4.5:1", r >= 4.5, f"{fg} on {bg} = {r:.2f}")
+            if tab == "integrations":
+                ch.assert_contrast(page, f"93 {tag}: 'Existing keys' heading",
+                                   ".swh-api-keys-subheading", nth=1)
+        # Dialog headings (API-key generate / revoke, webhook secret / confirm): the
+        # dialogs are hidden until used, so unhide them to read computed colours.
+        # The confirm heading is filled by JS at open time; give it text.
+        page.evaluate("""() => {
+            const c = document.querySelector('#swh-webhook-confirm-heading');
+            if (c && !c.textContent.trim()) c.textContent = 'Delete webhook';
+            document.querySelectorAll('.swh-apikey-modal').forEach(m => { m.hidden = false; m.style.display = 'block'; });
+        }""")
+        for sel, nm in (("#swh-apikey-modal .swh-apikey-modal-dialog h2", "API-key generate dialog h2"),
+                        ("#swh-apikey-revoke-modal .swh-apikey-modal-dialog h2", "API-key revoke dialog h2"),
+                        ("#swh-webhook-secret-modal .swh-apikey-modal-dialog h2", "webhook secret modal h2"),
+                        ("#swh-webhook-confirm-modal .swh-apikey-modal-dialog h2", "webhook confirm modal h2")):
+            if ch.must_exist(page, f"93 {tag}: {nm} exists", sel):
+                ch.assert_contrast(page, f"93 {tag}: {nm}", sel)
+        # Form-control borders are UI components: 3:1.
+        ch.must_exist(page, f"93 {tag}: general form controls exist", "#tab-general input[type=text], #tab-general select", min_count=3)
+        n = page.locator("#tab-general input[type=text], #tab-general select").count()
+        for i in range(min(n, 3)):
+            ch.assert_contrast(page, f"93 {tag}: general form-control border #{i}",
+                               "#tab-general input[type=text], #tab-general select",
+                               min_ratio=3.0, nth=i, prop="borderTopColor")
+        # Inbox rows (odd and even), v4.2.3 Task 4.4.
+        page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-inbox-row").first.wait_for(timeout=10000)
+        ch.must_exist(page, f"93 {tag}: two inbox rows rendered", ".swh-inbox-row", min_count=2)
+        rows = page.locator(".swh-inbox-row")
+        if rows.count() >= 2:
+            bgs = [ch.effective_background(page, ".swh-inbox-row", nth=i) for i in (0, 1)]
+            ch.report(f"93 {tag}: inbox rows are not white", "rgb(255, 255, 255)" not in bgs, f"row backgrounds {bgs}")
+            ch.report(f"93 {tag}: odd and even inbox rows differ", bgs[0] != bgs[1], f"row backgrounds {bgs}")
+            for i in (0, 1):
+                for part in ("title", "email", "age", "id"):
+                    ch.assert_contrast(page, f"93 {tag}: inbox row {i} {part}",
+                                       f".swh-inbox-row .swh-inbox-row-{part}", nth=i)
+            # Everything inside the inbox (chips row, sort, left rail, rows, states).
+            ch.sweep_contrast(page, f"93 {tag}: whole inbox text", ".swh-inbox",
+                              "*:not(.swh-inbox-view-default-toggle:not(.is-default))")
+            # Hover: text on the hovered row.
+            rows.nth(1).hover()
+            for part in ("title", "email", "age", "id"):
+                ch.assert_contrast(page, f"93 {tag}: hovered inbox row {part}",
+                                   f".swh-inbox-row .swh-inbox-row-{part}", nth=1)
+            # Keyboard focus rings: drawn on the row checkbox; >= 3:1 on the rail for a view link.
+            page.keyboard.press("Shift")
+            rows.nth(1).locator(".swh-inbox-row-check").focus()
+            style = page.evaluate("() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth; }")
+            ch.report(f"93 {tag}: inbox row checkbox focus ring drawn", not style.startswith("none"), f"outline {style}")
+            if ch.must_exist(page, f"93 {tag}: inbox view link exists", ".swh-inbox-view-link"):
+                page.locator(".swh-inbox-view-link").first.focus()
+                ch.assert_contrast(page, f"93 {tag}: inbox view link focus ring",
+                                   ".swh-inbox-view-link:focus-visible", min_ratio=3.0, prop="outlineColor")
+            # Selected row: tick the first row's checkbox, then wait for the class.
+            if ch.must_exist(page, f"93 {tag}: inbox row checkbox exists", ".swh-inbox-row .swh-inbox-row-check"):
+                rows.nth(0).locator(".swh-inbox-row-check").click()
+                selected_ok = True
+                try:
+                    expect(page.locator(".swh-inbox-row.is-selected").first).to_be_visible(timeout=5000)
+                except AssertionError:
+                    selected_ok = False
+                check(f"93 {tag}: selected inbox row exists after ticking the checkbox", selected_ok,
+                      "no .swh-inbox-row.is-selected within 5s")
+                if selected_ok:
+                    for part in ("title", "email", "age", "id"):
+                        ch.assert_contrast(page, f"93 {tag}: selected inbox row {part}",
+                                           f".swh-inbox-row.is-selected .swh-inbox-row-{part}")
+
+
+def test_91_palette_keyboard(page: Page):
+    """v4.2.3 #596 — the inbox command palette is a combobox driven from the keyboard.
+
+    Typing then Enter (no Tab) runs the first result; ArrowDown/ArrowUp move
+    aria-activedescendant and wrap; Enter on a ticket opens the drawer; Enter
+    with no result does nothing and logs no console error; options are not tab
+    stops; the selected option's inset outline is >= 3:1 on its background in
+    the light and dark admin themes.
+    """
+    print("\n[91] Palette keyboard (#596)")
+
+    def _lum(rgb):
+        def ch_(v):
+            v /= 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        r, g, b = (ch_(x) for x in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    def _rgb(css):
+        import re as _re
+        return [float(x) for x in _re.findall(r"[\d.]+", css)[:3]]
+
+    def _ratio(a, b):
+        la, lb = _lum(_rgb(a)), _lum(_rgb(b))
+        hi, lo = max(la, lb), min(la, lb)
+        return (hi + 0.05) / (lo + 0.05)
+
+    subject = "CLAUDE-TEST-palette-91 high priority"
+    raw = ""
+    saved_theme = _get_flat_option("swh_admin_theme")
+    errors: list[str] = []
+
+    def _on_console(m):
+        if m.type == "error":
+            errors.append(m.text)
+
+    page.on("console", _on_console)
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+
+    def open_palette():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+        page.keyboard.press("Control+k")
+        page.locator(".swh-palette-modal").wait_for(timeout=5000)
+        return page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            box = open_palette()
+            check("91 palette: Ctrl+K opens exactly one dialog named 'Command palette' (not core's too)",
+                  page.get_by_role("dialog", name="Command palette").count() == 1,
+                  f"{page.get_by_role('dialog', name='Command palette').count()} dialogs")
+            check("91 palette: input has role combobox with aria-expanded true and aria-controls",
+                  box.get_attribute("aria-expanded") == "true"
+                  and box.get_attribute("aria-controls") == "swh-palette-listbox"
+                  and page.locator("#swh-palette-listbox[role=listbox]").count() == 1)
+
+            # Type then Enter, no Tab.
+            box.fill("high")
+            page.wait_for_timeout(700)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(500)
+            check("91 palette: Enter on 'high' closes the palette",
+                  page.locator(".swh-palette-modal").count() == 0)
+            active = page.locator(".swh-inbox-view-link.is-active")
+            label = active.first.inner_text() if active.count() else ""
+            check("91 palette: Enter on 'high' switches to the High priority view",
+                  "High priority" in label, f"active view {label!r}")
+
+            # Seed a ticket that matches the same query as the High priority view.
+            raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                        f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+            check("91 palette: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+            if raw.isdigit():
+                wpcli(f"post meta update {raw} _ticket_status 'Open'")
+                wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+
+            # Arrow keys on tickets.
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            first = box.get_attribute("aria-activedescendant")
+            n_opts = page.locator("#swh-palette-listbox [role=option]").count()
+            check("91 palette: first option is active on open", bool(first)
+                  and page.locator(f"#{first}").get_attribute("aria-selected") == "true", f"{first!r}")
+            if n_opts >= 2:
+                page.keyboard.press("ArrowDown")
+                second = box.get_attribute("aria-activedescendant")
+                check("91 palette: ArrowDown moves aria-activedescendant to a selected option",
+                      second != first
+                      and page.locator(f"#{second}").get_attribute("aria-selected") == "true"
+                      and page.locator("#swh-palette-listbox [aria-selected=true]").count() == 1,
+                      f"{first!r} -> {second!r}")
+                page.keyboard.press("ArrowUp")
+                page.keyboard.press("ArrowUp")
+                wrapped = box.get_attribute("aria-activedescendant")
+                last_id = page.locator("#swh-palette-listbox [role=option]").nth(n_opts - 1).get_attribute("id")
+                check("91 palette: ArrowUp from the first option wraps to the last",
+                      wrapped == last_id, f"{wrapped!r} vs {last_id!r}")
+                page.keyboard.press("Home")
+                check("91 palette: Home returns to the first option",
+                      box.get_attribute("aria-activedescendant") == first)
+            else:
+                check("91 palette: at least two options to arrow through", False, f"{n_opts} option(s)")
+
+            # Contrast of the selected option's outline (light).
+            def outline_ratio():
+                m = page.evaluate(
+                    "() => { const e = document.querySelector('.swh-palette-item[aria-selected=\"true\"]');"
+                    " const c = getComputedStyle(e); return { o: c.outlineColor, w: c.outlineWidth,"
+                    " st: c.outlineStyle, bg: c.backgroundColor }; }")
+                return m, _ratio(m["o"], m["bg"])
+            m, r = outline_ratio()
+            check("91 palette light: selected option has a 2px outline >= 3:1 on its background",
+                  m["w"] == "2px" and m["st"] != "none" and r >= 3.0, f"{m} ratio {r:.2f}")
+
+            # Tab leaves the results: options are not tab stops.
+            page.keyboard.press("Tab")
+            focus_in_opts = page.evaluate(
+                "() => !!document.activeElement && !!document.activeElement.closest('#swh-palette-listbox')")
+            check("91 palette: Tab from the input does not land on a result option", not focus_in_opts)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+
+            # Enter on the ticket opens the drawer.
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            drawer_shown = False
+            with suppress(PlaywrightTimeoutError):
+                page.locator(".swh-drawer").first.wait_for(timeout=5000)
+                drawer_shown = True
+            check("91 palette: Enter on a ticket opens the drawer and closes the palette",
+                  drawer_shown and page.locator(".swh-palette-modal").count() == 0)
+
+            # Stale list: replace a ticket query with a view name and press Enter at once.
+            box = open_palette()
+            box.fill("palette-91")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            box.fill("high priority")
+            # Stale window: the old ticket rows stay visible but are inert (no option role).
+            stale_rows = page.locator(".swh-palette-item", has_text=subject)
+            stale_ok = stale_rows.count() == 1 and stale_rows.first.get_attribute("role") != "option"
+            stale_busy = page.locator("#swh-palette-listbox").get_attribute("aria-busy") == "true"
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(600)
+            check("91 palette: while searching, earlier ticket rows stay visible but are not options (listbox aria-busy)",
+                  stale_ok and stale_busy, f"rows {stale_rows.count()}, busy {stale_busy}")
+            active = page.locator(".swh-inbox-view-link.is-active")
+            label = active.first.inner_text() if active.count() else ""
+            check("91 palette: Enter straight after changing the query acts on the new query",
+                  page.locator(".swh-palette-modal").count() == 0 and "High priority" in label
+                  and page.locator(".swh-drawer").count() == 0,
+                  f"active view {label!r}")
+
+            # No match: Enter does nothing, no console error.
+            box = open_palette()
+            del errors[:]
+            box.fill("zzzzqqqq-no-such-thing")
+            page.wait_for_timeout(800)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            check("91 palette: Enter with no match leaves the palette open",
+                  page.locator(".swh-palette-modal").count() == 1)
+            check("91 palette: Enter with no match logs no console error", not errors, f"{errors[:3]}")
+            page.keyboard.press("Escape")
+
+        # Dark admin theme: selected-outline contrast.
+        wpcli("option update swh_admin_theme dark")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            box = open_palette()
+            box.fill("high priority")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            m, r = outline_ratio()
+            check("91 palette outline, dark admin theme: >= 3:1 on its background",
+                  m["w"] == "2px" and r >= 3.0, f"{m} ratio {r:.2f}")
+    finally:
+        page.remove_listener("console", _on_console)
+        wpcli(f"option update swh_admin_theme {saved_theme or 'light'}")
+        if raw.isdigit():
+            wpcli(f"post delete {raw} --force")
+        left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-palette-91 --format=count").strip()
+        check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
+
+
+def test_92_drawer_focus(page: Page):
+    """v4.2.3 #596 — the ticket drawer takes focus, traps Tab and returns focus on close."""
+    print("\n[92] Drawer focus (#596)")
+    subject = "CLAUDE-TEST-drawer-focus-92 fixture"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("92 drawer: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+
+    def load_inbox():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        ticket_row(page, raw).wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+
+    def row_focused():
+        return ticket_row(page, raw).evaluate("el => el === document.activeElement")
+
+    def open_from_row():
+        ticket_row(page, raw).focus()
+        page.keyboard.press("Enter")
+        drawer(page).wait_for(timeout=5000)
+
+    def in_drawer():
+        return page.evaluate("() => !!document.activeElement && !!document.activeElement.closest('.swh-drawer')")
+
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            load_inbox()
+            open_from_row()
+            took = True
+            try:
+                page.wait_for_function("() => !!document.activeElement && !!document.activeElement.closest('.swh-drawer')",
+                                       timeout=5000)
+            except PlaywrightTimeoutError:
+                took = False
+            check("92 drawer: focus moves into the drawer on open", took)
+            drawer_heading = drawer(page).get_by_role("heading", level=2).filter(has_text=f"#{raw}")
+            drawer_heading.wait_for(timeout=8000)
+            check("92 drawer: focus stays in the drawer after the ticket loads", in_drawer())
+
+            # Tab trap: 30 forward presses never leave the dialog.
+            stayed = True
+            for _ in range(30):
+                page.keyboard.press("Tab")
+                if not in_drawer():
+                    stayed = False
+                    break
+            check("92 drawer: 30 Tab presses keep focus inside the dialog", stayed)
+            page.keyboard.press("Shift+Tab")
+            stayed = in_drawer()
+            for _ in range(30):
+                page.keyboard.press("Shift+Tab")
+                if not in_drawer():
+                    stayed = False
+                    break
+            check("92 drawer: Shift+Tab keeps focus inside the dialog", stayed)
+            # From the first control, Shift+Tab wraps to the last.
+            page.evaluate("""() => {
+                const d = document.querySelector('.swh-drawer');
+                const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+                [...d.querySelectorAll(sel)].filter(e => e.offsetParent !== null)[0].focus(); }""")
+            page.keyboard.press("Shift+Tab")
+            on_last = page.evaluate("""() => {
+                const d = document.querySelector('.swh-drawer');
+                const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+                const els = [...d.querySelectorAll(sel)].filter(e => e.offsetParent !== null);
+                return document.activeElement === els[els.length - 1]; }""")
+            check("92 drawer: Shift+Tab from the first control lands on the last", on_last)
+
+            # Esc returns focus to the opening row.
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: Esc returns focus to the ticket row", row_focused())
+
+            # The x button does the same.
+            open_from_row()
+            drawer(page).get_by_role("button", name="Close drawer").click()
+            page.wait_for_timeout(400)
+            check("92 drawer: x button closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: x button returns focus to the ticket row", row_focused())
+
+            # Palette-opened: opener is gone, so the row lookup applies.
+            page.keyboard.press("Control+k")
+            page.locator(".swh-palette-modal").wait_for(timeout=5000)
+            box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+            box.fill("drawer-focus-92")
+            page.locator(".swh-palette-item", has_text=subject).first.wait_for(timeout=5000)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            drawer(page).wait_for(timeout=5000)
+            page.wait_for_timeout(500)
+            check("92 drawer: Enter on a palette ticket leaves focus in the drawer, not the body", in_drawer())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc after a palette open returns focus to that ticket's row", row_focused())
+
+            # Esc with the palette open closes only the palette.
+            open_from_row()
+            page.keyboard.press("Control+k")
+            page.locator(".swh-palette-modal").wait_for(timeout=5000)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: Esc with the palette open closes only the palette",
+                  page.locator(".swh-palette-modal").count() == 0 and drawer(page).count() == 1)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: a second Esc then closes the drawer", drawer(page).count() == 0)
+
+            # Backdrop click closes and returns focus to the row (the click moves focus to <body> first).
+            open_from_row()
+            vp = page.viewport_size or {"width": 1280, "height": 720}
+            page.mouse.click(5, vp["height"] / 2)
+            page.wait_for_timeout(400)
+            check("92 drawer: a backdrop click closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: a backdrop click returns focus to the ticket row", row_focused())
+
+            # Store CLOSE while focus is outside the drawer returns focus to the row.
+            open_from_row()
+            page.evaluate("() => { document.activeElement.blur(); }")
+            page.evaluate("() => wp.data.dispatch('swh/drawer').close()")
+            page.wait_for_timeout(400)
+            check("92 drawer: a store CLOSE closes the drawer", drawer(page).count() == 0)
+            check("92 drawer: a store CLOSE returns focus to the ticket row", row_focused())
+
+            # Cancelled discard prompt refocuses the drawer.
+            open_from_row()
+            drawer_reply_box(page).wait_for(timeout=8000)
+            drawer_reply_box(page).fill("CLAUDE-TEST-draft-92")
+            page.once("dialog", lambda d: d.dismiss())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: a cancelled discard prompt keeps the drawer open with focus inside",
+                  drawer(page).count() == 1 and in_drawer())
+            page.once("dialog", lambda d: d.accept())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("92 drawer: accepting the discard prompt closes the drawer and returns focus to the row",
+                  drawer(page).count() == 0 and row_focused())
+    finally:
+        wpcli(f"post delete {raw} --force")
+        left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-drawer-focus-92 --format=count").strip()
+        check("92 cleanup: no CLAUDE-TEST-drawer-focus-92 tickets remain", left == "0", f"left {left!r}")
+
+
+def _palette_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool, dark: bool):
+    """v4.2.3 Task 7.7 — the command palette window in one admin scheme (test_93)."""
+    wpcli(f"option update swh_admin_theme {admin_theme}")
+    wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        page.wait_for_timeout(500)
+        page.keyboard.press("Control+k")
+        page.locator(".swh-palette-modal").wait_for(timeout=5000)
+        box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+        box.fill("CLAUDE-TEST-contrast-93")
+        page.locator(".swh-palette-item[role=option]").first.wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+        frame = ".swh-palette-modal"
+        bg = ch.effective_background(page, frame)
+        lum = _luminance(bg)
+        ch.report(f"93 palette {tag}: window background is {'dark' if dark else 'light'}",
+                  (lum < 0.1) if dark else (lum > 0.8), f"{frame} background {bg} (luminance {lum:.3f})")
+        ch.assert_contrast(page, f"93 palette {tag}: input text", ".swh-palette-modal input")
+        box.fill("")
+        ph = page.evaluate(
+            "() => { const i = document.querySelector('.swh-palette-modal input');"
+            " const c = getComputedStyle(i, '::placeholder');"
+            " return { c: c.color, o: c.opacity, bg: getComputedStyle(i).backgroundColor }; }")
+        ch.report(f"93 palette {tag}: placeholder >= 4.5:1", _rgb_ratio(ph["c"], ph["bg"]) >= 4.5 and float(ph["o"]) == 1.0,
+                  f"placeholder {ph['c']} opacity {ph['o']} on {ph['bg']} = {_rgb_ratio(ph['c'], ph['bg']):.2f}:1")
+        box.fill("CLAUDE-TEST-contrast-93")
+        page.locator(".swh-palette-item[role=option]").first.wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+        ch.assert_contrast(page, f"93 palette {tag}: group heading", ".swh-palette-group-label")
+        ch.assert_contrast(page, f"93 palette {tag}: row text", ".swh-palette-item .swh-palette-title")
+        ch.assert_contrast(page, f"93 palette {tag}: row id", ".swh-palette-id")
+        ch.assert_contrast(page, f"93 palette {tag}: row meta", ".swh-palette-meta")
+        ch.assert_contrast(page, f"93 palette {tag}: active row text",
+                           ".swh-palette-item[aria-selected=true] .swh-palette-title")
+        ch.assert_contrast(page, f"93 palette {tag}: footer text", ".swh-palette-footer")
+        ratio, ring, around = ch.focus_ring_contrast(page, ".swh-palette-item[aria-selected=true]")
+        ch.report(f"93 palette {tag}: active row ring >= 3:1", ratio >= 3.0, f"ring {ring} on {around} = {ratio:.2f}:1")
+        ch.sweep_contrast(page, f"93 palette {tag}: whole window", ".swh-palette-modal",
+                          "label, input, button, span, strong, div")
+        # No-results text.
+        box.fill("zzzzqqqq-no-such-thing")
+        page.wait_for_timeout(800)
+        ch.sweep_contrast(page, f"93 palette {tag}: no-results state", ".swh-palette-modal", "div, span")
+        page.keyboard.press("Escape")
+
+
+@pytest.mark.slow
+def test_93_admin_dark_contrast(page: Page):
+    """v4.2.3 #596/#593 — computed WCAG contrast for plugin admin screens in dark themes.
+
+    The helper self-test runs first; the named-element sweeps are hard checks.
+    """
+    print("\n[93] Admin dark contrast (#596, #593)")
+
+    ch.selftest(page, check)
+
+    def _on(v: str) -> bool:
+        return v.strip().strip('"').lower() in ("1", "true", "yes", "on")
+
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+    ticket_id = ""
+    inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                       f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
+                 for n in (1, 2)]
+    for iid in inbox_ids:
+        if iid.isdigit():
+            wpcli(f"post meta update {iid} _ticket_status 'Open'")
+            wpcli(f"post meta update {iid} _swh_last_activity_at {int(time.time())}")  # the palette search needs it
+    try:
+        # Light theme canvas stays WordPress grey (hard check, passes today).
+        wpcli("option update swh_admin_theme light")
+        wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+        _set_swh_option("general", "use_violet_theme", "false")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            _navigate_settings(page)
+            bg = ch.canvas_background(page, "#wpcontent")
+            check("93 light: #wpcontent keeps rgb(240, 240, 241)", bg == "rgb(240, 240, 241)", bg)
+
+        # Dark canvas is limited to plugin screens.
+        wpcli("option update swh_admin_theme dark")
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(f"{WP_ADMIN_URL}/index.php")
+            bg = ch.canvas_background(page, "#wpcontent")
+            check("93 canvas: /wp-admin/index.php keeps rgb(240, 240, 241) with admin theme dark",
+                  bg == "rgb(240, 240, 241)", bg)
+            _navigate_settings(page)
+            bg = ch.canvas_background(page, "#wpcontent")
+            ch.report("93 canvas: plugin settings screen gets the dark canvas rgb(15, 23, 42)",
+                      bg == "rgb(15, 23, 42)", f"#wpcontent background {bg}")
+
+        # Settings, tabs, dialogs, inbox in the three theme combinations.
+        _admin_contrast_combo(page, "classic-dark", "dark", "fresh", False)
+        _admin_contrast_combo(page, "midnight", "auto", "midnight", False)
+        _admin_contrast_combo(page, "violet-dark", "dark", "fresh", True)
+
+        # v4.2.3 Task 7.7: the command palette window follows the admin scheme.
+        _palette_contrast_combo(page, "light", "light", "fresh", False, False)
+        _palette_contrast_combo(page, "classic-dark", "dark", "fresh", False, True)
+        _palette_contrast_combo(page, "midnight", "auto", "midnight", False, True)
+        _palette_contrast_combo(page, "violet-dark", "dark", "fresh", True, True)
+
+        # Classic ticket editor in dark: client, technician and internal-note bubbles.
+        raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                    "--post_title='CLAUDE-TEST-contrast-93' --post_author=1 --porcelain").strip()
+        if raw.isdigit():
+            ticket_id = raw
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            php = (
+                "foreach ( array( array('Client reply','_is_user_reply'), array('Tech reply',''), "
+                "array('Internal note','_is_internal_note') ) as $r ) { "
+                f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
+                "'comment_type' => 'helpdesk_reply', 'comment_author' => 'CLAUDE-TEST', 'comment_approved' => 1 ) ); "
+                "if ( $r[1] ) { update_comment_meta( $c, $r[1], 1 ); } }"
+            )
+            wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+            for tag, admin_theme, admin_color, violet in (
+                ("classic-dark", "dark", "fresh", False),
+                ("midnight", "auto", "midnight", False),
+                ("violet-dark", "dark", "fresh", True),
+            ):
+                wpcli(f"option update swh_admin_theme {admin_theme}")
+                wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                with as_user(page, ADMIN_USER, ADMIN_PASS):
+                    _navigate_ticket_editor(page, ticket_id)
+                    ch.assert_contrast(page, f"93 editor {tag}: h1.wp-heading-inline", "h1.wp-heading-inline")
+                    for i in range(page.locator(".postbox .hndle").count()):
+                        ch.assert_contrast(page, f"93 editor {tag}: metabox title #{i}", ".postbox .hndle", nth=i)
+                    for kind in ("user", "tech", "note"):
+                        sel = f".swh-bubble.swh-bubble-{kind}"
+                        if ch.must_exist(page, f"93 editor {tag}: {kind} bubble exists", sel):
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble text", sel)
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble meta", f"{sel} .swh-bubble-meta")
+                            ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
+        else:
+            check("93 editor: fixture ticket created", False, f"ticket create returned {raw!r}")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        for tid in [ticket_id, *inbox_ids]:
+            if tid.isdigit():
+                wpcli(f"post delete {tid} --force")
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
+
+
+def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bool, expect_dark: bool):
+    wpcli(f"option update swh_portal_theme {theme}")
+    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+    page.emulate_media(color_scheme=device)
+    page.goto(f"{WP_SUBMIT_PAGE}?swh_ct={int(time.time() * 1000)}")
+    page.wait_for_load_state("load")
+    page.locator(".swh-helpdesk-wrapper").first.wait_for(timeout=10000)
+    bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+    if expect_dark:
+        want = "rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"
+        ch.report(f"94 {tag}: wrapper background is dark {want}", bg == want, f"got {bg}")
+    else:
+        ch.report(f"94 {tag}: wrapper stays light", bg != "rgb(15, 23, 42)" and bg != "rgb(10, 10, 10)", f"got {bg}")
+    ch.assert_contrast(page, f"94 {tag}: form label", ".swh-form-group label")
+    ch.assert_contrast(page, f"94 {tag}: input text", ".swh-form-group input[type=text], .swh-form-group input[type=email]")
+    ch.assert_contrast(page, f"94 {tag}: input border (3:1)",
+                       ".swh-form-group input[type=text], .swh-form-group input[type=email]",
+                       min_ratio=3.0, prop="borderTopColor")
+    ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
+    # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
+    toggle = page.locator("#swh-toggle-lookup")
+    if toggle.count() > 0:
+        toggle.click()
+        page.locator("#swh-lookup-form").wait_for(state="visible", timeout=5000)
+        ch.assert_contrast(page, f"94 {tag}: lookup label", "#swh-lookup-form label[for=swh-lookup-email]")
+        ch.assert_contrast(page, f"94 {tag}: lookup input text", "#swh-lookup-email")
+        ch.assert_contrast(page, f"94 {tag}: lookup input border (3:1)", "#swh-lookup-email",
+                           min_ratio=3.0, prop="borderTopColor")
+        ch.assert_contrast(page, f"94 {tag}: lookup toggle link", "#swh-toggle-lookup")
+    else:
+        check(f"94 {tag}: lookup toggle present", False, "#swh-toggle-lookup missing")
+
+
+@pytest.mark.slow
+def test_94_portal_dark_contrast(page: Page):
+    """v4.2.3 #596/#593 — computed WCAG contrast for the portal in dark themes.
+
+    Covers the submit form (Auto/Light/Dark x device colour scheme, classic and
+    violet), the v2 ticket view in dark, and the "My tickets" View buttons.
+    """
+    print("\n[94] Portal dark contrast (#596, #593)")
+
+    saved_theme = _get_flat_option("swh_portal_theme")
+    saved_violet = wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip()
+    csat_was = wpcli("eval \"$o = get_option('swh_settings_portal', array()); "
+                     "echo ( is_array( $o ) && array_key_exists( 'csat_enabled', $o ) ) ? var_export( $o['csat_enabled'], true ) : 'unset';\"").strip()
+    # The CSAT widget only renders when enabled; earlier sections may have turned it off.
+    wpcli("eval \"swh_set_option('portal','csat_enabled',true);\"")
+    ticket_id = ""
+    try:
+        for violet in (False, True):
+            v = "violet" if violet else "classic"
+            _portal_form_combo(page, f"{v} auto+dark device", "auto", "dark", violet, True)
+            _portal_form_combo(page, f"{v} auto+light device", "auto", "light", violet, False)
+            _portal_form_combo(page, f"{v} light on dark device", "light", "dark", violet, False)
+            _portal_form_combo(page, f"{v} dark on light device", "dark", "light", violet, True)
+
+        # Ticket view (v2) in dark, classic and violet.
+        _clear_rate_limits()
+        raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                    "--post_title='CLAUDE-TEST-contrast-94' --post_author=1 --porcelain").strip()
+        if raw.isdigit():
+            ticket_id = raw
+            wpcli(f"post meta update {ticket_id} _ticket_email {CLIENT1_EMAIL}")
+            wpcli(f"post meta update {ticket_id} _ticket_name 'CLAUDE-TEST Client'")
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            wpcli(f"post meta update {ticket_id} _ticket_token contrast94token")
+            wpcli(f"post meta update {ticket_id} _ticket_priority High")
+            # One ticket-level file, so the thread shows a download chip (#596).
+            chip_php = (
+                "$u = wp_get_upload_dir()['baseurl'] . '/swh-helpdesk/claude-test-94-0123456789abcdef.txt'; "
+                f"update_post_meta( {ticket_id}, '_ticket_attachments', array( $u ) ); "
+                f"update_post_meta( {ticket_id}, '_swh_attachment_orignames', array( $u => 'CLAUDE-TEST contrast.txt' ) );"
+            )
+            wpcli('eval "' + chip_php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+            php = (
+                "foreach ( array( array('Customer says hi','_is_user_reply'), array('Staff replies','') ) as $r ) { "
+                f"$c = wp_insert_comment( array( 'comment_post_ID' => {ticket_id}, 'comment_content' => $r[0], "
+                "'comment_type' => 'helpdesk_reply', 'comment_author' => 'CLAUDE-TEST', 'comment_approved' => 1, "
+                "'user_id' => $r[1] ? 0 : 1 ) ); "
+                "if ( $r[1] ) { update_comment_meta( $c, $r[1], 1 ); } }"
+            )
+            wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+            link = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                wpcli("option update swh_portal_theme dark")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                page.emulate_media(color_scheme="dark")
+                page.goto(link)
+                try:
+                    portal_root(page).wait_for(timeout=10000)
+                except Exception:
+                    check(f"94 {v} ticket view: portal v2 wrapper renders", False, "portal v2 wrapper not rendered")
+                    continue
+                bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                ch.report(f"94 {v} ticket: dark wrapper background", bg == ("rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"), f"got {bg}")
+                ch.assert_contrast(page, f"94 {v} ticket: title", ".swh-portal-v2 h1, .swh-portal-v2 h2")
+                for author in ("customer", "staff"):
+                    sel = f'[data-message-author="{author}"] .swh-msg-bubble'
+                    if ch.must_exist(page, f"94 {v} ticket: {author} bubble exists", sel):
+                        ch.assert_contrast(page, f"94 {v} ticket: {author} bubble text", sel)
+                        if author == "staff":  # the customer bubble has no border
+                            ch.assert_contrast(page, f"94 {v} ticket: {author} bubble border (3:1)", sel,
+                                               min_ratio=3.0, prop="borderTopColor")
+                ch.must_exist(page, f"94 {v} ticket: priority pill exists", ".swh-pill-priority")
+                ch.assert_contrast(page, f"94 {v} ticket: priority pill", ".swh-pill-priority")
+                # v4.2.3 #596 — download chips: text 4.5:1 on the chip, focus ring 3:1.
+                if ch.must_exist(page, f"94 {v} ticket: download chip exists", "a.swh-msg-file"):
+                    ch.assert_contrast(page, f"94 {v} ticket: download chip text", "a.swh-msg-file")
+                    ratio, ring, around = ch.focus_ring_contrast(page, "a.swh-msg-file")
+                    ch.report(f"94 {v} ticket: download chip focus ring (3:1)", ratio >= 3.0,
+                              f"ring {ring} on {around} = {ratio:.2f}:1")
+                ch.sweep_contrast(page, f"94 {v} ticket: header, composer, pills, banners",
+                                  ".swh-portal-v2",
+                                  "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-pill-status, "
+                                  ".swh-pill-priority, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-portal-v2-composer-error, "
+                                  ".swh-portal-v2-attachment-chip, .swh-msg-file, .swh-alert, [class*=banner], [class*=csat] button, "
+                                  "[class*=csat] p")
+                # Closed ticket: CSAT widget and the composer-error banner (hidden until it fires).
+                wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                if ch.must_exist(page, f"94 {v} ticket: CSAT widget exists", "#swh-csat"):
+                    ch.assert_contrast(page, f"94 {v} ticket: CSAT prompt", "#swh-csat p strong")
+                    ch.assert_contrast(page, f"94 {v} ticket: CSAT skip link", "#swh-csat-skip")
+                    ch.sweep_contrast(page, f"94 {v} ticket: CSAT widget", "#swh-csat", "p, a, button, strong, div")
+                # v4.2.3 decision 9: the Reopen notice replaces the reply box (light and dark).
+                if ch.must_exist(page, f"94 {v} ticket: closed notice exists", ".swh-portal-v2-closed"):
+                    for pinned in ("dark", "light"):
+                        wpcli(f"option update swh_portal_theme {pinned}")
+                        page.goto(link)
+                        portal_root(page).wait_for(timeout=10000)
+                        ch.assert_contrast(page, f"94 {v} {pinned}: closed notice text", ".swh-portal-v2-closed-text")
+                        ch.assert_contrast(page, f"94 {v} {pinned}: closed notice Reopen button", ".swh-portal-v2-closed-reopen")
+                        ch.sweep_contrast(page, f"94 {v} {pinned}: closed notice", ".swh-portal-v2-closed", "p, button")
+                    wpcli("option update swh_portal_theme dark")
+                wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                page.evaluate("""() => { const c = document.querySelector('.swh-portal-v2-composer');
+                    if (c && !c.querySelector('.swh-portal-v2-composer-error')) { const e = document.createElement('p');
+                    e.className = 'swh-portal-v2-composer-error'; e.textContent = 'CLAUDE-TEST error'; c.appendChild(e); } }""")
+                ch.assert_contrast(page, f"94 {v} ticket: composer error banner", ".swh-portal-v2-composer-error")
+            # Auto on a dark device: the ticket view follows the device (no data-swh-theme).
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                wpcli("option update swh_portal_theme auto")
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                page.emulate_media(color_scheme="dark")
+                page.goto(link)
+                portal_root(page).wait_for(timeout=10000)
+                bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                ch.report(f"94 {v} ticket auto on dark device: wrapper dark", bg == ("rgb(10, 10, 10)" if violet else "rgb(15, 23, 42)"), f"got {bg}")
+                for author in ("customer", "staff"):
+                    ch.assert_contrast(page, f"94 {v} ticket auto+dark: {author} bubble text", f'[data-message-author="{author}"] .swh-msg-bubble')
+                ch.assert_contrast(page, f"94 {v} ticket auto+dark: staff bubble border (3:1)", '[data-message-author="staff"] .swh-msg-bubble',
+                                   min_ratio=3.0, prop="borderTopColor")
+                ch.assert_contrast(page, f"94 {v} ticket auto+dark: priority pill", ".swh-pill-priority")
+                ch.sweep_contrast(page, f"94 {v} ticket auto+dark: whole ticket view", ".swh-portal-v2",
+                                  "h1, h2, h3, label, textarea, p, a, button, .swh-pill, .swh-msg-meta, .swh-msg-meta strong, .swh-msg-tag, "
+                                  ".swh-portal-v2-attach-hint, .swh-portal-v2-attach, .swh-msg-file")
+            # Pinned theme vs device scheme on the ticket view: wrapper surface only.
+            for violet in (False, True):
+                v = "violet" if violet else "classic"
+                _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                for theme, device, dark in (("light", "dark", False), ("dark", "light", True)):
+                    wpcli(f"option update swh_portal_theme {theme}")
+                    page.emulate_media(color_scheme=device)
+                    page.goto(link)
+                    portal_root(page).wait_for(timeout=10000)
+                    bg = ch.canvas_background(page, ".swh-helpdesk-wrapper")
+                    dark_bg = bg in ("rgb(15, 23, 42)", "rgb(10, 10, 10)")
+                    ch.report(f"94 {v} ticket {theme} on {device} device: wrapper {'dark' if dark else 'light'}", dark_bg == dark, f"got {bg}")
+        else:
+            check("94 ticket view: fixture ticket created", False, f"ticket create returned {raw!r}")
+
+        # "My tickets" View buttons, light and dark, classic and violet (Task 4.8).
+        if WP_PORTAL_PAGE and ticket_id:
+            admin_email = wpcli(f"user get {ADMIN_USER} --field=user_email").strip()
+            wpcli(f"post meta update {ticket_id} _ticket_email '{admin_email}'")
+            for violet in (False, True):
+                for device in ("light", "dark"):
+                    v = "violet" if violet else "classic"
+                    _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+                    wpcli(f"option update swh_portal_theme {'dark' if device == 'dark' else 'light'}")
+                    page.emulate_media(color_scheme=device)
+                    with as_user(page, ADMIN_USER, ADMIN_PASS):
+                        page.goto(WP_PORTAL_PAGE)
+                        page.wait_for_load_state("load")
+                        if ch.must_exist(page, f"94 my tickets {v} {device}: View button exists", "a.swh-btn"):
+                            ch.assert_contrast(page, f"94 my tickets {v} {device}: View button", "a.swh-btn")
+                            page.locator("a.swh-btn").first.hover()
+                            ch.assert_contrast(page, f"94 my tickets {v} {device}: View button hover", "a.swh-btn")
+                            ratio, ring, around = ch.focus_ring_contrast(page, "a.swh-btn")
+                            ch.report(f"94 my tickets {v} {device}: View button focus ring (3:1)", ratio >= 3.0,
+                                      f"outline {ring} on {around} = {ratio:.2f}:1 (need 3.0:1)")
+        else:
+            skip("94 my tickets", "no WP_PORTAL_PAGE configured or no fixture ticket")
+    finally:
+        page.emulate_media(color_scheme="no-preference")
+        if ticket_id:
+            wpcli(f"post delete {ticket_id} --force")
+        if csat_was == "unset":
+            wpcli("eval \"$o = get_option('swh_settings_portal', array()); unset( $o['csat_enabled'] ); update_option('swh_settings_portal', $o);\"")
+        else:
+            wpcli(f"eval \"swh_set_option('portal','csat_enabled',{'true' if csat_was == 'true' else 'false'});\"")
+        wpcli(f"option update swh_portal_theme {saved_theme or 'auto'}")
+        _set_swh_option("general", "use_violet_theme", "true" if saved_violet.strip().strip('"').lower() in ("1", "true", "yes", "on") else "false")
+
+
+def _php_eval(php: str) -> str:
+    """Run PHP through `wp eval`, escaping for the shell the way wpcli() passes it."""
+    return wpcli('eval "' + php.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"')
+
+
+# The snapshot of the settings the section overwrites lives in this option inside WordPress, never on a
+# command line (it holds the existing API keys' bcrypt hashes).
+_REFLOW_SNAP_OPT = "swh_reflow_snapshot"
+_REFLOW_MARK = "CLAUDE-TEST-"
+
+_REFLOW_SNAPSHOT = (
+    "array( swh_get_option('integrations','api_keys',array()), swh_get_option('routing','assignment_rules',array()), "
+    "swh_get_option('tools','canned_responses',array()), swh_get_option('tools','ticket_templates',array()), "
+    "get_option('swh_webhook_subscriptions',array()) )"
+)
+
+# Counts of everything the seed creates, found by the CLAUDE-TEST- marker. Prints "keys,hooks,cats,canned,tmpl,rules".
+_REFLOW_COUNT_PHP = (
+    "$m = 'CLAUDE-TEST-'; "
+    "$k = count( array_filter( (array) swh_get_option('integrations','api_keys',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$h = count( array_filter( (array) get_option('swh_webhook_subscriptions',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$c = count( get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ) ); "
+    "$cr = count( array_filter( (array) swh_get_option('tools','canned_responses',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['title'] ?? '' ), $m ); } ) ); "
+    "$t = count( array_filter( (array) swh_get_option('tools','ticket_templates',array()), static function ( $e ) use ( $m ) { return is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ); } ) ); "
+    "$ids = get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ); "
+    "$r = count( array_filter( (array) swh_get_option('routing','assignment_rules',array()), static function ( $e ) use ( $ids ) { return is_array( $e ) && in_array( (int) ( $e['category_term_id'] ?? 0 ), array_map( 'intval', (array) $ids ), true ); } ) ); "
+    "echo $k . ',' . $h . ',' . $c . ',' . $cr . ',' . $t . ',' . $r;"
+)
+
+
+def _reflow_counts() -> list:
+    raw = _php_eval(_REFLOW_COUNT_PHP).strip()
+    parts = raw.split(",")
+    if len(parts) != 6 or not all(x.isdigit() for x in parts):
+        raise AssertionError(f"could not read the reflow fixture counts: {raw!r}")
+    return [int(x) for x in parts]
+
+
+def _take_reflow_snapshot() -> None:
+    """Store the current settings in a WordPress option before any write. Hard failure if that did not happen."""
+    out = _php_eval(
+        "if ( false === get_option('" + _REFLOW_SNAP_OPT + "', false) ) { "
+        "update_option('" + _REFLOW_SNAP_OPT + "', base64_encode( serialize( " + _REFLOW_SNAPSHOT + " ) ), false); } "
+        "echo strlen( (string) get_option('" + _REFLOW_SNAP_OPT + "', '') ) > 0 ? 'SNAP-OK' : 'SNAP-EMPTY';"
+    )
+    if "SNAP-OK" not in out:
+        raise AssertionError(f"95 setup: could not snapshot the settings before seeding (got {out.strip()!r}); nothing seeded")
+
+
+def _seed_reflow_content() -> None:
+    """Seed long, realistic settings content so the tables have rows. Call _take_reflow_snapshot() first."""
+    long = _REFLOW_MARK + "unbroken-long-label-" * 2  # API key labels cap at 60 characters, index included
+    url = "https://hooks.example.com/" + "a-very-long-path-segment/" * 6 + "receive?token=" + "x" * 40
+    _php_eval(
+        "for ( $i = 0; $i < 4; $i++ ) { \\SWH\\Rest\\ApiKeys::generate( '" + long + "' . $i, $i % 2 ? 'write' : 'read', 120 + $i ); } "
+        "$cats = array(); for ( $i = 0; $i < 3; $i++ ) { $t = wp_insert_term( 'CLAUDE-TEST-reflow-cat-' . $i . '-' . str_repeat( 'long', 12 ), 'helpdesk_category' ); "
+        "if ( ! is_wp_error( $t ) ) { $cats[] = array( 'category_term_id' => $t['term_id'], 'assignee_user_id' => 1 ); } } "
+        "swh_set_option( 'routing', 'assignment_rules', $cats ); "
+        "$c = array(); $tm = array(); for ( $i = 0; $i < 4; $i++ ) { "
+        "$c[] = array( 'title' => 'CLAUDE-TEST-canned-' . str_repeat( 'long-title-', 8 ) . $i, 'body' => str_repeat( 'Body text with a verylongunbrokenwordthatkeepsgoing ', 12 ) ); "
+        "$tm[] = array( 'label' => 'CLAUDE-TEST-template-' . str_repeat( 'long-label-', 8 ) . $i, 'body' => str_repeat( 'https://example.com/' . str_repeat( 'segment/', 20 ) . ' ', 4 ) ); } "
+        "swh_set_option( 'tools', 'canned_responses', $c ); swh_set_option( 'tools', 'ticket_templates', $tm ); "
+        "for ( $i = 0; $i < 3; $i++ ) { \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-hook-' . $i . str_repeat( '-long', 8 ), '" + url + "', array( 'ticket.created' ), true ); }"
+    )
+    got = _reflow_counts()
+    if got != [4, 3, 3, 4, 4, 3]:
+        raise AssertionError(f"95 setup: fixture rows missing (keys, webhooks, categories, canned, templates, rules) = {got}, want [4, 3, 3, 4, 4, 3]")
+
+
+def _restore_reflow_content() -> None:
+    """Always remove what the seed created (by marker), then put the snapshot back when there is one."""
+    _php_eval(
+        "$m = 'CLAUDE-TEST-'; "
+        "$ids = get_terms( array( 'taxonomy' => 'helpdesk_category', 'hide_empty' => false, 'search' => 'CLAUDE-TEST-reflow-cat', 'fields' => 'ids' ) ); "
+        "$ids = is_array( $ids ) ? array_map( 'intval', $ids ) : array(); "
+        "$f = static function ( $list, $key ) use ( $m ) { return array_values( array_filter( (array) $list, static function ( $e ) use ( $m, $key ) { return ! ( is_array( $e ) && 0 === strpos( (string) ( $e[ $key ] ?? '' ), $m ) ); } ) ); }; "
+        "swh_set_option( 'integrations', 'api_keys', $f( swh_get_option('integrations','api_keys',array()), 'label' ) ); "
+        "swh_set_option( 'tools', 'canned_responses', $f( swh_get_option('tools','canned_responses',array()), 'title' ) ); "
+        "swh_set_option( 'tools', 'ticket_templates', $f( swh_get_option('tools','ticket_templates',array()), 'label' ) ); "
+        "swh_set_option( 'routing', 'assignment_rules', array_values( array_filter( (array) swh_get_option('routing','assignment_rules',array()), static function ( $e ) use ( $ids ) { return ! ( is_array( $e ) && in_array( (int) ( $e['category_term_id'] ?? 0 ), $ids, true ) ); } ) ) ); "
+        "$subs = (array) get_option('swh_webhook_subscriptions',array()); "
+        "foreach ( $subs as $e ) { if ( is_array( $e ) && 0 === strpos( (string) ( $e['label'] ?? '' ), $m ) ) { delete_option( 'swh_webhook_state_' . ( $e['id'] ?? '' ) ); delete_option( 'swh_webhook_slow_' . ( $e['id'] ?? '' ) ); } } "
+        "update_option( 'swh_webhook_subscriptions', $f( $subs, 'label' ) ); "
+        "foreach ( $ids as $t ) { wp_delete_term( $t, 'helpdesk_category' ); } "
+        "$snap = get_option('" + _REFLOW_SNAP_OPT + "', false); "
+        "if ( is_string( $snap ) && '' !== $snap ) { $s = unserialize( base64_decode( $snap ) ); if ( is_array( $s ) && 5 === count( $s ) ) { "
+        "swh_set_option( 'integrations', 'api_keys', $s[0] ); swh_set_option( 'routing', 'assignment_rules', $s[1] ); "
+        "swh_set_option( 'tools', 'canned_responses', $s[2] ); swh_set_option( 'tools', 'ticket_templates', $s[3] ); "
+        "update_option( 'swh_webhook_subscriptions', $s[4] ); } } "
+        "delete_option('" + _REFLOW_SNAP_OPT + "');"
+    )
+
+
+_OVERFLOW_JS = """() => {
+  const vw = document.documentElement.clientWidth, out = [];
+  document.querySelectorAll('#wpbody-content *').forEach(e => {
+    const r = e.getBoundingClientRect();
+    if (r.width && r.right > vw + 0.5) out.push({tag: e.tagName.toLowerCase(), id: e.id, cls: String(e.className).slice(0, 60), over: Math.round(r.right - vw)});
+  });
+  out.sort((a, b) => b.over - a.over);
+  return {sw: document.documentElement.scrollWidth - vw, widest: out.slice(0, 3)};
+}"""
+
+
+@pytest.mark.slow
+def test_95_settings_reflow_375(page: Page):
+    """v4.2.3 #593 — settings page does not scroll sideways at 375 px on any tab, light and classic-dark."""
+    print("\n[95] Settings reflow at 375 px (#593)")
+
+    def _on(v: str) -> bool:
+        return v.strip().strip('"').lower() in ("1", "true", "yes", "on")
+
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+    try:
+        _take_reflow_snapshot()
+        _seed_reflow_content()
+        for tag, admin_theme in (("light", "light"), ("classic-dark", "dark")):
+            wpcli(f"option update swh_admin_theme {admin_theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
+            _set_swh_option("general", "use_violet_theme", "false")
+            with as_user(page, ADMIN_USER, ADMIN_PASS):
+                page.set_viewport_size({"width": 375, "height": 800})
+                _navigate_settings(page)
+                for tab in _SETTINGS_TABS:
+                    page.locator(f"#swh-tab-{tab}").click(force=True)
+                    page.wait_for_timeout(150)
+                    m = page.evaluate(_OVERFLOW_JS)
+                    print(f"      95 {tag} {tab}: scrollWidth overflow {m['sw']}px, widest {m['widest'][:1]}")
+                    ch.report(f"95 {tag}: {tab} tab does not scroll sideways at 375 px", m["sw"] <= 0,
+                              f"overflows by {m['sw']}px; widest {m['widest']}")
+                page.set_viewport_size({"width": 1280, "height": 800})
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _restore_reflow_content()
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
+        left = _reflow_counts()
+        snap_left = _php_eval("echo false === get_option('" + _REFLOW_SNAP_OPT + "', false) ? 'gone' : 'left';").strip()
+        check("95 cleanup: no CLAUDE-TEST- API keys, webhooks, reflow categories, canned replies, templates or rules remain",
+              left == [0, 0, 0, 0, 0, 0] and snap_left == "gone", f"counts {left}, snapshot {snap_left}")
+
+
+def _reply_count_99(ticket_id: str) -> str:
+    return wpcli(f"eval 'echo count( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) );'").strip()
+
+
+@pytest.mark.slow
+def test_96_inbox_indicators(page: Page):
+    """v4.2.3 #596 — the new inbox shows unread and SLA indicators, readable in every scheme."""
+    print("\n[96] Inbox unread + SLA indicators (#596)")
+    subject = "CLAUDE-TEST-inbox-indicators-96"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("96 inbox: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    wpcli(f"post meta update {raw} _swh_unread 1")
+    wpcli(f"post meta update {raw} _ticket_sla_status breach")
+    inbox_url = WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket"
+    saved = {
+        "theme": _get_flat_option("swh_admin_theme"),
+        "color": wpcli(f"user meta get {ADMIN_USER} admin_color").strip(),
+        "violet": wpcli("eval \"echo var_export(swh_get_option('general','use_violet_theme',false),true);\"").strip(),
+    }
+
+    def load_inbox():
+        page.goto(inbox_url)
+        page.locator("#swh-inbox-root").wait_for(timeout=10000)
+        ticket_row(page, raw).wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+
+    row_sel = f'[data-ticket-id="{raw}"]'
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            load_inbox()
+            row = ticket_row(page, raw)
+            check("96 inbox: row shows 'SLA breach'", row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("96 inbox: unread row shows the unread dot", row.locator(".swh-inbox-row-unread-dot").count() == 1)
+            check("96 inbox: the dot has hidden 'Unread' text for assistive tech",
+                  row.locator(".screen-reader-text", has_text="Unread").count() == 1)
+            weight = row.locator(".swh-inbox-row-title-text").evaluate("e => getComputedStyle(e).fontWeight")
+            check("96 inbox: unread title is bold", int(weight) >= 600, f"font-weight {weight}")
+
+            # Opening the drawer marks the ticket read (after the delay); the dot goes without a reload.
+            row.click()
+            drawer(page).wait_for(timeout=5000)
+            cleared = True
+            try:
+                page.wait_for_function(
+                    "(id) => !document.querySelector('[data-ticket-id=\"' + id + '\"] .swh-inbox-row-unread-dot')",
+                    arg=raw, timeout=8000)
+            except PlaywrightTimeoutError:
+                cleared = False
+            check("96 inbox: the unread dot is gone from the row after the drawer marks it read", cleared)
+            check("96 inbox: the SLA pill stays after mark-read", row.get_by_text("SLA breach", exact=True).count() == 1)
+            check("96 inbox: server cleared _swh_unread",
+                  wpcli(f"post meta get {raw} _swh_unread").strip() in ("", "0"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+
+            wpcli(f"post meta update {raw} _ticket_sla_status warn")
+            load_inbox()
+            check("96 inbox: row shows 'SLA warning'",
+                  ticket_row(page, raw).get_by_text("SLA warning", exact=True).count() == 1)
+            check("96 inbox: a read ticket has no unread dot",
+                  ticket_row(page, raw).locator(".swh-inbox-row-unread-dot").count() == 0)
+            wpcli(f"post meta update {raw} _ticket_sla_status bogus")
+            load_inbox()
+            check("96 inbox: an unknown SLA value shows no pill",
+                  ticket_row(page, raw).locator(".swh-badge").count() == 0)
+
+        # Contrast in light, classic dark and violet dark: pill text >= 4.5:1, dot >= 3:1.
+        for tag, admin_theme, admin_color, violet in (
+            ("light", "light", "fresh", False),
+            ("classic-dark", "dark", "fresh", False),
+            ("violet-dark", "dark", "fresh", True),
+        ):
+            wpcli(f"option update swh_admin_theme {admin_theme}")
+            wpcli(f"user meta update {ADMIN_USER} admin_color {admin_color}")
+            _set_swh_option("general", "use_violet_theme", "true" if violet else "false")
+            wpcli(f"post meta update {raw} _swh_unread 1")
+            with as_user(page, ADMIN_USER, ADMIN_PASS):
+                for sla, label in (("breach", "SLA breach"), ("warn", "SLA warning")):
+                    wpcli(f"post meta update {raw} _ticket_sla_status {sla}")
+                    load_inbox()
+                    ch.assert_contrast(page, f"96 {tag}: '{label}' pill text", f"{row_sel} .swh-badge")
+                ch.assert_contrast(page, f"96 {tag}: unread title text", f"{row_sel} .swh-inbox-row-title-text")
+                ch.assert_contrast(page, f"96 {tag}: row id text", f"{row_sel} .swh-inbox-row-id")
+                dot = page.locator(f"{row_sel} .swh-inbox-row-unread-dot").evaluate("e => getComputedStyle(e).backgroundColor")
+                row_bg = ch.effective_background(page, row_sel)
+                ratio = _rgb_ratio(dot, row_bg)
+                ch.report(f"96 {tag}: unread dot >= 3:1 against the row", ratio >= 3.0,
+                          f"dot {dot} on {row_bg} = {ratio:.2f}:1 (need 3.0:1)")
+    finally:
+        wpcli(f"post delete {raw} --force")
+        wpcli(f"option update swh_admin_theme {saved['theme'] or 'auto'}")
+        wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
+        _set_swh_option("general", "use_violet_theme", "true" if saved["violet"] == "true" else "false")
+        left = wpcli(f"post list --post_type=helpdesk_ticket --s={subject} --format=count").strip()
+        check("96 cleanup: no CLAUDE-TEST-inbox-indicators-96 tickets remain", left == "0", f"left {left!r}")
+
+
+@pytest.mark.slow
+def test_97_portal_v2_guards(page: Page):
+    """v4.2.3 PR 6 — portal v2: a reply to a Closed ticket is refused (409), and a chip fits and downloads at 375 px.
+
+    Tasks 6.6 and 6.7 add the close/reopen guards and the rating checks here.
+    """
+    print("\n[97] Portal v2 guards (decision 9, #596)")
+
+    ticket_id = ""
+    stored = "claude-test-97-0123456789abcdef.txt"
+    try:
+        ticket_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-portal-guards-97 fixture' --post_author=1 --porcelain"
+        ).strip()
+        check("97 guards: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        for key, val in (("_ticket_status", "Open"), ("_ticket_priority", "Medium"),
+                         ("_ticket_email", CLIENT1_EMAIL), ("_ticket_name", CLIENT1_NAME),
+                         ("_ticket_token", f"CLAUDE-TEST-tok97-{_ts}"), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        # A real file on disk, linked as a ticket-level attachment with an original name.
+        check("97 guards: fixture file written", _write_upload_file(stored, "claude test 97"))
+        _php_eval(
+            f"$u = wp_get_upload_dir()['baseurl'] . '/swh-helpdesk/{stored}'; "
+            f"update_post_meta( {ticket_id}, '_ticket_attachments', array( $u ) ); "
+            f"update_post_meta( {ticket_id}, '_swh_attachment_orignames', array( $u => 'CLAUDE-TEST chip 97.txt' ) );"
+        )
+        wp_logout(page)
+        _clear_rate_limits()
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        # Carried from Task 6.4: at 375 px the chip shows, fits and downloads with the original name.
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        chip = page.locator("a.swh-msg-file", has_text="CLAUDE-TEST chip 97.txt")
+        check("97 guards: 375 px thread shows the attachment chip", chip.count() == 1, f"{chip.count()} chip(s)")
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("97 guards: 375 px thread does not scroll sideways", overflow <= 0, f"{overflow}px too wide")
+        if chip.count() == 1:
+            box = chip.bounding_box() or {"x": 0, "width": 9999}
+            check("97 guards: 375 px chip fits inside the viewport", box["x"] >= 0 and box["x"] + box["width"] <= 375.5, str(box))
+            dl = page.request.get(chip.get_attribute("href") or "")
+            check("97 guards: 375 px chip downloads (200)", dl.status == 200, f"HTTP {dl.status}")
+            check("97 guards: 375 px download carries the original name",
+                  "CLAUDE-TEST chip 97.txt" in dl.headers.get("content-disposition", ""),
+                  dl.headers.get("content-disposition", ""))
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+        # Decision 9: a reply to a Closed ticket is refused with 409, and nothing is stored.
+        wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+        _clear_rate_limits()
+        nonce = wpcli("eval 'echo wp_create_nonce( \"swh_portal_reply\" );'").strip()
+        token = f"CLAUDE-TEST-tok97-{_ts}"
+        guest = page.context.browser.new_context()
+        try:
+            r = guest.request.post(f"{WP_URL}/wp-admin/admin-post.php",
+                                   headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+                                   form={"action": "swh_portal_reply", "ticket_id": ticket_id, "token": token,
+                                         "swh_portal_reply_nonce": nonce, "reply_body": "CLAUDE-TEST reply to closed"})
+            check("97 guards: reply to a Closed ticket -> 409", r.status == 409, f"HTTP {r.status}: {r.text()[:200]}")
+            check("97 guards: the refusal says to reopen first",
+                  "This ticket is closed. Reopen it to send a reply." in r.text(), r.text()[:200])
+        finally:
+            guest.close()
+        status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+        check("97 guards: the refused reply leaves the ticket Closed", status == "Closed", status)
+        replies = wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
+        check("97 guards: the refused reply stored nothing", replies == "0", replies)
+
+        # Task 6.7: a Closed ticket with a rating and a chip fits a 375 px screen.
+        wpcli(f"post meta update {ticket_id} _ticket_csat 4")
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        rating = page.locator(".swh-portal-v2-closed-rating-text")
+        check("97 guards: 375 px closed ticket shows the stored rating as text",
+              rating.count() == 1 and "Your rating: 4 of 5" in rating.inner_text(), str(rating.all_inner_texts()))
+        check("97 guards: 375 px closed ticket shows no rating widget", page.locator("#swh-csat").count() == 0)
+        check("97 guards: 375 px closed ticket still shows the chip", page.locator("a.swh-msg-file").count() == 1)
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("97 guards: 375 px closed ticket with rating and chip does not scroll sideways", overflow <= 0, f"{overflow}px too wide")
+        box = page.locator(".swh-portal-v2-closed").bounding_box() or {"x": 0, "width": 9999}
+        check("97 guards: 375 px closed notice fits inside the viewport", box["x"] >= 0 and box["x"] + box["width"] <= 375.5, str(box))
+        page.set_viewport_size({"width": 1280, "height": 800})
+        wpcli(f"post meta delete {ticket_id} _ticket_csat")
+
+        # Task 6.6: close and reopen run the anti-spam check, the expiry check and a status guard (403, no change).
+        # The method lives in the grouped bag swh_settings_tools; remember it and force the honeypot.
+        original_spam_method = _php_eval(
+            "$o = get_option( 'swh_settings_tools', array() ); echo isset( $o['spam_method'] ) ? $o['spam_method'] : '__unset__';"
+        ).strip()
+        _php_eval("$o = get_option( 'swh_settings_tools', array() ); $o['spam_method'] = 'honeypot'; update_option( 'swh_settings_tools', $o );")
+        guest = page.context.browser.new_context()
+
+        def post_action(action: str, **extra):
+            _clear_rate_limits()
+            form = {"action": action, "ticket_id": ticket_id, "token": token, "swh_portal_reply_nonce": nonce}
+            form.update(extra)
+            return guest.request.post(f"{WP_URL}/wp-admin/admin-post.php",
+                                      headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+                                      form=form, max_redirects=0)
+
+        def markers() -> str:
+            return wpcli(f"comment list --post_id={ticket_id} --type=helpdesk_reply --format=count").strip()
+
+        try:
+            r = post_action("swh_portal_close")
+            check("97 guards: close on a Closed ticket -> 403", r.status == 403 and "already closed" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            r = post_action("swh_portal_close", swh_website_url_hp="x")
+            check("97 guards: close with the honeypot filled -> 403", r.status == 403 and "Anti-spam" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            r = post_action("swh_portal_reopen", swh_website_url_hp="x")
+            check("97 guards: reopen with the honeypot filled -> 403", r.status == 403 and "Anti-spam" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: a spam-refused reopen leaves the ticket Closed", status == "Closed", status)
+
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Open'")
+            r = post_action("swh_portal_reopen")
+            check("97 guards: reopen on an Open ticket -> 403", r.status == 403 and "not closed" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: a refused reopen leaves the ticket Open", status == "Open", status)
+
+            wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+            created = wpcli(f"post meta get {ticket_id} _ticket_token_created").strip()
+            try:
+                wpcli(f"post meta update {ticket_id} _ticket_token_created {int(time.time()) - 400 * 86400}")
+                for act in ("swh_portal_close", "swh_portal_reopen"):
+                    r = post_action(act)
+                    check(f"97 guards: {act} with an expired link -> 403", r.status == 403 and "expired" in r.text(), f"HTTP {r.status}: {r.text()[:160]}")
+            finally:
+                wpcli(f"post meta update {ticket_id} _ticket_token_created {created}")
+            status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+            check("97 guards: refused close/reopen requests changed nothing", status == "Closed" and markers() == "0", f"{status}, {markers()} replies")
+        finally:
+            guest.close()
+            _php_eval(
+                "$o = get_option( 'swh_settings_tools', array() ); "
+                + ("unset( $o['spam_method'] ); " if original_spam_method == "__unset__" else f"$o['spam_method'] = '{original_spam_method}'; ")
+                + "update_option( 'swh_settings_tools', $o );"
+            )
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _remove_test_files(stored)
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
+@pytest.mark.slow
+def test_99_reply_length_limit(page: Page):
+    """v4.2.3 #593 — a reply over 64 KB is refused with a reason on REST v1, the admin editor and the portal."""
+    print("\n[99] Reply length limit (#593)")
+    from rest_helpers import api_request, create_api_key, revoke_all_test_keys
+
+    ticket_id = ""
+    try:
+        ticket_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-reply-limit-99 fixture' --post_author=1 --porcelain"
+        ).strip()
+        check("99 limit: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        for key, val in (("_ticket_status", "Open"), ("_ticket_priority", "Medium"),
+                         ("_ticket_email", CLIENT1_EMAIL), ("_ticket_name", CLIENT1_NAME),
+                         ("_ticket_token", f"CLAUDE-TEST-tok99-{_ts}"), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        too_long = "a" * 70000
+
+        # REST v1: 400 with the reason under data.errors.body, nothing stored.
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            write_key = create_api_key(page, scope="write", label="test_99_limit_write")
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": too_long})
+            check("99 limit: REST v1 reply of 70 000 bytes -> 400", r.status == 400, f"got {r.status}: {r.text()[:200]}")
+            errors = (r.json().get("data") or {}).get("errors") or {} if r.status == 400 else {}
+            check("99 limit: REST v1 error is data.errors.body and names the 64 KB limit",
+                  "64 KB" in str(errors.get("body", "")), str(errors))
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": "a" * 65535})
+            check("99 limit: REST v1 reply of exactly 65 535 bytes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
+            revoke_all_test_keys(page)
+        check("99 limit: only the reply within the limit was stored", _reply_count_99(ticket_id) == "1", _reply_count_99(ticket_id))
+        wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
+
+        # A backslash in a reply is stored unchanged (task 6.2): post through REST v1, read the stored content back.
+        backslash_body = "C:\\temp\\new <b>x\\y</b>"
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            write_key = create_api_key(page, scope="write", label="test_99_backslash_write")
+            r = api_request(page, "POST", f"/tickets/{ticket_id}/replies",
+                            key=write_key["plaintext"], body={"body": backslash_body})
+            check("99 backslash: REST v1 reply with backslashes -> 201", r.status == 201, f"got {r.status}: {r.text()[:200]}")
+            revoke_all_test_keys(page)
+        stored = wpcli(
+            "eval 'foreach ( get_comments( array( \"post_id\" => " + ticket_id + ", \"type\" => \"helpdesk_reply\" ) ) as $c ) "
+            "{ echo base64_encode( $c->comment_content ); }'"
+        ).strip()
+        stored_text = base64.b64decode(stored).decode("utf-8", "replace") if stored else ""
+        check("99 backslash: the reply is stored with every backslash intact", stored_text == backslash_body,
+              f"stored {stored_text!r}")
+        wpcli(f"eval 'foreach ( get_comments( array( \"post_id\" => {ticket_id}, \"type\" => \"helpdesk_reply\" ) ) as $c ) {{ wp_delete_comment( $c->comment_ID, true ); }}'")
+
+        # Admin editor: the notices say why, and no reply or note was stored.
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            admin_update_ticket(page, ticket_id, tech_reply=too_long, internal_note=too_long)
+            notices = " ".join(page.locator(".notice-error").all_inner_texts())
+            check("99 limit: admin editor says the reply is too long",
+                  "The reply is too long (limit 64 KB)" in notices, notices[:200])
+            check("99 limit: admin editor says the note is too long",
+                  "The note is too long (limit 64 KB)" in notices, notices[:200])
+            check("99 limit: admin redirect carries too_long", "swh_reply_failed=too_long" in page.url, page.url)
+        check("99 limit: the editor stored no reply or note", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+
+        # Portal composer: the message shows and the text stays for editing.
+        _clear_rate_limits()
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+        page.goto(portal_url)
+        portal_reply_box(page).fill(too_long)
+        portal_send_button(page).click()
+        err = page.locator(".swh-portal-v2-composer-error")
+        with suppress(PlaywrightTimeoutError):
+            err.wait_for(state="visible", timeout=10000)
+        check("99 limit: portal composer shows the too-long message",
+              err.count() > 0 and "too long" in err.first.inner_text(), err.first.inner_text() if err.count() else "no error element")
+        check("99 limit: portal keeps the text in the reply box", len(portal_reply_box(page).input_value()) == 70000)
+        check("99 limit: portal stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+        screenshot(page, "99_reply_limit_portal")
+
+        # Classic reopen form with an over-long message: the ticket stays Closed and the reason shows.
+        wpcli(f"post meta update {ticket_id} _ticket_status 'Closed'")
+        _clear_rate_limits()
+        nonce = wpcli("eval 'echo wp_create_nonce( \"swh_user_reopen\" );'").strip()
+        guest = page.context.browser.new_context()
+        try:
+            r = guest.request.post(portal_url, form={
+                "swh_user_reopen_submit": "1", "swh_reopen_nonce": nonce, "ticket_reopen_text": too_long,
+            })
+            body = r.text()
+            check("99 limit: classic reopen over 64 KB shows the length message",
+                  "Your reply is too long. The limit is 64 KB." in body and "re-opened, but" not in body)
+        finally:
+            guest.close()
+        status = wpcli(f"post meta get {ticket_id} _ticket_status").strip()
+        check("99 limit: classic reopen over 64 KB leaves the ticket Closed", status == "Closed", status)
+        check("99 limit: classic reopen over 64 KB stored no reply", _reply_count_99(ticket_id) == "0", _reply_count_99(ticket_id))
+        _site_health_damaged_list_99(page)
+    finally:
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+
+def _site_health_damaged_list_99(page: Page):
+    """Task 6.10: a damaged attachment list found by the retention job shows in Site Health."""
+    damaged_id = ""
+    old_days = wpcli("option get swh_retention_attachments_days").strip()
+    try:
+        damaged_id = wpcli(
+            "post create --post_type=helpdesk_ticket --post_status=publish "
+            "--post_title='CLAUDE-TEST-site-health-99 damaged list' --post_author=1 --porcelain"
+        ).strip()
+        check("99 health: fixture ticket created", damaged_id.isdigit(), f"wp post create returned {damaged_id!r}")
+        if not damaged_id.isdigit():
+            return
+        wpcli(f"post meta update {damaged_id} _ticket_status 'Open'")
+        # A list that was cut off (its length is wrong), and a ticket older than the retention period.
+        wpcli(f"post meta add {damaged_id} _ticket_attachments 'a:1:{{i:0;s:99:\"https://example.com/swh-helpdesk/claude-test-99-torn.txt\";}}'")
+        # Retention selects by the modified date, which a post update would reset, so it is written directly.
+        wpcli(
+            "eval 'global $wpdb; $wpdb->update( $wpdb->posts, array( \"post_modified\" => \"2020-01-01 00:00:00\", "
+            f"\"post_modified_gmt\" => \"2020-01-01 00:00:00\" ), array( \"ID\" => {damaged_id} ) ); clean_post_cache( {damaged_id} );'"
+        )
+        stored = wpcli(f"post meta get {damaged_id} _ticket_attachments")
+        check("99 health: the damaged list is stored as seeded", "claude-test-99-torn" in stored, stored[:120])
+        wpcli("option delete swh_damaged_attachment_lists")
+        wpcli("option update swh_retention_attachments_days 30")
+        for _ in range(3):
+            wpcli("eval 'swh_process_retention_attachments();'")
+        recorded = wpcli("eval 'echo wp_json_encode( array_column( (array) get_option( \"swh_damaged_attachment_lists\", array() ), \"ticket_id\" ) );'")
+        check("99 health: the retention job recorded the damaged list", f"{damaged_id}" in recorded, recorded)
+
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(WP_URL.rstrip("/") + "/wp-admin/site-health.php")
+            with suppress(PlaywrightTimeoutError):
+                page.wait_for_selector("#health-check-issues-recommended .issue-container", timeout=20000)
+            link = page.locator(f'#health-check-issues-recommended a[href*="post={damaged_id}"]')
+            check("99 health: Site Health lists the ticket with its edit link", link.count() > 0,
+                  page.locator("#health-check-issues-recommended").inner_text()[:300] if page.locator("#health-check-issues-recommended").count() else "no recommended list")
+            # The panels of the list are collapsed, so inner_text() would skip their text.
+            body = page.locator("#health-check-issues-recommended").text_content() if page.locator("#health-check-issues-recommended").count() else ""
+            body = " ".join((body or "").split())
+            check("99 health: the text names the folder to check",
+                  "Check the uploads/swh-helpdesk folder for files that belong to these tickets." in body, body[:300])
+            screenshot(page, "99_site_health_damaged_list")
+    finally:
+        if damaged_id.isdigit():
+            wpcli(f"post delete {damaged_id} --force")
+        wpcli("option delete swh_damaged_attachment_lists")
+        if old_days:
+            wpcli(f"option update swh_retention_attachments_days {old_days}")
+        else:
+            wpcli("option delete swh_retention_attachments_days")
+
+
+def test_98_ticket_files_lifecycle(page: Page):
+    """v4.2.3 PR 6 — ticket files: an old file is still found in a folder added through swh_file_search_dirs (Task 6.8).
+
+    Task 6.9 adds permanent delete; Task 6.13 adds the merged-name checks here.
+    """
+    print("\n[98] Ticket files lifecycle (uploads-folder fallback)")
+
+    uploads = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    moved_root = f"{WP_PATH}/wp-content/claude-test-98-moved"
+    mu_file = f"{WP_PATH}/wp-content/mu-plugins/claude-test-98-search-dirs.php"
+    name = "claude-test-98-0123456789abcdef.txt"
+    ticket_id = ""
+    moved = False
+    try:
+        ticket_id = _make_ticket_with_file("CLAUDE-TEST-files-98 fixture", name, "claude test 98")
+        check("98 files: fixture ticket with a stored file", ticket_id.isdigit(), f"got {ticket_id!r}")
+        if not ticket_id.isdigit():
+            return
+        link = _file_link(ticket_id, name)
+        check("98 files: the client link is built", "swh_file=" in link, link)
+        wp_logout(page)
+        _clear_rate_limits()
+        check("98 files: the client link downloads before the move", _anon_status(page, link) == 200)
+
+        # Move the folder out of the uploads folder: the link no longer finds it.
+        check("98 files: folder moved away", _upload_dir_exec(f"mkdir -p {moved_root} && mv {uploads} {moved_root}/swh-helpdesk"))
+        moved = True
+        _clear_rate_limits()
+        check("98 files: a moved folder nobody told about gives 404", _anon_status(page, link) == 404)
+
+        # Tell the plugin where it went, through a must-use plugin.
+        snippet = (
+            "<?php add_filter( 'swh_file_search_dirs', function ( $d ) { $d[] = '" + moved_root + "'; return $d; } );"
+        )
+        check("98 files: search-dirs snippet written", _upload_dir_exec(
+            f"mkdir -p {WP_PATH}/wp-content/mu-plugins && cat > {mu_file} <<'PHPEOF'\n{snippet}\nPHPEOF"))
+        _clear_rate_limits()
+        ctx = page.context.browser.new_context()
+        try:
+            r = ctx.request.get(link)
+            check("98 files: the client link downloads from the added folder", r.status == 200, f"HTTP {r.status}")
+            check("98 files: the content is the stored file", "claude test 98" in r.text(), r.text()[:80])
+        finally:
+            ctx.close()
+        # The access decision is unchanged: a wrong token still gets 403, an unlisted name 404.
+        bad = link.replace("token=", "token=x")
+        check("98 files: a wrong token is still refused (403)", _anon_status(page, bad) == 403)
+        other = link.replace(name, "claude-test-98-other.txt")
+        check("98 files: a name the ticket does not own is still 404", _anon_status(page, other) == 404)
+    finally:
+        _upload_dir_exec(f"rm -f {mu_file}")
+        if moved:
+            _upload_dir_exec(f"mv {moved_root}/swh-helpdesk {uploads} && rmdir {moved_root}")
+        restored = _upload_dir_exec(f"test -f {uploads}/{name} && test ! -e {mu_file} && test ! -e {moved_root}")
+        check("98 files: the folder is restored and the snippet removed", restored)
+        _remove_test_files(name)
+        if ticket_id.isdigit():
+            wpcli(f"post delete {ticket_id} --force")
+        _clear_rate_limits()
+
+    _ticket_files_permanent_delete_98()
+
+
+def _ticket_files_permanent_delete_98():
+    """Task 6.9: deleting a ticket for good (wp post delete --force) deletes its files; trashing does not."""
+    folder = f"{WP_PATH}/wp-content/uploads/swh-helpdesk"
+    own, reply, shared, other = (f"claude-test-98-{n}-0123456789abcdef.txt" for n in ("own", "reply", "shared", "other"))
+    first = second = ""
+    mode_file = "/tmp/claude-test-98-folder-mode"
+    mode_recorded = False
+
+    def on_disk(n):
+        return _upload_dir_exec(f"test -f {folder}/{n}")
+
+    try:
+        first = _make_ticket_with_file("CLAUDE-TEST-files-98 delete one", own, "claude test 98 own")
+        second = _make_ticket_with_file("CLAUDE-TEST-files-98 delete two", other, "claude test 98 other")
+        check("98 delete: both fixture tickets exist", first.isdigit() and second.isdigit(), f"{first!r} {second!r}")
+        if not (first.isdigit() and second.isdigit()):
+            return
+        for n, body in ((reply, "claude test 98 reply"), (shared, "claude test 98 shared")):
+            check(f"98 delete: {n} written", _write_upload_file(n, body))
+        # The first ticket also has a file on a reply and one that the second ticket lists too.
+        code = (
+            '$u = wp_get_upload_dir();'
+            f' $c = wp_insert_comment( array( "comment_post_ID" => {first}, "comment_type" => "helpdesk_reply", "comment_content" => "CLAUDE-TEST-98 reply" ) );'
+            f' add_comment_meta( $c, "_attachments", array( $u["baseurl"] . "/swh-helpdesk/{reply}" ) );'
+            f' foreach ( array( {first}, {second} ) as $t ) {{ $a = (array) get_post_meta( $t, "_ticket_attachments", true );'
+            f' $a[] = $u["baseurl"] . "/swh-helpdesk/{shared}"; update_post_meta( $t, "_ticket_attachments", $a ); }}'
+        )
+        wpcli(f"eval '{code}'")
+
+        # WP-CLI runs as another user than the web server (the files belong to the web server's user):
+        # let it unlink the test files, as the web server itself could.
+        # The folder mode is recorded first and put back in `finally`, so the section leaves no mark.
+        check("98 delete: the folder mode is recorded", _upload_dir_exec(f"stat -c %a {folder} > {mode_file}"))
+        mode_recorded = True
+        check("98 delete: test files can be removed by WP-CLI", _upload_dir_exec(f"chmod 777 {folder} && chmod 666 {folder}/claude-test-98-*"))
+
+        # Trash and restore keep every file.
+        wpcli(f"eval 'wp_trash_post( {first} );'")
+        check("98 delete: a trashed ticket keeps its file", on_disk(own))
+        wpcli(f"eval 'wp_untrash_post( {first} );'")
+        check("98 delete: a restored ticket keeps its file", on_disk(own) and on_disk(reply))
+
+        # Delete for good.
+        wpcli(f"post delete {first} --force")
+        check("98 delete: the ticket is gone", wpcli(f"post get {first} --field=ID") == "")
+        check("98 delete: its own file is deleted", not on_disk(own))
+        check("98 delete: the file of its reply is deleted", not on_disk(reply))
+        check("98 delete: a file the second ticket also lists stays", on_disk(shared))
+        check("98 delete: the second ticket's own file is untouched", on_disk(other))
+
+        wpcli(f"post delete {second} --force")
+        check("98 delete: the last ticket that listed a shared file takes it along", not on_disk(shared))
+        check("98 delete: the second ticket's file is deleted with it", not on_disk(other))
+    finally:
+        for t in (first, second):
+            if t.isdigit():
+                wpcli(f"post delete {t} --force")
+        _remove_test_files(own, reply, shared, other)
+        if mode_recorded:
+            restored = _upload_dir_exec(f'chmod "$(cat {mode_file})" {folder} && rm -f {mode_file}')
+            check("98 delete: the folder mode is restored", restored)
+            check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -7238,6 +9810,16 @@ SECTIONS = [
     test_85_webhooks_retry,                    # 85 — v4.2.0 retries + resend (#373, #375)
     test_86_webhooks_ssrf,                     # 86 — v4.2.0 network safety (#374)
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
+    test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
+    test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
+    test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
+    test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
+    test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
+    test_95_settings_reflow_375,               # 95 — v4.2.3 settings reflow at 375 px (#593)
+    test_96_inbox_indicators,                  # 96 — v4.2.3 inbox unread + SLA indicators (#596)
+    test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
+    test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
+    test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_28_cleanup,                  # 28 — always last
 ]
 

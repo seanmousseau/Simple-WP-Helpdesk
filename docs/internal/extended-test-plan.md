@@ -22,10 +22,10 @@ This is the **slow, human-paced sanity check** that runs once before promoting a
 ## How to use this document
 
 1. Open a real RC PR titled `release/vX.Y.Z` (target branch `main`).
-2. Source the secrets file and set the wp-cli bridge env vars:
+2. Set the wp-cli bridge env vars. The scripts load the rest themselves through `testing/scripts/env_loader.py` (real environment > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`, with OpenBao field names aliased); run them under the wrapper:
    ```bash
-   set -a; source ~/.claude/dev-secrets.env; set +a
    export SSH_TARGET=<user@host> WP_CONTAINER=<container> WP_PATH=<path>
+   ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- <command>
    ```
 3. **Run Section 0 first — `python3 testing/extended/verify_env.py`**. This catches dev-secrets.env issues (missing vars, password mangling, IMAP/SMTP login failures) before they derail later sections. Don't proceed until this is green.
 4. Run pre-flight cleanup: `make test-extended-cleanup CONFIRM=1` (deletes any leftover `CLAUDE-TEST-*` tickets and stale test-mailbox messages).
@@ -66,9 +66,9 @@ mangled by shell expansion, IMAP/SMTP not reachable).
 
 - **Do:**
   ```bash
-  set -a; source ~/.claude/dev-secrets.env; set +a
   export SSH_TARGET=root@... WP_CONTAINER=... WP_PATH=...
-  python3 testing/extended/verify_env.py
+  ~/bin/bao-env secret/dev/wordpress-testing -- ~/bin/bao-env secret/dev/mail -- \
+    python3 testing/extended/verify_env.py
   ```
 - **Expect:** `PASS — environment is ready for the runbook.` and a list of
   green ticks for each required check.
@@ -148,7 +148,7 @@ This is the most-critical-and-most-likely-to-break surface. We have a dedicated 
 
 ### 2.5 — No `[TKT-XXXX]` in subject is rejected
 
-- **Do:** `python3 testing/extended/webhook_roundtrip.py --subject-override "Plain subject no tag" --expect-rejection no_ticket_id`. **The `--subject-override` is required for this test** — without it the script falls back to `Re: [TKT-NNNN] roundtrip` and the webhook (correctly) accepts the message. Unlike `ticket_not_found` (which auto-crafts a `[TKT-999999]` subject), `no_ticket_id` requires the caller to supply a subject that genuinely lacks the tag.
+- **Do:** `python3 testing/extended/webhook_roundtrip.py --expect-rejection no_ticket_id`. The script builds its own subject without a `[TKT-` tag (`Plain subject, no tag <marker>`), as `ticket_not_found` builds a `[TKT-999999]` one. `--subject-override` is still accepted if you want a particular subject.
 - **Expect:** `PASS — webhook correctly rejected no_ticket_id (no comment appeared within 60s).`
 - **Verify:** Paste output.
 
@@ -218,6 +218,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Do:** In the portal, post a reply with marker `PORTAL-REPLY-<timestamp>`.
 - **Expect:** Reply appears in the thread immediately (no full page reload, or reload completes within 2s). Status shown remains the same (or moves to "Open" if it was "Pending").
 - **Verify:** Admin inbox shows the ticket with the new client reply highlighted as unread. The reply marker is visible in the activity log.
+- **Verify (4.2.3):** Attach a file to the reply: it shows as a download chip under the new bubble at once and after a reload; clicking it downloads the file under its original name. A file on an internal note never shows a chip.
 
 ### 4.3 — Client close → reopen does not get rate-limited
 
@@ -229,7 +230,7 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 
 - **Do:** From the portal, close the ticket. The page should display a 1–5 satisfaction prompt.
 - **Expect:** Prompt is visible, keyboard-focusable. Submit a rating of 4.
-- **Verify:** As admin, navigate to `Reports`. Ticket's CSAT shows as 4.
+- **Verify:** In Reports, with a range that covers the ticket's created date, the Satisfaction (CSAT) tile shows the average rating and the number of ratings (one rated ticket: `4.0`, 1 rating). A second rated ticket updates both. A second rating on the same closed ticket is refused. Reload the portal link: the rating shows as `Your rating: 4 of 5` and no widget. Reopen the ticket: the tile drops the rating until the ticket is closed and rated again, and the widget is back after the next close.
 
 ### 4.4a — CSAT can be disabled (v4.0.3 #471)
 
@@ -268,11 +269,11 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Expect:** The active view label flips to `Open` (or equivalent) and the table updates to show only open tickets. The URL bar does **not** change — filter state is client-side only.
 - **Verify:** Inspect the left rail's active view label and confirm the rendered rows match the filter. Reload the page and confirm the view **snaps back to "All"** — this is intentional per the section 5.1 default-view contract (the v4.0.0 fix that locked the default to "All"). URL-hash filter persistence is not a v4.1 behavior; if it ever lands, it would be re-introduced as a scoped feature decision (see #504).
 
-### 5.3 — Saved view CRUD
+### 5.3 — Saved views (read-only in 4.2.x)
 
-- **Do:** Click `+ Add view`, name it `CLAUDE-TEST-VIEW`, save. Switch to it. Switch back to All. Delete it via the ⋯ menu.
-- **Expect:** View appears under "My views" after save. Switching activates it. Deletion removes it and the confirmation dialog appears.
-- **Verify:** After delete, `My views` no longer shows the row. (If `+ Add view` is hidden because v4.1 features are still deferred, mark this step as N/A and note in the sign-off.)
+- **Do:** Open the views list in the left rail (headed `Saved views`). Select a built-in view, then each shared view that has been set up, if any. Shared views come only from REST, so a fresh site has none.
+- **Expect:** The built-in views and any shared (admin-defined) views are listed, and selecting one filters the list.
+- **Verify:** The list matches the selected view. The `+ Add view` button is hidden in 4.2.x: creating a view has no inbox UI yet (the REST routes exist), and there is no Settings screen for shared views. A personal view made through REST shows under `My views` with a `⋯` menu to rename or delete it. Mark creating a view as N/A in the sign-off.
 
 ### 5.4 — Bulk actions
 
@@ -285,6 +286,8 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Do:** Press `Cmd+K` (or `Ctrl+K` on Linux). Type a ticket UID's numeric suffix (e.g. `42`).
 - **Expect:** Palette suggests matching tickets within 200ms. Hitting Enter opens that ticket's drawer.
 - **Verify:** Drawer opens with correct ticket subject.
+- **Keyboard (v4.2.3):** With no mouse, type `high` and press `Enter`: the palette closes and the High priority view is active. Reopen, type a ticket subject, press `ArrowDown` / `ArrowUp` (selection moves and wraps, outline visible), then `Enter` to open the drawer. `Tab` from the input must not land on a result.
+- **Drawer keyboard (v4.2.3):** Open a ticket drawer from a row with `Enter`. Focus must be inside the drawer; `Tab` and `Shift+Tab` cycle inside it and never reach the page behind. `Esc` (or the x button) closes it and the row has focus again. Open a ticket from the palette: `Esc` lands on that ticket's row. With the palette open over the drawer, `Esc` closes only the palette.
 
 ### 5.6 — Drawer field edits + optimistic version
 
@@ -341,6 +344,11 @@ Tick each tab below:
 - **Expect:** Both `wp option get swh_settings_<group>` AND `wp option get swh_<key>` return the new value — `swh_set_option()` mirrors writes to the legacy flat option for back-compat. Reads in `swh_get_string_option()` rely on this mirror.
 - **Why this matters:** If the mirror is broken, runtime reads (e.g., the inbound webhook auth) would silently use stale data even though the UI shows the new value.
 
+### 6.10 — Send Test Email picker (4.2.3)
+
+- **Do:** In Settings > Email Templates, pick each of the 16 templates in turn in the Send Test Email picker and send it to your own address.
+- **Expect:** 16 sample emails arrive, each with the subject and body of the chosen template.
+
 - [ ] Section 6 complete.
 
 ---
@@ -359,18 +367,30 @@ Tick each tab below:
 - **Expect:** Tile values change between ranges (unless the test data is genuinely identical). Active button is visually distinct.
 - **Verify:** Eye check.
 
-### 7.3 — Prior-period comparison delta chip
+### 7.3 — Change chips show direction
 
-- **Do:** Enable "Compare to prior period" if not already on.
-- **Expect:** Delta chip appears next to each KPI showing a percentage change.
-- **Verify:** Chip is visible AND its color reflects the direction of change (red for worsening metrics, green for improving).
+- **Do:** Open Reports on a site with tickets in both the range and the range before it. Pick `30d`, then `90d`.
+- **Expect:** The four report cards each show a change chip with an arrow, a percentage and green or red; lower resolution time, first-response time and open backlog are green. Total and weekly volume stay grey.
+- **Verify:** Each chip has hidden text ("better", "worse" or "no change") that a screen reader reads. The status chip starts with "Open", the weekly chip with "Opened".
 
 ### 7.4 — Dark mode visual sanity (**partly scripted**)
 
-- **Do:** Run `python3 testing/extended/capture_screenshots.py`. The script logs in as admin, toggles `Settings → General → Admin theme` through each of `light` / `dark` / `auto`, and captures the inbox, settings, and reports pages at each setting. PNGs land in `testing/extended/screenshots/<timestamp>/`.
-- **Expect:** Three screenshots per page × three themes = 9 files, no failures reported.
-- **Verify:** Open the 9 PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
-- **Manual supplement:** Also open the portal in a private (non-admin) window. Confirm `Portal → Theme = Auto` respects your OS-level preference. (The capture script is admin-only.)
+- **Do:** Run `python3 testing/extended/capture_screenshots.py` (add `--self-check` to also assert the DOM hooks). The script signs in once, uses the host the login lands on for every request, and switches themes through the real controls on **Settings → Portal → Theme** (`swh_admin_theme` and `swh_portal_theme`, saved and reloaded to confirm). It captures the inbox, settings and reports pages and the portal lookup page (`WP_PORTAL_PAGE`) at `light`, `dark` and `auto`. `auto` is driven two ways: the admin pages run with the user's admin colour set to `midnight` (Profile → Admin Color Scheme), and the portal is captured with `prefers-color-scheme` emulated as `dark` and again as `light`. When it finishes it restores the original theme settings and admin colour. PNGs land in `testing/extended/screenshots/<timestamp>/`.
+- **Expect:** 13 files and no failures: 3 admin pages × 3 themes = 9, plus portal `light`, `dark`, `auto-dark` and `auto-light` = 4. Exit 1 means a capture, a DOM check or the restore failed; without `WP_PORTAL_PAGE` the 4 portal files are skipped.
+- **Verify:** Open the PNGs and eye-check: no unreadable text, no broken contrast (light-on-light or dark-on-dark), no leftover light-mode borders/backgrounds in dark mode. Attach the dark and auto shots to the PR.
+- **Manual supplement:** Also open the portal in a private (non-admin) window on a device set to a dark OS preference. Confirm `Portal → Theme = Auto` follows it.
+
+### 7.5 — Dark sweep (4.2.3)
+
+- **Do:** Walk the ten settings tabs, the inbox, the ticket editor, the portal submit form and the portal ticket view, in classic dark and violet dark. Then open Settings at 375 px wide with several API keys, rules, webhooks, canned replies and templates saved.
+- **Expect:** dark sweep: ten settings tabs, inbox, editor, portal form and ticket view, classic and violet. Everything is readable, and the settings page never scrolls sideways; the API keys table scrolls inside its own labelled region.
+- **Verify:** Playwright sections 93, 94 and 95 cover the computed contrast and the reflow; this step is the eye check.
+
+### 7.6 — Inbox and legacy list indicators (4.2.3)
+
+- **Do:** Make one unread ticket with an overdue SLA, and one read ticket close to its SLA. Open the inbox, then the legacy list (`?legacy=1`).
+- **Expect:** The unread row shows a dot with hidden text "Unread". The SLA rows show a "SLA breach" or "SLA warning" pill. The legacy list shows the same indicators.
+- **Verify:** Playwright section 96 covers the inbox; the legacy list is the eye check.
 
 - [ ] Section 7 complete.
 
@@ -382,7 +402,7 @@ Tick each tab below:
 
 - **Do:** Tab through the inbox from the URL bar focus. Use only the keyboard.
 - **Expect:** Visible focus ring on every interactive element. Skip-to-content link works if present. Drawer opens via Enter on a row.
-- **Verify:** No focus traps. No "invisible" focus states.
+- **Verify:** No "invisible" focus states. The only focus trap is the open drawer (by design): `Tab` stays inside it, `Esc` releases it and returns focus to the row.
 
 ### 8.2 — Screen-reader landmark sanity
 
@@ -434,12 +454,19 @@ curl -sS -D - "$SITE/wp-json/swh/v1/tickets?per_page=5&priority=Medium" \
 - **Expect:** Valid JSON with top-level `openapi`, `info`, `paths` fields.
 - **Do:** WP-admin → Tools → Helpdesk API Reference.
 - **Expect:** Redoc viewer renders the full spec. No CDN warnings in the DevTools network tab — every request resolves against the WP host.
+- **Do (4.2.3):** Reload the page with the network tab recording and save the list of hosts.
+- **Expect:** No third-party host appears, and no web font is fetched. The only exception is WordPress-core Gravatar, if an avatar shows.
 
 ### 8.5.5 — Revoke the key
 
 - **Do:** Back in Settings → Integrations → REST API keys, click Revoke on the smoke key.
 - **Expect:** Row shows "Revoked …" state.
 - **Verify:** Repeat the curl from 8.5.2 — must return HTTP 401 `swh_rest_auth_invalid`.
+
+### 8.5.6 — Delete a revoked key (4.2.3)
+
+- **Do:** Next to the revoked smoke key click Delete, then confirm in the "Delete key permanently?" dialog.
+- **Expect:** Only revoked rows offer Delete. The row disappears and stays gone after a reload.
 
 - [ ] Section 8.5 complete.
 
@@ -454,6 +481,19 @@ Sections 83–86 of the Playwright suite cover webhooks against a mock receiver 
 - **Do:** Open a temporary receiver (for example a request-capture page you control). Add a webhook for its `https://` URL under Settings → Integrations → Outbound webhooks. Copy the secret from the dialog.
 - **Expect:** Saving shows "Enabled", and the receiver shows one `ping` request with the five `X-SWH-*` headers plus `Content-Type` and `User-Agent`.
 - **Verify:** Recompute the signature from `X-SWH-Timestamp` and the raw body with the secret. It matches `X-SWH-Signature`.
+
+### 8.6.1a — No public receiver? (private-network site)
+
+Webhooks refuse plain HTTP and private or loopback addresses, so a receiver on a private network is refused. To test against one, add the receiver's exact host name through `swh_webhook_allowed_hosts` in a small mu-plugin:
+
+```php
+add_filter( 'swh_webhook_allowed_hosts', fn( $h ) => array_merge( $h, array( 'receiver.internal' ) ) );
+```
+
+- **Do:** Save the mu-plugin, then add a webhook for the receiver's URL as in 8.6.1. Remove the mu-plugin after the test. `docker/webhook-allowed-hosts.php` is a working example (it exempts the mock receiver of the Docker test stack).
+- **Expect:** The host is matched exactly, with any port; there is no wildcard or CIDR. For that host the HTTPS and public-address checks are skipped, so the receiver gets the `ping` over plain HTTP. See [`swh_webhook_allowed_hosts`](../hooks.md#swh_webhook_allowed_hosts).
+- **Verify:** After you remove the mu-plugin, a test event to the same URL fails again (`blocked_address` or `https_required` in the delivery log).
+- **Warning:** The filter lets anyone who manages webhooks make the server send a request to that host. Use it on a test site and remove it afterwards.
 
 ### 8.6.2 — Real system cron delivers a ticket event
 
@@ -479,7 +519,7 @@ Unit tests fake the database. This step checks a real update from an old release
 
 ### 8.7.1 — Update a 4.0.1 site
 
-- **Do:** On a disposable site, restore a database snapshot taken on 4.0.1 that has a ticket assigned through the inbox. Install 4.2.2 over it and open any admin page.
+- **Do:** On a **disposable site or a restored snapshot** (never the shared dev site): (1) install the v4.0.1 release ZIP from `https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/tag/v4.0.1` (the asset is `simple-wp-helpdesk.zip`; confirm with `gh release view v4.0.1 --json assets`); (2) create a ticket and assign it in the inbox; (3) upload the current version's ZIP over it (Plugins, Add New, Upload Plugin, Replace current with uploaded); (4) open any admin page.
 - **Expect:** The ticket shows its assignee in the inbox and in the ticket editor.
 - **Verify:** `wp option get swh_db_version` prints the new version, `wp option get swh_settings_version` prints `4.1.0`, and `wp option get swh_assignee_merge_v1` prints `1`.
 
@@ -488,7 +528,28 @@ Unit tests fake the database. This step checks a real update from an old release
 - **Do:** Run `wp cron event list`. Open Reports and Settings.
 - **Expect:** The four hourly events `swh_autoclose_event`, `swh_retention_tickets_event`, `swh_retention_attachments_event` and `swh_sla_check_event` are listed. Both screens load without a notice.
 
+### 8.7.3 — Damaged attachment list in Site Health (v4.2.3)
+
+- **Do:** On a disposable site, set `swh_retention_attachments_days` to 30. Give a ticket older than that a cut-off `_ticket_attachments` value, run `wp eval 'swh_process_retention_attachments();'`, then open Tools > Site Health.
+- **Expect:** The Status tab shows "Helpdesk attachment lists" under recommended improvements, with an edit link for the ticket and the text about the `uploads/swh-helpdesk` folder.
+
+### 8.7.4 — Old CSAT ratings on updated sites (v4.2.3)
+
+- **Do:** On a disposable site that has a renamed closed status, restore a snapshot with a rating on a reopened ticket and a rating on a ticket in the renamed closed status. Update to 4.2.3 and open any admin page.
+- **Expect:** The rating on the reopened ticket is gone. The rating on the ticket in the renamed closed status is kept.
+- **Verify:** `tests/Integration/Installer/StaleCsatCleanupTest.php` covers the same cases.
+
 - [ ] Section 8.7 complete.
+
+## Section 8.8 — Ticket version race on three databases (v4.2.3) (≈2 min)
+
+The version claim and the field write commit together (invariant #18). A mocked database cannot show a deadlock or a half-written read, so this runs on real servers.
+
+### 8.8.1 — Race tests on MySQL 8.0, MariaDB 10.6 and MariaDB 11.4
+
+- **Do:** Open the release PR's `integration` CI job (one leg per database) and read the `TicketTransactionRaceTest` results. To run it yourself: `make test-integration-docker` (MySQL) or `vendor/bin/phpunit --configuration phpunit-integration.xml --filter TicketTransactionRaceTest` against another server.
+- **Expect:** All eight tests pass on every leg: one winner in each of 50 pairs, no deadlock (1213) or lock timeout (1205), a reader on another connection never sees the new version with the old fields, and a failed or rolled-back write leaves the ticket as it was.
+- **Verify:** Playwright section 77 repeats the race over HTTP (20 pairs, a polling reader, two racing closes and one `ticket.closed` delivery).
 
 ## Section 9 — Post-run cleanup (≈2 min)
 
@@ -525,6 +586,7 @@ Section results:
 
 Findings:
 - <none / list any failures, partial passes, deferred items>
+- 5.3 creating a saved view: N/A in 4.2.x (no inbox UI to create one)
 
 Screenshots attached:
 - light-mode-inbox.png

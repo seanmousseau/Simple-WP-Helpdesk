@@ -12,11 +12,14 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | PHPCS (WPCS) | `make phpcs` | WordPress Coding Standards. Zero errors and zero warnings required. | seconds |
 | PHPStan | `make phpstan` | Level 9 static analysis. WP stubs via `szepeviktor/phpstan-wordpress`. | tens of seconds |
 | PHPUnit | `make phpunit` (`tests/Unit/`) | Pure-PHP logic in isolation. WordPress functions stubbed via `10up/wp_mock`. | seconds |
-| Semgrep | `make semgrep` | SAST rules from `--config=auto` and the bundled MCP server. | tens of seconds |
+| Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
-| Playwright E2E | `make e2e` / `make e2e-docker` | 87 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
+| Integration (wp-phpunit) | `make test-integration` (`tests/Integration/`) | Real WordPress on a real MySQL/MariaDB: REST permission callbacks, real queries, and race tests on `DbTestCase` (`interleave()` for deterministic races, `run_pair()` for two concurrent processes). Not in the per-push gate. Setup and the race-test guide: `tests/Integration/README.md`. | seconds, plus the installer |
+| Playwright E2E | `make e2e` / `make e2e-docker` | 95 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
 `make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
+
+**PHP unit fixtures (`tests/Support/`).** `SqliteWpdb` is the in-memory `$wpdb`. `TicketVersionFixtures` (trait) sits on it for tests of `TicketVersion`: `boot_version_db()` / `shut_down_version_db()` set up and restore the fake, and `delete_version_row()`, `set_version_raw()`, `add_version_row()`, `version_rows()` and `stored_version()` change and read the `_swh_version` rows, so a test does not write SQL against `$this->db->pdo`.
 
 ## When to add what
 
@@ -26,12 +29,24 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | Bug fix (regression) | New or extended section that covers the bug scenario. |
 | Admin-only UI change | New or extended admin section. |
 | Pure logic helper (no WP API surface) | PHPUnit case under `tests/Unit/`. |
+| Concurrency: lost update, compare-and-set, deadlock | Integration test on `DbTestCase` (`tests/Integration/README.md`, "Writing race tests"). |
 | Internal refactor with no UX change | None required — but existing sections must still pass. |
 | Security fix | Extend or add a `security`-marked Playwright section. |
 
 If a change touches both logic and UX, both layers get tests.
 
-New Playwright sections continue from the next available number (currently 87). Add the section to the taxonomy table below.
+New Playwright sections continue from the next available number (currently 99, so the next is 100). Add the section to the taxonomy table below.
+
+### Race recipe: ticket versions (v4.2.3)
+
+`tests/Integration/Concurrency/TicketTransactionRaceTest.php` is the pattern for proving a claim-then-write path:
+
+- **Pairs loop.** `run_pair()` with two public static sides and a `$reset` that puts the ticket back and stores the version to claim (here in the `swh_race_expected` option, because both sides get the same JSON args). 50 pairs, because 4.2.2's deadlock showed in about 29 % of pairs: a 50-pair run misses it with probability near 4 x 10^-8. Assert in every pair: exactly one `won`, no error entry (1213 and 1205 come back as one), and the stored field is the winner's.
+- **Reader.** `connection( 'reader' )` reads version and field in one statement. `interleave()` fires it just before the field UPDATE, when the claim is open: it must see the old version and the old field. A listener on a deferred hook reads the same way after the COMMIT (in `Db/TicketTransactionTest`).
+- **Prove the test tests something.** Run the in-process tests once with `add_filter( 'swh_ticket_write_transactions', '__return_false' )` (the 4.2.2 path). That proves only the tests of the transaction itself: the reader before COMMIT (2), a failing write rolled back (3), the loser waiting for the commit (5) and a rollback mid-write (8); they must fail. The others guard other things and pass on that path: 1 a deadlock returning (the 4.2.2 derived-table subquery in `TicketVersion::update()`, lock-order deadlocks), 6 the MyISAM no-transaction path, 7 the foreign-transaction probe, 9 two first seeds. Prove a guard by mutation (put the old code back, expect the failure, revert). The deferred-hook read from another session lives in `Db/TicketTransactionTest`.
+- **DB matrix.** The `integration` CI job runs the suite on MySQL 8.0, MariaDB 10.6 and 11.4. A test that is true on only some servers checks `server_info()['vendor']` for that part of its assertions, never skips the whole test.
+- **MyISAM.** `use_myisam( $wpdb->postmeta )` then `delete_transient( TicketTransaction::TRANSIENT )`: the engine answer is cached.
+- **HTTP.** Playwright section 77 races 20 pairs over REST behind `threading.Barrier(2)` with a reader thread, and checks that closing the ticket stores exactly one `ticket.closed` delivery.
 
 ## Coverage matrix is the source of truth
 
@@ -126,9 +141,11 @@ make phpcs               # WordPress Coding Standards
 vendor/bin/phpcbf && make phpcs   # auto-fix then re-check
 make phpstan             # Level 9
 make phpunit             # Unit tests
+make phpunit-isolated    # Each unit test file in its own process (slow; CI runs it on the PHP 8.2 leg only)
 make semgrep             # SAST
 make coverage            # → coverage.xml
 make bench               # Performance baseline against Docker stack (COUNT=N to override)
+make test-integration    # wp-phpunit suite; needs bin/install-wp-tests.sh <db>_test <user> <pass> <host[:port]> first
 ```
 
 ### Self-contained Docker E2E
@@ -154,7 +171,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 
 ## Playwright test taxonomy
 
-87 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
+95 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
 
 | # | Name | Marks |
 |---|------|-------|
@@ -243,8 +260,34 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 85 | webhooks_retry | |
 | 86 | webhooks_ssrf | security |
 | 87 | restrict_assigned_everywhere | security |
+| 90 | reports_csat_tile | slow |
+| 93 | admin_dark_contrast | slow |
+| 94 | portal_dark_contrast | slow |
+| 95 | settings_reflow_375 | |
+| 96 | inbox_indicators | |
+| 97 | portal_v2_guards | |
+| 98 | ticket_files_lifecycle | |
+| 99 | reply_length_limit | |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
+
+### v4.2.3 sections 93–94 — computed contrast sweeps
+
+Sections 93 (admin) and 94 (portal) measure WCAG contrast from computed styles with `testing/scripts/contrast_helpers.py`: `contrast_ratio(page, selector, nth=, large=)` returns `(ratio, fg, effective_bg)` (walks ancestors to the first opaque `background-color`, compositing translucent layers; background images are ignored), `assert_contrast(...)` reports a named element with its measured values, and `sweep_contrast(...)` checks every visible text element in a scope. Text needs 4.5:1 (3:1 for large text, and for borders, icons and focus rings). The helper self-test on known pairs (white on `#767676` = 4.54 passes, `#777777` = 4.48 fails) runs unconditionally at the start of 93.
+
+Every named-element assertion is a hard check: a failure names the selector, both colours and the measured ratio. There is no known-failure gate. Run `pytest scripts/test_helpdesk_pw.py -k "test_93 or test_94"` to run just these sections.
+
+### v4.2.3 section 96 — inbox indicators
+
+Section 96 checks the unread dot (with its hidden "Unread" text) and the SLA warning and breach pills on inbox rows. Run `pytest scripts/test_helpdesk_pw.py -k test_96` to run it alone.
+
+### v4.2.3 sections 97–99 — portal, ticket files, reply limit
+
+- **97 portal v2 guards:** a reply to a Closed ticket is refused (409); at 375 px the attachment chip fits, downloads under its original name and the closed notice and stored rating do not scroll sideways; portal v2 close and reopen refuse a wrong-state request, a filled honeypot and an expired link with 403 and change nothing.
+- **98 ticket files lifecycle:** a link still downloads after the uploads folder moves when a `swh_file_search_dirs` folder holds it (a wrong token stays 403, a foreign name 404); trashing keeps a ticket's files, deleting it for good deletes its own and its replies' files and keeps a file another ticket still lists; a merged source's old link keeps the original name.
+- **99 reply length and Site Health:** a 70,000-byte reply is refused on REST v1 (400, `data.errors.body`), in the admin editor, the portal and the classic reopen, and exactly 65,535 bytes is stored with backslashes intact; a damaged attachment list shows in Site Health with the ticket's edit link.
+
+Run `pytest scripts/test_helpdesk_pw.py -k "test_97 or test_98 or test_99"` to run just these sections.
 
 ### v4.1.0 sections 76–82 — REST surface
 
@@ -307,7 +350,7 @@ Rules for these sections:
 
 ## Environment variables
 
-`testing/.env` is gitignored. Copy `testing/.env.example` and fill values. Required keys:
+Every Python test script loads its environment through `testing/scripts/env_loader.py`. Precedence, highest first (a name already set is never overwritten): the real environment (including what `bao-env` injects) > `testing/.env` > `.env` > `~/.claude/dev-secrets.env`. `testing/.env` is gitignored: copy `testing/.env.example` and fill values, or run under `~/bin/bao-env secret/dev/wordpress-testing -- ...`. OpenBao field names (`USER`, `PASS`, `TECH1_USER`, ...) are aliased onto the `WP_TESTING_*` names (the `ALIASES` table in the loader), and an unset `WP_TESTING_<X>` is filled from `WPT_<X>`. Values are never printed. Run the loader's own tests with `testing/.venv/bin/python -m pytest testing/scripts/test_env_loader.py` (no browser or WordPress target needed). Required keys:
 
 | Variable | Purpose |
 |---|---|
@@ -328,6 +371,9 @@ Rules for these sections:
 - Adding network-dependent tests without a fallback path.
 - Hardcoding ticket IDs across sections — use the shared `state` dict.
 - Raising on non-zero `wpcli()` return — it is a normal result for absent meta.
+- A unit test that uses a plugin function without loading its file. A test file must load every function it uses (`require_once` in `setUp()`, or stub it with `WP_Mock::userFunction()`); it must not depend on another file having run first. `make phpunit-isolated` runs each file alone to catch this.
+- WP_Mock `times` expectations are not assertions; end such a test with a real assertion or `addToAssertionCount()`. `phpunit.xml` sets `failOnRisky`, so a test with no assertion fails.
+- Restoring global state inline at the end of a test. Harness state (`$GLOBALS['wpdb']`, `error_log`, static caches such as `Events::$records`) is restored in `tearDown()`, not inline, so a failing assertion cannot leak it into the next test. `WebhookQueueHarness::reset_webhook_statics()` clears the webhook statics.
 
 ## CI configuration
 
@@ -335,7 +381,7 @@ Rules for these sections:
 
 | File | Purpose |
 |---|---|
-| `php-tests.yml` | Lint, PHPCS, PHPStan, PHPUnit, Semgrep gate on push and PR. |
+| `php-tests.yml` | Lint, PHPCS, PHPStan, PHPUnit (plus `make phpunit-isolated` on the PHP 8.2 leg), Semgrep gate on push and PR. |
 | `e2e.yml` | Playwright E2E against the Docker stack on PR. |
 | `semgrep.yml` | Standalone Semgrep scan. |
 | `coverage.yml` | PHPUnit coverage report. |

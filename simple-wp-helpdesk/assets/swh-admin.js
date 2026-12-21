@@ -141,7 +141,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		const row = document.createElement( 'li' );
 		row.className     = 'swh-canned-item';
 		row.setAttribute( 'role', 'listitem' );
-		row.style.cssText = 'display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; background:#f9f9f9; padding:10px; border:1px solid #ddd; border-radius:4px;';
+		row.style.cssText = 'display:flex; gap:10px; align-items:flex-start; margin-bottom:10px; padding:10px; border-radius:4px;';
 
 		const fieldWrap          = document.createElement( 'div' );
 		fieldWrap.style.flex     = '1';
@@ -345,6 +345,10 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			const data = new URLSearchParams();
 			data.append( 'action', 'swh_send_test_email' );
 			data.append( 'nonce', nonce );
+			const templateSelect = document.getElementById( 'swh-test-email-template' );
+			if ( templateSelect ) {
+				data.append( 'template', templateSelect.value );
+			}
 
 			fetch( ajaxUrl, { method: 'POST', body: data } )
 				.then( function ( r ) { return r.json(); } )

@@ -359,4 +359,76 @@ final class ApiKeysAjaxTest extends TestCase {
 		$this->assertArrayHasKey( 'revoked_at', $stop->payload );
 		$this->assertIsInt( $stop->payload['revoked_at'] );
 	}
+
+	// --- delete() ---
+
+	public function test_delete_rejects_missing_nonce(): void {
+		$this->gate( false, true );
+		$_POST = array( 'id' => 'k_11111111-2222-3333-4444-555555555555' );
+
+		$stop = $this->invoke( array( ApiKeysAjax::class, 'handle_delete' ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 403, $stop->status );
+		$this->assertSame( 'swh_apikey_bad_nonce', $stop->payload['code'] );
+	}
+
+	public function test_delete_rejects_user_without_manage_options(): void {
+		$this->gate( true, false );
+		$_POST = array( 'id' => 'k_11111111-2222-3333-4444-555555555555' );
+
+		$stop = $this->invoke( array( ApiKeysAjax::class, 'handle_delete' ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 403, $stop->status );
+		$this->assertSame( 'swh_apikey_forbidden', $stop->payload['code'] );
+	}
+
+	public function test_delete_validates_id_format(): void {
+		$this->gate();
+		$_POST = array( 'id' => 'not-a-key-id' );
+
+		$stop = $this->invoke( array( ApiKeysAjax::class, 'handle_delete' ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 400, $stop->status );
+		$this->assertSame( 'swh_apikey_id_invalid', $stop->payload['code'] );
+	}
+
+	public function test_delete_refuses_active_key_with_400(): void {
+		$this->gate();
+		$id = $this->generate_key_id();
+
+		$_POST = array( 'id' => $id );
+		$stop  = $this->invoke( array( ApiKeysAjax::class, 'handle_delete' ) );
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 400, $stop->status );
+		$this->assertSame( 'swh_apikey_delete_failed', $stop->payload['code'] );
+		$this->assertCount( 1, \SWH\Rest\ApiKeys::all(), 'the active key must still exist' );
+	}
+
+	public function test_delete_happy_path_returns_deleted_true(): void {
+		$this->gate();
+		$id = $this->generate_key_id();
+		$this->assertTrue( \SWH\Rest\ApiKeys::revoke( $id ) );
+
+		$_POST = array( 'id' => $id );
+		$stop  = $this->invoke( array( ApiKeysAjax::class, 'handle_delete' ) );
+
+		$this->assertTrue( $stop->is_success );
+		$this->assertSame( 200, $stop->status );
+		$this->assertSame( array( 'deleted' => true ), $stop->payload );
+		$this->assertSame( array(), \SWH\Rest\ApiKeys::all() );
+	}
+
+	/**
+	 * Generate a key through the storage class and return its id.
+	 */
+	private function generate_key_id(): string {
+		$generated = \SWH\Rest\ApiKeys::generate( 'CI integration', 'read' );
+		$id        = $generated['entry']['id'];
+		$this->assertIsString( $id );
+		return $id;
+	}
 }

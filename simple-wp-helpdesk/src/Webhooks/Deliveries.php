@@ -234,7 +234,7 @@ final class Deliveries {
 	 * @param string $delivery_id     Delivery UUID.
 	 * @param string $body            JSON body.
 	 * @return int Post ID, or 0 when the ticket is gone.
-	 * @throws \RuntimeException With `save_failed`, or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
+	 * @throws \RuntimeException With `save_failed` (the row could not be queued, or failed as paused after a pause and resume), or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
 	 */
 	private static function add_to_queue( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body ): int {
 		$full = self::is_full( $subscription_id );
@@ -248,19 +248,34 @@ final class Deliveries {
 				self::remove( array( $id ) );
 				throw new \RuntimeException( 'save_failed' );
 			}
-			if ( Payload::PING !== $event ) {
+			// A pause that landed meanwhile kept its mark: the delivery failed as paused, not as full.
+			if ( Payload::PING !== $event && ! self::is_abandoned( $id ) ) {
 				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
 			}
 		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED, null, null, self::not_paused_sql() ) ) {
 			if ( self::is_abandoned( $id ) ) {
 				// The subscription was paused and resumed while this was stored: it belongs to the time before the pause.
-				self::finish_paused( $id );
+				// Left as it is, the row would stay `swh_sending` and be sent later, so it is failed or it is not kept.
+				$failed = self::finish_paused( $id );
+				if ( ! $failed ) {
+					// Another process may have failed it as paused first: that row is settled and is kept as it is.
+					$now    = self::status_of( $id );
+					$failed = self::FAILED === $now;
+					if ( self::SENDING === $now ) {
+						$failed = self::finish_paused( $id ); // The move was lost: one more try.
+					}
+				}
+				if ( ! $failed ) {
+					self::remove( array( $id ) );
+					throw new \RuntimeException( 'save_failed' );
+				}
 			} else {
 				self::remove( array( $id ) );
 				throw new \RuntimeException( 'save_failed' );
 			}
-		} elseif ( Payload::PING !== $event && self::predates_resume( $subscription_id, self::created_at( $id ) ) ) {
+		} elseif ( Payload::PING !== $event && true === self::predates_resume( $subscription_id, self::created_at( $id ) ) ) {
 			// Stored before the pause, queued after the resume: it never goes out. A pause may fail it first.
+			// An unreadable resume time (null) leaves it queued: the dispatcher asks again before it sends.
 			self::fail_paused( $id );
 		}
 		return $id;
@@ -280,6 +295,16 @@ final class Deliveries {
 		global $wpdb;
 		$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
 		self::forget( $id );
+		if ( 0 === $written ) {
+			// No reason row (a damaged delivery): add it, but only while the delivery is queued, then try once more.
+			$added = self::insert_meta_if_absent( $id, self::META_ERROR, self::PAUSED, self::QUEUED );
+			if ( false !== $added ) {
+				$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+				self::forget( $id );
+			} else {
+				$written = false;
+			}
+		}
 		if ( false === $written ) {
 			return false; // Without its reason, the status is left alone.
 		}
@@ -297,9 +322,14 @@ final class Deliveries {
 	 *
 	 * @param string $subscription_id Subscription ID.
 	 * @param int    $created_at      Unix time the delivery was stored; 0 when unknown.
+	 * @return bool|null Null when the resume time could not be read: the answer is not known, so the delivery is not sent.
 	 */
-	public static function predates_resume( string $subscription_id, int $created_at ): bool {
-		return $created_at > 0 && $created_at < Subscriptions::resumed_at( $subscription_id );
+	public static function predates_resume( string $subscription_id, int $created_at ): ?bool {
+		if ( $created_at <= 0 ) {
+			return false;
+		}
+		$resumed = Subscriptions::resumed_at( $subscription_id );
+		return null === $resumed ? null : $created_at < $resumed;
 	}
 
 	/** Unix time a delivery was stored, read fresh; 0 when unknown. */
@@ -310,12 +340,26 @@ final class Deliveries {
 		return false === $created ? 0 : $created;
 	}
 
-	/** Fail a delivery in `swh_sending` as paused. The result and the claim are the caller's. */
-	private static function finish_paused( int $id ): void {
-		if ( self::move( $id, self::SENDING, self::FAILED ) ) {
-			self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
-			self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+	/**
+	 * Fail a delivery in `swh_sending` as paused. The result and the claim are the caller's.
+	 *
+	 * @param int $id Delivery post ID.
+	 * @return bool Whether the delivery now has the failed status.
+	 */
+	private static function finish_paused( int $id ): bool {
+		if ( ! self::move( $id, self::SENDING, self::FAILED ) ) {
+			return false;
 		}
+		self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
+		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
+		return true;
+	}
+
+	/** A delivery's status, read fresh; null when it is missing or the read failed. */
+	private static function status_of( int $id ): ?string {
+		global $wpdb;
+		$status = $wpdb->get_var( $wpdb->prepare( "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s", $id, self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return is_string( $status ) ? $status : null;
 	}
 
 	/** Prepared SQL condition: the delivery has no pause mark. */
@@ -334,7 +378,7 @@ final class Deliveries {
 	 * @param string $body            JSON body.
 	 * @param int    $attempts        Attempts already started.
 	 * @return int Post ID, or 0 when the ticket is gone and nothing is kept.
-	 * @throws \RuntimeException With `save_failed`, or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
+	 * @throws \RuntimeException With `save_failed` (the row could not be queued, or failed as paused after a pause and resume), or `ticket_unreadable` when the ticket could not be looked up. Nothing is kept then.
 	 * @throws \Throwable Whatever another plugin's save hook threw. Nothing is kept then.
 	 */
 	private static function insert( string $subscription_id, string $event, int $ticket_id, string $delivery_id, string $body, int $attempts ): int {
@@ -571,10 +615,10 @@ final class Deliveries {
 		}
 		$is_ping = Payload::PING === $delivery['event'];
 		$paused  = ! $is_ping && self::is_abandoned( $id );
-		foreach ( self::result_meta( array( 'error' => $paused ? self::PAUSED : 'interrupted' ) ) as $key => $value ) {
-			update_post_meta( $id, $key, $value );
-		}
-		$spent = $is_ping || $paused || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
+		// Keep-pause write: a mark that lands after the read above is not overwritten.
+		self::store_meta( $id, self::result_meta( array( 'error' => $paused ? self::PAUSED : 'interrupted' ) ), true );
+		$paused = $paused || ( ! $is_ping && self::is_abandoned( $id ) );
+		$spent  = $is_ping || $paused || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
 		if ( ! self::move( $id, self::SENDING, $spent ? self::FAILED : self::QUEUED, $taken ) ) {
 			return false;
 		}
@@ -722,7 +766,14 @@ final class Deliveries {
 				}
 				$repaired = true;
 				foreach ( array_diff( $chunk, $have ) as $missing ) {
-					if ( ! self::store_meta( $missing, array( self::META_ERROR => $code ) ) ) {
+					// Only to a row that is still queued: one claimed meanwhile keeps its own result.
+					$added = self::insert_meta_if_absent( $missing, self::META_ERROR, $code, self::QUEUED );
+					if ( 0 === $added ) {
+						// A row appeared meanwhile: give it the reason too, while the delivery is still queued.
+						$added = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", $code, self::META_ERROR, $missing, $status ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+						self::forget( $missing );
+					}
+					if ( false === $added ) {
 						$repaired = false;
 					}
 				}
@@ -747,6 +798,38 @@ final class Deliveries {
 	}
 
 	/**
+	 * Mark every in-flight delivery of a subscription (not a ping) as paused.
+	 *
+	 * Each mark is a conditional write limited to rows that are still `swh_sending`, so it neither overwrites a
+	 * result another process stored after the status moved, nor adds a second error row: a row that has none
+	 * gets one through the insert-if-absent.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @return bool False after a database error (the list or a mark could not be read or written).
+	 */
+	public static function mark_sending_paused( string $subscription_id ): bool {
+		global $wpdb;
+		$sending = self::ids_for_subscription( $subscription_id, array( self::SENDING ) );
+		if ( null === $sending ) {
+			return false;
+		}
+		$ok = true;
+		foreach ( $sending as $id ) {
+			self::forget( $id );
+			if ( Payload::PING === self::meta_string( $id, self::META_EVENT ) ) {
+				continue;
+			}
+			$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND meta_value <> %s AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::PAUSED, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+			self::forget( $id );
+			$added = self::insert_meta_if_absent( $id, self::META_ERROR, self::PAUSED, self::SENDING );
+			if ( false === $written || false === $added ) {
+				$ok = false;
+			}
+		}
+		return $ok;
+	}
+
+	/**
 	 * Make sure that nothing stored for a subscription so far is sent later.
 	 *
 	 * For a subscription about to be enabled again. A crash may have left deliveries behind:
@@ -759,15 +842,8 @@ final class Deliveries {
 	 */
 	public static function abandon( string $subscription_id ): bool {
 		global $wpdb;
-		$sending = self::ids_for_subscription( $subscription_id, array( self::SENDING ) );
-		if ( null === $sending ) {
+		if ( ! self::mark_sending_paused( $subscription_id ) ) {
 			return false;
-		}
-		foreach ( $sending as $id ) {
-			self::forget( $id );
-			if ( Payload::PING !== self::meta_string( $id, self::META_EVENT ) ) {
-				update_post_meta( $id, self::META_ERROR, self::PAUSED );
-			}
 		}
 		if ( ! self::fail_queued( $subscription_id, self::PAUSED ) ) {
 			return false;
@@ -793,10 +869,18 @@ final class Deliveries {
 		return is_numeric( $left ) && 0 === (int) $left;
 	}
 
-	/** Whether {@see abandon()} marked this delivery. Read past this process's caches. */
+	/**
+	 * Whether {@see abandon()} or a pause marked this delivery. A fresh read of the database.
+	 *
+	 * Matches {@see not_paused_sql()}: any error row holding the pause code counts, whatever other rows exist.
+	 * The safe side when the read fails is "not abandoned": the failure is not taken for a pause, and the caller
+	 * then decides on the delivery's own result. A failed read can therefore never silence a real endpoint failure.
+	 */
 	public static function is_abandoned( int $id ): bool {
+		global $wpdb;
 		self::forget( $id );
-		return self::PAUSED === self::meta_string( $id, self::META_ERROR );
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s )", $id, self::META_ERROR, self::PAUSED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+		return '' === $wpdb->last_error && null !== $found && 1 === (int) $found;
 	}
 
 	/**
@@ -868,8 +952,11 @@ final class Deliveries {
 			/**
 			 * Fires when a webhook delivery fails for good.
 			 *
-			 * Does not fire for test pings, or for deliveries failed because their
-			 * subscription was paused.
+			 * It reports one delivery that failed for good. It does not mean the endpoint is down or the
+			 * webhook is paused: a later delivery to the same webhook can succeed, and a webhook is
+			 * auto-paused separately, after the failure threshold. It does not fire for a delivery failed
+			 * because its webhook was paused, including one paused while the request was in flight. It does
+			 * not fire for test pings.
 			 *
 			 * @since 4.2.0
 			 * @param string $delivery_id     Delivery UUID, as sent in `X-SWH-Delivery-ID`.
@@ -1005,9 +1092,10 @@ final class Deliveries {
 		if ( ! self::move( $id, self::SENDING, self::SENDING, $claim, $since ) ) {
 			return false;
 		}
-		// A pause mark that appears during this write must survive it: the error is only written where it is
-		// not there, and a delivery that goes back to the queue does so only while the mark is absent.
-		if ( ! self::store_meta( $id, $meta, self::QUEUED === $status ) ) {
+		// A pause mark that appears during this write must survive it, whatever the new status but delivered: the
+		// error is only written where it is not there, and a delivery that goes back to the queue does so only while
+		// the mark is absent.
+		if ( ! self::store_meta( $id, $meta, self::DELIVERED !== $status ) ) {
 			return false;
 		}
 		$extra = self::QUEUED === $status ? self::not_paused_sql() : '';
@@ -1025,6 +1113,56 @@ final class Deliveries {
 			self::remove( array( $id ) );
 		}
 		return false;
+	}
+
+	/**
+	 * Add a meta row only if the delivery has none for the key, and optionally only while it has a status.
+	 *
+	 * One statement, so the database decides: a row written by another process in between is left as it is
+	 * (a pause mark above all). Never use update_post_meta() for this: it overwrites.
+	 *
+	 * Autocommit only: never call this inside TicketTransaction::run(). The retry below rests on a deadlock rolling
+	 * back just this statement; inside a transaction a 1213 rolls back the whole transaction.
+	 *
+	 * @param int         $id          Delivery post ID.
+	 * @param string      $key         Meta key.
+	 * @param string      $value       Meta value.
+	 * @param string|null $only_status Add only while the delivery has this status.
+	 * @return int|false Rows inserted (0 or 1), or false on a database error.
+	 */
+	private static function insert_meta_if_absent( int $id, string $key, string $value, ?string $only_status = null ): int|false {
+		global $wpdb;
+		$sql  = "INSERT INTO {$wpdb->postmeta} ( post_id, meta_key, meta_value ) SELECT %d, %s, %s FROM DUAL WHERE NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s )";
+		$args = array( $id, $key, $value, $id, $key );
+		if ( null !== $only_status ) {
+			$sql   .= " AND EXISTS ( SELECT 1 FROM {$wpdb->posts} WHERE ID = %d AND post_status = %s )";
+			$args[] = $id;
+			$args[] = $only_status;
+		}
+		$prepared = $wpdb->prepare( $sql, ...$args ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+		$rows     = $wpdb->query( $prepared ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		if ( false === $rows && self::retryable() ) {
+			// The probe of NOT EXISTS takes shared next-key locks on the range under REPEATABLE READ, so two inserters
+			// for one delivery can wait on each other's insert (ERROR 1213, MySQL 8.0 in about two runs of three); MariaDB 10.6 raises 1467, a failed auto-increment read, under the
+			// same concurrent INSERT ... SELECT, and the statement wrote nothing either. The
+			// server rolls this one statement back and nothing was written, so one more run is safe: it now sees the
+			// other's row and inserts nothing. That holds in autocommit only (never inside TicketTransaction::run(),
+			// where a 1213 rolls back the whole transaction). A second failure is reported and the callers leave the
+			// status alone.
+			$rows = $wpdb->query( $prepared ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		}
+		self::forget( $id );
+		return false === $rows ? false : (int) $rows;
+	}
+
+	/**
+	 * Whether the last statement failed without writing anything and is safe to run again: a deadlock victim
+	 * (ERROR 1213) or, on MariaDB, a failed auto-increment read (ERROR 1467). Without a connection number: false.
+	 */
+	private static function retryable(): bool {
+		global $wpdb;
+		$link = $wpdb->dbh ?? null;
+		return is_object( $link ) && isset( $link->errno ) && in_array( (int) $link->errno, array( 1213, 1467 ), true );
 	}
 
 	/**
@@ -1052,9 +1190,19 @@ final class Deliveries {
 				if ( $stored === (string) $value || self::PAUSED === $stored ) {
 					continue;
 				}
-				// No such row yet: add it, unless the mark appears first.
-				update_post_meta( $id, $key, $value );
-				self::forget( $id );
+				// No such row yet: add it only if it is still absent, so a mark that appears first is not overwritten.
+				$added = self::insert_meta_if_absent( $id, $key, (string) $value );
+				if ( false === $added ) {
+					return false;
+				}
+				if ( 0 === $added ) {
+					// A row appeared meanwhile: one more conditional UPDATE, which still skips a pause mark.
+					$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value <> %s", (string) $value, $id, $key, self::PAUSED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					self::forget( $id );
+					if ( false === $written ) {
+						return false;
+					}
+				}
 				$stored = self::meta_string( $id, $key );
 				if ( $stored !== (string) $value && self::PAUSED !== $stored ) {
 					return false;

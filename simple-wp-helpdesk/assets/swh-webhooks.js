@@ -223,6 +223,11 @@
 		toast( message, 'error' );
 	}
 
+	function notifyWarning( message ) {
+		announce( message );
+		toast( message, 'warning' );
+	}
+
 	/** The warnings of a success answer as one string, or ''. Plain text; it is never inserted as HTML. */
 	function warningText( data ) {
 		return ( ( data && data.warnings ) || [] ).map( function ( warning ) {
@@ -230,11 +235,11 @@
 		} ).join( ' ' );
 	}
 
-	/** A success with warnings is announced and shown as an error, so the warning is not missed. */
+	/** A success with warnings is announced and shown as a warning toast, so the warning is not missed. */
 	function notifyWithWarnings( message, data ) {
 		var extra = warningText( data );
 		if ( extra ) {
-			notifyError( message + ' ' + extra );
+			notifyWarning( message + ' ' + extra );
 		} else {
 			notifyOk( message );
 		}
@@ -436,9 +441,13 @@
 		tr.appendChild( logCell( 'td', i18n.colWhen, 'swh-webhook-log-time' ) ).textContent = delivery.time_text;
 
 		var event = tr.appendChild( logCell( 'td', i18n.colEvent, 'swh-webhook-log-event' ) );
-		event.appendChild( el( 'span', null, eventName( delivery.event ) ) );
-		if ( delivery.event !== 'ping' ) {
-			event.appendChild( el( 'code', null, delivery.event ) );
+		if ( ! delivery.event ) {
+			event.appendChild( dash() );
+		} else {
+			event.appendChild( el( 'span', null, eventName( delivery.event ) ) );
+			if ( delivery.event !== 'ping' ) {
+				event.appendChild( el( 'code', null, delivery.event ) );
+			}
 		}
 
 		tr.appendChild( logCell( 'td', i18n.colDeliveryId, 'swh-webhook-log-uuid' ) ).textContent = delivery.delivery_id;
@@ -1041,7 +1050,14 @@
 				}
 				upsert( res.body.data.subscription );
 				notifyWithWarnings( enable ? i18n.resumed : i18n.paused, res.body.data );
-				focusRowControl( id, enable ? 'swh-webhook-pause' : 'swh-webhook-resume' );
+				// Pausing fails the queued deliveries and resuming can change the log: show an open log as it is now.
+				// A failed reload shows the log's own Try again, and must not replace the result of the toggle.
+				var open = logOf( id ) && logOf( id ).open;
+				return ( open ? loadLog( id, true ).catch( function () {
+					return false;
+				} ) : Promise.resolve() ).then( function () {
+					focusRowControl( id, enable ? 'swh-webhook-pause' : 'swh-webhook-resume' );
+				} );
 			} );
 		} );
 	}

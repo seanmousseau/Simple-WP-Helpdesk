@@ -17,8 +17,15 @@ final class ViewsControllerTest extends TestCase {
 
 	public function test_register_routes_registers_5_routes(): void {
 		// GET, POST, PATCH, PUT /default, DELETE — 5 separate register_rest_route calls.
-		WP_Mock::userFunction( 'register_rest_route', [ 'times' => 5 ] );
+		$calls = array();
+		WP_Mock::userFunction( 'register_rest_route', [
+			'return' => function ( ...$args ) use ( &$calls ) {
+				$calls[] = $args;
+				return true;
+			},
+		] );
 		( new ViewsController() )->register_routes();
+		$this->assertCount( 5, $calls );
 	}
 
 	public function test_list_views_returns_merged(): void {

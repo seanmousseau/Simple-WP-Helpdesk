@@ -22,16 +22,9 @@ import os
 import sys
 from typing import Optional
 
-from _ssh import ssh_run
-
-
-def env(name: str, default: Optional[str] = None) -> str:
-    val = os.environ.get(name, default)
-    if val is None or val == "":
-        print(f"ERROR: env var {name} is not set. Source ~/.claude/dev-secrets.env first.",
-              file=sys.stderr)
-        sys.exit(2)
-    return val
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from env_loader import env  # noqa: E402,F401  (re-exported for the sibling scripts)
+from _ssh import ssh_run  # noqa: E402
 
 
 def wpcli(args: list[str], capture: bool = True, check: bool = True) -> str:

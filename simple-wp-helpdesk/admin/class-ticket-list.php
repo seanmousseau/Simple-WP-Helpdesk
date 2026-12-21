@@ -139,7 +139,16 @@ function swh_ticket_column_content( $column, $post_id ) {
 		case 'ticket_status':
 			$status      = swh_get_string_meta( $post_id, '_ticket_status' );
 			$status_slug = sanitize_title( $status );
+			if ( '1' === swh_get_string_meta( $post_id, '_swh_unread' ) ) {
+				echo '<span class="swh-unread-dot" aria-hidden="true"></span><span class="screen-reader-text">' . esc_html__( 'Unread', 'simple-wp-helpdesk' ) . '</span> ';
+			}
 			echo '<span class="swh-badge swh-badge-' . esc_attr( $status_slug ) . '">' . esc_html( $status ) . '</span>';
+			$sla = swh_get_string_meta( $post_id, '_ticket_sla_status' );
+			if ( 'breach' === $sla ) {
+				echo ' <span class="swh-badge swh-badge-sla-breach">' . esc_html__( 'SLA breach', 'simple-wp-helpdesk' ) . '</span>';
+			} elseif ( 'warn' === $sla ) {
+				echo ' <span class="swh-badge swh-badge-sla-warn">' . esc_html__( 'SLA warning', 'simple-wp-helpdesk' ) . '</span>';
+			}
 			break;
 		case 'ticket_priority':
 			$priority = swh_get_string_meta( $post_id, '_ticket_priority' );
@@ -407,7 +416,7 @@ function swh_handle_bulk_status( $redirect_to, $action, $post_ids ) {
 	$resolved_status = swh_get_option( 'general', 'resolved_status', $defs['swh_resolved_status'] );
 	$count           = 0;
 	foreach ( $post_ids as $post_id ) {
-		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+		if ( (int) $post_id < 1 || ! current_user_can( 'edit_post', $post_id ) ) {
 			continue;
 		}
 		$old_status = get_post_meta( (int) $post_id, '_ticket_status', true );

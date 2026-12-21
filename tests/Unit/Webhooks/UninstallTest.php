@@ -27,6 +27,9 @@ final class UninstallTest extends TestCase {
 	/** @var array<int, string> Cron hooks cleared. */
 	private array $cleared = array();
 
+	/** @var array<int, string> Transients deleted. */
+	private array $deleted_transients = array();
+
 	/** @var mixed */
 	private $previous_wpdb;
 
@@ -49,9 +52,17 @@ final class UninstallTest extends TestCase {
 			$this->cleared[] = $hook;
 			return 0;
 		} ) );
+		WP_Mock::userFunction( 'delete_transient', array( 'return' => function ( $key ) {
+			$this->deleted_transients[] = $key;
+			return true;
+		} ) );
 		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => fn() => array( 'basedir' => sys_get_temp_dir() ) ) );
 		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $p ) => rtrim( (string) $p, '/' ) . '/' ) );
 		WP_Mock::userFunction( 'get_users', array( 'return' => fn() => array() ) );
+		WP_Mock::userFunction( 'is_multisite', array( 'return' => false ) );
+		WP_Mock::userFunction( 'delete_metadata', array( 'return' => true ) );
+		WP_Mock::userFunction( 'taxonomy_exists', array( 'return' => true ) );
+		WP_Mock::userFunction( 'get_terms', array( 'return' => array() ) );
 		WP_Mock::userFunction( 'remove_role', array( 'return' => true ) );
 	}
 
@@ -84,6 +95,18 @@ final class UninstallTest extends TestCase {
 		$this->assertArrayNotHasKey( 'swh_webhook_state_' . $id, $this->store->options );
 		$this->assertArrayNotHasKey( 'swh_webhook_pause_threshold', $this->store->options );
 		$this->assertSame( array(), array_keys( $this->store->options ) );
+	}
+
+	public function test_uninstall_deletes_the_cached_engine_answer_of_the_ticket_transactions(): void {
+		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
+
+		swh_uninstall();
+
+		$this->assertContains( 'swh_tx_innodb', $this->deleted_transients );
+		$this->assertNotEmpty(
+			array_filter( $this->wpdb->queries, fn( string $sql ): bool => str_contains( $sql, '_transient_swh\\_%' ) ),
+			'The sweep of every swh_ transient runs too.'
+		);
 	}
 
 	public function test_uninstall_removes_state_left_by_an_entry_that_no_longer_parses(): void {
@@ -141,10 +164,12 @@ final class UninstallTest extends TestCase {
 
 	public function test_uninstall_and_deactivation_clear_every_cron_event(): void {
 		$this->store->seed( 'swh_settings_tools', array( 'delete_on_uninstall' => 'yes' ) );
-		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );
+		$this->store->seed( 'swh_version_seeded_v1', '1' );
+		$hooks = array( 'swh_autoclose_event', 'swh_retention_tickets_event', 'swh_retention_attachments_event', 'swh_sla_check_event', 'swh_webhook_dispatch', 'swh_seed_missing_versions', 'swh_hourly_maintenance_event', 'swh_daily_autoclose_event' );
 
 		swh_uninstall();
-		$this->assertEqualsCanonicalizing( $hooks, $this->cleared );
+		$this->assertEqualsCanonicalizing( $hooks, array_unique( $this->cleared ) );
+		$this->assertArrayNotHasKey( 'swh_version_seeded_v1', $this->store->options, 'The ticket version flag goes with the other options.' );
 
 		$this->cleared = array();
 		swh_deactivate();

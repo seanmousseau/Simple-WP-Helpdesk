@@ -36,7 +36,9 @@ Ideas that violate identity don't make the roadmap — they go to `parked_featur
 
 ## Now
 
-**v4.2.2 — Concurrency and security.** Ready for release (`plan_v4.2.2.md`; flipped to released after the tag). New uploads never reuse a deleted file's name (#619). The REST ticket version check becomes one atomic step (#590), and webhook writes become compare-and-set so simultaneous changes can't undo each other (#587, #623). The open Dependabot and code-scanning alerts are cleared (#622). No new features.
+**v4.2.3 — Polish.** Ready for release (`plan_v4.2.3.md`; flipped to released after the tag). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite (#593, #596, #597, #630, #632).
+
+**v4.2.2 — Concurrency and security.** Released 2026-12-18 (`archive/plan_v4.2.2.md`). New uploads never reuse a deleted file's name (#619). The REST ticket version check becomes one atomic step (#590), and webhook writes become compare-and-set so simultaneous changes can't undo each other (#587, #623). The open Dependabot and code-scanning alerts are cleared (#622). No new features.
 
 **v4.2.1 — Correctness patch.** Shipped 2026-12-18. A sweep of saves, deletes, upgrades, SLA, webhooks and the REST API so that a failed step no longer leaves half-saved data or a wrong answer. No new features. Its plan is `archive/plan_v4.2.1.md`.
 
@@ -49,8 +51,6 @@ See `release_v4.x.x_roadmap.md` for the issue list.
 ---
 
 ## Next
-
-**v4.2.3 — Polish.** Older UI problems from the 4.2.0 test run (#596), small review follow-ups (#593), and the integration test harness (#597). Not yet planned in detail.
 
 **v4.3.0 — Email.**
 

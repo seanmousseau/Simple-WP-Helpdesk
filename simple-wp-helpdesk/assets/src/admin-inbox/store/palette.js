@@ -6,6 +6,7 @@ const DEFAULT_STATE = {
 	isOpen: false,
 	query: '',
 	tickets: [], // from REST /palette/suggest
+	ticketsQuery: null, // the query `tickets` answers
 	loading: false,
 	error: null,
 	recents: [], // [{ type: 'ticket', id, label }, ...] — last 8
@@ -30,7 +31,11 @@ const actions = {
 						q
 					) }`,
 				} );
-				dispatch( { type: 'FETCH_SUCCESS', tickets: data.tickets } );
+				dispatch( {
+					type: 'FETCH_SUCCESS',
+					tickets: data.tickets,
+					q,
+				} );
 			} catch ( err ) {
 				dispatch( { type: 'FETCH_ERROR', error: err.message } );
 			}
@@ -47,6 +52,7 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 				isOpen: false,
 				query: '',
 				tickets: [],
+				ticketsQuery: null,
 				// Reset loading so a re-open after an in-flight close doesn't show
 				// a stale spinner on the next open.
 				loading: false,
@@ -57,7 +63,12 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 		case 'FETCH_START':
 			return { ...state, loading: true, error: null };
 		case 'FETCH_SUCCESS':
-			return { ...state, loading: false, tickets: action.tickets };
+			return {
+				...state,
+				loading: false,
+				tickets: action.tickets,
+				ticketsQuery: action.q,
+			};
 		case 'FETCH_ERROR':
 			return { ...state, loading: false, error: action.error };
 		case 'ADD_RECENT': {
@@ -79,6 +90,7 @@ const selectors = {
 	isOpen: ( state ) => state.isOpen,
 	getQuery: ( state ) => state.query,
 	getTickets: ( state ) => state.tickets,
+	getTicketsQuery: ( state ) => state.ticketsQuery,
 	getLoading: ( state ) => state.loading,
 	getError: ( state ) => state.error,
 	getRecents: ( state ) => state.recents,

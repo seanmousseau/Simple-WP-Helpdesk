@@ -11,7 +11,7 @@ permalink: /
 
 A lightweight, full-featured ticketing system built natively for WordPress. No third-party services, no subscriptions, no custom database tables — all data stays on your server.
 
-**Version:** 4.2.2 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
+**Version:** 4.2.3 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
 
 [Download Latest Release](https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/latest){: .btn .btn-primary .mr-2 }
 [View on GitHub](https://github.com/seanmousseau/Simple-WP-Helpdesk){: .btn }
@@ -111,5 +111,5 @@ See the [Installation Guide](installation) for full details and the [Configurati
 
 ## License
 
-Released under the [GNU General Public License v2.0](https://www.gnu.org/licenses/gpl-2.0.html).
+Released under the [GNU Affero General Public License v3.0 or later](https://www.gnu.org/licenses/agpl-3.0.html).
 Developed and maintained by [Sean Mousseau](https://github.com/seanmousseau).

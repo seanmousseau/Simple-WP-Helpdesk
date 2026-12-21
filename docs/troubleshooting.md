@@ -138,9 +138,29 @@ If cron works and webhooks still do not arrive:
 - **The webhook was paused.** After 20 failed deliveries in a row the plugin pauses a webhook and drops what it had queued. Enable it again once the receiver works.
 - **The queue is full.** When 1,000 deliveries are waiting, a webhook that has its equal share of them queued gets no more. Its new deliveries fail with `queue_full`. This usually means that cron does not run or that the receiver is down.
 
+**Saving a webhook answers “Could not save the webhook” right after another save.** With a read-replica plugin (HyperDB, LudicrousDB), a save right after another save can answer “Could not save the webhook”; saving again works. Send reads of `swh_webhook_*` options to the primary database to avoid it.
+
 A delivery can arrive twice if the server crashes at the wrong moment. Use the `X-SWH-Delivery-ID` header to ignore repeats.
 
 If you write the receiving service, read [Receiving webhooks](developer/webhooks): it covers verifying the signature, the retry schedule, and the mistakes that make every signature fail.
+
+---
+
+## Saving a ticket sometimes fails with a server error
+
+Inside the save transaction, a tag change holds the shared term-count rows until COMMIT, so two tag edits on different tickets at the same moment can deadlock. The save is rolled back and answered as a server error (`503`, or `server_error` in a bulk action). Saving again works, and no data is lost. If it happens often, turn the transaction off with the [`swh_ticket_write_transactions`](hooks#swh_ticket_write_transactions) filter.
+
+---
+
+## Old attachments say "File not found" after I moved the uploads folder or went multisite
+
+The plugin looks for ticket files in the current uploads folder, then in `wp-content/uploads` and, on multisite, in `wp-content/blogs.dir/<id>/files`. A subsite never looks in another site's folder. If the files are somewhere else, add that folder with the [`swh_file_search_dirs`](hooks#swh_file_search_dirs) filter. The folder must contain a `swh-helpdesk/` folder with the files. Files are served only from inside it.
+
+---
+
+## Site Health says "Helpdesk attachment lists" needs attention
+
+An attachment list of a ticket could not be read, for example after a plain search and replace in the database changed the length of a stored address. Open **Tools > Site Health**, then **Status**. The test lists the tickets, with a link to each one that still exists. The files of those tickets may remain in the `wp-content/uploads/swh-helpdesk` folder: check it for files that belong to them and delete the ones you do not need. A ticket drops off the list once its lists can be read again. A ticket that was deleted, or whose damaged list the retention job already removed, drops off after 90 days.
 
 ---
 
