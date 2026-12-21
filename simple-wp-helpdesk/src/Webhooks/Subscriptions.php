@@ -32,7 +32,8 @@ use function wp_cache_set;
  * compares the whole stored state, a result read before that write loses its write, is
  * computed again, and {@see still_sent_to()} then refuses it. A result that lands between the
  * two writes is refused the same way; one that lands before the list write is counted and
- * then zeroed. `auto_paused` is not touched.
+ * then zeroed, and if that result crossed the threshold it can also set `auto_paused`, which the zeroing leaves
+ * alone: an auto-pause stays.
  *
  * **Pausing never touches the subscription.** {@see record_success()} and
  * {@see record_failure()} write only the state option, so a delivery that runs for
@@ -442,6 +443,7 @@ final class Subscriptions {
 	 * @return State
 	 */
 	private static function read_state( string $id, bool $fresh ): array {
+		$id = strtolower( $id ); // State options are keyed by the lower-case id, whatever case the caller used.
 		if ( ! self::is_uuid( $id ) ) {
 			return self::normalise_state( array() );
 		}
@@ -527,6 +529,11 @@ final class Subscriptions {
 	 * @return bool True only when this failure auto-paused the subscription.
 	 */
 	public static function record_failure( string $id, ?string $url = null ): bool {
+		// A subscription that is gone, or that cannot be read, takes no count: a failed list read must not
+		// reach the state write at all.
+		if ( null === self::locate( $id, true ) ) {
+			return false;
+		}
 		$pause = false;
 		// The count and the pause are one write. Everything the decision needs (the subscription, its URL
 		// and enabled flag, the threshold) is read inside the callback, so a retry decides on what is stored
@@ -733,6 +740,7 @@ final class Subscriptions {
 	 * @return array<mixed>|null The stored state; null after a database error or 5 lost tries.
 	 */
 	public static function mutate_state( string $id, callable $change ): ?array {
+		$id = strtolower( $id ); // Same key as read_state().
 		if ( ! self::is_uuid( $id ) ) {
 			return null;
 		}
@@ -830,14 +838,17 @@ final class Subscriptions {
 	 * @return bool Whether the state was stored and the subscription still exists.
 	 */
 	private static function write_state( string $id, callable $change ): bool {
+		$id     = strtolower( $id );
 		$stored = null !== self::mutate_state( $id, $change );
 		// A delete can land between the existence check and this write. Never
-		// leave state behind for a subscription that is gone.
-		if ( null === self::locate( $id, true ) ) {
+		// leave state behind for a subscription that is gone. Only a read that succeeded and
+		// lacks the id says so: a failed list read must never delete the state (it holds
+		// `auto_paused`, `resumed_at` and `url_epoch`).
+		if ( self::is_gone( $id ) ) {
 			delete_option( self::STATE_PREFIX . $id );
 			return false;
 		}
-		return $stored;
+		return $stored && null !== self::locate( $id, true );
 	}
 
 	/**

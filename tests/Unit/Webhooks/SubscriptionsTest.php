@@ -390,6 +390,35 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( 1, $state['failures'], 'The failure is still counted.' );
 	}
 
+	public function test_a_failed_list_read_during_record_failure_keeps_the_state(): void {
+		$id    = $this->make()['subscription']['id'];
+		$state = array(
+			'last_delivery_at' => 0,
+			'failures'         => 3,
+			'auto_paused'      => true,
+			'ever_delivered'   => false,
+			'resumed_at'       => 77,
+			'url_epoch'        => 2,
+		);
+		$this->seed_state( $id, $state );
+		$this->store->read_fails_prefix = 'swh_webhook_subscriptions';
+
+		$this->assertFalse( Subscriptions::record_failure( $id ) );
+
+		$this->store->read_fails_prefix = null;
+		$this->assertSame( $state, $this->store->options[ 'swh_webhook_state_' . $id ] ?? null, 'A list that could not be read proves nothing: the state stays as it was.' );
+	}
+
+	public function test_state_is_found_whatever_the_case_of_the_id(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->seed_state( $id, array( 'failures' => 2, 'auto_paused' => true ) );
+
+		$this->assertFalse( Subscriptions::is_active( strtoupper( $id ) ), 'An upper-case id reads the same state.' );
+		$this->assertSame( 2, Subscriptions::state( strtoupper( $id ) )['failures'] );
+		Subscriptions::record_failure( strtoupper( $id ) );
+		$this->assertSame( 3, Subscriptions::state( $id )['failures'], 'And writes the same option.' );
+	}
+
 	/** @return array<string, mixed> */
 	private function raw_entry( string $id, string $label ): array {
 		return array(
