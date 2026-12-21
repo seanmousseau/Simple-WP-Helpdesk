@@ -22,9 +22,9 @@ Usage:
         --sender-override "nobody@example.invalid" \\
         --expect-rejection sender_mismatch
 
-    # Negative case — subject lacks the [TKT-XXXX] tag.
+    # Negative case — subject lacks the [TKT-XXXX] tag. The script builds
+    # its own untagged subject; --subject-override is optional.
     python testing/extended/webhook_roundtrip.py \\
-        --subject-override "Plain subject, no tag" \\
         --expect-rejection no_ticket_id
 
 Exit codes:
@@ -80,6 +80,22 @@ def smtp_send(host: str, port: int, username: str, password: str,
         s.send_message(msg)
 
 
+def build_subject(expect_rejection: Optional[str], subject_override: Optional[str],
+                  ticket_uid: str, marker: str) -> str:
+    """
+    Subject of the test email. An explicit override always wins. Otherwise
+    no_ticket_id gets a subject without a [TKT-...] tag, ticket_not_found one
+    that names a UID that cannot exist, and every other case the real tag.
+    """
+    if subject_override:
+        return subject_override
+    if expect_rejection == "no_ticket_id":
+        return f"Plain subject, no tag {marker}"
+    if expect_rejection == "ticket_not_found":
+        return f"Re: [TKT-999999] roundtrip {marker}"
+    return f"Re: [{ticket_uid}] roundtrip {marker}"
+
+
 def poll_for_new_comment(post_id: int, baseline_count: int, body_marker: str,
                          timeout_s: int) -> Optional[dict]:
     """
@@ -109,15 +125,17 @@ def main() -> int:
                    help="Send FROM this address instead of the ticket's _ticket_email. "
                         "Used to test sender_mismatch rejection.")
     p.add_argument("--subject-override", default=None,
-                   help="Use this subject instead of the auto-generated `Re: [TKT-NNNN] roundtrip`. "
-                        "Used to test no_ticket_id rejection.")
+                   help="Use this subject instead of the auto-generated one "
+                        "(`Re: [TKT-NNNN] roundtrip`, or an untagged / non-existent-UID "
+                        "subject for the matching --expect-rejection case). Optional.")
     p.add_argument("--expect-rejection", default=None,
                    choices=["sender_mismatch", "no_ticket_id", "ticket_not_found"],
                    help="If set, expects NO new comment to appear and PASSes on timeout. "
                         "For sender_mismatch, --sender-override defaults to "
                         "$WP_TESTING_CLIENT_EMAIL_2 (a different authorized alias). "
-                        "For ticket_not_found, the subject is auto-set to reference a "
-                        "non-existent ticket UID.")
+                        "For no_ticket_id, the subject is auto-set to one without a "
+                        "[TKT-...] tag. For ticket_not_found, the subject is auto-set "
+                        "to reference a non-existent ticket UID.")
     p.add_argument("--timeout", type=int, default=60,
                    help="Seconds to wait for the comment to appear (or confirm it doesn't).")
     p.add_argument("--title-prefix", default=None,
@@ -176,11 +194,7 @@ def main() -> int:
     print(f"[2/4] Baseline comment count on ticket: {len(baseline)}")
 
     marker = f"roundtrip-{uuid.uuid4().hex[:8]}"
-    # ticket_not_found auto-subject — reference a UID that won't exist.
-    if args.expect_rejection == "ticket_not_found" and not args.subject_override:
-        args.subject_override = f"Re: [TKT-999999] roundtrip {marker}"
-
-    subject = args.subject_override or f"Re: [{ticket_uid}] roundtrip {marker}"
+    subject = build_subject(args.expect_rejection, args.subject_override, ticket_uid, marker)
     from_addr = args.sender_override or client_email
     body = f"Round-trip body. Marker: {marker}\n"
 
