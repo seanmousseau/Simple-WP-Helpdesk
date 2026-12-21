@@ -249,7 +249,7 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 
 The log never shows the body of an event, its headers or your secret.
 
-**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so.
+**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so. If the copy has already failed, the message says so.
 
 **Delete** removes the webhook and its delivery log.
 

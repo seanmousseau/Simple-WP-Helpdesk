@@ -436,9 +436,13 @@
 		tr.appendChild( logCell( 'td', i18n.colWhen, 'swh-webhook-log-time' ) ).textContent = delivery.time_text;
 
 		var event = tr.appendChild( logCell( 'td', i18n.colEvent, 'swh-webhook-log-event' ) );
-		event.appendChild( el( 'span', null, eventName( delivery.event ) ) );
-		if ( delivery.event !== 'ping' ) {
-			event.appendChild( el( 'code', null, delivery.event ) );
+		if ( ! delivery.event ) {
+			event.appendChild( dash() );
+		} else {
+			event.appendChild( el( 'span', null, eventName( delivery.event ) ) );
+			if ( delivery.event !== 'ping' ) {
+				event.appendChild( el( 'code', null, delivery.event ) );
+			}
 		}
 
 		tr.appendChild( logCell( 'td', i18n.colDeliveryId, 'swh-webhook-log-uuid' ) ).textContent = delivery.delivery_id;
@@ -1041,7 +1045,14 @@
 				}
 				upsert( res.body.data.subscription );
 				notifyWithWarnings( enable ? i18n.resumed : i18n.paused, res.body.data );
-				focusRowControl( id, enable ? 'swh-webhook-pause' : 'swh-webhook-resume' );
+				// Pausing fails the queued deliveries and resuming can change the log: show an open log as it is now.
+				// A failed reload shows the log's own Try again, and must not replace the result of the toggle.
+				var open = logOf( id ) && logOf( id ).open;
+				return ( open ? loadLog( id, true ).catch( function () {
+					return false;
+				} ) : Promise.resolve() ).then( function () {
+					focusRowControl( id, enable ? 'swh-webhook-pause' : 'swh-webhook-resume' );
+				} );
 			} );
 		} );
 	}

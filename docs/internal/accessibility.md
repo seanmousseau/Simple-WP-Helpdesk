@@ -162,6 +162,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] The log is a real `<table>` with a screen-reader caption and `<th scope="col">` on every header. Empty cells hold a dash and a screen-reader word, not nothing.
 - [x] A delivery status is a word plus a shape (solid circle, triangle, hollow square, diamond); the error is plain text under it.
 - [x] Each load or resend gives one live-region message (the count, "No deliveries yet", the error, or the resend result). The panel itself is not a live region, so nothing is read twice.
+- [x] After Pause or Resume the open log reloads, and focus then returns to the toggled control (Pause after Resume, Resume after Pause), not to the page.
 - [x] A resend returns focus to the same Resend button; a failed load moves it to **Try again**; **Refresh** keeps it.
 - [x] A reload that gets no usable answer (not only a refused one) also moves focus to **Try again**. A resend whose answer is lost says the copy may already be queued and to check the log, reloads the log, and never resends by itself.
 - [x] When both clipboard routes fail, the secret dialog's live region (`#swh-webhook-secret-live`) says to copy by hand, as well as the toast. The secret stays visible and selectable.

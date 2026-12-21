@@ -7252,6 +7252,19 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: the log row says Test event and delivered",
               log_rows.count() == 1 and "test" in log_rows.first.inner_text().lower()
               and "delivered" in log_rows.first.inner_text().lower(), log_rows.first.inner_text() if log_rows.count() else "")
+        # #593: a delivery whose stored event is empty shows a dash, not an empty <code>.
+        ping_post = (wh.deliveries(wpcli, sub_id) or [{}])[0].get("id", 0)
+        wpcli(f"post meta update {ping_post} _swh_webhook_event ''")
+        page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-refresh").click()
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "(id) => { const c = document.querySelector('#swh-webhook-detail-' + id + ' .swh-webhook-log-event'); "
+                "return !!c && !!c.querySelector('.swh-webhook-log-none'); }",
+                arg=sub_id, timeout=10000)
+        event_cell = page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-event").first
+        check("83 crud: an empty stored event renders no <code>", event_cell.locator("code").count() == 0)
+        check("83 crud: an empty stored event shows the dash", event_cell.locator(".swh-webhook-log-none").count() == 1)
+        wpcli(f"post meta update {ping_post} _swh_webhook_event ping")
         # #599: a reload that gets no usable answer (HTTP 200, not JSON) leaves focus on Try again, not <body>.
         def _bad_log(route):
             if "swh_webhook_log" in (route.request.post_data or ""):
@@ -7674,6 +7687,30 @@ def test_85_webhooks_retry(page: Page):
         check("85 retry: a lost resend answer sent one request, not an automatic second one", sent["n"] == 1, str(sent["n"]))
         check("85 retry: the log was reloaded after the lost answer",
               page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row").count() >= 1)
+        # ── #593: Pause and Resume refresh an open log ───────────────────
+        # The last resend left a queued copy in the open log. Pausing fails it, and the log must say so without Refresh.
+        check("85 retry: setup: the open log shows a queued copy",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row--queued").count() >= 1)
+        page.locator(f"#swh-webhook-item-{sub_id} .swh-webhook-pause").click()
+        try:
+            page.wait_for_function(
+                "(id) => !document.querySelector('#swh-webhook-detail-' + id + ' .swh-webhook-log-row--queued')",
+                arg=sub_id, timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        log_text = page.locator(f"#swh-webhook-detail-{sub_id}").inner_text().lower()
+        check("85 retry: Pause turns the queued copy into Failed in the open log, without Refresh",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row--queued").count() == 0
+              and "paused" in log_text, log_text[:200])
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-resume", timeout=15000)
+        page.locator(f"#swh-webhook-item-{sub_id} .swh-webhook-resume").click()
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-pause", timeout=15000)
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "() => document.activeElement && document.activeElement.classList.contains('swh-webhook-pause')",
+                timeout=5000)
+        check("85 retry: after Resume and the log reload, focus is on Pause",
+              page.evaluate("!!document.activeElement && document.activeElement.classList.contains('swh-webhook-pause')"))
         screenshot(page, "85_webhooks_retry")
     finally:
         try:

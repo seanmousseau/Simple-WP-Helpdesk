@@ -363,7 +363,7 @@ The two buckets are independent. Exhausting `/settings/public` from one IP does 
 | `X-RateLimit-Reset` | unix timestamp when the current window ends |
 | `Retry-After` | seconds-to-reset; emitted **only** when status is 429 |
 
-**429 body** uses the standard error envelope:
+**429 body** uses the standard error envelope (the Settings page's `swh_webhook_*` AJAX actions use a flat variant, `{ code, message, field?, subscription?, retry_after? }` in `data`; see `contract-settings.md`):
 
 ```json
 { "code": "swh_rest_rate_limited", "message": "API rate limit exceeded. Try again later.", "data": { "status": 429, "retry_after": 17 } }

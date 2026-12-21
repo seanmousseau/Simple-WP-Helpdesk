@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-21T01:09:46+00:00\n"
+"POT-Creation-Date: 2026-12-21T03:32:33+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -1877,7 +1877,7 @@ msgid "SLA warning"
 msgstr ""
 
 #: admin/class-ticket-list.php:161
-#: src/Admin/WebhooksAjax.php:755
+#: src/Admin/WebhooksAjax.php:815
 msgid "Unknown"
 msgstr ""
 
@@ -2405,7 +2405,7 @@ msgstr ""
 #. translators: %d: the star rating the client gave, 1 to 5
 #: frontend/class-portal.php:290
 #: frontend/class-portal.php:471
-#: frontend/templates/portal-v2/closed.php:26
+#: frontend/templatesortal-v2/closed.php:26
 #, php-format
 msgid "Your rating: %d of 5"
 msgstr ""
@@ -2662,66 +2662,66 @@ msgstr ""
 msgid "Already submitted a ticket? Resend my ticket links"
 msgstr ""
 
-#: frontend/templates/portal-v2/closed.php:21
+#: frontend/templatesortal-v2/closed.php:21
 msgid "This ticket is closed."
 msgstr ""
 
-#: frontend/templates/portal-v2/closed.php:29
-#: frontend/templates/portal-v2/header.php:35
+#: frontend/templatesortal-v2/closed.php:29
+#: frontend/templatesortal-v2/header.php:35
 msgid "Reopen ticket"
 msgstr ""
 
 #. translators: %s: file name
-#: frontend/templates/portal-v2/composer.php:14
-#: frontend/templates/portal-v2/_message.php:28
+#: frontend/templatesortal-v2/composer.php:14
+#: frontend/templatesortal-v2/_message.php:28
 #, php-format
 msgid "Download %s"
 msgstr ""
 
 #. translators: %s: file name
-#: frontend/templates/portal-v2/composer.php:14
+#: frontend/templatesortal-v2/composer.php:14
 msgid "Your reply could not be sent. Please try again."
 msgstr ""
 
-#: frontend/templates/portal-v2/composer.php:14
+#: frontend/templatesortal-v2/composer.php:14
 msgid "We did not get an answer. Your reply may already be sent. Check the conversation before you send it again."
 msgstr ""
 
-#: frontend/templates/portal-v2/composer.php:21
+#: frontend/templatesortal-v2/composer.php:21
 #: assets/dist/admin-inbox.js:5
 #: assets/src/admin-inbox/components/Composer.jsx:102
 msgid "Reply"
 msgstr ""
 
-#: frontend/templates/portal-v2/composer.php:22
+#: frontend/templatesortal-v2/composer.php:22
 msgid "Type your reply… (Cmd+Enter to send)"
 msgstr ""
 
 #. translators: 1: max megabytes, 2: max file count
-#: frontend/templates/portal-v2/composer.php:31
+#: frontend/templatesortal-v2/composer.php:31
 #, php-format
 msgid "JPG, PNG, GIF, PDF, DOC, DOCX, TXT — up to %1$dMB each, max %2$d files"
 msgstr ""
 
-#: frontend/templates/portal-v2/composer.php:44
+#: frontend/templatesortal-v2/composer.php:44
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/Composer.jsx:183
 msgid "Send reply"
 msgstr ""
 
-#: frontend/templates/portal-v2/header.php:28
+#: frontend/templatesortal-v2/header.php:28
 msgid "Ticket actions"
 msgstr ""
 
-#: frontend/templates/portal-v2/header.php:33
+#: frontend/templatesortal-v2/header.php:33
 msgid "Close ticket"
 msgstr ""
 
-#: frontend/templates/portal-v2/thread.php:14
+#: frontend/templatesortal-v2/thread.php:14
 msgid "Conversation thread"
 msgstr ""
 
-#: frontend/templates/portal-v2/_message.php:37
+#: frontend/templatesortal-v2/_message.php:37
 msgid "staff"
 msgstr ""
 
@@ -3310,7 +3310,7 @@ msgid "Only revoked keys can be deleted."
 msgstr ""
 
 #: src/Admin/ApiKeysAjax.php:177
-#: src/Admin/WebhooksAjax.php:865
+#: src/Admin/WebhooksAjax.php:925
 msgid "Security check failed."
 msgstr ""
 
@@ -3330,277 +3330,291 @@ msgstr ""
 msgid "Machine-readable OpenAPI 3.1 spec: %s"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:130
-#: src/Admin/WebhooksAjax.php:878
+#: src/Admin/WebhooksAjax.php:137
+#: src/Admin/WebhooksAjax.php:938
 msgid "Invalid webhook ID."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:165
+#: src/Admin/WebhooksAjax.php:172
 msgid "Could not delete the webhook. It was not removed."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:176
+#: src/Admin/WebhooksAjax.php:183
 msgid "The webhook was deleted, but some of its delivery log could not be removed. The entries stay until a factory reset."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:196
+#: src/Admin/WebhooksAjax.php:203
 msgid "Could not create a new secret. The old one still works."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:216
-#: src/Admin/WebhooksAjax.php:392
-#: src/Admin/WebhooksAjax.php:726
-#: src/Admin/WebhooksAjax.php:881
+#: src/Admin/WebhooksAjax.php:223
+#: src/Admin/WebhooksAjax.php:452
+#: src/Admin/WebhooksAjax.php:786
+#: src/Admin/WebhooksAjax.php:941
 msgid "This webhook no longer exists."
 msgstr ""
 
 #. translators: 1: smallest allowed number, 2: largest allowed number.
-#: src/Admin/WebhooksAjax.php:235
+#: src/Admin/WebhooksAjax.php:242
 #, php-format
 msgid "Enter a whole number from %1$d to %2$d."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:248
+#: src/Admin/WebhooksAjax.php:255
 msgid "Could not save the threshold."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:269
+#: src/Admin/WebhooksAjax.php:276
 msgid "The delivery log could not be read. Try again."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:295
+#: src/Admin/WebhooksAjax.php:302
 msgid "Invalid delivery ID."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:302
+#: src/Admin/WebhooksAjax.php:309
 msgid "This delivery no longer exists."
 msgstr ""
 
 #. translators: 1: resends allowed per minute, 2: seconds to wait.
-#: src/Admin/WebhooksAjax.php:315
+#: src/Admin/WebhooksAjax.php:323
 #, php-format
 msgid "You can resend %1$d deliveries a minute. Try again in %2$d seconds."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:324
+#: src/Admin/WebhooksAjax.php:332
 msgid "Could not confirm that the delivery was queued again. Check the delivery log first: a copy may already be queued."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:328
+#: src/Admin/WebhooksAjax.php:336
 msgid "The queue for this webhook is full, so the delivery was not queued. Try again when it has emptied."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:339
+#: src/Admin/WebhooksAjax.php:363
+msgid "The copy is being sent now."
+msgstr ""
+
+#: src/Admin/WebhooksAjax.php:366
+msgid "The copy was delivered."
+msgstr ""
+
+#. translators: %s: reason the delivery failed.
+#: src/Admin/WebhooksAjax.php:372
+#, php-format
+msgid "The copy was queued but has already failed: %s. See the delivery log."
+msgstr ""
+
+#: src/Admin/WebhooksAjax.php:376
 msgid "Queued for resending. The next scheduled run delivers it, within about a minute."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:362
-#: src/Admin/WebhooksAjax.php:475
+#: src/Admin/WebhooksAjax.php:422
+#: src/Admin/WebhooksAjax.php:535
 msgid "Could not save the webhook. Nothing was stored."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:406
+#: src/Admin/WebhooksAjax.php:466
 msgid "There is nothing to save."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:412
+#: src/Admin/WebhooksAjax.php:472
 msgid "Could not save the changes."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:424
+#: src/Admin/WebhooksAjax.php:484
 msgid "The other changes were saved, but the webhook could not be turned on. It is still paused."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:425
+#: src/Admin/WebhooksAjax.php:485
 msgid "Could not turn the webhook on. It is still paused."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:428
+#: src/Admin/WebhooksAjax.php:488
 msgid "The other changes were saved, but the webhook could not be paused. It is still active."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:429
+#: src/Admin/WebhooksAjax.php:489
 msgid "Could not pause the webhook. It is still active."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:443
+#: src/Admin/WebhooksAjax.php:503
 msgid "Paused. A few queued deliveries will be marked failed by the next run (within a minute)."
 msgstr ""
 
 #. translators: %d: longest label.
-#: src/Admin/WebhooksAjax.php:482
+#: src/Admin/WebhooksAjax.php:542
 #, php-format
 msgid "Enter a label of 1 to %d characters."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:486
+#: src/Admin/WebhooksAjax.php:546
 msgid "Choose at least one event."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:545
-#: src/Admin/WebhooksAjax.php:707
+#: src/Admin/WebhooksAjax.php:605
+#: src/Admin/WebhooksAjax.php:767
 msgid "The URL must start with https://."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:547
-#: src/Admin/WebhooksAjax.php:709
+#: src/Admin/WebhooksAjax.php:607
+#: src/Admin/WebhooksAjax.php:769
 msgid "This address is not allowed. Webhooks can only reach public addresses."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:549
+#: src/Admin/WebhooksAjax.php:609
 msgid "The host name could not be found right now. The webhook is saved, but deliveries fail until it can be."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:551
+#: src/Admin/WebhooksAjax.php:611
 msgid "Enter a full web address, such as https://example.com/hook."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:582
+#: src/Admin/WebhooksAjax.php:642
 msgid "Enabled"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:583
+#: src/Admin/WebhooksAjax.php:643
 msgid "Paused"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:584
+#: src/Admin/WebhooksAjax.php:644
 msgid "Auto-paused"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:585
+#: src/Admin/WebhooksAjax.php:645
 msgid "Never delivered"
 msgstr ""
 
 #. translators: 1: HTTP status code, 2: milliseconds.
-#: src/Admin/WebhooksAjax.php:647
+#: src/Admin/WebhooksAjax.php:707
 #, php-format
 msgid "Test delivered. The receiver answered HTTP %1$d in %2$d ms."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:668
+#: src/Admin/WebhooksAjax.php:728
 msgid "The test failed for an unknown reason."
 msgstr ""
 
 #. translators: %d: HTTP status code.
-#: src/Admin/WebhooksAjax.php:681
+#: src/Admin/WebhooksAjax.php:741
 #, php-format
 msgid "The receiver answered HTTP %d, which redirects elsewhere. Webhooks do not follow redirects, so use the final address."
 msgstr ""
 
 #. translators: %d: HTTP status code.
-#: src/Admin/WebhooksAjax.php:684
+#: src/Admin/WebhooksAjax.php:744
 #, php-format
 msgid "The receiver answered HTTP %d, which is not a success."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:689
-#: src/Admin/WebhooksAjax.php:711
+#: src/Admin/WebhooksAjax.php:749
+#: src/Admin/WebhooksAjax.php:771
 msgid "The host name could not be found."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:691
+#: src/Admin/WebhooksAjax.php:751
 msgid "Could not connect. The receiver may be down or refusing connections."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:693
+#: src/Admin/WebhooksAjax.php:753
 msgid "The receiver did not answer in time."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:699
+#: src/Admin/WebhooksAjax.php:759
 msgid "The secure connection failed. Check the certificate of the receiver."
 msgstr ""
 
 #. translators: %d: network error number.
-#: src/Admin/WebhooksAjax.php:702
+#: src/Admin/WebhooksAjax.php:762
 #, php-format
 msgid "The connection failed (network error %d)."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:713
+#: src/Admin/WebhooksAjax.php:773
 msgid "The saved web address is not valid. Edit the webhook and enter a full address."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:715
+#: src/Admin/WebhooksAjax.php:775
 msgid "This server cannot safely connect to that address, so nothing was sent."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:717
+#: src/Admin/WebhooksAjax.php:777
 msgid "The receiver redirected the request. Webhooks do not follow redirects, so use the final address."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:719
+#: src/Admin/WebhooksAjax.php:779
 msgid "The request failed before the receiver answered."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:721
+#: src/Admin/WebhooksAjax.php:781
 msgid "Another plugin interrupted the request."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:723
+#: src/Admin/WebhooksAjax.php:783
 msgid "The test could not be recorded, so it was not sent."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:729
+#: src/Admin/WebhooksAjax.php:789
 msgid "The database could not be read, so nothing was sent. Try again."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:731
+#: src/Admin/WebhooksAjax.php:791
 msgid "Nothing was sent because the webhook is not active."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:734
+#: src/Admin/WebhooksAjax.php:794
 msgid "The test event could not be built."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:749
+#: src/Admin/WebhooksAjax.php:809
 msgid "Queued"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:750
+#: src/Admin/WebhooksAjax.php:810
 msgid "Sending"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:751
+#: src/Admin/WebhooksAjax.php:811
 msgid "Delivered"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:752
+#: src/Admin/WebhooksAjax.php:812
 msgid "Failed"
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:807
+#: src/Admin/WebhooksAjax.php:867
 msgid "A test event cannot be resent. Use Test to send a new one."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:810
+#: src/Admin/WebhooksAjax.php:870
 msgid "This delivery has not finished yet. Resending it now would deliver it twice."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:812
+#: src/Admin/WebhooksAjax.php:872
 msgid "This webhook is paused, so nothing can be sent. Resume it first."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:845
+#: src/Admin/WebhooksAjax.php:905
 msgid "The queue for this webhook was full, so this was not queued."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:847
+#: src/Admin/WebhooksAjax.php:907
 msgid "The server stopped while this was being sent, so the result is unknown."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:849
+#: src/Admin/WebhooksAjax.php:909
 msgid "The webhook was paused, so this was not sent."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:852
+#: src/Admin/WebhooksAjax.php:912
 msgid "The stored event could not be read, so nothing was sent."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:868
+#: src/Admin/WebhooksAjax.php:928
 msgid "You do not have permission to manage webhooks."
 msgstr ""
 
-#: src/Admin/WebhooksAjax.php:932
+#: src/Admin/WebhooksAjax.php:992
 msgid "The request was not understood."
 msgstr ""
 

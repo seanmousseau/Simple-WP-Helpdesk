@@ -96,6 +96,13 @@ final class WebhooksAjax {
 	private const LABEL_MAX = 60;
 
 	/**
+	 * Test seam, see use_header_sender().
+	 *
+	 * @var (\Closure(string): void)|null
+	 */
+	private static ?\Closure $header_sender = null;
+
+	/**
 	 * Wire up the AJAX action hooks.
 	 */
 	public static function boot(): void {
@@ -309,6 +316,7 @@ final class WebhooksAjax {
 		$state = RateLimiter::check( self::REDELIVER_BUCKET . get_current_user_id(), self::REDELIVER_LIMIT );
 		if ( ! $state['allowed'] ) {
 			$wait = max( 1, $state['reset'] - time() );
+			self::send_retry_after( $wait );
 			self::error(
 				'swh_webhook_rate_limited',
 				/* translators: 1: resends allowed per minute, 2: seconds to wait. */
@@ -336,10 +344,62 @@ final class WebhooksAjax {
 		wp_send_json_success(
 			array(
 				'outcome'  => 'queued',
-				'message'  => __( 'Queued for resending. The next scheduled run delivers it, within about a minute.', 'simple-wp-helpdesk' ),
+				'message'  => self::resend_message( $copy ),
 				'delivery' => self::present_delivery( array( 'id' => $copy_id ) + $copy, Subscriptions::is_active( $id ), self::time_format() ),
 			)
 		);
+	}
+
+	/**
+	 * What to tell the admin about a resend, by where the copy stands when the answer is built.
+	 *
+	 * The cron run can reach the copy first, so "the next run delivers it" is only true while it is queued.
+	 *
+	 * @param array<string, mixed> $copy The stored copy.
+	 */
+	private static function resend_message( array $copy ): string {
+		$status = $copy['status'] ?? '';
+		if ( Deliveries::SENDING === $status ) {
+			return __( 'The copy is being sent now.', 'simple-wp-helpdesk' );
+		}
+		if ( Deliveries::DELIVERED === $status ) {
+			return __( 'The copy was delivered.', 'simple-wp-helpdesk' );
+		}
+		if ( Deliveries::FAILED === $status ) {
+			$reason = self::delivery_error_text( self::code( $copy['error'] ?? '' ) );
+			return sprintf(
+				/* translators: %s: reason the delivery failed. */
+				__( 'The copy was queued but has already failed: %s. See the delivery log.', 'simple-wp-helpdesk' ),
+				$reason
+			);
+		}
+		return __( 'Queued for resending. The next scheduled run delivers it, within about a minute.', 'simple-wp-helpdesk' );
+	}
+
+	/**
+	 * Send `Retry-After` with a 429, in seconds.
+	 *
+	 * @param int $wait Seconds to wait.
+	 */
+	private static function send_retry_after( int $wait ): void {
+		$line = 'Retry-After: ' . $wait;
+		if ( null !== self::$header_sender ) {
+			( self::$header_sender )( $line );
+			return;
+		}
+		if ( ! headers_sent() ) {
+			header( $line );
+		}
+	}
+
+	/**
+	 * Replaces the header call. Null restores it.
+	 *
+	 * @internal For tests only.
+	 * @param (\Closure(string): void)|null $sender Called with the whole header line.
+	 */
+	public static function use_header_sender( ?\Closure $sender ): void {
+		self::$header_sender = $sender;
 	}
 
 	// ---- Create and update -------------------------------------------------
