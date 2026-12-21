@@ -385,7 +385,9 @@ relying on colour alone.
 `--swh-color-surface`, `--swh-color-bg-highlight`, `--swh-color-border`,
 `--swh-color-border-input`, `--swh-color-border-subtle`,
 `--swh-color-text`, `--swh-color-text-secondary`, `--swh-color-muted`,
-`--swh-color-primary`, `--swh-color-track`.
+`--swh-color-primary`, `--swh-color-track`, `--swh-color-danger-text` (v4.2.3: `#d63638` in light, red-400 `#f87171` in dark).
+
+In dark, `--swh-color-muted` is slate-400 `#94a3b8` (it was slate-500, 3.1:1 on the surface; v4.2.3), so muted small text such as the portal file hint, the API-key suffix and the "Revoked" label reaches 4.5:1. `--swh-color-danger-text` colours the settings "Reset to default" link and the required asterisk; the editor's inline hint colours are the `.swh-field-hint` class. The ticket editor's Comments list, Categories box and internal-note box are restyled with these tokens under `body.swh-helpdesk-admin.swh-admin-theme-dark`. Verified by `test_93` and `test_94`.
 
 **Settings form controls and buttons in admin dark (v4.2.3):** inside `.wrap`, `input`/`select`/`textarea` in `.swh-settings-group` and `.form-table` get `color-scheme: dark`, `--swh-color-bg-subtle` background, `--swh-color-text` text and a `--swh-color-text-secondary` border (the `border-input` token is only 2.4:1 on the canvas, so it cannot meet the 3:1 UI-border rule). Secondary `.button`s take `--swh-color-primary` for text and border; delete buttons use the literal `#fca5a5` (the value `swh-webhooks.css` already uses for its dark delete buttons) with the same hover/focus treatment; inputs, selects, textareas and buttons get a 2px `--swh-color-primary` focus outline with a 2px offset (WP's 1px box-shadow is about 2.9:1 there); `.widefat`/`.striped` tables take the page tokens. No new colours. Verified by `test_93` per tab.
 

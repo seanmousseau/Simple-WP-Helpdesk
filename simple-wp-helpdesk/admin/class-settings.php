@@ -26,7 +26,7 @@ function swh_field( $name, $defs, $type = 'text' ) {
 	} else {
 		echo '<input type="text" name="' . esc_attr( $name ) . '" value="' . esc_attr( $val ) . '" class="regular-text" style="width:100%; max-width:500px;" data-default="' . esc_attr( $default ) . '" data-field-name="' . esc_attr( $name ) . '">';
 	}
-	echo '<br><a href="#" class="swh-reset-field" style="font-size:12px; color:#d63638;">' . esc_html__( 'Reset to default', 'simple-wp-helpdesk' ) . '</a>';
+	echo '<br><a href="#" class="swh-reset-field" style="font-size:12px;">' . esc_html__( 'Reset to default', 'simple-wp-helpdesk' ) . '</a>';
 }
 
 // Frontend CSS and JS are enqueued inside swh_ticket_frontend() only when the shortcode is rendered.
