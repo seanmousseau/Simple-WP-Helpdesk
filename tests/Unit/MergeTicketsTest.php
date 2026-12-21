@@ -789,6 +789,30 @@ final class MergeTicketsTest extends TestCase {
 		$this->cleanup_uploads();
 	}
 
+	public function test_merge_grants_no_file_of_a_reply_with_an_array_internal_flag(): void {
+		$this->uploads_with( array( 'own.pdf', 'reply.pdf', 'secret.pdf' ) );
+		WP_Mock::userFunction(
+			'get_post',
+			array(
+				'return' => fn( $id ) => (object) array(
+					'ID'        => $id,
+					'post_type' => 'helpdesk_ticket',
+				),
+			)
+		);
+		$replies = $this->two_replies();
+		// A damaged flag (an array) is still a staff-only note.
+		$this->comment_meta[102]['_is_internal_note'] = array( '1' );
+		WP_Mock::userFunction( 'get_comments', array( 'return' => $replies ) );
+		$this->stub_meta( 1, 22, array(), array() );
+
+		swh_merge_tickets( 1, 22 );
+
+		$names = array_column( $this->meta_writes['1:_swh_merged_files'] ?? array(), 'name' );
+		$this->assertSame( array( 'reply.pdf' ), $names, 'The array-flagged note file gets no grant.' );
+		$this->cleanup_uploads();
+	}
+
 	/** @return array<string, array{string}> */
 	public static function unsaved_merge_links(): array {
 		return array(

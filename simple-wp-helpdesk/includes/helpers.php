@@ -1147,7 +1147,7 @@ function swh_merge_tickets( int $source_id, int $target_id ): bool {
 		}
 		$comment_id = (int) $comment->comment_ID;
 		$internal   = get_comment_meta( $comment_id, '_is_internal_note', true );
-		if ( is_scalar( $internal ) && ! in_array( (string) $internal, array( '', '0' ), true ) ) {
+		if ( swh_is_internal_note_flag( $internal ) ) {
 			continue;
 		}
 		$reply_files = get_comment_meta( $comment_id, '_attachments', true );
