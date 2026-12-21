@@ -410,9 +410,10 @@ final class SubscriptionsTest extends TestCase {
 			array( $this->raw_entry( $id, 'First' ), $this->raw_entry( $other, 'Other' ), $this->raw_entry( strtoupper( $id ), 'Second' ) )
 		);
 
-		$this->assertTrue( Subscriptions::delete( $id ) );
+		$this->assertTrue( Subscriptions::delete( strtoupper( $id ) ), 'The id matches whatever its case.' );
 
 		$this->assertNull( Subscriptions::find( $id, true ), 'No second copy takes the first one\'s place.' );
+		$this->assertNull( Subscriptions::find( strtoupper( $id ), true ) );
 		$this->assertSame( array( 'Other' ), array_column( Subscriptions::all( true ), 'label' ) );
 	}
 

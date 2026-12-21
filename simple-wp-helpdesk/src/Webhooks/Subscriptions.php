@@ -169,6 +169,7 @@ final class Subscriptions {
 	 * @return Subscription|null
 	 */
 	private static function locate( string $id, bool $fresh ): ?array {
+		$id = strtolower( $id ); // Stored ids are lower-cased on read; so is the one asked for.
 		foreach ( self::load( $fresh ) as $sub ) {
 			if ( $sub['id'] === $id ) {
 				return $sub;
@@ -368,6 +369,7 @@ final class Subscriptions {
 	 * Delete a subscription and its running state.
 	 */
 	public static function delete( string $id ): bool {
+		$id    = strtolower( $id );
 		$found = false;
 		$saved = self::mutate(
 			static function ( array $raw ) use ( $id, &$found ): ?array {
@@ -684,6 +686,7 @@ final class Subscriptions {
 	 * @return array<string, mixed>|null The saved entry, or null when it is gone or not saved.
 	 */
 	private static function apply( string $id, array $fields, ?string &$previous = null ): ?array {
+		$id       = strtolower( $id );
 		$entry    = null;
 		$previous = null;
 		$saved    = self::mutate(
