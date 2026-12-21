@@ -8,6 +8,8 @@
  * Text Domain: simple-wp-helpdesk
  * Author: Sean Mousseau
  * Author URI: https://github.com/seanmousseau/Simple-WP-Helpdesk
+ * License: AGPL-3.0-or-later
+ * License URI: https://www.gnu.org/licenses/agpl-3.0.html
  *
  * @package Simple_WP_Helpdesk
  */

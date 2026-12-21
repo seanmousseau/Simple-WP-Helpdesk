@@ -63,6 +63,8 @@ starting from the next release after 1.8.
 
 ### Documentation
 
+- The README, the docs site, the FAQ, `readme.txt`, the plugin header, `composer.json` and the OpenAPI document now give the licence the `LICENSE` file has always held: AGPL-3.0-or-later, not GPLv2.
+
 - Docs: the user guide and settings contract use the labels the Tools tab shows (`Purge Old Attachments`, `Purge Old Tickets`, `Delete Client Data`). The `swh_ticket_created` docblock matches `docs/hooks.md`, and `swh_webhook_failed` is described as reporting one delivery, not endpoint health. `webhook_roundtrip.py --expect-rejection no_ticket_id` builds its own untagged subject. Runbooks 4.4, 5.3, 8.6 and 8.7.1 describe what 4.2.3 ships, the CHANGELOG compare links are complete, and the visual-baseline rule is written down (#593, #630).
 
 ### Internal

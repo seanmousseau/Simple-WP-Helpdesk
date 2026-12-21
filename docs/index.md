@@ -111,5 +111,5 @@ See the [Installation Guide](installation) for full details and the [Configurati
 
 ## License
 
-Released under the [GNU General Public License v2.0](https://www.gnu.org/licenses/gpl-2.0.html).
+Released under the [GNU Affero General Public License v3.0 or later](https://www.gnu.org/licenses/agpl-3.0.html).
 Developed and maintained by [Sean Mousseau](https://github.com/seanmousseau).
