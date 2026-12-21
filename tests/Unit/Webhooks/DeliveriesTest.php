@@ -812,6 +812,27 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ) );
 	}
 
+	public function test_a_delivery_failed_as_paused_by_another_process_first_is_kept(): void {
+		$this->db->before_query = function ( string $sql ): void {
+			if ( str_contains( $sql, "SET post_status = 'swh_queued'" ) ) {
+				$this->db->before_query = function ( string $next ): void {
+					if ( str_contains( $next, "SET post_status = 'swh_failed'" ) ) {
+						// Another process fails it as paused just before our own move.
+						$this->db->before_query = null;
+						$id = (int) $this->db->get_var( "SELECT MAX(ID) FROM wp_posts WHERE post_type = '" . Deliveries::POST_TYPE . "'" );
+						$this->db->query( "UPDATE wp_posts SET post_status = 'swh_failed' WHERE ID = {$id}" );
+					}
+				};
+				Deliveries::abandon( $this->sub['id'] );
+			}
+		};
+
+		$id = $this->enqueue();
+
+		$this->assertGreaterThan( 0, $id );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
 	/** @return array<string, array{0: string}> The write of the settle during which the pause mark appears. */
 	public function settle_writes(): array {
 		return array(

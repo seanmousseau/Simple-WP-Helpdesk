@@ -257,7 +257,12 @@ final class Deliveries {
 				// Left as it is, the row would stay `swh_sending` and be sent later, so it is failed or it is not kept.
 				$failed = self::finish_paused( $id );
 				if ( ! $failed ) {
-					$failed = self::finish_paused( $id ); // One more try.
+					// Another process may have failed it as paused first: that row is settled and is kept as it is.
+					$now    = self::status_of( $id );
+					$failed = self::FAILED === $now;
+					if ( self::SENDING === $now ) {
+						$failed = self::finish_paused( $id ); // The move was lost: one more try.
+					}
 				}
 				if ( ! $failed ) {
 					self::remove( array( $id ) );
@@ -341,6 +346,13 @@ final class Deliveries {
 		self::store_meta( $id, array( self::META_ERROR => self::PAUSED ) );
 		self::trim( self::meta_string( $id, self::META_SUBSCRIPTION ) );
 		return true;
+	}
+
+	/** A delivery's status, read fresh; null when it is missing or the read failed. */
+	private static function status_of( int $id ): ?string {
+		global $wpdb;
+		$status = $wpdb->get_var( $wpdb->prepare( "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s", $id, self::POST_TYPE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return is_string( $status ) ? $status : null;
 	}
 
 	/** Prepared SQL condition: the delivery has no pause mark. */
