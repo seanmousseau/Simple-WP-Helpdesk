@@ -78,7 +78,7 @@ Numbers in parentheses link to detailed gap notes in the next section. Existing 
 | Reply — inbound email | R (15) | ✓ `InboundEmailTest` | ✓ `InboundEmailTest` | R | N/A |
 | Internal note | R (10) | P `TicketControllerTest` | ✓ `TicketControllerTest` (no email, marked before the event) | P test_06 | R (drawer must hide for portal screenshot) |
 | Assign / reassign / unassign | R (16) | P `TicketControllerTest` | R | P test_06, test_21 | R |
-| Bulk actions — status change | N/A | ✓ `BulkControllerContractTest` (400/200 envelopes, conflict shape) | ✓ `BulkControllerTest`, ✓ `BulkControllerStateTest` (stored value is the configured label; close uses the closed status; invalid value is reported) | ✓ test_20, ✓ test_69 (Close stores the configured closed status) | R |
+| Bulk actions — status change | N/A | ✓ `BulkControllerContractTest` (400/200 envelopes, conflict shape) | ✓ `BulkControllerTest`, ✓ `BulkControllerStateTest` (stored value is the configured label; close uses the closed status; invalid value is reported) | ✓ test_20, ✓ test_69 (Close stores the configured closed status; a database error is named in the notice) | R |
 | Bulk actions — assign, delete | N/A | P `BulkControllerTest`, ✓ `BulkControllerStateTest` (assign, priority) | P | R | R |
 | Delete / trash / restore | N/A | N/A (WP default REST) | R | R | N/A |
 | Auto-close (cron `swh_autoclose_event`) | R | N/A | ✓ `CronTest` (3 cases: days=0 kill switch, lock-held short-circuit, lock acquire+release) | P test_66 (drawer-resolved ticket closes) | N/A — cron |

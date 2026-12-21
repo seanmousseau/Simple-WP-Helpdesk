@@ -5210,6 +5210,50 @@ def test_69_bulk_bar_closes_selected_tickets(page):
             wpcli(f"option update swh_ticket_priorities '{orig_prios}'")
         if ticket_c.isdigit():
             wpcli(f"post delete {ticket_c} --force")
+
+    # v4.2.3 #630: a database error is reported per ticket and says so. The bulk response is
+    # faked with one server_error entry that carries no message (an older server), so the
+    # inbox's own wording is what the notice shows.
+    ticket_d = wpcli(
+        "post create --post_type=helpdesk_ticket --post_status=publish "
+        '--post_title="Bulk D test_69" --porcelain'
+    ).strip()
+    bulk_route = re.compile(r"bulk-action")
+    try:
+        if ticket_d.isdigit():
+            wpcli(f"post meta update {ticket_d} _ticket_status open")
+            wpcli(f"post meta update {ticket_d} _swh_version 1")
+            wpcli(f"post meta update {ticket_d} _swh_last_activity_at {now_ts}")
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            row = ticket_row(page, ticket_d)
+            selected = False
+            with suppress(PlaywrightTimeoutError):
+                row.wait_for(timeout=10000)
+                row.get_by_role("button", name=re.compile(rf"Select ticket #{ticket_d}")).click(force=True)
+                selected = True
+            check("bulk #630: ticket row found for the database-error check", selected)
+            if selected:
+                page.route(bulk_route, lambda r: r.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps({"succeeded": [], "conflicts": [
+                        {"id": int(ticket_d), "version_now": 1, "error": "server_error"}]})))
+                dialogs = []
+                page.once("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+                bar = bulk_bar(page)
+                bar.wait_for(timeout=5000)
+                bar.get_by_role("button", name="Close").first.click()
+                for _ in range(20):
+                    if dialogs:
+                        break
+                    page.wait_for_timeout(250)
+                check("bulk #630: a database error is named in the notice",
+                      bool(dialogs) and "database error" in dialogs[0], f"notice {dialogs!r}")
+                page.unroute(bulk_route)
+        else:
+            skip("bulk #630: database error notice", "could not create the ticket")
+    finally:
+        if ticket_d.isdigit():
+            wpcli(f"post delete {ticket_d} --force")
     wp_logout(page)
 
 

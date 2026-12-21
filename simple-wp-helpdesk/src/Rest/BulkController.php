@@ -170,6 +170,7 @@ class BulkController extends WP_REST_Controller {
 					'id'          => $id,
 					'version_now' => TicketVersion::current( $id ),
 					'error'       => 'server_error',
+					'message'     => __( 'The ticket could not be updated because of a database error. Try again.', 'simple-wp-helpdesk' ),
 				);
 				continue;
 			}

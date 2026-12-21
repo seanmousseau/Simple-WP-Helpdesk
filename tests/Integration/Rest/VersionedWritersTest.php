@@ -204,6 +204,10 @@ class VersionedWritersTest extends DbTestCase {
 		ini_set( 'error_log', (string) $prev_log );
 		$this->assertSame( array(), $data['succeeded'] );
 		$this->assertSame( 'server_error', $data['conflicts'][0]['error'] );
+		$this->assertSame(
+			'The ticket could not be updated because of a database error. Try again.',
+			$data['conflicts'][0]['message']
+		);
 		$this->assertSame( array( '1', 'Medium' ), $this->committed( $id ) );
 		$this->assertFalse( TicketVersion::claimed( $id ) );
 	}
