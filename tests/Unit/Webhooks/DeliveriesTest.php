@@ -253,6 +253,24 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( 0, Subscriptions::state( $this->sub['id'] )['failures'], 'A full queue says nothing about the receiver.' );
 	}
 
+	public function test_a_queue_full_refusal_that_a_pause_marked_meanwhile_is_not_announced(): void {
+		$this->fill_queue( $this->sub['id'], 1000 );
+		$fired                  = false;
+		$this->db->before_query = function ( string $sql ) use ( &$fired ): void {
+			// The first result write for the new row: the webhook is paused right then.
+			if ( ! $fired && str_starts_with( $sql, 'UPDATE wp_postmeta' ) && str_contains( $sql, '_swh_webhook_error' ) ) {
+				$fired = true;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'subscription_paused' WHERE meta_key = '_swh_webhook_error' AND post_id = (SELECT MAX(ID) FROM wp_posts)" );
+			}
+		};
+
+		$id = $this->enqueue( 'ticket.closed' );
+
+		$this->assertTrue( $fired, 'Setup: the pause landed inside the refusal.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+		$this->assertSame( array(), $this->bus->calls_to( 'swh_webhook_failed' ), 'A delivery a pause failed is not announced.' );
+	}
+
 	private function fill_queue( string $subscription_id, int $count ): void {
 		for ( $i = 0; $i < $count; $i++ ) {
 			$this->seed_delivery( 'swh_queued', $subscription_id );

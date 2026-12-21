@@ -248,7 +248,8 @@ final class Deliveries {
 				self::remove( array( $id ) );
 				throw new \RuntimeException( 'save_failed' );
 			}
-			if ( Payload::PING !== $event ) {
+			// A pause that landed meanwhile kept its mark: the delivery failed as paused, not as full.
+			if ( Payload::PING !== $event && ! self::is_abandoned( $id ) ) {
 				self::announce_failure( $delivery_id, $subscription_id, $event, 'queue_full' );
 			}
 		} elseif ( ! self::move( $id, self::SENDING, self::QUEUED, null, null, self::not_paused_sql() ) ) {
