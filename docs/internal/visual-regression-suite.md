@@ -27,7 +27,7 @@ The manual suite covers exactly those gaps with a fixed list of pages to capture
 | Dev WP instance | `https://dev-direct.seanmousseau.com/` (see global `~/.claude/CLAUDE.md`) |
 | Auth | `~/.claude/dev-secrets.env` for HTTP Basic on `/claude/`; WP login via temporary token |
 | Browser | Playwright MCP (`mcp__plugin_playwright_playwright__*`) at 1440×900 |
-| Output dir | `releases/vX.Y.Z/visual/` (git-ignored via `releases/*/visual/`; new runs stay local, folders already committed stay tracked) |
+| Output dir | `releases/vX.Y.Z/visual/` (git-ignored via `releases/*/visual/`; every run stays local, see [Baseline rule](#baseline-rule)) |
 
 Before starting:
 
@@ -35,6 +35,13 @@ Before starting:
 2. Flush WP object cache (`wp cache flush`).
 3. Seed at least one ticket per status (`Open`, `In Progress`, `Resolved`, `Closed`) plus one CSAT-rated ticket and one SLA-breached ticket.
 4. `mkdir -p releases/vX.Y.Z/visual/{settings,admin,portal,email,darkmode}`
+
+### Baseline rule
+
+- Each release's `releases/vX.Y.Z/visual/` stays local and git-ignored (`.gitignore`). Never commit it.
+- Keep only the previous release's set, because the next sweep diffs against it (Sign-off step 1). When a new sweep starts, delete every older set. The sign-off block in the PR description is the record.
+- A fresh clone has no baseline. Rebuild it by running the sweep on the previous release tag, or skip the diff and say so in the sign-off.
+- `testing/visual/baselines/` (the automated suite, committed) is a different thing and follows its own rules.
 
 ---
 
