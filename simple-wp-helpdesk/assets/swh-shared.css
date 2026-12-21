@@ -37,6 +37,7 @@
 	--swh-color-note-bg-hover:  #d4a017;  /* internal note button hover background */
 	--swh-color-note-bd-hover:  #b38800;  /* internal note button hover border */
 	--swh-color-warning:        #d97706;  /* solid amber — KPI warning card, danger zone icons */
+	--swh-color-warning-ui:     #b86e00;  /* amber for a 3px UI edge (toast border): 3.50:1 on #f0f0f1, 3.99:1 on #fff, 3.67:1 on #1e293b */
 	--swh-color-danger-surface: #fef2f2;  /* light red surface — settings danger zone background */
 	--swh-color-on-solid:       #fff;     /* text on solid-color backgrounds (badges, buttons) */
 
