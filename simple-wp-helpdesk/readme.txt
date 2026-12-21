@@ -5,8 +5,8 @@ Requires at least: 6.0
 Tested up to: 6.7
 Stable tag: 4.2.3
 Requires PHP: 8.0
-License: GPLv2 or later
-License URI: https://www.gnu.org/licenses/gpl-2.0.html
+License: AGPL-3.0-or-later
+License URI: https://www.gnu.org/licenses/agpl-3.0.html
 
 A lightweight ticketing system built natively for WordPress. No third-party services — all data stays on your server.
 

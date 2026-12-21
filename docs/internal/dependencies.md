@@ -123,7 +123,7 @@ Check before adding:
 
 - Last release within ~12 months?
 - Active issue tracker (responses in days, not months)?
-- License compatible with GPLv2-or-later?
+- License compatible with AGPL-3.0-or-later?
 - No deprecation warnings in the latest version?
 
 ### 4. Does the value clearly outweigh the carrying cost?

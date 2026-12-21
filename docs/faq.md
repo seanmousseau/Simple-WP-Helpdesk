@@ -163,11 +163,11 @@ Not natively: there are no built-in Slack, Microsoft Teams, Discord or Zapier in
 
 ### Is it free?
 
-Yes. The plugin is licensed under [GPLv2 or later](https://www.gnu.org/licenses/gpl-2.0.html) and has no premium add-ons, no SaaS dependency, no licensing server.
+Yes. The plugin is licensed under the [AGPL v3 or later](https://www.gnu.org/licenses/agpl-3.0.html) and has no premium add-ons, no SaaS dependency, no licensing server.
 
 ### Can I use it on commercial sites?
 
-Yes. GPL allows commercial use. There's no separate commercial license.
+Yes. The AGPL allows commercial use, and there is no separate commercial license. If you change the plugin and let people use the changed version over a network, the AGPL asks you to offer them its source code.
 
 ### How is development funded?
 
