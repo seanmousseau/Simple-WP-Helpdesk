@@ -1646,11 +1646,12 @@ function swh_fire_ticket_created( int $ticket_id, array $data = array() ): void 
 	$payload = $data + $read;
 
 	/**
-	 * Fires after a new ticket has been created and all meta, emails, and attachments saved.
-	 *
-	 * Fires once per ticket from the public form, the admin editor and the REST API.
-	 * A ticket first saved as a draft in wp-admin fires at that first save, not when it
-	 * is published later (see docs/hooks.md).
+	 * Fires once for each new ticket, whatever its source, after the ticket's identity
+	 * (UID, portal token) and default status and priority are saved. From the public form
+	 * it also fires after attachments are stored, assignment rules are applied and the
+	 * confirmation emails are sent; tickets created in wp-admin or through REST have no
+	 * such guarantee (see docs/hooks.md). A ticket first saved as a draft in wp-admin
+	 * fires at that first save, not when it is published later.
 	 *
 	 * @since 2.1.0
 	 * @since 4.2.0 Also fires for tickets created in wp-admin and through REST v1.
