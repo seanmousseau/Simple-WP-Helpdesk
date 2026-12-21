@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-20T18:08:28+00:00\n"
+"POT-Creation-Date: 2026-12-21T01:09:46+00:00\n"
 "Project-Id-Version: Simple WP Helpdesk 4.2.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
@@ -111,7 +111,7 @@ msgstr ""
 #: admin/class-reporting-ui.php:145
 #: admin/class-reporting.php:28
 #: admin/class-settings.php:1381
-#: simple-wp-helpdesk.php:277
+#: simple-wp-helpdesk.php:281
 msgid "Permission denied."
 msgstr ""
 
@@ -604,7 +604,7 @@ msgstr ""
 
 #: admin/class-settings.php:725
 #: admin/class-ticket-list.php:110
-#: includes/class-installer.php:747
+#: includes/class-installer.php:760
 msgid "Category"
 msgstr ""
 
@@ -1073,7 +1073,7 @@ msgid "Pre-written reply templates. Select one in the ticket editor to insert it
 msgstr ""
 
 #: admin/class-settings.php:1170
-#: simple-wp-helpdesk.php:207
+#: simple-wp-helpdesk.php:211
 msgid "Canned responses"
 msgstr ""
 
@@ -1605,7 +1605,7 @@ msgid "Conversation & Reply"
 msgstr ""
 
 #: admin/class-ticket-editor.php:274
-#: includes/class-installer.php:709
+#: includes/class-installer.php:722
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/TicketDrawer.jsx:150
 msgid "Ticket"
@@ -1646,7 +1646,7 @@ msgstr ""
 #: admin/class-ticket-list.php:109
 #: includes/insert-helpdesk-reply.php:159
 #: includes/insert-helpdesk-reply.php:421
-#: src/Rest/TicketController.php:515
+#: src/Rest/TicketController.php:548
 msgid "Client"
 msgstr ""
 
@@ -1902,7 +1902,7 @@ msgid "All Statuses"
 msgstr ""
 
 #: admin/class-ticket-list.php:505
-#: includes/class-installer.php:748
+#: includes/class-installer.php:761
 msgid "All Categories"
 msgstr ""
 
@@ -2775,29 +2775,29 @@ msgstr ""
 msgid "[Message shortened: the original was %s bytes, and only the first part is shown.]"
 msgstr ""
 
-#: includes/class-installer.php:565
+#: includes/class-installer.php:577
 msgid "A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:651
+#: includes/class-installer.php:664
 msgid "A database error stopped the deletion of the webhook data. The tickets are deleted, but some files are left in the uploads folder, and some webhook settings or delivery records are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:652
+#: includes/class-installer.php:665
 msgid "A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:671
+#: includes/class-installer.php:684
 msgid "A database error stopped the deletion of the helpdesk settings. The tickets are deleted, but some files are left in the uploads folder, and some settings are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:672
+#: includes/class-installer.php:685
 msgid "A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:708
-#: includes/class-installer.php:712
-#: includes/class-installer.php:717
+#: includes/class-installer.php:721
+#: includes/class-installer.php:725
+#: includes/class-installer.php:730
 #: assets/dist/admin-inbox.js:1
 #: assets/dist/admin-inbox.js:10
 #: assets/src/admin-inbox/components/CommandPalette.jsx:302
@@ -2805,60 +2805,60 @@ msgstr ""
 msgid "Tickets"
 msgstr ""
 
-#: includes/class-installer.php:710
+#: includes/class-installer.php:723
 msgid "Add New Ticket"
 msgstr ""
 
-#: includes/class-installer.php:711
+#: includes/class-installer.php:724
 msgid "Edit Ticket"
 msgstr ""
 
-#: includes/class-installer.php:713
+#: includes/class-installer.php:726
 msgid "View Ticket"
 msgstr ""
 
-#: includes/class-installer.php:714
+#: includes/class-installer.php:727
 msgid "Search Tickets"
 msgstr ""
 
-#: includes/class-installer.php:715
+#: includes/class-installer.php:728
 msgid "No tickets found."
 msgstr ""
 
-#: includes/class-installer.php:716
+#: includes/class-installer.php:729
 msgid "No tickets found in Trash."
 msgstr ""
 
-#: includes/class-installer.php:746
-#: includes/class-installer.php:756
+#: includes/class-installer.php:759
+#: includes/class-installer.php:769
 msgid "Categories"
 msgstr ""
 
-#: includes/class-installer.php:749
+#: includes/class-installer.php:762
 msgid "Edit Category"
 msgstr ""
 
-#: includes/class-installer.php:750
+#: includes/class-installer.php:763
 msgid "View Category"
 msgstr ""
 
-#: includes/class-installer.php:751
+#: includes/class-installer.php:764
 msgid "Update Category"
 msgstr ""
 
-#: includes/class-installer.php:752
+#: includes/class-installer.php:765
 msgid "Add New Category"
 msgstr ""
 
-#: includes/class-installer.php:753
+#: includes/class-installer.php:766
 msgid "New Category Name"
 msgstr ""
 
-#: includes/class-installer.php:754
+#: includes/class-installer.php:767
 msgid "Search Categories"
 msgstr ""
 
-#: includes/class-installer.php:755
+#: includes/class-installer.php:768
 msgid "No categories found."
 msgstr ""
 
@@ -2985,7 +2985,7 @@ msgstr ""
 msgid "This is a test message sent from Simple WP Helpdesk settings to verify email delivery."
 msgstr ""
 
-#: includes/helpers.php:1386
+#: includes/helpers.php:1409
 msgid "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
 msgstr ""
 
@@ -2998,8 +2998,8 @@ msgstr ""
 #: includes/ticket-update-fields.php:89
 #: src/Rest/V1/RepliesController.php:142
 #: src/Rest/V1/RepliesController.php:268
-#: src/Rest/V1/TicketsController.php:315
-#: src/Rest/V1/TicketsController.php:448
+#: src/Rest/V1/TicketsController.php:316
+#: src/Rest/V1/TicketsController.php:433
 msgid "Ticket not found."
 msgstr ""
 
@@ -3068,179 +3068,179 @@ msgstr ""
 msgid "Requester email must be a valid email address."
 msgstr ""
 
-#: simple-wp-helpdesk.php:200
+#: simple-wp-helpdesk.php:204
 msgid "Tickets as Custom Post Types"
 msgstr ""
 
-#: simple-wp-helpdesk.php:200
+#: simple-wp-helpdesk.php:204
 msgid "all data lives in standard WP tables; no schema migrations or DB cleanup needed on uninstall"
 msgstr ""
 
 #. translators: %s: [submit_ticket] shortcode name wrapped in <code> tags
-#: simple-wp-helpdesk.php:202
+#: simple-wp-helpdesk.php:206
 msgid "Frontend submission form"
 msgstr ""
 
-#: simple-wp-helpdesk.php:202
+#: simple-wp-helpdesk.php:206
 #, php-format
 msgid "%s shortcode with configurable priority, status, and lookup form visibility"
 msgstr ""
 
-#: simple-wp-helpdesk.php:203
+#: simple-wp-helpdesk.php:207
 msgid "Secure token-based client portal"
 msgstr ""
 
-#: simple-wp-helpdesk.php:203
+#: simple-wp-helpdesk.php:207
 msgid "clients view conversation history, reply, upload attachments, and close or reopen their ticket"
 msgstr ""
 
-#: simple-wp-helpdesk.php:204
+#: simple-wp-helpdesk.php:208
 msgid "My Tickets dashboard"
 msgstr ""
 
-#: simple-wp-helpdesk.php:204
+#: simple-wp-helpdesk.php:208
 msgid "portal without a token shows a ticket table for logged-in users or the lookup form for guests"
 msgstr ""
 
 #. translators: %s: [helpdesk_portal] shortcode name wrapped in <code> tags
-#: simple-wp-helpdesk.php:206
+#: simple-wp-helpdesk.php:210
 msgid "Standalone portal shortcode"
 msgstr ""
 
-#: simple-wp-helpdesk.php:206
+#: simple-wp-helpdesk.php:210
 #, php-format
 msgid "optional %s for a dedicated support hub page"
 msgstr ""
 
-#: simple-wp-helpdesk.php:207
+#: simple-wp-helpdesk.php:211
 msgid "save reply templates in Settings and insert them from within the ticket editor"
 msgstr ""
 
 #. translators: %s: {if key}…{endif key} template conditional syntax wrapped in <code> tags
-#: simple-wp-helpdesk.php:209
+#: simple-wp-helpdesk.php:213
 msgid "14 customizable email templates"
 msgstr ""
 
-#: simple-wp-helpdesk.php:209
+#: simple-wp-helpdesk.php:213
 #, php-format
 msgid "HTML and plain-text, with dynamic placeholders and %s conditional blocks"
 msgstr ""
 
-#: simple-wp-helpdesk.php:210
+#: simple-wp-helpdesk.php:214
 msgid "Multi-file uploads"
 msgstr ""
 
-#: simple-wp-helpdesk.php:210
+#: simple-wp-helpdesk.php:214
 msgid "XHR progress bar on submission, configurable size/count limits, files served via a secure proxy endpoint"
 msgstr ""
 
-#: simple-wp-helpdesk.php:211
+#: simple-wp-helpdesk.php:215
 msgid "Technician role"
 msgstr ""
 
-#: simple-wp-helpdesk.php:211
+#: simple-wp-helpdesk.php:215
 msgid "optional restriction so technicians only see tickets assigned to them"
 msgstr ""
 
-#: simple-wp-helpdesk.php:212
+#: simple-wp-helpdesk.php:216
 msgid "Bulk status changes"
 msgstr ""
 
-#: simple-wp-helpdesk.php:212
+#: simple-wp-helpdesk.php:216
 msgid "update multiple tickets at once directly from the ticket list"
 msgstr ""
 
-#: simple-wp-helpdesk.php:213
+#: simple-wp-helpdesk.php:217
 msgid "CSAT satisfaction prompt"
 msgstr ""
 
-#: simple-wp-helpdesk.php:213
+#: simple-wp-helpdesk.php:217
 msgid "1&#x2013;5 star rating shown to clients after closing a ticket, stored as post meta"
 msgstr ""
 
-#: simple-wp-helpdesk.php:214
+#: simple-wp-helpdesk.php:218
 msgid "Background automation"
 msgstr ""
 
-#: simple-wp-helpdesk.php:214
+#: simple-wp-helpdesk.php:218
 msgid "auto-close resolved tickets and scheduled data retention with cron locking"
 msgstr ""
 
-#: simple-wp-helpdesk.php:215
+#: simple-wp-helpdesk.php:219
 msgid "Anti-spam"
 msgstr ""
 
-#: simple-wp-helpdesk.php:215
+#: simple-wp-helpdesk.php:219
 msgid "honeypot (zero config), Google reCAPTCHA v2/Enterprise, and Cloudflare Turnstile on all public forms"
 msgstr ""
 
 #. translators: %s: wp_options WordPress table name wrapped in <code> tags
-#: simple-wp-helpdesk.php:217
+#: simple-wp-helpdesk.php:221
 msgid "CDN/proxy-aware rate limiting"
 msgstr ""
 
-#: simple-wp-helpdesk.php:217
+#: simple-wp-helpdesk.php:221
 #, php-format
 msgid "persistent via %s, survives cache flushes"
 msgstr ""
 
-#: simple-wp-helpdesk.php:218
+#: simple-wp-helpdesk.php:222
 msgid "Token expiration"
 msgstr ""
 
-#: simple-wp-helpdesk.php:218
+#: simple-wp-helpdesk.php:222
 msgid "configurable TTL with auto-rotation for portal links"
 msgstr ""
 
-#: simple-wp-helpdesk.php:219
+#: simple-wp-helpdesk.php:223
 msgid "Tabbed settings panel"
 msgstr ""
 
-#: simple-wp-helpdesk.php:219
+#: simple-wp-helpdesk.php:223
 msgid "8 tabs: General, Assignment &amp; Routing, Email Templates, Messages, Anti-Spam, Canned Responses, Templates, Tools"
 msgstr ""
 
-#: simple-wp-helpdesk.php:220
+#: simple-wp-helpdesk.php:224
 msgid "GDPR tools"
 msgstr ""
 
-#: simple-wp-helpdesk.php:220
+#: simple-wp-helpdesk.php:224
 msgid "per-email data purge, retention policies, and thorough uninstall cleanup"
 msgstr ""
 
-#: simple-wp-helpdesk.php:221
+#: simple-wp-helpdesk.php:225
 msgid "Internationalization"
 msgstr ""
 
-#: simple-wp-helpdesk.php:221
+#: simple-wp-helpdesk.php:225
 msgid "i18n ready with full text-domain support"
 msgstr ""
 
-#: simple-wp-helpdesk.php:222
+#: simple-wp-helpdesk.php:226
 msgid "GitHub auto-updater"
 msgstr ""
 
-#: simple-wp-helpdesk.php:222
+#: simple-wp-helpdesk.php:226
 msgid "new releases delivered directly to the WordPress dashboard via plugin-update-checker"
 msgstr ""
 
-#: simple-wp-helpdesk.php:224
+#: simple-wp-helpdesk.php:228
 msgid "Simple WP Helpdesk is a full-featured helpdesk and ticketing system built entirely on WordPress core data structures. No custom database tables, no external services, no subscriptions — your data stays on your server."
 msgstr ""
 
-#: simple-wp-helpdesk.php:225
+#: simple-wp-helpdesk.php:229
 msgid "Key Features:"
 msgstr ""
 
-#: simple-wp-helpdesk.php:284
+#: simple-wp-helpdesk.php:288
 msgid "Invalid ticket IDs."
 msgstr ""
 
-#: simple-wp-helpdesk.php:287
+#: simple-wp-helpdesk.php:291
 msgid "Merge failed. Check that both tickets exist, then try again. Running the merge again finishes any part that was left."
 msgstr ""
 
-#: simple-wp-helpdesk.php:289
+#: simple-wp-helpdesk.php:293
 msgid "Tickets merged successfully."
 msgstr ""
 
@@ -3631,32 +3631,44 @@ msgstr ""
 msgid "Rate limit exceeded. Try again later."
 msgstr ""
 
-#: src/Rest/BulkController.php:259
+#: src/Rest/BulkController.php:173
+#: assets/dist/admin-inbox.js:5
+#: assets/src/admin-inbox/util/bulk-action.js:23
+msgid "The ticket could not be updated because of a database error. Try again."
+msgstr ""
+
+#: src/Rest/BulkController.php:263
 msgid "The ticket could not be updated."
 msgstr ""
 
-#: src/Rest/TicketController.php:252
-#: src/Rest/V1/TicketsController.php:478
+#: src/Rest/TicketController.php:250
+#: src/Rest/TicketController.php:363
+#: src/Rest/V1/TicketsController.php:476
 msgid "The ticket could not be updated. Please try again."
 msgstr ""
 
-#: src/Rest/TicketController.php:316
+#: src/Rest/TicketController.php:276
+#: src/Rest/V1/TicketsController.php:452
+msgid "The ticket could not be read. Please try again."
+msgstr ""
+
+#: src/Rest/TicketController.php:337
 msgid "One of the changes is not allowed, so nothing was saved."
 msgstr ""
 
-#: src/Rest/TicketController.php:445
+#: src/Rest/TicketController.php:478
 msgid "Write a reply or attach a file before sending."
 msgstr ""
 
-#: src/Rest/TicketController.php:486
+#: src/Rest/TicketController.php:519
 msgid "The reply could not be saved. Please try again."
 msgstr ""
 
-#: src/Rest/TicketController.php:536
+#: src/Rest/TicketController.php:569
 msgid "The reply was saved, but the ticket could not be marked resolved. Check the Resolved status in the helpdesk settings."
 msgstr ""
 
-#: src/Rest/TicketController.php:537
+#: src/Rest/TicketController.php:570
 msgid "The ticket could not be marked resolved. Check the Resolved status in the helpdesk settings."
 msgstr ""
 
@@ -3681,35 +3693,35 @@ msgid "Reply not found after create."
 msgstr ""
 
 #: src/Rest/V1/RepliesController.php:432
-#: src/Rest/V1/TicketsController.php:657
+#: src/Rest/V1/TicketsController.php:667
 msgid "Validation failed."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:337
+#: src/Rest/V1/TicketsController.php:338
 msgid "Subject is required."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:340
+#: src/Rest/V1/TicketsController.php:341
 msgid "A valid requester_email is required."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:358
+#: src/Rest/V1/TicketsController.php:359
 msgid "Failed to create ticket."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:410
+#: src/Rest/V1/TicketsController.php:411
 msgid "Ticket not found after create."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:516
+#: src/Rest/V1/TicketsController.php:503
 msgid "Ticket not found after update."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:552
+#: src/Rest/V1/TicketsController.php:562
 msgid "expected_version must be a whole number of 1 or more."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:564
+#: src/Rest/V1/TicketsController.php:574
 msgid "The ticket was changed by someone else. Reload it and try again."
 msgstr ""
 
@@ -3795,7 +3807,7 @@ msgid "Select ticket #%d"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/util/bulk-action.js:22
+#: assets/src/admin-inbox/util/bulk-action.js:28
 msgid "The ticket was not changed."
 msgstr ""
 
@@ -3810,12 +3822,12 @@ msgid "The ticket no longer exists."
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/util/bulk-action.js:41
+#: assets/src/admin-inbox/util/bulk-action.js:47
 msgid "Some tickets had concurrent updates and were skipped."
 msgstr ""
 
 #: assets/dist/admin-inbox.js:5
-#: assets/src/admin-inbox/util/bulk-action.js:51
+#: assets/src/admin-inbox/util/bulk-action.js:57
 msgid "Some tickets were not changed:"
 msgstr ""
 
