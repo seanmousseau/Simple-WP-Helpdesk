@@ -6416,58 +6416,117 @@ def test_77_rest_tickets_crud(page: Page):
             api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
                         body={"priority": "Medium"})
 
-        # ── One winner (#590): two PATCHes holding the same version, sent at once ──
-        # Plain HTTP in two threads (the Playwright page is not thread-safe).
+        # ── One winner (#590, #630): 20 pairs of PATCHes holding the same version, sent at once ──
+        # Plain HTTP in threads (the Playwright page is not thread-safe). Each pair starts behind a
+        # Barrier(2); a reader thread polls the ticket meanwhile and fails the pair if it ever sees
+        # the claimed version with the old priority (the claim and the write commit together).
         import threading
         import urllib.parse
 
         import requests
         from rest_helpers import _rest_url
 
-        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
-        v_race = (r.json() if r.status == 200 else {}).get("version")
-        check("77 rest crud: race setup read a version", isinstance(v_race, int), f"got {v_race!r}")
-        if not isinstance(v_race, int):
-            screenshot(page, "77_rest_tickets_crud")
-            return
+        race_write = create_api_key(page, scope="write", label="test_77_race_write", rate_limit=10000)
+        race_read = create_api_key(page, scope="read", label="test_77_race_read", rate_limit=10000)
         url = _rest_url(page, f"/tickets/{tid}")
         if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
             check("77 rest crud: race test URL is http or https", False, "got another scheme")
             screenshot(page, "77_rest_tickets_crud")
             return
-        outcome: dict = {}
-        gate = threading.Barrier(2)
 
-        def _patch(label: str, priority: str) -> None:
-            # requests speaks only HTTP(S) and verifies certificates by default.
-            gate.wait()
+        def _headers(key: dict) -> dict:
+            return {"Authorization": f"Bearer {key['plaintext']}"}
+
+        def _get_ticket() -> dict:
+            resp = requests.get(url, timeout=30, headers=_headers(race_read))
+            return resp.json() if resp.status_code == 200 else {}
+
+        pair_results: list = []
+        torn: list = []
+        for n in range(20):
+            # A priority neither racer writes, so "old priority" is unambiguous.
+            requests.patch(url, timeout=30, json={"priority": "Medium"}, headers=_headers(race_write))
+            before = _get_ticket()
+            v_race = before.get("version")
+            if not isinstance(v_race, int) or before.get("priority") != "Medium":
+                pair_results.append((n, "setup", before))
+                break
+            outcome: dict = {}
+            gate = threading.Barrier(2)
+            stop = threading.Event()
+
+            def _patch(label: str, priority: str) -> None:
+                gate.wait()
+                try:
+                    resp = requests.patch(
+                        url, timeout=30,
+                        json={"priority": priority, "expected_version": v_race},
+                        headers=_headers(race_write),
+                    )
+                    outcome[label] = (resp.status_code, resp.json() if resp.content else {})
+                except (requests.RequestException, ValueError) as exc:
+                    outcome[label] = (0, {"error": type(exc).__name__})
+
+            def _read() -> None:
+                while not stop.is_set():
+                    try:
+                        seen = _get_ticket()
+                    except (requests.RequestException, ValueError):
+                        continue
+                    if seen.get("version") == v_race + 1 and seen.get("priority") == "Medium":
+                        torn.append((n, seen.get("version"), seen.get("priority")))
+                    time.sleep(0.01)
+
+            reader = threading.Thread(target=_read)
+            racers = [threading.Thread(target=_patch, args=("a", "Low")),
+                      threading.Thread(target=_patch, args=("b", "High"))]
+            reader.start()
+            for t in racers:
+                t.start()
+            for t in racers:
+                t.join()
+            stop.set()
+            reader.join()
+
+            statuses = sorted(code for code, _ in outcome.values())
+            winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
+            won_priority = {"a": "Low", "b": "High"}.get(winner or "")
+            final = _get_ticket()
+            ok = (statuses == [200, 409] and final.get("priority") == won_priority
+                  and final.get("version") == v_race + 1)
+            pair_results.append((n, "ok" if ok else "bad", statuses, final.get("priority"), won_priority, final.get("version"), v_race))
+        bad = [r for r in pair_results if r[1] != "ok"]
+        check("77 rest crud: 20 pairs of parallel PATCHes with one expected_version → each pair one 200 and one 409, never a 500",
+              len(pair_results) == 20 and not bad, f"first failure: {bad[:1]!r}; pairs run: {len(pair_results)}")
+        check("77 rest crud: each pair's final ticket is the 200 request's and its version rose once",
+              len(pair_results) == 20 and not bad, f"first failure: {bad[:1]!r}")
+        check("77 rest crud: a reader never saw the new version with the old priority",
+              not torn, f"first torn read (pair, version, priority): {torn[:1]!r}")
+
+        # ── One delivery per closure (#630): the racing PATCHes must not duplicate a webhook ──
+        sub_id = _php_eval(
+            "$r = \\SWH\\Webhooks\\Subscriptions::create( 'CLAUDE-TEST-77-race-hook', 'https://hooks.example.com/claude-test-77', array( 'ticket.closed' ), true ); "
+            "echo $r['subscription']['id'];"
+        ).strip()
+        if re.fullmatch(r"[0-9a-f-]{36}", sub_id):
             try:
-                resp = requests.patch(
-                    url, timeout=30,
-                    json={"priority": priority, "expected_version": v_race},
-                    headers={"Authorization": f"Bearer {write_key['plaintext']}"},
+                r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"], body={"status": "Closed"})
+                check("77 rest crud: PATCH to Closed → 200", r.status == 200, f"got {r.status}: {r.text()[:200]}")
+                count_php = (
+                    "echo count( get_posts( array( 'post_type' => 'swh_webhook_delivery', "
+                    "'post_status' => array( 'swh_queued', 'swh_sending', 'swh_delivered', 'swh_failed' ), "
+                    "'numberposts' => -1, 'fields' => 'ids', 'meta_query' => array( "
+                    "array( 'key' => '_swh_webhook_subscription_id', 'value' => '" + sub_id + "' ), "
+                    "array( 'key' => '_swh_webhook_event', 'value' => 'ticket.closed' ) ) ) ) );"
                 )
-                outcome[label] = (resp.status_code, resp.json() if resp.content else {})
-            except (requests.RequestException, ValueError) as exc:
-                outcome[label] = (0, {"error": type(exc).__name__})
-
-        threads = [threading.Thread(target=_patch, args=("a", "Low")),
-                   threading.Thread(target=_patch, args=("b", "High"))]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        statuses = sorted(code for code, _ in outcome.values())
-        check("77 rest crud: two parallel PATCHes with one expected_version → one 200, one 409",
-              statuses == [200, 409], f"got {statuses!r}: {outcome!r}")
-        winner = next((lbl for lbl, (code, _) in outcome.items() if code == 200), None)
-        won_priority = {"a": "Low", "b": "High"}.get(winner or "")
-        r = api_request(page, "GET", f"/tickets/{tid}", key=read_key["plaintext"])
-        final = r.json() if r.status == 200 else {}
-        check("77 rest crud: the final ticket is the 200 request's, and the version rose once",
-              final.get("priority") == won_priority and final.get("version") == v_race + 1,
-              f"got priority={final.get('priority')!r} version={final.get('version')!r}; "
-              f"winner priority={won_priority!r}, version was {v_race!r}")
+                deliveries = _php_eval(count_php).strip()
+                check("77 rest crud: closing the ticket stores exactly one ticket.closed delivery",
+                      deliveries == "1", f"got {deliveries!r}")
+            finally:
+                _php_eval("\\SWH\\Webhooks\\Subscriptions::delete( '" + sub_id + "' );")
+                api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"], body={"status": "In Progress"})
+        else:
+            check("77 rest crud: test webhook subscription created", False, f"got {sub_id!r}")
 
     screenshot(page, "77_rest_tickets_crud")
 

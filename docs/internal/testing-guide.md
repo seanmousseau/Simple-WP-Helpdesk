@@ -37,6 +37,17 @@ If a change touches both logic and UX, both layers get tests.
 
 New Playwright sections continue from the next available number (currently 87). Add the section to the taxonomy table below.
 
+### Race recipe: ticket versions (v4.2.3)
+
+`tests/Integration/Concurrency/TicketTransactionRaceTest.php` is the pattern for proving a claim-then-write path:
+
+- **Pairs loop.** `run_pair()` with two public static sides and a `$reset` that puts the ticket back and stores the version to claim (here in the `swh_race_expected` option, because both sides get the same JSON args). 50 pairs, because 4.2.2's deadlock showed in about 29 % of pairs: a 50-pair run misses it with probability near 4 x 10^-8. Assert in every pair: exactly one `won`, no error entry (1213 and 1205 come back as one), and the stored field is the winner's.
+- **Reader.** `connection( 'reader' )` reads version and field in one statement. `interleave()` fires it just before the field UPDATE, when the claim is open: it must see the old version and the old field. A listener on a deferred hook reads the same way after the COMMIT.
+- **Prove the test tests something.** Run the in-process tests once with `add_filter( 'swh_ticket_write_transactions', '__return_false' )` (the 4.2.2 path); they must fail. The deferred-hook test needs a mutation instead (make `TicketTransaction::defer()` run at once), because the filter-off path also defers hooks.
+- **DB matrix.** The `integration` CI job runs the suite on MySQL 8.0, MariaDB 10.6 and 11.4. A test that is true on only some servers checks `server_info()['vendor']` for that part of its assertions, never skips the whole test.
+- **MyISAM.** `use_myisam( $wpdb->postmeta )` then `delete_transient( TicketTransaction::TRANSIENT )`: the engine answer is cached.
+- **HTTP.** Playwright section 77 races 20 pairs over REST behind `threading.Barrier(2)` with a reader thread, and checks that closing the ticket stores exactly one `ticket.closed` delivery.
+
 ## Coverage matrix is the source of truth
 
 The five-layer test strategy and the full feature × layer matrix live in
