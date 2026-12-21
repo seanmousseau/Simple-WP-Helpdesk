@@ -68,12 +68,13 @@ swh_render_empty_state( string $title, string $desc, string $icon_svg_path, stri
 **JS build:** `simple-wp-helpdesk/assets/dist/toast.js` (+ `toast.asset.php`)
 **PHP enqueue helper:** `swh_enqueue_toast_script()` in `includes/helpers.php:853+`
 **Since:** v3.5.0 (CSS + inline `swhToast()`); rebuilt with `@wordpress/scripts` in v3.7.0 (legacy inline implementation removed — call `window.swhToast()` which is loaded via the built module).
-**Tokens consumed:** `--swh-space-lg`, `--swh-space-sm`, `--swh-space-md`, `--swh-color-surface`, `--swh-color-border`, `--swh-radius-md`, `--swh-radius-sm`, `--swh-shadow-md`, `--swh-z-toast`, `--swh-transition-normal`, `--swh-ease-out`, `--swh-color-success-accent`, `--swh-color-danger`, `--swh-color-primary`, `--swh-color-text`, `--swh-color-muted`, `--swh-color-focus`
+**Tokens consumed:** `--swh-space-lg`, `--swh-space-sm`, `--swh-space-md`, `--swh-color-surface`, `--swh-color-border`, `--swh-radius-md`, `--swh-radius-sm`, `--swh-shadow-md`, `--swh-z-toast`, `--swh-transition-normal`, `--swh-ease-out`, `--swh-color-success-accent`, `--swh-color-danger`, `--swh-color-warning-ui`, `--swh-color-primary`, `--swh-color-text`, `--swh-color-muted`, `--swh-color-focus`
 
 **Variants:**
 - `.swh-toast--success` — green left border
 - `.swh-toast--error` — red left border
 - `.swh-toast--info` — primary blue left border
+- `.swh-toast--warning` (4.2.3) — amber left border (`--swh-color-warning-ui`, `#b86e00`, defined in `swh-shared.css`); `swhToast()` keeps it for 8000 ms instead of 4000. Used for a success that carries a warning. Contrast is recorded in `accessibility.md`. The footer offset applies only on pages with `body.swh-helpdesk-admin`: there every toast sits `40px` higher (`bottom: calc( var( --swh-space-lg ) + 40px )`). The 40px is a fixed measurement of `#wpfooter` at 375 px and 1280 px, not read from the page, so a footer of another height (a plugin adding to it) is not tracked.
 - `.swh-toast--visible` — applied by JS to fade/slide the toast in
 
 **A11y notes:**
@@ -95,7 +96,7 @@ swh_render_empty_state( string $title, string $desc, string $icon_svg_path, stri
 **JS API (v3.7.0+):**
 
 ```js
-window.swhToast( 'Settings saved.', 'success' ); // 'success' | 'error' | 'info'
+window.swhToast( 'Settings saved.', 'success' ); // 'success' | 'error' | 'info' | 'warning'
 ```
 
 PHP-side, enqueue the script through `swh_enqueue_toast_script()` — it

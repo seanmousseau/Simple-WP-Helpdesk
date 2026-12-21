@@ -26,6 +26,7 @@ starting from the next release after 1.8.
 - A second rating of a closed ticket is refused (HTTP 409) and the portal shows the stored rating ("Your rating: N of 5"). The Reports CSAT tile no longer counts a ticket that was merged into another.
 - Report change chips now show green or red (with an arrow and hidden text) for open backlog, resolution time and first-response time; "(30d)" labels removed.
 - The ticket status, closed, reopened and assigned hooks now fire after a versioned change is fully stored, so listeners see all of it. New filter `swh_ticket_write_transactions` turns the transaction off (#630).
+- Saving a webhook with a new URL resets its failure count (#630).
 
 ### Fixed
 
@@ -49,6 +50,10 @@ starting from the next release after 1.8.
 - A ticket change made with a version number is now stored all at once on InnoDB databases: other readers never see the new version before the new fields, and a failed save leaves nothing half-written (#630).
 - A damaged ticket version, a version read error on a no-change save, two first saves of an old ticket at once, and a save racing another writer no longer give a permanent 409, a wrong 409, two winners or a missing version bump (#630).
 - A bulk action that hits a database error now says so for each ticket (#630).
+- Webhook saves no longer raise MySQL warning 1287; the stored-value compare uses CAST( … AS BINARY ) (#630).
+- A webhook paused while a delivery is in flight no longer counts or announces that delivery's failure, or sends it after a resume; after a URL edit, a failure from the old URL is not counted; damaged delivery rows are repaired without overwriting a pause (#630).
+- The resend message says when the copy has already failed or been delivered; a rate-limited resend sends Retry-After; the delivery log refreshes after Pause or Resume and shows a dash for a missing event (#593).
+- A warning after deleting a webhook is shown as a warning, long enough to read, and no longer covers the admin footer (#596).
 
 ### Internal
 

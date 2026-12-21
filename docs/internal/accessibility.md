@@ -151,6 +151,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A field error is shown under its field, tied with `aria-describedby`, marked `aria-invalid="true"`, and focus moves to the first invalid field. The error text never contains the URL.
 - [x] The form-level error uses `role="alert"`. It is shown first and its text set second.
 - [x] Results of save, test, pause, delete, new secret and threshold go to a polite live region (`#swh-webhooks-live`) as well as a toast.
+- [x] A success that carries warnings (a delete whose delivery log was not cleared) is a `swh-toast--warning` toast, shown for 8 s instead of 4 s and clear of `#wpfooter`. It is announced once, by the live region (the toast drops its own `role`). Contrast, measured 4.2.3: the toast text is 11.1:1 (light, `#333` on `#f0f0f1`) and 13.4:1 (classic dark and Midnight, `#f1f5f9` on `#1e293b`). The amber left border is `--swh-color-warning-ui` (`#b86e00`), a token of its own so the shared `--swh-color-warning` (`#d97706`, 2.8:1 on the light surface) is unchanged. Measured with the WCAG relative-luminance formula: 3.50:1 on `#f0f0f1`, 3.99:1 on `#fff` and 3.67:1 on `#1e293b`, so the 3px border meets 3:1 for UI parts everywhere; the message text still carries the meaning.
 - [x] While a request runs, every control in the section is disabled and the section has `aria-busy="true"`. When it ends, focus goes to a sensible control, not `<body>`.
 - [x] Status is a word plus a shape (solid circle, hollow circle, two bars, triangle); never colour alone.
 - [x] Row buttons carry the label of their webhook in `aria-label` ("Delete CRM"), and the visible text is part of it.
@@ -162,6 +163,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] The log is a real `<table>` with a screen-reader caption and `<th scope="col">` on every header. Empty cells hold a dash and a screen-reader word, not nothing.
 - [x] A delivery status is a word plus a shape (solid circle, triangle, hollow square, diamond); the error is plain text under it.
 - [x] Each load or resend gives one live-region message (the count, "No deliveries yet", the error, or the resend result). The panel itself is not a live region, so nothing is read twice.
+- [x] After Pause or Resume the open log reloads, and focus then returns to the toggled control (Pause after Resume, Resume after Pause), not to the page.
 - [x] A resend returns focus to the same Resend button; a failed load moves it to **Try again**; **Refresh** keeps it.
 - [x] A reload that gets no usable answer (not only a refused one) also moves focus to **Try again**. A resend whose answer is lost says the copy may already be queued and to check the log, reloads the log, and never resends by itself.
 - [x] When both clipboard routes fail, the secret dialog's live region (`#swh-webhook-secret-live`) says to copy by hand, as well as the toast. The secret stays visible and selectable.

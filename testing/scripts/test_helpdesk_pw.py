@@ -7252,6 +7252,19 @@ def test_83_webhooks_crud(page: Page):
         check("83 crud: the log row says Test event and delivered",
               log_rows.count() == 1 and "test" in log_rows.first.inner_text().lower()
               and "delivered" in log_rows.first.inner_text().lower(), log_rows.first.inner_text() if log_rows.count() else "")
+        # #593: a delivery whose stored event is empty shows a dash, not an empty <code>.
+        ping_post = (wh.deliveries(wpcli, sub_id) or [{}])[0].get("id", 0)
+        wpcli(f"post meta update {ping_post} _swh_webhook_event ''")
+        page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-refresh").click()
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "(id) => { const c = document.querySelector('#swh-webhook-detail-' + id + ' .swh-webhook-log-event'); "
+                "return !!c && !!c.querySelector('.swh-webhook-log-none'); }",
+                arg=sub_id, timeout=10000)
+        event_cell = page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-event").first
+        check("83 crud: an empty stored event renders no <code>", event_cell.locator("code").count() == 0)
+        check("83 crud: an empty stored event shows the dash", event_cell.locator(".swh-webhook-log-none").count() == 1)
+        wpcli(f"post meta update {ping_post} _swh_webhook_event ping")
         # #599: a reload that gets no usable answer (HTTP 200, not JSON) leaves focus on Try again, not <body>.
         def _bad_log(route):
             if "swh_webhook_log" in (route.request.post_data or ""):
@@ -7325,9 +7338,51 @@ def test_83_webhooks_crud(page: Page):
               _wh_item(page, label2).count() == 1 and wh.subscription_state(wpcli, sub_id) is not None)
         _wh_item(page, label2).locator(".swh-webhook-delete").click()
         page.wait_for_selector("#swh-webhook-confirm-modal:not([hidden])", timeout=5000)
+        # 9.9 (#596): the delete answer carries the log_not_cleared warning. It is a warning toast,
+        # still on screen after 5 s, and clear of the admin footer at 375 px and 1280 px.
+        def _with_log_warning(route):
+            resp = route.fetch()
+            body = resp.json()
+            if isinstance(body, dict) and isinstance(body.get("data"), dict):
+                body["data"]["warnings"] = [{"code": "log_not_cleared", "message": "CLAUDE-TEST-log-not-cleared"}]
+            route.fulfill(response=resp, json=body)
+        page.route("**/admin-ajax.php", lambda route: _with_log_warning(route)
+                   if "swh_webhook_delete" in (route.request.post_data or "") else route.continue_())
         page.click("#swh-webhook-confirm-ok")
         page.wait_for_selector(f"#swh-webhook-item-{sub_id}", state="detached", timeout=15000)
+        page.unroute("**/admin-ajax.php")
         check("83 crud: confirming removes the row", _wh_item(page, label2).count() == 0)
+        any_toast = page.locator(".swh-toast", has_text="CLAUDE-TEST-log-not-cleared")
+        with suppress(PlaywrightTimeoutError):
+            any_toast.first.wait_for(state="attached", timeout=5000)
+        kinds = page.evaluate("""() => Array.from(document.querySelectorAll('.swh-toast')).map(t => t.className)""")
+        warn = page.locator(".swh-toast.swh-toast--warning.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared")
+        check("83 crud: a delete warning is a warning toast", warn.count() == 1, str(kinds))
+        check("83 crud: a delete warning is not an error toast",
+              page.locator(".swh-toast--error", has_text="CLAUDE-TEST-log-not-cleared").count() == 0, str(kinds))
+
+        def _toast_clear_of_footer(tag: str) -> bool:
+            if warn.count() == 0:
+                return False
+            # The footer is at the end of the page: scroll there, where a fixed toast can cover it.
+            page.evaluate("window.scrollTo( 0, document.documentElement.scrollHeight )")
+            page.wait_for_timeout(200)
+            box = warn.first.bounding_box()
+            foot = page.locator("#wpfooter").bounding_box()
+            if not box or not foot:
+                return False
+            overlap = not (box["y"] + box["height"] <= foot["y"] or foot["y"] + foot["height"] <= box["y"]
+                           or box["x"] + box["width"] <= foot["x"] or foot["x"] + foot["width"] <= box["x"])
+            print(f"      [{tag}] toast y={box['y']:.0f}..{box['y'] + box['height']:.0f} "
+                  f"footer y={foot['y']:.0f}..{foot['y'] + foot['height']:.0f}")
+            return not overlap
+        page.set_viewport_size({"width": 1280, "height": 800})
+        check("83 crud: the warning toast does not overlap #wpfooter at 1280 px", _toast_clear_of_footer("1280"))
+        page.wait_for_timeout(5000)
+        check("83 crud: the warning toast is still visible after 5 s", warn.count() == 1 and warn.first.is_visible())
+        page.set_viewport_size({"width": 375, "height": 800})
+        check("83 crud: the warning toast does not overlap #wpfooter at 375 px", warn.count() == 1 and _toast_clear_of_footer("375"))
+        page.set_viewport_size({"width": 1280, "height": 800})
         check("83 crud: delete is stored", wh.subscription_state(wpcli, sub_id) is None)
         check("83 crud: delete also removes the webhook's deliveries", wh.count_delivery_posts(wpcli, sub_id) == 0)
         screenshot(page, "83_webhooks_crud")
@@ -7674,6 +7729,30 @@ def test_85_webhooks_retry(page: Page):
         check("85 retry: a lost resend answer sent one request, not an automatic second one", sent["n"] == 1, str(sent["n"]))
         check("85 retry: the log was reloaded after the lost answer",
               page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row").count() >= 1)
+        # ── #593: Pause and Resume refresh an open log ───────────────────
+        # The last resend left a queued copy in the open log. Pausing fails it, and the log must say so without Refresh.
+        check("85 retry: setup: the open log shows a queued copy",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row--queued").count() >= 1)
+        page.locator(f"#swh-webhook-item-{sub_id} .swh-webhook-pause").click()
+        try:
+            page.wait_for_function(
+                "(id) => !document.querySelector('#swh-webhook-detail-' + id + ' .swh-webhook-log-row--queued')",
+                arg=sub_id, timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        log_text = page.locator(f"#swh-webhook-detail-{sub_id}").inner_text().lower()
+        check("85 retry: Pause turns the queued copy into Failed in the open log, without Refresh",
+              page.locator(f"#swh-webhook-detail-{sub_id} .swh-webhook-log-row--queued").count() == 0
+              and "paused" in log_text, log_text[:200])
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-resume", timeout=15000)
+        page.locator(f"#swh-webhook-item-{sub_id} .swh-webhook-resume").click()
+        page.wait_for_selector(f"#swh-webhook-item-{sub_id} .swh-webhook-pause", timeout=15000)
+        with suppress(PlaywrightTimeoutError):
+            page.wait_for_function(
+                "() => document.activeElement && document.activeElement.classList.contains('swh-webhook-pause')",
+                timeout=5000)
+        check("85 retry: after Resume and the log reload, focus is on Pause",
+              page.evaluate("!!document.activeElement && document.activeElement.classList.contains('swh-webhook-pause')"))
         screenshot(page, "85_webhooks_retry")
     finally:
         try:

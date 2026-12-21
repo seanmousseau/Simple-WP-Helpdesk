@@ -216,7 +216,7 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 | Field | Description |
 |---|---|
 | **Label** | A name for you, 1 to 60 characters. |
-| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. |
+| **Target URL** | Must start with `https://` and point to a public address. A private or loopback address is refused. If the host name cannot be found right now, the webhook is still saved, with a warning. Saving a new URL resets the failure count. An auto-pause stays until you resume. |
 | **Events** | One or more of: ticket created, reply added, status changed, ticket assigned, ticket closed, ticket reopened, SLA breached, satisfaction rating submitted. |
 | **Send events to this webhook** | Untick to keep the webhook saved but paused. |
 
@@ -249,7 +249,7 @@ Full setup instructions, payload format, response codes, and troubleshooting: **
 
 The log never shows the body of an event, its headers or your secret.
 
-**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so.
+**Resend.** **Resend** queues a copy of a finished delivery, with the same body and a new delivery ID. It is not sent at once: the next scheduled run sends it, within about a minute. You can resend 10 deliveries a minute. A delivery that is queued or being sent has no Resend button, because resending it would deliver it twice. Test events cannot be resent; use **Test**. A paused webhook cannot resend; resume it first. If the queue for the webhook is full, the copy is refused and the message says so. If the copy has already failed, the message says so.
 
 **Delete** removes the webhook and its delivery log.
 

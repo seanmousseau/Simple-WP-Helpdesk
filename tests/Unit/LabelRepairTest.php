@@ -3,7 +3,7 @@
  * One-time repair of statuses and priorities that were stored as tokens (I7).
  *
  * The fake database applies the statements with MySQL's rules that matter here:
- * BINARY comparison is exact and case-sensitive. The SQL itself is also run once
+ * CAST( ... AS BINARY ) comparison is exact and case-sensitive. The SQL itself is also run once
  * against the real MySQL of the test stack (see the report).
  *
  * @package Simple_WP_Helpdesk
@@ -99,7 +99,7 @@ final class LabelRepairTest extends TestCase {
 				$this->last_error = '';
 				$q                = $this->quoted( $sql );
 				$is_ticket        = fn( int $id ) => 'helpdesk_ticket' === ( $this->t->posts[ $id ] ?? '' );
-				if ( str_starts_with( $sql, 'SELECT DISTINCT BINARY' ) ) {
+				if ( str_starts_with( $sql, 'SELECT DISTINCT CAST( m.meta_value AS BINARY )' ) ) {
 					$key = $q[ count( $q ) - 1 ];
 					foreach ( $this->t->rows as $r ) {
 						if ( $r[1] === $key && $is_ticket( $r[0] ) ) {

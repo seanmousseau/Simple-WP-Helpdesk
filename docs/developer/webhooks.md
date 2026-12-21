@@ -1138,7 +1138,7 @@ The test event. `data` is not a ticket. `X-SWH-Event` is `ping`.
 
 **Redirects are not followed.** A 301 or 302 answer is final, and the delivery fails. Give the plugin the final URL.
 
-**Failing webhooks are paused.** After 20 failed deliveries in a row, by default, the plugin pauses the webhook and drops what was waiting. The limit can be changed in the settings. A test never counts. An admin resumes the webhook once the receiver works. Events stored before the resume are never sent after it. (If the plugin cannot read the time of the resume when it checks, it does not fail the delivery.)
+**Failing webhooks are paused.** After 20 failed deliveries in a row, by default, the plugin pauses the webhook and drops what was waiting. The limit can be changed in the settings. A test never counts. `swh_webhook_failed` reports one delivery, not the health of the endpoint: a later delivery can succeed. It does not fire for a delivery failed because its webhook was paused, including one paused while the request was in flight. An admin resumes the webhook once the receiver works. Events stored before the resume are never sent after it. (If the plugin cannot read the time of the resume when it checks, it does not fail the delivery.)
 
 **The site needs cron.** Deliveries are sent by WordPress cron, once a minute. WordPress cron runs only when somebody visits the site. On a quiet site, webhooks wait until the next visit, and with `DISABLE_WP_CRON` they are never sent. The site owner should add a system cron job:
 
@@ -1157,6 +1157,8 @@ See [Troubleshooting](../troubleshooting#outbound-webhooks-arrive-late-or-not-at
 - At most 1,000 deliveries wait across the site. Beyond that, a webhook that already has its equal share of them waiting (1,000 divided by the number of webhooks, at least 1) gets its new events stored as **failed** with the reason `queue_full`, and `swh_webhook_failed` fires. They are not sent and not retried; after the receiver works again, an admin can resend them from the log. Other webhooks keep queuing. This usually means that cron does not run or that your receiver is down.
 - A factory reset, and uninstalling with **Delete all Plugin Data when uninstalled**, delete every webhook and delivery. Deleting a ticket deletes its deliveries. If the site database fails while a delivery is stored or deleted, nothing is sent from a half-stored delivery, and a delivery of a deleted ticket that was left behind is deleted instead of sent. A factory reset or uninstall checks that every webhook option and delivery is gone: if some are left it stops and says so (the factory reset shows the "deletion stopped" notice; the uninstall keeps the plugin), and you run it again. When you delete a webhook and part of its delivery log cannot be removed, the webhook is deleted and the screen warns you; those entries stay until a factory reset. When you pause a webhook and some queued deliveries cannot be marked failed at once, it is paused and the next run (within a minute) fails them.
 - The plugin stores each delivery, with its body, in the site's database. It keeps the newest 100 finished deliveries of each webhook and deletes older ones. Deliveries that are still waiting are kept.
+
+**Changing the URL.** Saving a new URL resets the failure count. An auto-pause stays until you resume. A request that is still on its way to the old URL when you save is not counted, whatever it returns.
 
 ---
 
@@ -1191,6 +1193,14 @@ See [Troubleshooting](../troubleshooting#outbound-webhooks-arrive-late-or-not-at
 **Refusing valid requests with a 4xx.** A 4xx answer, other than 429, is final. If a bug in your receiver answers 400 or 404 for good requests, the deliveries fail, and the webhook can be auto-paused after 20 in a row. Answer 500 or 503 for your own temporary problems. After you fix the bug, the admin can resend the failed deliveries from the log.
 
 **Skipping HTTPS.** Always serve the receiver over HTTPS with a valid certificate. The plugin verifies the certificate on every attempt and does not accept a plain `http://` URL, except for a host that site code has allowed.
+
+---
+
+## Hosting notes
+
+With a read-replica plugin (HyperDB, LudicrousDB), a save right after another save can answer “Could not save the webhook”; saving again works. Send reads of `swh_webhook_*` options to the primary database to avoid it.
+
+With a persistent object cache (Redis, Memcached), the plugin reads the webhook list from the database whenever it decides something, so a cached copy never causes a delivery to a deleted or paused webhook.
 
 ---
 

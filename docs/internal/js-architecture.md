@@ -63,7 +63,7 @@ Current measurements (v4.0.6 build, gzipped):
 
 | Entrypoint | Size |
 |---|---|
-| `toast` | ~500 bytes (PoC, no externals) |
+| `toast` | ~530 bytes (no externals; 528 at 4.2.3, with the `warning` variant) |
 | `theme-violet` | small (CSS-only entrypoint, no JS imports) |
 | `views-settings` | a few KB |
 | `portal-v2` | low-double-digit KB |

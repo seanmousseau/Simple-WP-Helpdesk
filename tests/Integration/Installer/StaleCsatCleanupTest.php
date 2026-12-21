@@ -101,7 +101,7 @@ class StaleCsatCleanupTest extends DbTestCase {
 		delete_option( 'swh_csat_cleanup_v1' );
 		delete_option( 'swh_labels_repaired_v1' );
 		$open = $this->ticket( 'Open' );
-		$fail = static fn( $query ) => str_contains( (string) $query, 'DISTINCT BINARY m.meta_value' ) ? 'SELECT nope FROM swh_missing_table' : $query;
+		$fail = static fn( $query ) => str_contains( (string) $query, 'DISTINCT CAST( m.meta_value AS BINARY )' ) ? 'SELECT nope FROM swh_missing_table' : $query;
 		global $wpdb;
 		$quiet = $wpdb->suppress_errors( true );
 		add_filter( 'query', $fail, PHP_INT_MAX );

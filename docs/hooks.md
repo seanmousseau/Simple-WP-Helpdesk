@@ -376,7 +376,7 @@ add_action( 'swh_csat_submitted', function ( int $ticket_id, int $rating ) {
 
 *Since 4.2.0.*
 
-Fires when an outbound webhook delivery fails for good. It does not fire for test pings, or for deliveries failed because their webhook was paused.
+Fires when one outbound webhook delivery fails for good. It does not mean the endpoint is down or the webhook is paused: a later delivery to the same webhook can succeed, and a webhook is auto-paused separately, after the failure threshold. It does not fire for a delivery failed because its webhook was paused, including one paused while the request was in flight. It does not fire for test pings.
 
 ```php
 add_action( 'swh_webhook_failed', function ( string $delivery_id, string $subscription_id, string $event, string $reason ) {
