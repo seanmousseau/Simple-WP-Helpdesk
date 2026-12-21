@@ -1141,9 +1141,10 @@ final class Deliveries {
 		}
 		$prepared = $wpdb->prepare( $sql, ...$args ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
 		$rows     = $wpdb->query( $prepared ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
-		if ( false === $rows && self::deadlocked() ) {
+		if ( false === $rows && self::retryable() ) {
 			// The probe of NOT EXISTS takes shared next-key locks on the range under REPEATABLE READ, so two inserters
-			// for one delivery can wait on each other's insert (ERROR 1213, MySQL 8.0 in about two runs of three). The
+			// for one delivery can wait on each other's insert (ERROR 1213, MySQL 8.0 in about two runs of three); MariaDB 10.6 raises 1467, a failed auto-increment read, under the
+			// same concurrent INSERT ... SELECT, and the statement wrote nothing either. The
 			// server rolls this one statement back and nothing was written, so one more run is safe: it now sees the
 			// other's row and inserts nothing. That holds in autocommit only (never inside TicketTransaction::run(),
 			// where a 1213 rolls back the whole transaction). A second failure is reported and the callers leave the
@@ -1154,11 +1155,14 @@ final class Deliveries {
 		return false === $rows ? false : (int) $rows;
 	}
 
-	/** Whether the last statement was rolled back as a deadlock victim (ERROR 1213). Without a connection number: false. */
-	private static function deadlocked(): bool {
+	/**
+	 * Whether the last statement failed without writing anything and is safe to run again: a deadlock victim
+	 * (ERROR 1213) or, on MariaDB, a failed auto-increment read (ERROR 1467). Without a connection number: false.
+	 */
+	private static function retryable(): bool {
 		global $wpdb;
 		$link = $wpdb->dbh ?? null;
-		return is_object( $link ) && isset( $link->errno ) && 1213 === (int) $link->errno;
+		return is_object( $link ) && isset( $link->errno ) && in_array( (int) $link->errno, array( 1213, 1467 ), true );
 	}
 
 	/**

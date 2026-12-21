@@ -1439,6 +1439,40 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
 	}
 
+	public function test_a_failed_auto_increment_read_of_the_insert_is_run_once_more(): void {
+		$id    = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries = 0;
+		$this->db->fails = function ( string $sql ) use ( &$tries ): bool {
+			if ( ! str_starts_with( $sql, 'INSERT INTO wp_postmeta' ) ) {
+				return false;
+			}
+			++$tries;
+			$this->db->dbh = (object) array( 'errno' => 1 === $tries ? 1467 : 0 );
+			return 1 === $tries;
+		};
+
+		$this->assertTrue( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
+	public function test_a_second_failed_auto_increment_read_leaves_the_status_alone(): void {
+		$id              = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
+		$tries           = 0;
+		$this->db->dbh   = (object) array( 'errno' => 1467 );
+		$this->db->fails = function ( $sql ) use ( &$tries ): bool {
+			$insert = str_starts_with( $sql, 'INSERT INTO wp_postmeta' );
+			$tries += $insert ? 1 : 0;
+			return $insert;
+		};
+
+		$this->assertFalse( Deliveries::fail_paused( $id ) );
+
+		$this->assertSame( 2, $tries, 'One retry, no more.' );
+		$this->assertSame( array( 'swh_queued', null ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+	}
+
 	public function test_a_second_deadlock_leaves_the_status_alone(): void {
 		$id              = $this->seed_delivery( 'swh_queued', $this->sub['id'] );
 		$tries           = 0;
