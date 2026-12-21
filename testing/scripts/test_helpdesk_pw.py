@@ -6443,7 +6443,7 @@ def test_77_rest_tickets_crud(page: Page):
               r.status == 200, f"got {r.status}: {r.text()[:200]}")
 
         # ── Greek capitals ending in sigma (#593) ───────────────────────
-        original_priorities = wpcli("option get swh_ticket_priorities").strip()
+        original_priorities = wpcli("option get swh_ticket_priorities").strip()  # empty when the option is absent
         try:
             wpcli("option update swh_ticket_priorities 'Low, Medium, High, κλειστος'")
             r = api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
@@ -6457,6 +6457,8 @@ def test_77_rest_tickets_crud(page: Page):
         finally:
             if original_priorities:
                 wpcli(f"option update swh_ticket_priorities '{original_priorities}'")
+            else:
+                wpcli("option delete swh_ticket_priorities")
             api_request(page, "PATCH", f"/tickets/{tid}", key=write_key["plaintext"],
                         body={"priority": "Medium"})
 
