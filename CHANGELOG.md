@@ -38,6 +38,7 @@ starting from the next release after 1.8.
 - Routing no longer shows "No rules configured" beside a newly added rule.
 - The command palette window follows the dark admin colour schemes.
 - In the dark themes, small text meets 4.5:1 contrast: the ticket editor's Comments list, Categories terms and "Add Internal Note" box, the settings "Reset to default" and "Learn more" links, required asterisk, "requests / minute" and "Revoked" labels, and the portal "Allowed file types" hint.
+- In the dark themes, the ticket editor's status bar (word count, last edited), the Publish box links, the client email link and "Add Media" are readable, "Reset to default" meets 4.5:1 on the tinted email-template rows, and the inbox page header is a dark surface with dark, visibly checked row checkboxes (violet dark also fixes the bulk-bar "selected" count).
 - Replies longer than 64 KB (65,535 bytes) are refused with a clear message in the admin, the portal, the inbox drawer and REST; an over-long inbound email is saved shortened with a note.
 - Updating to 4.2.3 removes a satisfaction rating left on a ticket that was reopened before this version, so it can be rated again after its next close.
 - A closed ticket can be rated once; reopening it allows a new rating after the next close.

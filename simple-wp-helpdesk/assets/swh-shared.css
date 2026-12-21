@@ -143,7 +143,7 @@
 		--swh-color-text:           #f1f5f9;  /* slate-100: 16:1 on #0F172A */
 		--swh-color-text-secondary: #94a3b8;  /* slate-400: 4.6:1 on #1E293B */
 		--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
-		--swh-color-danger-text:   #f87171;  /* red-400: >= 4.5:1 on #1E293B and #0F172A */
+		--swh-color-danger-text:   #fca5a5;  /* red-300: >= 4.5:1 on #1E293B, #0F172A and the #1E3A5F tinted rows (red-400 was 4.16:1 there) */
 		--swh-color-primary:        #818cf8;  /* indigo-400: sufficient contrast on dark bg */
 		--swh-color-track:          #334155;
 	}
@@ -167,7 +167,7 @@
 	--swh-color-text:           #f1f5f9;
 	--swh-color-text-secondary: #94a3b8;
 	--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
-	--swh-color-danger-text:   #f87171;  /* red-400: >= 4.5:1 on #1E293B and #0F172A */
+	--swh-color-danger-text:   #fca5a5;  /* red-300: >= 4.5:1 on #1E293B, #0F172A and the #1E3A5F tinted rows (red-400 was 4.16:1 there) */
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
 	background:                 var( --swh-color-bg );
@@ -275,7 +275,7 @@ body.swh-helpdesk-admin.swh-admin-theme-dark {
 	--swh-color-text:           #f1f5f9;
 	--swh-color-text-secondary: #94a3b8;
 	--swh-color-muted:          #94a3b8;  /* slate-400: >= 4.5:1 on #1E293B and #0F172A (was slate-500, 3.1:1) */
-	--swh-color-danger-text:   #f87171;  /* red-400: >= 4.5:1 on #1E293B and #0F172A */
+	--swh-color-danger-text:   #fca5a5;  /* red-300: >= 4.5:1 on #1E293B, #0F172A and the #1E3A5F tinted rows (red-400 was 4.16:1 there) */
 	--swh-color-primary:        #818cf8;
 	--swh-color-track:          #334155;
 }
