@@ -2,7 +2,7 @@
 
 Major lane. **Breaking changes allowed.** Raises minimums (PHP 8.0, WP 6.0), introduces a new admin paradigm, and lays the integration foundation for everything downstream.
 
-Last updated: 2026-12-18
+Last updated: 2026-12-21
 
 ---
 
@@ -142,6 +142,18 @@ Theme: HMAC-SHA256 signed outbound webhooks consuming the v3.7 lifecycle action 
 ## v4.2.1 — Correctness Patch
 
 Shipped 2026-12-18. Fixes only; no new features and no data-shape changes beyond the `_swh_retention_retry_after` and `swh_settings_version` keys. Plan: `archive/plan_v4.2.1.md`. Issues: #580, #581, #582, #583, #586, #588, #589, #599. Issues for 4.2.2 are unchanged.
+
+---
+
+## v4.2.2 — Concurrency & Security
+
+Shipped 2026-12-18. Atomic ticket versions (#590), compare-and-set webhook writes (#587, #623), random upload name suffixes (#619), and the open code-scanning and Dependabot alerts cleared (#622). Plan: `archive/plan_v4.2.2.md`.
+
+---
+
+## v4.2.3 — Polish
+
+Ready for release (flipped to shipped after the tag). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite. Plan: `plan_v4.2.3.md`. Issues: #593, #596, #597, #630, #632 (plus PRs #603 and #544). Playwright sections 90–99.
 
 ---
 

@@ -77,6 +77,8 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 | `make e2e` | Playwright against an existing stack (`WP_MODE=docker` or SSH vars). |
 | `make js-build` | Build `simple-wp-helpdesk/assets/dist/` from `assets/src/` via `@wordpress/scripts`. |
 | `make bench` | Perf baseline against the Docker stack (`COUNT=N`, default 100). |
+| `make phpunit-isolated` | Every unit test file in its own process; catches a test that relies on another file having loaded its functions. CI runs it on the PHP 8.2 leg. |
+| `make matrix-lint` | Summarise `docs/internal/test-coverage-matrix.md`. |
 | `make phpcs` / `phpstan` / `phpunit` / `semgrep` | Individual gates. |
 | `vendor/bin/phpcbf && make phpcs` | Auto-fix style then re-check. |
 

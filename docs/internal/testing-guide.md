@@ -35,7 +35,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 
 If a change touches both logic and UX, both layers get tests.
 
-New Playwright sections continue from the next available number (currently 87). Add the section to the taxonomy table below.
+New Playwright sections continue from the next available number (currently 99, so the next is 100). Add the section to the taxonomy table below.
 
 ### Race recipe: ticket versions (v4.2.3)
 
