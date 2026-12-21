@@ -797,6 +797,38 @@ final class Deliveries {
 	}
 
 	/**
+	 * Mark every in-flight delivery of a subscription (not a ping) as paused.
+	 *
+	 * Each mark is a conditional write limited to rows that are still `swh_sending`, so it neither overwrites a
+	 * result another process stored after the status moved, nor adds a second error row: a row that has none
+	 * gets one through the insert-if-absent.
+	 *
+	 * @param string $subscription_id Subscription ID.
+	 * @return bool False after a database error (the list or a mark could not be read or written).
+	 */
+	public static function mark_sending_paused( string $subscription_id ): bool {
+		global $wpdb;
+		$sending = self::ids_for_subscription( $subscription_id, array( self::SENDING ) );
+		if ( null === $sending ) {
+			return false;
+		}
+		$ok = true;
+		foreach ( $sending as $id ) {
+			self::forget( $id );
+			if ( Payload::PING === self::meta_string( $id, self::META_EVENT ) ) {
+				continue;
+			}
+			$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND meta_value <> %s AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::PAUSED, self::SENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+			self::forget( $id );
+			$added = self::insert_meta_if_absent( $id, self::META_ERROR, self::PAUSED, self::SENDING );
+			if ( false === $written || false === $added ) {
+				$ok = false;
+			}
+		}
+		return $ok;
+	}
+
+	/**
 	 * Make sure that nothing stored for a subscription so far is sent later.
 	 *
 	 * For a subscription about to be enabled again. A crash may have left deliveries behind:
@@ -809,15 +841,8 @@ final class Deliveries {
 	 */
 	public static function abandon( string $subscription_id ): bool {
 		global $wpdb;
-		$sending = self::ids_for_subscription( $subscription_id, array( self::SENDING ) );
-		if ( null === $sending ) {
+		if ( ! self::mark_sending_paused( $subscription_id ) ) {
 			return false;
-		}
-		foreach ( $sending as $id ) {
-			self::forget( $id );
-			if ( Payload::PING !== self::meta_string( $id, self::META_EVENT ) ) {
-				update_post_meta( $id, self::META_ERROR, self::PAUSED );
-			}
 		}
 		if ( ! self::fail_queued( $subscription_id, self::PAUSED ) ) {
 			return false;
@@ -843,10 +868,18 @@ final class Deliveries {
 		return is_numeric( $left ) && 0 === (int) $left;
 	}
 
-	/** Whether {@see abandon()} marked this delivery. Read past this process's caches. */
+	/**
+	 * Whether {@see abandon()} or a pause marked this delivery. A fresh read of the database.
+	 *
+	 * Matches {@see not_paused_sql()}: any error row holding the pause code counts, whatever other rows exist.
+	 * The safe side when the read fails is "not abandoned": the failure is not taken for a pause, and the caller
+	 * then decides on the delivery's own result. A failed read can therefore never silence a real endpoint failure.
+	 */
 	public static function is_abandoned( int $id ): bool {
+		global $wpdb;
 		self::forget( $id );
-		return self::PAUSED === self::meta_string( $id, self::META_ERROR );
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s )", $id, self::META_ERROR, self::PAUSED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+		return '' === $wpdb->last_error && null !== $found && 1 === (int) $found;
 	}
 
 	/**

@@ -714,6 +714,44 @@ final class DeliveriesTest extends TestCase {
 		$this->assertSame( array( 0, array() ), array( Subscriptions::state( $this->sub['id'] )['failures'], $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 
+	public function test_is_abandoned_sees_a_pause_row_whichever_error_row_comes_first(): void {
+		$id = $this->enqueue();
+		$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'http_500' WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+		$this->db->pdo->exec( "INSERT INTO wp_postmeta ( post_id, meta_key, meta_value ) VALUES ( $id, '_swh_webhook_error', 'subscription_paused' )" );
+
+		$this->assertTrue( Deliveries::is_abandoned( $id ), 'Any error row holding the pause code counts, as not_paused_sql() reads it.' );
+	}
+
+	public function test_is_abandoned_is_false_when_the_read_fails(): void {
+		$id = $this->enqueue();
+		$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'subscription_paused' WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'SELECT EXISTS' );
+
+		$this->assertFalse( Deliveries::is_abandoned( $id ), 'A read that failed is never read as a pause.' );
+	}
+
+	public function test_a_pause_marks_the_delivery_in_flight_without_a_second_error_row(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->db->pdo->exec( "DELETE FROM wp_postmeta WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+
+		$this->assertTrue( Deliveries::mark_sending_paused( $this->sub['id'] ) );
+		$this->assertTrue( Deliveries::mark_sending_paused( $this->sub['id'] ) );
+
+		$rows = $this->db->pdo->query( "SELECT meta_value FROM wp_postmeta WHERE post_id = $id AND meta_key = '_swh_webhook_error'" )->fetchAll( \PDO::FETCH_COLUMN );
+		$this->assertSame( array( 'subscription_paused' ), $rows );
+	}
+
+	public function test_a_pause_mark_does_not_touch_a_delivery_that_already_left_sending(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$this->assertTrue( Deliveries::finish( $id, Deliveries::DELIVERED, array( 'code' => 200 ) ) );
+
+		Deliveries::mark_sending_paused( $this->sub['id'] );
+
+		$this->assertSame( '', $this->meta( $id, 'error' ) );
+	}
+
 	public function test_abandon_leaves_a_ping_alone(): void {
 		$id = Deliveries::open_ping( $this->sub, time(), array() );
 
@@ -725,9 +763,9 @@ final class DeliveriesTest extends TestCase {
 	public function test_abandon_reports_what_it_could_not_do(): void {
 		$id = $this->enqueue();
 		Deliveries::claim( $id );
-		$this->meta_write_fails = fn() => true;
+		$this->db->fails = fn( $sql ) => str_contains( $sql, 'UPDATE wp_postmeta' ) && str_contains( $sql, "'swh_sending'" );
 		$this->assertFalse( Deliveries::abandon( $this->sub['id'] ), 'The mark was not stored.' );
-		$this->meta_write_fails = null;
+		$this->db->fails = null;
 
 		$this->db->fails = fn( $sql ) => str_contains( $sql, 'INNER JOIN' );
 		$this->assertFalse( Deliveries::abandon( $this->sub['id'] ) );

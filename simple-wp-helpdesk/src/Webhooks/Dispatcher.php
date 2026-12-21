@@ -309,7 +309,9 @@ final class Dispatcher {
 		}
 		if ( ! $enabled ) {
 			// The pause stands even when a queued delivery could not be failed now: may_send() fails the rest on the next run.
-			self::$cleanup_complete = Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED );
+			// A request already in flight is marked too, so its failure is the pause's, not the endpoint's.
+			$marked                 = Deliveries::mark_sending_paused( $subscription_id );
+			self::$cleanup_complete = Deliveries::fail_queued( $subscription_id, Deliveries::PAUSED ) && $marked;
 		}
 		self::sync_schedule();
 		return true;

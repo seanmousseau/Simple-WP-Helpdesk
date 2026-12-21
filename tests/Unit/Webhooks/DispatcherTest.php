@@ -777,6 +777,22 @@ final class DispatcherTest extends TestCase {
 		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
 	}
 
+	/** A plain admin Pause, not only a resume, covers the delivery that is in flight. */
+	public function test_an_admin_pause_while_the_last_attempt_is_in_flight_is_not_counted_and_not_announced(): void {
+		$id = $this->enqueue();
+		$this->write_meta( $id, '_swh_webhook_attempts', (string) ( Deliveries::MAX_ATTEMPTS - 1 ) );
+		$this->http->response = function (): array {
+			Dispatcher::set_enabled( $this->sub['id'], false );
+			return array( 'response' => array( 'code' => 500 ) );
+		};
+
+		Dispatcher::run();
+
+		$this->assertCount( 1, $this->http->sent );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->result_of( $id )[2] ) );
+		$this->assertSame( array( 0, array() ), array( $this->failures(), $this->bus->calls_to( 'swh_webhook_failed' ) ) );
+	}
+
 	public function test_subscription_deleted_right_after_the_claim_is_not_sent_to(): void {
 		$id = $this->enqueue();
 		$this->after_claim( fn() => $this->delete_elsewhere( $this->sub ) );

@@ -369,6 +369,7 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( 0, $state['failures'], 'The old failure is not counted, though the threshold is 1.' );
 	}
 
+	/** About record_failure()'s own auto-pause decision. The delivery in flight at an admin pause is covered by Dispatcher::set_enabled(); see DispatcherTest. */
 	public function test_a_failure_recorded_just_after_an_admin_pause_does_not_auto_pause(): void {
 		$id = $this->make()['subscription']['id'];
 		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
