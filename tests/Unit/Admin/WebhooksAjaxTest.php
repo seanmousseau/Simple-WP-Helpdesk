@@ -985,6 +985,18 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( 'nonce123', $data['nonce'] );
 	}
 
+	public function test_the_list_shows_a_duplicate_id_once(): void {
+		$this->stub_render_functions();
+		$first = $this->store->options['swh_webhook_subscriptions'][0];
+		$copy  = array_merge( $first, array( 'label' => 'Copy' ) );
+		$this->store->seed( 'swh_webhook_subscriptions', array( $first, $copy ) );
+
+		$data = swh_webhooks_script_data();
+
+		$this->assertSame( array( $first['id'] ), array_column( $data['rows'], 'id' ) );
+		$this->assertSame( array( $first['label'] ), array_column( $data['rows'], 'label' ) );
+	}
+
 	public function test_rendered_section_has_stable_ids_modals_and_an_empty_state(): void {
 		$this->stub_render_functions();
 		ob_start();

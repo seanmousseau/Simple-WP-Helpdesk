@@ -190,6 +190,10 @@ A delivery that fails for good counts once toward auto-pause, however many attem
 | A ticket was deleted but its deliveries were left behind | `Dispatcher` deletes them instead of sending them. | A ticket that cannot be read leaves its deliveries queued for the next run. |
 | The resume time of a webhook cannot be read (4.2.3, #630) | `Subscriptions::resumed_at()` returns null and `Deliveries::predates_resume()` returns null, not "never resumed". `Dispatcher::process()` returns without sending, and `Deliveries::add_to_queue()` leaves the delivery queued; nothing is failed on a guess. | The next run reads it again: a delivery stored before the last resume then fails as `subscription_paused`, any other is sent. |
 
+**Failure counting (4.2.3):** `Subscriptions::record_failure()` reads the subscription (`enabled`, URL) and the pause threshold inside its compare-and-set callback, so a retry decides on what is stored now: a failure that lands just after an admin pause is counted but does not auto-pause. The callback only reads, apart from setting the pause flag it returns.
+
+**Hosting note (read replicas, 4.2.3):** With a read-replica plugin (HyperDB, LudicrousDB), a save right after another save can answer “Could not save the webhook”; saving again works. Send reads of `swh_webhook_*` options to the primary database to avoid it.
+
 **Not sent by this job:** test pings. `Dispatcher::ping()` sends them at once and stores them as already being sent, so cron cannot pick them up.
 
 ---

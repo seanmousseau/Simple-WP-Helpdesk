@@ -348,6 +348,74 @@ final class SubscriptionsTest extends TestCase {
 		$this->assertSame( array( 0, 1 ), array( $state['failures'], $state['url_epoch'] ), 'The old result is not counted.' );
 	}
 
+	public function test_a_failure_recorded_just_after_an_admin_pause_does_not_auto_pause(): void {
+		$id = $this->make()['subscription']['id'];
+		$this->store->seed( 'swh_webhook_pause_threshold', 1 );
+		$fired = false;
+		// The first read of the state inside record_failure(): the admin pauses the webhook right then.
+		$this->store->before_get = function ( string $key ) use ( &$fired, $id ): void {
+			if ( ! $fired && 'swh_webhook_state_' . $id === $key ) {
+				$fired = true;
+				Subscriptions::update( $id, array( 'enabled' => false ) );
+			}
+		};
+
+		$paused = Subscriptions::record_failure( $id );
+
+		$this->assertTrue( $fired, 'Setup: the admin pause ran inside the failure.' );
+		$state = Subscriptions::state( $id );
+		$this->assertFalse( $paused );
+		$this->assertFalse( $state['auto_paused'] );
+		$this->assertSame( 1, $state['failures'], 'The failure is still counted.' );
+	}
+
+	/** @return array<string, mixed> */
+	private function raw_entry( string $id, string $label ): array {
+		return array(
+			'id'         => $id,
+			'label'      => $label,
+			'target_url' => self::URL,
+			'secret'     => 'swhs_' . str_repeat( 'A', 40 ),
+			'events'     => array( 'ticket.created' ),
+			'enabled'    => true,
+			'created_at' => 1700000000,
+		);
+	}
+
+	public function test_a_stored_list_with_one_id_twice_loads_one_entry_the_first(): void {
+		$id = '11111111-2222-4333-8444-555555555555';
+		$this->store->seed( 'swh_webhook_subscriptions', array( $this->raw_entry( $id, 'First' ), $this->raw_entry( $id, 'Second' ) ) );
+
+		$all = Subscriptions::all( true );
+
+		$this->assertSame( array( 'First' ), array_column( $all, 'label' ) );
+		$this->assertSame( 'First', Subscriptions::find( $id, true )['label'] ?? null );
+	}
+
+	public function test_the_same_id_in_different_case_counts_as_the_same(): void {
+		$id = '11111111-2222-4333-8444-5555555555aa';
+		$this->store->seed( 'swh_webhook_subscriptions', array( $this->raw_entry( strtoupper( $id ), 'Upper' ), $this->raw_entry( $id, 'Lower' ) ) );
+
+		$all = Subscriptions::all( true );
+
+		$this->assertSame( array( 'Upper' ), array_column( $all, 'label' ) );
+		$this->assertSame( array( $id ), array_column( $all, 'id' ) );
+	}
+
+	public function test_delete_removes_every_entry_with_the_id(): void {
+		$id    = '11111111-2222-4333-8444-5555555555aa';
+		$other = '99999999-2222-4333-8444-555555555555';
+		$this->store->seed(
+			'swh_webhook_subscriptions',
+			array( $this->raw_entry( $id, 'First' ), $this->raw_entry( $other, 'Other' ), $this->raw_entry( strtoupper( $id ), 'Second' ) )
+		);
+
+		$this->assertTrue( Subscriptions::delete( $id ) );
+
+		$this->assertNull( Subscriptions::find( $id, true ), 'No second copy takes the first one\'s place.' );
+		$this->assertSame( array( 'Other' ), array_column( Subscriptions::all( true ), 'label' ) );
+	}
+
 	// ---- Storage robustness ------------------------------------------------
 
 	public function test_both_options_are_created_without_autoload(): void {

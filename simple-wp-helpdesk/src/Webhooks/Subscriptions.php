@@ -54,7 +54,11 @@ use function wp_cache_set;
  *
  * **Damaged data.** Options may be missing, corrupt or the wrong type. Reads
  * return only well-formed entries and never throw. Writes touch only the entry
- * they target and keep a malformed entry as it is.
+ * they target and keep a malformed entry as it is. An id stored twice (ids are compared
+ * lower-cased) is one webhook: reads keep the first entry, and {@see delete()} removes every one.
+ *
+ * **Cache.** With a persistent object cache, a list read without `$fresh` can be stale until the
+ * next write. Every decision (sending, pausing, counting a failure) reads fresh.
  *
  * @phpstan-type Subscription array{id: string, label: string, target_url: string, secret: string, events: list<string>, enabled: bool, created_at: int}
  * @phpstan-type State array{last_delivery_at: int, failures: int, auto_paused: bool, ever_delivered: bool, resumed_at: int, url_epoch: int}
@@ -108,11 +112,14 @@ final class Subscriptions {
 	 * @return list<Subscription>
 	 */
 	private static function load( bool $fresh ): array {
-		$out = array();
+		$out  = array();
+		$seen = array();
 		foreach ( self::raw( $fresh ) as $entry ) {
 			$sub = self::normalise( $entry );
-			if ( null !== $sub ) {
-				$out[] = $sub;
+			// An id stored twice (a hand-edited or merged option) is one webhook: the first entry wins.
+			if ( null !== $sub && ! isset( $seen[ $sub['id'] ] ) ) {
+				$seen[ $sub['id'] ] = true;
+				$out[]              = $sub;
 			}
 		}
 		return $out;
@@ -365,15 +372,15 @@ final class Subscriptions {
 		$saved = self::mutate(
 			static function ( array $raw ) use ( $id, &$found ): ?array {
 				$found = false;
+				// Every entry with the id goes, so a duplicate cannot show up again once the first is gone.
 				foreach ( $raw as $key => $entry ) {
 					$sub = self::normalise( $entry );
 					if ( null !== $sub && $sub['id'] === $id ) {
 						unset( $raw[ $key ] );
 						$found = true;
-						return array_values( $raw );
 					}
 				}
-				return null;
+				return $found ? array_values( $raw ) : null;
 			}
 		);
 		// Keep the state when the list could not be saved: the subscription still exists.
@@ -518,23 +525,21 @@ final class Subscriptions {
 	 * @return bool True only when this failure auto-paused the subscription.
 	 */
 	public static function record_failure( string $id, ?string $url = null ): bool {
-		$sub = self::locate( $id, true );
-		if ( null === $sub ) {
-			return false;
-		}
-		$threshold = self::pause_threshold();
-		$pause     = false;
-		// The count and the pause are one write, decided on the state as stored at that moment.
+		$pause = false;
+		// The count and the pause are one write. Everything the decision needs (the subscription, its URL
+		// and enabled flag, the threshold) is read inside the callback, so a retry decides on what is stored
+		// now. The callback runs again on every lost try: it only reads, and sets `$pause`.
 		$stored = self::write_state(
 			$id,
-			static function ( array $raw ) use ( $sub, $threshold, $id, $url, &$pause ): ?array {
+			static function ( array $raw ) use ( $id, $url, &$pause ): ?array {
 				$pause = false;
-				if ( ! self::still_sent_to( $id, $url ) ) {
+				$sub   = self::locate( $id, true );
+				if ( null === $sub || ( null !== $url && $sub['target_url'] !== $url ) ) {
 					return null;
 				}
 				$state = self::normalise_state( $raw );
 				++$state['failures'];
-				$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= $threshold;
+				$pause = $sub['enabled'] && ! $state['auto_paused'] && $state['failures'] >= self::pause_threshold();
 				if ( $pause ) {
 					$state['auto_paused'] = true;
 				}

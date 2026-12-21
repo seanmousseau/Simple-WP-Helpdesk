@@ -138,6 +138,8 @@ If cron works and webhooks still do not arrive:
 - **The webhook was paused.** After 20 failed deliveries in a row the plugin pauses a webhook and drops what it had queued. Enable it again once the receiver works.
 - **The queue is full.** When 1,000 deliveries are waiting, a webhook that has its equal share of them queued gets no more. Its new deliveries fail with `queue_full`. This usually means that cron does not run or that the receiver is down.
 
+**Saving a webhook answers “Could not save the webhook” right after another save.** With a read-replica plugin (HyperDB, LudicrousDB), a save right after another save can answer “Could not save the webhook”; saving again works. Send reads of `swh_webhook_*` options to the primary database to avoid it.
+
 A delivery can arrive twice if the server crashes at the wrong moment. Use the `X-SWH-Delivery-ID` header to ignore repeats.
 
 If you write the receiving service, read [Receiving webhooks](developer/webhooks): it covers verifying the signature, the retry schedule, and the mistakes that make every signature fail.

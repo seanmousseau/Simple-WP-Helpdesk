@@ -1196,6 +1196,14 @@ See [Troubleshooting](../troubleshooting#outbound-webhooks-arrive-late-or-not-at
 
 ---
 
+## Hosting notes
+
+With a read-replica plugin (HyperDB, LudicrousDB), a save right after another save can answer “Could not save the webhook”; saving again works. Send reads of `swh_webhook_*` options to the primary database to avoid it.
+
+With a persistent object cache (Redis, Memcached), the plugin reads the webhook list from the database whenever it decides something, so a cached copy never causes a delivery to a deleted or paused webhook.
+
+---
+
 ## See also
 
 - [Configuration: Outbound webhooks](../configuration#outbound-webhooks): add a webhook, send a test, read the delivery log.
