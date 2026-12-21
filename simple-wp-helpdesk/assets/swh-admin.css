@@ -564,6 +564,12 @@ a.swh-kpi-card:focus-visible {
 .swh-toast--success { border-left: 3px solid var( --swh-color-success-accent ); }
 .swh-toast--error   { border-left: 3px solid var( --swh-color-danger ); }
 .swh-toast--info    { border-left: 3px solid var( --swh-color-primary ); }
+.swh-toast--warning { border-left: 3px solid var( --swh-color-warning ); }
+
+/* The WordPress admin footer sits in the bottom-right corner; keep a toast clear of it. */
+body.swh-helpdesk-admin .swh-toast {
+	bottom: calc( var( --swh-space-lg ) + 40px );
+}
 
 .swh-toast__message {
 	flex: 1;

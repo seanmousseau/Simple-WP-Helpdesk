@@ -189,14 +189,14 @@ Servers-side, irrelevant fields are still **read and stored** — they're just h
 Globally available on any page that loads `swh-admin.js`:
 
 ```js
-swhToast( message, type = 'success', duration = 4000 )
+swhToast( message, type = 'success', duration = 4000 /* 8000 for 'warning' */ )
 ```
 
 | Param | Type | Notes |
 |---|---|---|
 | `message` | string | Text to display |
-| `type` | `'success'` \| `'error'` \| `'info'` | Visual variant |
-| `duration` | number | ms; defaults to 4000 |
+| `type` | `'success'` \| `'error'` \| `'info'` \| `'warning'` | Visual variant. A success that carries warnings is shown as `'warning'`, not `'error'` (4.2.3) |
+| `duration` | number | ms; defaults to 4000, or 8000 for `'warning'` |
 
 Auto-dismisses, dismissable via the × button, slides in from bottom-right. Used for save confirmations, Send Test Email feedback, and reset operations.
 

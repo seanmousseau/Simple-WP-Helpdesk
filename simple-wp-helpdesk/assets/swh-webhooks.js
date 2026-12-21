@@ -223,6 +223,11 @@
 		toast( message, 'error' );
 	}
 
+	function notifyWarning( message ) {
+		announce( message );
+		toast( message, 'warning' );
+	}
+
 	/** The warnings of a success answer as one string, or ''. Plain text; it is never inserted as HTML. */
 	function warningText( data ) {
 		return ( ( data && data.warnings ) || [] ).map( function ( warning ) {
@@ -230,11 +235,11 @@
 		} ).join( ' ' );
 	}
 
-	/** A success with warnings is announced and shown as an error, so the warning is not missed. */
+	/** A success with warnings is announced and shown as a warning toast, so the warning is not missed. */
 	function notifyWithWarnings( message, data ) {
 		var extra = warningText( data );
 		if ( extra ) {
-			notifyError( message + ' ' + extra );
+			notifyWarning( message + ' ' + extra );
 		} else {
 			notifyOk( message );
 		}

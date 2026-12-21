@@ -151,6 +151,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A field error is shown under its field, tied with `aria-describedby`, marked `aria-invalid="true"`, and focus moves to the first invalid field. The error text never contains the URL.
 - [x] The form-level error uses `role="alert"`. It is shown first and its text set second.
 - [x] Results of save, test, pause, delete, new secret and threshold go to a polite live region (`#swh-webhooks-live`) as well as a toast.
+- [x] A success that carries warnings (a delete whose delivery log was not cleared) is a `swh-toast--warning` toast, shown for 8 s instead of 4 s and clear of `#wpfooter`. It is announced once, by the live region (the toast drops its own `role`). Contrast, measured 4.2.3: the toast text is 11.1:1 (light, `#333` on `#f0f0f1`) and 13.4:1 (classic dark and Midnight, `#f1f5f9` on `#1e293b`). The amber left border (`--swh-color-warning`, `#d97706`) is 4.6:1 on the dark surface and 2.8:1 on the light one; it is a redundant cue (the message text carries the meaning), so it is not held to 3:1.
 - [x] While a request runs, every control in the section is disabled and the section has `aria-busy="true"`. When it ends, focus goes to a sensible control, not `<body>`.
 - [x] Status is a word plus a shape (solid circle, hollow circle, two bars, triangle); never colour alone.
 - [x] Row buttons carry the label of their webhook in `aria-label` ("Delete CRM"), and the visible text is part of it.

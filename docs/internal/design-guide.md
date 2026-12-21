@@ -42,7 +42,7 @@ For PHP-rendered empty states, prefer the helper `swh_render_empty_state( $title
 
 ### Toasts
 
-Use `.swh-toast` via `window.swhToast( msg, type )` for transient feedback (`success`, `error`, `info`). The JS is enqueued via `swh_enqueue_toast_script()` (`includes/helpers.php:864-891`), built by `@wordpress/scripts` to `assets/dist/toast.js` with a generated `toast.asset.php` manifest driving deps and cache-busting.
+Use `.swh-toast` via `window.swhToast( msg, type )` for transient feedback (`success`, `error`, `info`, `warning`). Use `warning` when an action worked but something was left undone (a webhook deleted, its log not cleared); never `error`, which says the action failed. A warning stays 8 s. The JS is enqueued via `swh_enqueue_toast_script()` (`includes/helpers.php:864-891`), built by `@wordpress/scripts` to `assets/dist/toast.js` with a generated `toast.asset.php` manifest driving deps and cache-busting.
 
 ### Panel groups
 

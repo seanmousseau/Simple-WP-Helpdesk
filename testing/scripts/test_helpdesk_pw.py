@@ -7338,9 +7338,51 @@ def test_83_webhooks_crud(page: Page):
               _wh_item(page, label2).count() == 1 and wh.subscription_state(wpcli, sub_id) is not None)
         _wh_item(page, label2).locator(".swh-webhook-delete").click()
         page.wait_for_selector("#swh-webhook-confirm-modal:not([hidden])", timeout=5000)
+        # 9.9 (#596): the delete answer carries the log_not_cleared warning. It is a warning toast,
+        # still on screen after 5 s, and clear of the admin footer at 375 px and 1280 px.
+        def _with_log_warning(route):
+            resp = route.fetch()
+            body = resp.json()
+            if isinstance(body, dict) and isinstance(body.get("data"), dict):
+                body["data"]["warnings"] = [{"code": "log_not_cleared", "message": "CLAUDE-TEST-log-not-cleared"}]
+            route.fulfill(response=resp, json=body)
+        page.route("**/admin-ajax.php", lambda route: _with_log_warning(route)
+                   if "swh_webhook_delete" in (route.request.post_data or "") else route.continue_())
         page.click("#swh-webhook-confirm-ok")
         page.wait_for_selector(f"#swh-webhook-item-{sub_id}", state="detached", timeout=15000)
+        page.unroute("**/admin-ajax.php")
         check("83 crud: confirming removes the row", _wh_item(page, label2).count() == 0)
+        any_toast = page.locator(".swh-toast", has_text="CLAUDE-TEST-log-not-cleared")
+        with suppress(PlaywrightTimeoutError):
+            any_toast.first.wait_for(state="attached", timeout=5000)
+        kinds = page.evaluate("""() => Array.from(document.querySelectorAll('.swh-toast')).map(t => t.className)""")
+        warn = page.locator(".swh-toast.swh-toast--warning.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared")
+        check("83 crud: a delete warning is a warning toast", warn.count() == 1, str(kinds))
+        check("83 crud: a delete warning is not an error toast",
+              page.locator(".swh-toast--error", has_text="CLAUDE-TEST-log-not-cleared").count() == 0, str(kinds))
+
+        def _toast_clear_of_footer(tag: str) -> bool:
+            if warn.count() == 0:
+                return False
+            # The footer is at the end of the page: scroll there, where a fixed toast can cover it.
+            page.evaluate("window.scrollTo( 0, document.documentElement.scrollHeight )")
+            page.wait_for_timeout(200)
+            box = warn.first.bounding_box()
+            foot = page.locator("#wpfooter").bounding_box()
+            if not box or not foot:
+                return False
+            overlap = not (box["y"] + box["height"] <= foot["y"] or foot["y"] + foot["height"] <= box["y"]
+                           or box["x"] + box["width"] <= foot["x"] or foot["x"] + foot["width"] <= box["x"])
+            print(f"      [{tag}] toast y={box['y']:.0f}..{box['y'] + box['height']:.0f} "
+                  f"footer y={foot['y']:.0f}..{foot['y'] + foot['height']:.0f}")
+            return not overlap
+        page.set_viewport_size({"width": 1280, "height": 800})
+        check("83 crud: the warning toast does not overlap #wpfooter at 1280 px", _toast_clear_of_footer("1280"))
+        page.wait_for_timeout(5000)
+        check("83 crud: the warning toast is still visible after 5 s", warn.count() == 1 and warn.first.is_visible())
+        page.set_viewport_size({"width": 375, "height": 800})
+        check("83 crud: the warning toast does not overlap #wpfooter at 375 px", warn.count() == 1 and _toast_clear_of_footer("375"))
+        page.set_viewport_size({"width": 1280, "height": 800})
         check("83 crud: delete is stored", wh.subscription_state(wpcli, sub_id) is None)
         check("83 crud: delete also removes the webhook's deliveries", wh.count_delivery_posts(wpcli, sub_id) == 0)
         screenshot(page, "83_webhooks_crud")
