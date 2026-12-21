@@ -5,12 +5,14 @@ namespace SWH\Tests\Unit\Rest;
 
 use SWH\Rest\BulkController;
 use SWH\Rest\TicketController;
+use SWH\Tests\Support\PlainTicketWrites;
 use SWH\Tests\Support\ReplyPathHarness;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
 require_once dirname( __DIR__, 2 ) . '/Support/ReplyPathHarness.php';
+require_once dirname( __DIR__, 2 ) . '/Support/PlainTicketWrites.php';
 
 /**
  * The inbox drawer PATCH and the bulk tag action raise the ticket version once per
@@ -18,6 +20,7 @@ require_once dirname( __DIR__, 2 ) . '/Support/ReplyPathHarness.php';
  */
 final class DrawerPatchVersionTest extends TestCase {
 	use ReplyPathHarness;
+	use PlainTicketWrites;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
@@ -90,8 +93,7 @@ final class DrawerPatchVersionTest extends TestCase {
 
 	public function test_two_drawer_patches_with_the_same_expected_version_one_gets_409(): void {
 		$GLOBALS['wpdb']->before_query = function (): void {
-			$this->patch( array( 'priority' => 'Low' ) ); // The other request wins version 5.
-			\SWH\Concurrency\TicketVersion::forget_claims();
+			$this->as_another_request( fn() => $this->patch( array( 'priority' => 'Low' ) ) ); // The other request wins version 5.
 		};
 		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
 		$req->set_param( 'id', 42 );
@@ -135,6 +137,58 @@ final class DrawerPatchVersionTest extends TestCase {
 		ini_set( 'error_log', (string) $prev_log );
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'Medium', $this->post_meta[42]['_ticket_priority'] );
+	}
+
+	public function test_a_mark_read_only_patch_with_a_database_error_reading_the_version_is_a_500(): void {
+		$GLOBALS['wpdb']->fails = true;
+		$req                    = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'mark_read' => true ) );
+		$prev_log = ini_set( 'error_log', '/dev/null' );
+
+		$response = ( new TicketController() )->update_item( $req );
+
+		ini_set( 'error_log', (string) $prev_log );
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'version_unavailable', $response->get_data()['error'] );
+	}
+
+	/** A write that throws still ends the claim: the next unversioned write to the ticket raises the version again. */
+	public function test_the_claim_is_released_after_a_drawer_patch_even_when_the_write_throws(): void {
+		$this->set_terms_throws = new \LogicException( 'terms failed' );
+		$req                    = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'tags' => array( 'Billing' ) ) );
+
+		try {
+			( new TicketController() )->update_item( $req );
+			$this->fail( 'The exception reaches the caller.' );
+		} catch ( \LogicException $e ) {
+			$this->assertSame( 'terms failed', $e->getMessage() );
+		}
+
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ), 'run() released the claim.' );
+		$raised = $this->post_meta[42]['_swh_version'];
+		swh_set_ticket_status( 42, 'Closed' );
+		$this->assertSame( $raised + 1, $this->post_meta[42]['_swh_version'], 'A later write bumps again.' );
+	}
+
+	/** The reply path keeps its own claim and release (it cannot run inside the transaction). */
+	public function test_the_claim_is_released_after_a_drawer_reply(): void {
+		$req = new WP_REST_Request( 'POST', '/swh-admin/v1/tickets/42/reply' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'body', 'We are looking into it.' );
+
+		$response = ( new TicketController() )->create_reply( $req );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertFalse( \SWH\Concurrency\TicketVersion::claimed( 42 ) );
+		$raised = $this->post_meta[42]['_swh_version'];
+		swh_set_ticket_status( 42, 'Closed' );
+		$this->assertSame( $raised + 1, $this->post_meta[42]['_swh_version'], 'A later write bumps again.' );
 	}
 
 	private function bulk_tag( array $tags, bool $append = false ): void {

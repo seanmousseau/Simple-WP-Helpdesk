@@ -181,6 +181,18 @@ add_filter( 'swh_file_search_dirs', function( array $dirs ): array {
 
 **Parameters:** `$dirs` (array) — uploads folders, the current one first. Each folder must contain a `swh-helpdesk/` folder. A file is served only from inside that folder. A later folder is used only when the file does not exist in the earlier ones.
 
+### `swh_ticket_write_transactions`
+
+*Since 4.2.3.* Turn off the database transaction that saves a ticket edit and its new version together. It is on by default and only used when the ticket tables are InnoDB, so most sites never need this. Turn it off if your host's database cannot take the extra locking and you see edits fail with a database error. Off, the claim is taken first and the writes follow it, each stored on its own (the 4.2.2 order). A write that fails is still reported as a failure (a `500`), and the writes made before the error are kept.
+
+```php
+add_filter( 'swh_ticket_write_transactions', '__return_false' );
+```
+
+**Parameters:** `$use` (bool) — default `true`; `$ticket_id` (int) — the ticket being saved.
+
+With the filter off, a reader can briefly see the new version before the new field values, as in 4.2.2.
+
 ---
 
 ## Actions
@@ -261,7 +273,7 @@ add_action( 'swh_ticket_replied', function ( int $ticket_id, int $comment_id, bo
 
 *Since 3.7.0.*
 
-Fires whenever a ticket's `_ticket_status` changes to a different value. Does **not** fire on initial ticket creation (use `swh_ticket_created`) or on no-op writes.
+Fires whenever a ticket's `_ticket_status` changes to a different value. Does **not** fire on initial ticket creation (use `swh_ticket_created`) or on no-op writes. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_status_changed', function ( int $ticket_id, string $old_status, string $new_status ) {
@@ -279,7 +291,7 @@ add_action( 'swh_ticket_status_changed', function ( int $ticket_id, string $old_
 
 *Since 3.7.0.*
 
-Fires after `swh_ticket_status_changed` when the transition takes the ticket into the configured closed status.
+Fires after `swh_ticket_status_changed` when the transition takes the ticket into the configured closed status. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_closed', function ( int $ticket_id, string $previous_status ) {
@@ -295,7 +307,7 @@ add_action( 'swh_ticket_closed', function ( int $ticket_id, string $previous_sta
 
 *Since 3.7.0.*
 
-Fires after `swh_ticket_status_changed` when the transition takes the ticket from closed back into any non-closed status.
+Fires after `swh_ticket_status_changed` when the transition takes the ticket from closed back into any non-closed status. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_reopened', function ( int $ticket_id, string $previous_status ) {
@@ -311,7 +323,7 @@ add_action( 'swh_ticket_reopened', function ( int $ticket_id, string $previous_s
 
 *Since 3.7.0.*
 
-Fires whenever `_ticket_assigned_to` changes. Does **not** fire on `0 → 0`. Fires on `0 → user`, `user → 0`, and `userA → userB`.
+Fires whenever `_ticket_assigned_to` changes. Does **not** fire on `0 → 0`. Fires on `0 → user`, `user → 0`, and `userA → userB`. In a versioned write these fire after the whole change is stored, and see every field of it. A listener that changes the same ticket from one of these hooks does not raise its version; a client that already holds the new version can overwrite that change.
 
 ```php
 add_action( 'swh_ticket_assigned', function ( int $ticket_id, int $old_user_id, int $new_user_id ) {

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace SWH\Rest;
 
+use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
 use WP_REST_Controller;
 use WP_REST_Request;
@@ -33,7 +34,7 @@ use function wp_set_post_terms;
  * REST controller: POST /swh/v1/bulk-action
  *
  * Applies status/assign/priority/tag/close across selected tickets.
- * Per-ticket optimistic concurrency: TicketVersion::claim() takes each ticket's version before it is written.
+ * Per-ticket optimistic concurrency: TicketTransaction::run() takes each ticket's version and writes it in one transaction.
  * Returns { succeeded[], conflicts: [{id, version_now}] }.
  * Cap: 200 tickets per request.
  */
@@ -152,30 +153,33 @@ class BulkController extends WP_REST_Controller {
 			}
 			$raw_expected = isset( $version_map[ $id ] ) ? $version_map[ $id ] : 0;
 			$expected     = is_scalar( $raw_expected ) ? (int) $raw_expected : 0;
-			// One compare-and-set per ticket, before anything is written (#590).
+			// One compare-and-set per ticket, committed with its write (#590). run() releases the claim when the
+			// ticket is done, also when the write throws, so no claim outlives its ticket.
+			$failure = null;
 			try {
-				$won = TicketVersion::claim( $id, $expected );
+				$outcome = TicketTransaction::run(
+					$id,
+					$expected,
+					function () use ( $action, $id, $params, &$failure ): void {
+						$failure = $this->apply( $action, $id, $params );
+					}
+				);
 			} catch ( \RuntimeException $e ) {
 				// Not a stale version: the caller must not retry it as one.
 				$conflicts[] = array(
 					'id'          => $id,
 					'version_now' => TicketVersion::current( $id ),
 					'error'       => 'server_error',
+					'message'     => __( 'The ticket could not be updated because of a database error. Try again.', 'simple-wp-helpdesk' ),
 				);
 				continue;
 			}
-			if ( ! $won ) {
+			if ( ! $outcome['won'] ) {
 				$conflicts[] = array(
 					'id'          => $id,
 					'version_now' => TicketVersion::current( $id ),
 				);
 				continue;
-			}
-			try {
-				$failure = $this->apply( $action, $id, $params );
-			} finally {
-				// The claim covers this ticket's write only; a later write in this process bumps again.
-				TicketVersion::release( $id );
 			}
 			if ( null !== $failure ) {
 				// Refused for this ticket (unknown status/priority/assignee):

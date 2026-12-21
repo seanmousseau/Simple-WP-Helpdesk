@@ -5,18 +5,23 @@ namespace SWH\Tests\Unit\Rest;
 
 use SWH\Rest\TicketController;
 use SWH\Tests\Support\ReplyPathHarness;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use WP_REST_Response;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 2 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 2 ) . '/Support/ReplyPathHarness.php';
 
 final class TicketControllerTest extends TestCase {
 	use ReplyPathHarness;
+	use PlainTicketWrites;
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		$this->load_reply_path_files();
 	}
 	protected function tearDown(): void { WP_Mock::tearDown(); }

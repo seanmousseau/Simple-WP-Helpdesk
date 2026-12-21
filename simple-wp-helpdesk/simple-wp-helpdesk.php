@@ -50,6 +50,7 @@ require_once SWH_PLUGIN_DIR . 'includes/theme-violet.php';
 // /wp-json/ calls where is_admin() is false, so guarding these behind
 // is_admin() means the routes never register and every endpoint 404s.
 require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
 // Outbound webhooks (v4.2): subscriptions, event body, request signing. Not admin-only:
 // deliveries are built and sent from front-end, REST and cron requests.
 require_once SWH_PLUGIN_DIR . 'src/Webhooks/Subscriptions.php';
@@ -143,6 +144,9 @@ add_action(
 	},
 	5
 );
+
+// Every new helpdesk ticket starts at version 1, whatever created it (4.2.3, #630).
+add_action( 'wp_insert_post', array( \SWH\Concurrency\TicketVersion::class, 'seed_new_ticket' ), 10, 3 );
 
 // Lifecycle hooks (must reference main plugin __FILE__).
 /** Runs on plugin activation: schedules cron events, registers CPT, seeds defaults. */

@@ -186,6 +186,7 @@ function swh_deactivate() {
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
 	wp_clear_scheduled_hook( 'swh_sla_check_event' );
 	wp_clear_scheduled_hook( 'swh_webhook_dispatch' );
+	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
 	// Clear legacy hooks just in case.
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
@@ -311,6 +312,13 @@ function swh_run_upgrade_routine() {
 	// Only after the label repair above finished: it compares exact stored labels.
 	if ( get_option( 'swh_labels_repaired_v1' ) && ! get_option( 'swh_csat_cleanup_v1' ) && swh_cleanup_stale_csat() ) {
 		update_option( 'swh_csat_cleanup_v1', '1' );
+	}
+
+	// One-time first seeding of `_swh_version` on tickets that have none (4.2.3). Only
+	// schedules the cron event: no admin request runs the backfill. Before the version
+	// gate so a site that failed a batch is rescheduled on the next request.
+	if ( ! get_option( 'swh_version_seeded_v1' ) && ! wp_next_scheduled( 'swh_seed_missing_versions' ) ) {
+		wp_schedule_single_event( time(), 'swh_seed_missing_versions' );
 	}
 
 	// One-time migration: set comment_type on ALL comments attached to ticket posts.
@@ -478,8 +486,12 @@ function swh_delete_all_settings(): bool {
 	if ( '' !== $wpdb->last_error ) {
 		return false; // An empty answer from a failed query would leave every group behind.
 	}
+	// The backfill event of the ticket versions goes with its flag.
+	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
+	// The cached engine answer of the ticket write transactions.
+	delete_transient( \SWH\Concurrency\TicketTransaction::TRANSIENT );
 	$sentinel = new stdClass();
-	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_csat_cleanup_failures', 'swh_damaged_attachment_lists' ) );
+	$all      = array_merge( swh_get_all_option_keys(), $grouped, array( 'swh_global_views', 'swh_db_version', 'swh_settings_version', 'swh_assignee_merge_v1', 'swh_labels_repaired_v1', 'swh_csat_cleanup_v1', 'swh_csat_cleanup_failures', 'swh_version_seeded_v1', 'swh_damaged_attachment_lists' ) );
 	// The Tools group holds "delete data on uninstall". It goes last, and only when everything
 	// else is gone, so that a retry of the uninstall still knows it was asked to run. The flat
 	// copy goes before the group, and the group stays if the flat copy does.
@@ -593,6 +605,7 @@ function swh_uninstall() {
 	wp_clear_scheduled_hook( 'swh_retention_attachments_event' );
 	wp_clear_scheduled_hook( 'swh_sla_check_event' );
 	wp_clear_scheduled_hook( 'swh_webhook_dispatch' );
+	wp_clear_scheduled_hook( 'swh_seed_missing_versions' );
 	wp_clear_scheduled_hook( 'swh_hourly_maintenance_event' );
 	wp_clear_scheduled_hook( 'swh_daily_autoclose_event' );
 	// Remove upload protection files and directory.

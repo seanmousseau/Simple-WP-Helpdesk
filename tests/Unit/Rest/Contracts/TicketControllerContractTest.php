@@ -15,16 +15,22 @@ namespace SWH\Tests\Unit\Rest\Contracts;
 
 use SWH\Rest\TicketController;
 use SWH\Tests\Support\VersionWpdb;
+use SWH\Tests\Support\PlainTicketWrites;
 use WP_Mock;
 use WP_REST_Request;
 use PHPUnit\Framework\TestCase;
 
+require_once dirname( __DIR__, 3 ) . '/Support/PlainTicketWrites.php';
+
 require_once dirname( __DIR__, 3 ) . '/Support/VersionWpdb.php';
 
 final class TicketControllerContractTest extends TestCase {
+	use PlainTicketWrites;
+
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		$this->use_plain_ticket_writes();
 		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
@@ -305,6 +311,7 @@ final class TicketControllerContractTest extends TestCase {
 	 * is not a content change other clients reconcile against).
 	 */
 	public function test_update_item_mark_read_deletes_unread_meta(): void {
+		$this->claim_db( 1 ); // A mark-read-only patch reads the version from the database.
 		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
 		WP_Mock::userFunction(
 			'get_post',

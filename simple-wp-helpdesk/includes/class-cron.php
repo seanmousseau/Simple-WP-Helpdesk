@@ -839,3 +839,82 @@ function swh_process_sla_check() {
 
 	delete_transient( $lock_key );
 }
+
+// ==============================================================================
+// FIRST SEEDING OF TICKET VERSIONS (4.2.3, #630)
+// ==============================================================================
+
+/**
+ * Seeds `_swh_version` = 1 on up to $batch helpdesk tickets that have no row.
+ *
+ * Only tickets without a row get one, so a second run changes nothing. A ticket seeded at the
+ * same moment by a claim can end up with two rows: the next claim or bump reduces them to the
+ * lowest (`TicketVersion::prepare_row()`).
+ *
+ * @since 4.2.3
+ * @param int $batch Most rows to insert.
+ * @return int|false Rows inserted, or false on a database error.
+ */
+function swh_seed_missing_versions( int $batch = 1000 ) {
+	global $wpdb;
+	// A plain read first, then a plain insert: an INSERT ... SELECT over postmeta would read the table inside a write (the shape that deadlocked in 4.2.2).
+	$ids         = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->prepare(
+			"SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type = %s AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key = %s ) ORDER BY p.ID LIMIT %d",
+			'helpdesk_ticket',
+			'_swh_version',
+			max( 1, $batch )
+		)
+	);
+	$read_failed = swh_wpdb_failed();
+	if ( $read_failed || ! is_array( $ids ) ) {
+		swh_log_version_seeding_failure();
+		return false;
+	}
+	if ( array() === $ids ) {
+		return 0;
+	}
+	$values = array();
+	foreach ( $ids as $id ) {
+		$values[] = $wpdb->prepare( '(%d, %s, %s)', is_scalar( $id ) ? (int) $id : 0, '_swh_version', '1' );
+	}
+	$inserted = $wpdb->query( "INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value) VALUES " . implode( ', ', $values ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Each row is prepared above.
+	if ( false === $inserted || swh_wpdb_failed() ) {
+		swh_log_version_seeding_failure();
+		return false;
+	}
+	return count( $ids );
+}
+
+/** True when the last database statement left an error. */
+function swh_wpdb_failed(): bool {
+	global $wpdb;
+	return '' !== (string) $wpdb->last_error;
+}
+
+/** Logs a failed ticket version backfill (no ticket data). */
+function swh_log_version_seeding_failure(): void {
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the cron event retries.
+	error_log( 'Simple WP Helpdesk: seeding ticket versions failed with a database error.' );
+}
+
+/**
+ * Cron callback: seeds one batch, then reschedules itself or finishes.
+ *
+ * A full batch (1000) or a database error schedules the next run 60 seconds later; a smaller
+ * batch means no ticket is left without a row, and sets the flag.
+ *
+ * @since 4.2.3
+ * @return void
+ */
+function swh_process_seed_missing_versions() {
+	$count = swh_seed_missing_versions( 1000 );
+	if ( false === $count || $count >= 1000 ) {
+		if ( ! wp_next_scheduled( 'swh_seed_missing_versions' ) ) {
+			wp_schedule_single_event( time() + 60, 'swh_seed_missing_versions' );
+		}
+		return;
+	}
+	update_option( 'swh_version_seeded_v1', '1' );
+}
+add_action( 'swh_seed_missing_versions', 'swh_process_seed_missing_versions' );

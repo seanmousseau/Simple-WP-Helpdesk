@@ -250,6 +250,26 @@ final class EventsTest extends TestCase {
 
 	// ---- End of request -----------------------------------------------------
 
+	public function test_the_capture_listener_runs_after_the_commit_when_the_action_is_deferred(): void {
+		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
+		$this->subscribe();
+		// Only the queue is under test here; the transaction is covered by TicketTransactionTest.
+		$stack = new \ReflectionProperty( \SWH\Concurrency\TicketTransaction::class, 'stack' );
+		$stack->setValue( null, array( array( 'id' => 42, 'ticket' => 42, 'done' => false, 'queue' => array() ) ) );
+		try {
+			swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+			$this->end_request();
+			$this->assertSame( array(), $this->events(), 'The listener has not run before the commit.' );
+			$queued = $stack->getValue()[0]['queue'];
+			$this->assertSame( array( array( 'swh_ticket_status_changed', array( 42, 'Open', 'Closed' ) ) ), $queued );
+			do_action( $queued[0][0], ...$queued[0][1] ); // What run() replays after the COMMIT.
+			$this->end_request();
+			$this->assertSame( array( 'ticket.status_changed' ), $this->events() );
+		} finally {
+			\SWH\Concurrency\TicketTransaction::use_probe( null );
+		}
+	}
+
 	public function test_created_comes_first_for_its_ticket_and_the_rest_keep_their_order(): void {
 		$this->add_ticket( 43 );
 		$this->subscribe();

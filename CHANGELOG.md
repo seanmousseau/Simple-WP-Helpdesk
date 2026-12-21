@@ -25,6 +25,7 @@ starting from the next release after 1.8.
 
 - A second rating of a closed ticket is refused (HTTP 409) and the portal shows the stored rating ("Your rating: N of 5"). The Reports CSAT tile no longer counts a ticket that was merged into another.
 - Report change chips now show green or red (with an arrow and hidden text) for open backlog, resolution time and first-response time; "(30d)" labels removed.
+- The ticket status, closed, reopened and assigned hooks now fire after a versioned change is fully stored, so listeners see all of it. New filter `swh_ticket_write_transactions` turns the transaction off (#630).
 
 ### Fixed
 
@@ -45,6 +46,9 @@ starting from the next release after 1.8.
 - The ticket drawer takes keyboard focus when it opens, keeps Tab inside it and returns focus to the row when it closes.
 - Dark mode now darkens the whole plugin admin area, so settings headings, tabs, dialogs, the ticket editor and the inbox rows are readable; the portal form and ticket view follow the Dark and Auto theme, and "My tickets" View buttons are legible. The settings page no longer scrolls sideways on narrow screens.
 - Reports charts and averages painted blank because the page read the old data shape; the KPI tiles now follow the 7, 30 and 90 day buttons.
+- A ticket change made with a version number is now stored all at once on InnoDB databases: other readers never see the new version before the new fields, and a failed save leaves nothing half-written (#630).
+- A damaged ticket version, a version read error on a no-change save, two first saves of an old ticket at once, and a save racing another writer no longer give a permanent 409, a wrong 409, two winners or a missing version bump (#630).
+- A bulk action that hits a database error now says so for each ticket (#630).
 
 ### Internal
 

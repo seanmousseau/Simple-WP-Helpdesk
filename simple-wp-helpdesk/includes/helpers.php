@@ -335,6 +335,29 @@ add_action( 'init', 'swh_jsx_runtime_polyfill_register', 1 );
 add_action( 'admin_init', 'swh_jsx_runtime_polyfill_register', 1 );
 
 /**
+ * Fires a ticket lifecycle action: at once, or after the commit of a versioned write.
+ *
+ * Inside `TicketTransaction::run()` for this ticket the action is queued and runs after the whole change is stored, in
+ * the order it was raised, so a listener sees every field of the write. A listener that throws stops the replay and the
+ * exception propagates (the data is committed). A rolled-back write fires nothing. Outside a versioned write this is
+ * `do_action( $tag, $ticket_id, ...$args )`.
+ *
+ * @since 4.2.3
+ * @no-named-arguments
+ * @param non-empty-string $tag       Action name.
+ * @param int              $ticket_id Ticket post ID (the first argument of the action).
+ * @param mixed            ...$args   The other arguments of the action.
+ * @return void
+ */
+function swh_do_ticket_action( string $tag, int $ticket_id, mixed ...$args ): void {
+	if ( \SWH\Concurrency\TicketTransaction::deferring( $ticket_id ) ) {
+		\SWH\Concurrency\TicketTransaction::defer( $tag, array_merge( array( $ticket_id ), $args ) );
+		return;
+	}
+	do_action( $tag, $ticket_id, ...$args );
+}
+
+/**
  * Updates a ticket's status meta and fires the appropriate lifecycle actions.
  *
  * Wraps `update_post_meta( $ticket_id, '_ticket_status', $new_status )` and
@@ -379,7 +402,7 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	 * @param string $old_status Previous status label.
 	 * @param string $new_status New status label.
 	 */
-	do_action( 'swh_ticket_status_changed', $ticket_id, $old_status, $new_status );
+	swh_do_ticket_action( 'swh_ticket_status_changed', $ticket_id, $old_status, $new_status );
 
 	$defs            = swh_get_defaults();
 	$closed_default  = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
@@ -397,7 +420,7 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 * @param int    $ticket_id       Ticket post ID.
 		 * @param string $previous_status Status the ticket transitioned from.
 		 */
-		do_action( 'swh_ticket_closed', $ticket_id, $old_status );
+		swh_do_ticket_action( 'swh_ticket_closed', $ticket_id, $old_status );
 	} elseif ( $was_closed && ! $is_closed ) {
 		if ( $ticket_id > 0 ) {
 			delete_post_meta( $ticket_id, '_ticket_csat' ); // The rating belongs to one closure.
@@ -409,7 +432,7 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 * @param int    $ticket_id       Ticket post ID.
 		 * @param string $previous_status Status the ticket transitioned from.
 		 */
-		do_action( 'swh_ticket_reopened', $ticket_id, $old_status );
+		swh_do_ticket_action( 'swh_ticket_reopened', $ticket_id, $old_status );
 	}
 }
 
