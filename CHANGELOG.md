@@ -51,7 +51,7 @@ starting from the next release after 1.8.
 - A damaged ticket version, a version read error on a no-change save, two first saves of an old ticket at once, and a save racing another writer no longer give a permanent 409, a wrong 409, two winners or a missing version bump (#630).
 - A bulk action that hits a database error now says so for each ticket (#630).
 - Webhook saves no longer raise MySQL warning 1287; the stored-value compare uses CAST( … AS BINARY ) (#630).
-- A webhook paused or edited while a delivery is in flight no longer counts that delivery's failure, announces it, or sends it after the resume; damaged delivery rows are repaired without overwriting a pause (#630).
+- Fixed: A webhook paused while a delivery is in flight no longer counts or announces that delivery's failure, or sends it after a resume; after a URL edit, a failure from the old URL is not counted; damaged delivery rows are repaired without overwriting a pause (#630).
 - The resend message says when the copy has already failed or been delivered; a rate-limited resend sends Retry-After; the delivery log refreshes after Pause or Resume and shows a dash for a missing event (#593).
 - A warning after deleting a webhook is shown as a warning, long enough to read, and no longer covers the admin footer (#596).
 
