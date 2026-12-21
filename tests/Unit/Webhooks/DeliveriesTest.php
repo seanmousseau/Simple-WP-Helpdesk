@@ -523,6 +523,28 @@ final class DeliveriesTest extends TestCase {
 		$this->assertContains( $id, Deliveries::due( $now + 302, 10 ) );
 	}
 
+	public function test_a_pause_mark_landing_during_a_reclaim_is_kept_and_the_delivery_is_not_requeued(): void {
+		$id = $this->enqueue();
+		Deliveries::claim( $id );
+		$now   = time();
+		$fired = false;
+		$read  = false;
+		// The reclaim reads the mark (none yet); the webhook is paused at the next statement, before its error is written.
+		$this->db->before_query = function ( string $sql ) use ( &$fired, &$read, $id ): void {
+			if ( $read && ! $fired ) {
+				$fired = true;
+				$this->db->pdo->exec( "UPDATE wp_postmeta SET meta_value = 'subscription_paused' WHERE post_id = $id AND meta_key = '_swh_webhook_error'" );
+			}
+			$read = $read || str_contains( $sql, 'SELECT EXISTS' );
+		};
+
+		Deliveries::reclaim_stale( $now + 302 );
+
+		$this->assertTrue( $fired, 'Setup: the mark landed inside the reclaim.' );
+		$this->assertSame( array( 'swh_failed', 'subscription_paused' ), array( $this->status_of( $id ), $this->meta( $id, 'error' ) ) );
+		$this->assertNotContains( $id, Deliveries::due( $now + 400, 10 ) );
+	}
+
 	public function test_stale_delivery_on_last_attempt_fails_as_interrupted(): void {
 		$id = $this->enqueue();
 		$this->write_meta( $id, '_swh_webhook_attempts', 5 );

@@ -1184,6 +1184,14 @@ final class WebhooksAjaxTest extends TestCase {
 		$this->assertSame( array( 'queued', 'sending', 'delivered', 'failed' ), array( $rows[ $queued ]['status'], $rows[ $sending ]['status'], $rows[ $delivered ]['status'], $rows[ $failed ]['status'] ) );
 	}
 
+	public function test_a_delivered_row_shows_no_error_even_if_a_pause_mark_landed(): void {
+		$id = $this->finished( Deliveries::DELIVERED, Deliveries::PAUSED, 200 );
+
+		$rows = array_column( $this->log_rows(), null, 'id' );
+
+		$this->assertSame( array( 'delivered', '', '' ), array( $rows[ $id ]['status'], $rows[ $id ]['error'], $rows[ $id ]['error_text'] ) );
+	}
+
 	public function test_log_rows_of_a_paused_webhook_cannot_be_resent(): void {
 		$failed = $this->finished();
 		$this->edit_state_disable_first();

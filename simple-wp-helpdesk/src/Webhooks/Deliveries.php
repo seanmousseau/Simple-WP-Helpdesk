@@ -615,10 +615,10 @@ final class Deliveries {
 		}
 		$is_ping = Payload::PING === $delivery['event'];
 		$paused  = ! $is_ping && self::is_abandoned( $id );
-		foreach ( self::result_meta( array( 'error' => $paused ? self::PAUSED : 'interrupted' ) ) as $key => $value ) {
-			update_post_meta( $id, $key, $value );
-		}
-		$spent = $is_ping || $paused || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
+		// Keep-pause write: a mark that lands after the read above is not overwritten.
+		self::store_meta( $id, self::result_meta( array( 'error' => $paused ? self::PAUSED : 'interrupted' ) ), true );
+		$paused = $paused || ( ! $is_ping && self::is_abandoned( $id ) );
+		$spent  = $is_ping || $paused || $delivery['attempts'] >= self::MAX_ATTEMPTS || $delivery['created_at'] < $now - self::MAX_AGE;
 		if ( ! self::move( $id, self::SENDING, $spent ? self::FAILED : self::QUEUED, $taken ) ) {
 			return false;
 		}
