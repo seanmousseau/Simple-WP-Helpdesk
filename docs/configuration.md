@@ -16,7 +16,7 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 7. [Integrations](#integrations) — inbound email webhook (see also [Inbound Email Webhook](inbound-webhook))
 8. [Canned Responses](#canned-responses) — reusable reply templates
 9. [Templates](#templates) — pre-filled request types for the submission form
-10. [Tools](#tools) — retention, GDPR purge, factory reset
+10. [Tools](#tools) — retention, client data purge, factory reset
 
 ---
 
@@ -285,8 +285,8 @@ When templates are configured, the submission form displays a **Request Type** d
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Attachment Retention Days** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
-| **Ticket Retention Days** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
+| **Purge Old Attachments** | Delete files attached to tickets and replies older than N days (0 = disabled) | `0` |
+| **Purge Old Tickets** | Delete entire tickets that were not changed and got no reply or note for N days (0 = disabled) | `0` |
 
 Both jobs include tickets in the Trash. They run hourly in micro-batches to avoid server timeouts, so a large backlog takes a while. Attachment retention leaves an internal note on the ticket and does not change the replies.
 
@@ -294,16 +294,16 @@ If a file cannot be removed, the Danger Zone and uninstall still delete the tick
 
 No tool deletes files that you added to your Media Library, or files that another ticket still uses. One exception: a ticket from before v1.0 can point at a Media Library item (`_ticket_attachment_id`). Retention and ticket deletion delete that item unless it is attached to another post or another ticket or reply links to its file. The check does not see other pre-1.0 tickets that point at the same item, or files in an uploads subfolder that is a link to somewhere outside the uploads folder, so in those cases an item another ticket still uses can be deleted. That also applies to the Danger Zone and to uninstalling.
 
-### Uninstallation
+### Uninstallation Behavior
 
 Check **Delete all Plugin Data when uninstalled** to permanently remove all tickets (also those in the Trash), attachments, settings, personal saved views, and ticket categories when the plugin is deleted from WordPress. A factory reset keeps personal views and categories.
 
-### Danger Zone
+### Danger Zone (Manual Cleanup)
 
 | Action | Effect |
 |--------|--------|
 | **Purge All Tickets** | Permanently deletes every ticket and its attachments, including tickets in the Trash |
-| **Delete Client Data** | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
+| **GDPR / Client Data Purge** (the **Delete Client Data** button) | Permanently deletes the tickets whose requester has a specific email address, with their replies and files, including tickets in the Trash. Replies that person wrote on other people's tickets stay, and so does a file that another ticket still references, except for the Media Library item of a ticket from before v1.0 (see above) |
 | **Factory Reset** | Permanently deletes every ticket and its attachments, **and** resets all settings to defaults. If it cannot read or delete the settings, it stops with a "factory reset stopped" notice; the tickets are already deleted and some settings may be too, so run it again. API keys, the inbound webhook secret, and shared views are deleted |
 
 If webhook settings or delivery records cannot be fully deleted, a factory reset also stops with the "factory reset stopped" notice, before it resets your settings; run it again. If the database fails while a ticket is being deleted, the tool stops with a "deletion stopped" notice and a factory reset leaves your settings as they were. Tickets that were already deleted stay deleted. A factory reset that stops after the tickets are gone (webhook data or settings step) may have deleted some settings; run it again to finish.

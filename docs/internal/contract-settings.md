@@ -122,7 +122,7 @@ The settings page has **three** independent form-submission paths, each with its
 |---|---|---|---|
 | Main settings | `swh_save_settings_action` | `swh_settings_nonce` | All tabs except the Tools tab |
 | Tools — retention | `swh_save_tools_action` | `swh_tools_nonce` | `swh_retention_*`, `swh_delete_on_uninstall` |
-| Tools — danger zone | `swh_danger_action` | `swh_danger_nonce` | Purge All Tickets, GDPR Email Purge, Factory Reset (one shared nonce; each action discriminates on its own POST flag) |
+| Tools — danger zone | `swh_danger_action` | `swh_danger_nonce` | Purge All Tickets, GDPR / Client Data Purge (button: Delete Client Data), Factory Reset (one shared nonce; each action discriminates on its own POST flag) |
 
 Why separate: the Tools tab handles **dangerous** operations (purge, reset). They are intentionally segregated from the main save handler so that an unrelated save can't trigger them, and the danger-zone actions share a single dedicated nonce to keep destructive operations behind a clearly-named action key.
 
@@ -209,7 +209,7 @@ Three actions, each behind a confirmation dialog, all sharing the `swh_danger_ac
 | Action | Effect |
 |---|---|
 | Purge All Tickets | Deletes every ticket, attachment, and reply, in every post status including Trash. No recovery. |
-| GDPR Email Purge | Deletes all tickets, replies, and files of one client email address, in every post status including Trash. The address must match exactly, except for upper and lower case. The notice shows the number of tickets deleted. When files could not be deleted, the notice says so and does not claim that all files are gone (`swh_render_settings_notices()`). |
+| GDPR / Client Data Purge (button: Delete Client Data) | Deletes all tickets, replies, and files of one client email address, in every post status including Trash. The address must match exactly, except for upper and lower case. The notice shows the number of tickets deleted. When files could not be deleted, the notice says so and does not claim that all files are gone (`swh_render_settings_notices()`). |
 | Factory Reset | Does what Purge All Tickets does, then deletes every setting (API keys, inbound secret and shared views included) and restores the defaults. |
 
 Each requires `manage_options`. Each must be approved by the user in the operator UI via a JS confirm prompt before the form submits.
