@@ -117,6 +117,8 @@ final class SqliteWpdb {
 		if ( str_starts_with( $sql, "UPDATE {$this->comments} " ) ) {
 			return 0; // The upgrade routine's multi-table UPDATE is MySQL only.
 		}
+		// SQLite has no DUAL table: a SELECT without FROM does the same.
+		$sql    = str_replace( ' FROM DUAL', '', $sql );
 		$result = $this->run( $sql );
 		if ( null !== $result && str_starts_with( $sql, 'SELECT' ) ) {
 			$this->last_result = $result->fetchAll( \PDO::FETCH_COLUMN );

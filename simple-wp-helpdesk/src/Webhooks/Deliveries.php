@@ -280,6 +280,16 @@ final class Deliveries {
 		global $wpdb;
 		$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
 		self::forget( $id );
+		if ( 0 === $written ) {
+			// No reason row (a damaged delivery): add it, but only while the delivery is queued, then try once more.
+			$added = self::insert_meta_if_absent( $id, self::META_ERROR, self::PAUSED, self::QUEUED );
+			if ( false !== $added ) {
+				$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_key = %s AND post_id = %d AND post_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_status = %s )", self::PAUSED, self::META_ERROR, $id, self::QUEUED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only placeholders are interpolated.
+				self::forget( $id );
+			} else {
+				$written = false;
+			}
+		}
 		if ( false === $written ) {
 			return false; // Without its reason, the status is left alone.
 		}
@@ -722,7 +732,8 @@ final class Deliveries {
 				}
 				$repaired = true;
 				foreach ( array_diff( $chunk, $have ) as $missing ) {
-					if ( ! self::store_meta( $missing, array( self::META_ERROR => $code ) ) ) {
+					// Only to a row that is still queued: one claimed meanwhile keeps its own result.
+					if ( false === self::insert_meta_if_absent( $missing, self::META_ERROR, $code, self::QUEUED ) ) {
 						$repaired = false;
 					}
 				}
@@ -1028,6 +1039,47 @@ final class Deliveries {
 	}
 
 	/**
+	 * Add a meta row only if the delivery has none for the key, and optionally only while it has a status.
+	 *
+	 * One statement, so the database decides: a row written by another process in between is left as it is
+	 * (a pause mark above all). Never use update_post_meta() for this: it overwrites.
+	 *
+	 * @param int         $id          Delivery post ID.
+	 * @param string      $key         Meta key.
+	 * @param string      $value       Meta value.
+	 * @param string|null $only_status Add only while the delivery has this status.
+	 * @return int|false Rows inserted (0 or 1), or false on a database error.
+	 */
+	private static function insert_meta_if_absent( int $id, string $key, string $value, ?string $only_status = null ): int|false {
+		global $wpdb;
+		$sql  = "INSERT INTO {$wpdb->postmeta} ( post_id, meta_key, meta_value ) SELECT %d, %s, %s FROM DUAL WHERE NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s )";
+		$args = array( $id, $key, $value, $id, $key );
+		if ( null !== $only_status ) {
+			$sql   .= " AND EXISTS ( SELECT 1 FROM {$wpdb->posts} WHERE ID = %d AND post_status = %s )";
+			$args[] = $id;
+			$args[] = $only_status;
+		}
+		$prepared = $wpdb->prepare( $sql, ...$args ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- Only placeholders are interpolated.
+		$rows     = $wpdb->query( $prepared ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		if ( false === $rows && self::deadlocked() ) {
+			// The probe of NOT EXISTS takes shared next-key locks on the range under REPEATABLE READ, so two inserters
+			// for one delivery can wait on each other's insert (ERROR 1213, MySQL 8.0 in about two runs of three). The
+			// server rolls this one statement back and nothing was written, so one more run is safe: it now sees the
+			// other's row and inserts nothing. A second failure is reported and the callers leave the status alone.
+			$rows = $wpdb->query( $prepared ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		}
+		self::forget( $id );
+		return false === $rows ? false : (int) $rows;
+	}
+
+	/** Whether the last statement was rolled back as a deadlock victim (ERROR 1213). Without a connection number: false. */
+	private static function deadlocked(): bool {
+		global $wpdb;
+		$link = $wpdb->dbh ?? null;
+		return is_object( $link ) && isset( $link->errno ) && 1213 === (int) $link->errno;
+	}
+
+	/**
 	 * Write post meta and check that it was stored.
 	 *
 	 * `update_post_meta()` returns false for an unchanged value as well as for a failure, so a
@@ -1052,9 +1104,19 @@ final class Deliveries {
 				if ( $stored === (string) $value || self::PAUSED === $stored ) {
 					continue;
 				}
-				// No such row yet: add it, unless the mark appears first.
-				update_post_meta( $id, $key, $value );
-				self::forget( $id );
+				// No such row yet: add it only if it is still absent, so a mark that appears first is not overwritten.
+				$added = self::insert_meta_if_absent( $id, $key, (string) $value );
+				if ( false === $added ) {
+					return false;
+				}
+				if ( 0 === $added ) {
+					// A row appeared meanwhile: one more conditional UPDATE, which still skips a pause mark.
+					$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value <> %s", (string) $value, $id, $key, self::PAUSED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					self::forget( $id );
+					if ( false === $written ) {
+						return false;
+					}
+				}
 				$stored = self::meta_string( $id, $key );
 				if ( $stored !== (string) $value && self::PAUSED !== $stored ) {
 					return false;
