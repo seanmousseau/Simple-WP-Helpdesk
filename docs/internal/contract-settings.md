@@ -189,7 +189,7 @@ Servers-side, irrelevant fields are still **read and stored** — they're just h
 Globally available on any page that loads `swh-admin.js`:
 
 ```js
-swhToast( message, type = 'success', duration = 4000 /* 8000 for 'warning' */ )
+swhToast( message, type = 'success', duration = 4000 /* success and info only; warning and error stay until dismissed */ )
 ```
 
 | Param | Type | Notes |

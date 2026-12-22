@@ -8266,6 +8266,131 @@ def _inbox_checkbox_checks(page: Page, tag: str, row: str, *, checked: bool) -> 
                   _rgb_ratio(st["bg"], row_bg) >= 3.0, f"fill {st['bg']} on row {row_bg} = {_rgb_ratio(st['bg'], row_bg):.2f}:1")
 
 
+_PIXELS_JS = """async ([b64]) => {
+  const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+  const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+  const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0);
+  const d = cx.getImageData(0, 0, img.width, img.height).data, out = [];
+  for (let i = 0; i < d.length; i += 4) out.push(`rgb(${d[i]}, ${d[i + 1]}, ${d[i + 2]})`);
+  return out;
+}"""
+
+
+def _pixels(page: Page, x: float, y: float, w: float, h: float) -> list:
+    """The painted colours of a viewport rectangle (a real screenshot, not computed style)."""
+    png = page.screenshot(clip={"x": x, "y": y, "width": w, "height": h}, scale="css")
+    return page.evaluate(_PIXELS_JS, [base64.b64encode(png).decode()])
+
+
+_TAB_GAP_JS = """() => {
+  const tabs = [...document.querySelectorAll('#swh-tabs [role=tab]')].map(t => t.getBoundingClientRect());
+  const panel = [...document.querySelectorAll('.swh-tab-content')].find(p => p.offsetHeight);
+  let top = Infinity, what = '';
+  panel.querySelectorAll('*').forEach(e => {
+    const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+    if (r.width < 2 || r.height < 2 || c.visibility === 'hidden') return;
+    const painted = e.matches('input, select, textarea, button, img, svg') || parseFloat(c.borderTopWidth) > 0
+      || c.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      || [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (painted && r.top < top) { top = r.top; what = `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)}`; }
+  });
+  return { rows: new Set(tabs.map(r => Math.round(r.top))).size,
+           gap: Math.round(top - Math.max(...tabs.map(r => r.bottom))), what };
+}"""
+
+
+def _tab_gap_checks(page: Page, tag: str) -> None:
+    """v4.3.0 #670 — on every settings tab the wrapped tab row keeps >= 8 px from the first content."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    bad, rows = [], set()
+    for tab in _SETTINGS_TABS:
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        page.evaluate("window.scrollTo(0, 0)")
+        st = page.evaluate(_TAB_GAP_JS)
+        rows.add(st["rows"])
+        if st["gap"] < 8:
+            bad.append(f"{tab} {st['gap']}px ({st['what']})")
+    check(f"93 {tag}: settings tabs wrap at 1440 px", min(rows) >= 2, f"rows {rows}")
+    ch.report(f"93 {tag}: wrapped tab row is >= 8 px above every panel's content", not bad, "; ".join(bad))
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+
+def _dark_leftover_checks(page: Page, tag: str) -> None:
+    """v4.3.0 #670 — one measured check per leftover from the v4.2.3 visual sweep."""
+    # 1. Inbox: nothing light between the admin bar and the "Tickets" header.
+    page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+    page.locator(".swh-inbox-topbar").wait_for(timeout=10000)
+    box = page.evaluate("""() => ({ bar: document.querySelector('#wpadminbar').getBoundingClientRect().bottom,
+        left: document.querySelector('#wpcontent').getBoundingClientRect().left,
+        top: document.querySelector('.swh-inbox-topbar').getBoundingClientRect().top })""")
+    strip = _pixels(page, box["left"] + 4, box["bar"], 1, max(box["top"] - box["bar"], 0) + 4)
+    light = sorted({c for c in strip if _luminance(c) >= 0.12})
+    ch.report(f"93 {tag}: no light strip between the admin bar and the inbox header", not light, f"light pixels {light}")
+
+    # 2. Legacy list checkboxes.
+    page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&legacy=1")
+    for sel, nm in (("#cb-select-all-1", "select-all"), ('#the-list input[type="checkbox"]', "row")):
+        if ch.must_exist(page, f"93 {tag}: legacy list {nm} checkbox exists", sel):
+            bg, bd = page.locator(sel).first.evaluate(
+                "e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderTopColor]")
+            around = ch.effective_background(page, sel)
+            row = page.locator(sel).first.evaluate("e => getComputedStyle(e.closest('tr')).backgroundColor")
+            ch.report(f"93 {tag}: legacy list {nm} checkbox is dark with a 3:1 border",
+                      _luminance(bg) < 0.12 and _rgb_ratio(bd, bg) >= 3.0,
+                      f"fill {bg}, border {bd}, around {around}, row {row}")
+
+    _navigate_settings(page)
+    # 3. Canned Responses and Templates fields.
+    for tab in ("canned", "templates"):
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        fields = f'#tab-{tab} input[type="text"], #tab-{tab} textarea'
+        visible = [i for i, v in enumerate(page.locator(fields).evaluate_all("els => els.map(e => !!e.offsetHeight)")) if v]
+        check(f"93 {tag}: {tab} tab has visible fields", len(visible) >= 2, f"{len(visible)} visible")
+        bad = []
+        for i in visible:
+            ratio, fg, bg = ch.contrast_ratio(page, fields, nth=i)
+            if ratio < 4.5 or _luminance(bg) >= 0.12:
+                bad.append(f"#{i} {fg} on {bg} = {ratio:.2f}")
+        ch.report(f"93 {tag}: {tab} inputs are dark with >= 4.5:1 text", not bad, "; ".join(bad))
+
+    # 4. Anti-Spam: the page below a short panel is dark.
+    page.set_viewport_size({"width": 1280, "height": 1600})
+    page.locator("#swh-tab-spam").click(force=True)
+    below = _pixels(page, 700, 1590, 1, 1)[0]
+    ch.report(f"93 {tag}: Anti-Spam page body is dark below the panel", _luminance(below) < 0.12, f"pixel {below}")
+    ch.sweep_contrast(page, f"93 {tag}: admin footer text", "#wpfooter", "p, a, span")
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    # 5. The wrapped tab row keeps clear of every panel's content.
+    _tab_gap_checks(page, tag)
+
+    # 6. Tools: the Danger Zone email field.
+    page.locator("#swh-tab-tools").click(force=True)
+    sel = '#tab-tools .swh-danger-zone input[type="email"]'
+    if ch.must_exist(page, f"93 {tag}: Danger Zone email field exists", sel):
+        ratio, fg, bg = ch.contrast_ratio(page, sel)
+        ch.report(f"93 {tag}: Danger Zone email field is dark with >= 4.5:1 text",
+                  ratio >= 4.5 and _luminance(bg) < 0.12, f"{fg} on {bg} = {ratio:.2f}:1")
+
+    # Select chevrons (a background image): the best painted pixel against the field fill.
+    for tab in ("routing", "emails", "spam"):
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        sel = page.locator(f"#tab-{tab} select:visible").first
+        if not sel.count():
+            check(f"93 {tag}: {tab} tab has a visible select", False, "none")
+            continue
+        sel.scroll_into_view_if_needed()
+        page.mouse.move(0, 0)
+        b = sel.bounding_box()
+        fill = sel.evaluate("e => getComputedStyle(e).backgroundColor")
+        best = max(_rgb_ratio(c, fill) for c in set(_pixels(page, b["x"] + b["width"] - 22, b["y"] + 4, 18, b["height"] - 8)))
+        ch.report(f"93 {tag}: {tab} select chevron >= 3:1", best >= 3.0, f"best pixel {best:.2f}:1 on {fill}")
+
+    # 7. Skip link, visible on keyboard focus only.
+    page.locator(".swh-skip-link").focus()
+    ch.assert_contrast(page, f"93 {tag}: skip link >= 4.5:1", ".swh-skip-link")
+
+
 def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
     """Assert the admin named elements in one theme combination."""
     wpcli(f"option update swh_admin_theme {admin_theme}")
@@ -8405,6 +8530,7 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                     _inbox_checkbox_checks(page, tag, ".swh-inbox-row.is-selected", checked=True)
                     if ch.must_exist(page, f"93 {tag}: inbox bulk bar count exists", ".swh-bulk-bar-count"):
                         ch.assert_contrast(page, f"93 {tag}: inbox bulk bar count", ".swh-bulk-bar-count")
+        _dark_leftover_checks(page, tag)
 
 
 def test_91_palette_keyboard(page: Page):
@@ -8912,6 +9038,10 @@ def test_93_admin_dark_contrast(page: Page):
           "'label' => 'CLAUDE-TEST-contrast-93', 'scope' => 'read', 'prefix' => 'swh_abcdefgh', 'hash' => 'x', "
           "'created_at' => time(), 'created_by' => 1, 'last_used_at' => 0, 'rate_limit' => null, "
           "'revoked_at' => time() ) ) );\"")
+    saved_tools = wpcli("eval \"echo base64_encode( serialize( array( swh_get_option( 'tools', 'canned_responses', array() ), "
+                        "swh_get_option( 'tools', 'ticket_templates', array() ) ) ) );\"").strip()
+    wpcli("eval \"swh_set_option( 'tools', 'canned_responses', array( array( 'title' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) ); "
+          "swh_set_option( 'tools', 'ticket_templates', array( array( 'label' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) );\"")
     inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
                        f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
                  for n in (1, 2)]
@@ -8928,6 +9058,12 @@ def test_93_admin_dark_contrast(page: Page):
             _navigate_settings(page)
             bg = ch.canvas_background(page, "#wpcontent")
             check("93 light: #wpcontent keeps rgb(240, 240, 241)", bg == "rgb(240, 240, 241)", bg)
+            _tab_gap_checks(page, "light")
+            # v4.3.0 #663: light mode. The revoked row must not dim its own "Revoked" label.
+            page.locator("#swh-tab-integrations").click(force=True)
+            sel = ".swh-api-key-revoked-label"
+            if ch.must_exist(page, "93 light: revoked key label exists", sel):
+                ch.assert_contrast(page, "93 light: revoked key label ≥ 4.5:1", sel)
 
         # Dark canvas is limited to plugin screens.
         wpcli("option update swh_admin_theme dark")
@@ -9031,6 +9167,8 @@ def test_93_admin_dark_contrast(page: Page):
         wpcli("eval \"foreach ( get_terms( array( 'taxonomy' => 'helpdesk_category', 'name' => 'CLAUDE-TEST-contrast-93-cat', "
               "'hide_empty' => false ) ) as \\$t ) { wp_delete_term( \\$t->term_id, 'helpdesk_category' ); }\"")
         wpcli("eval \"swh_set_option( 'integrations', 'api_keys', unserialize( base64_decode( '" + saved_keys + "' ) ) );\"")
+        wpcli("eval \"\\$s = unserialize( base64_decode( '" + saved_tools + "' ) ); swh_set_option( 'tools', 'canned_responses', \\$s[0] ); "
+              "swh_set_option( 'tools', 'ticket_templates', \\$s[1] );\"")
         wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
         wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
         _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
@@ -9057,8 +9195,7 @@ def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bo
     ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
     # v4.2.3 (Extended 7.5): the "Allowed file types" hint sat at 3.8:1 / 4.2:1 in dark.
     if ch.must_exist(page, f"94 {tag}: file-types hint exists", "#swh-file-hint"):
-        if expect_dark:
-            ch.assert_contrast(page, f"94 {tag}: 'Allowed file types' hint", "#swh-file-hint")
+        ch.assert_contrast(page, f"94 {tag}: portal file hint ≥ 4.5:1", "#swh-file-hint")
     # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
     toggle = page.locator("#swh-toggle-lookup")
     if toggle.count() > 0:
@@ -10091,6 +10228,100 @@ echo 'SWH100:', $id;
         _clear_rate_limits()
 
 
+@pytest.mark.slow
+def test_101_toast_timing(page: Page):
+    """v4.3.0 #666 (WCAG 2.2.1) — a toast pauses on hover and focus; warnings and errors stay until dismissed."""
+    print("\n[101] Toast timing (#666)")
+
+    def _toast(mark: str, kind: str):
+        page.evaluate("([m, k]) => { window.swhToast(m, k); }", [mark, kind])
+        loc = page.locator(".swh-toast", has_text=mark)
+        page.locator(".swh-toast.swh-toast--visible", has_text=mark).wait_for(timeout=3000)
+        return loc
+
+    def _shown(mark: str) -> bool:
+        return page.locator(".swh-toast.swh-toast--visible", has_text=mark).count() == 1
+
+    def _closes_after(loc) -> float:
+        start = time.monotonic()
+        with suppress(PlaywrightTimeoutError):
+            loc.wait_for(state="detached", timeout=7000)
+        return time.monotonic() - start
+
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        _navigate_settings(page)
+        # Count how often each toast enters the page or changes: each is one live-region announcement.
+        page.evaluate("""() => { window.swhToastSeen = [];
+            new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
+                const t = (n.nodeType === 1 ? n : n.parentElement)?.closest('.swh-toast');
+                if (t) window.swhToastSeen.push(t.querySelector('.swh-toast__message').textContent);
+            }))).observe(document.body, { childList: true, subtree: true }); }""")
+
+        mark = "CLAUDE-TEST-toast-101-hover"
+        loc = _toast(mark, "success")
+        role, live = loc.get_attribute("role"), loc.get_attribute("aria-live")
+        loc.hover()
+        page.wait_for_timeout(5000)
+        stayed = _shown(mark)
+        page.mouse.move(5, 5)
+        took = _closes_after(loc)
+        check("101 success toast stays while hovered past 4 s, then closes about 4 s after leave",
+              stayed and loc.count() == 0 and 2.5 <= took <= 5.5, f"stayed={stayed}, closed after {took:.1f}s")
+        seen = page.evaluate("m => window.swhToastSeen.filter(t => t === m).length", mark)
+        check("101 the live-region announcement still happens once",
+              role == "status" and live == "polite" and seen == 1, f"role={role}, aria-live={live}, insertions={seen}")
+
+        mark = "CLAUDE-TEST-toast-101-remaining"
+        loc = _toast(mark, "success")
+        page.wait_for_timeout(2000)
+        loc.hover()
+        page.wait_for_timeout(3000)
+        stayed = _shown(mark)
+        page.mouse.move(5, 5)
+        took = _closes_after(loc)
+        check("101 the timer resumes with the remaining time",
+              stayed and loc.count() == 0 and 0.8 <= took <= 3.0, f"stayed={stayed}, closed after {took:.1f}s (about 2 s)")
+
+        mark = "CLAUDE-TEST-toast-101-focus"
+        loc = _toast(mark, "success")
+        loc.locator("button").focus()
+        loc.hover()
+        page.mouse.move(5, 5)  # the pointer leaving must not restart the clock while focus is inside
+        page.wait_for_timeout(5000)
+        stayed = _shown(mark)
+        ratio, ring, around = 0.0, "", ""
+        if stayed:
+            ratio, ring, around = ch.focus_ring_contrast(page, ".swh-toast button")
+            page.evaluate("() => document.activeElement.blur()")
+        took = _closes_after(loc)
+        check("101 focused toast stays", stayed and loc.count() == 0, f"stayed={stayed}, closed {took:.1f}s after blur")
+        check("101 dismiss button focus ring >= 3:1", ratio >= 3.0, f"{ring} on {around} = {ratio:.2f}:1")
+
+        warn = _toast("CLAUDE-TEST-toast-101-warning", "warning")
+        err = _toast("CLAUDE-TEST-toast-101-error", "error")
+        page.wait_for_timeout(9000)  # past the old 4 s and 8 s timers
+        stayed = [_shown("CLAUDE-TEST-toast-101-warning"), _shown("CLAUDE-TEST-toast-101-error")]
+        for loc in (err, warn):  # the error is on top
+            if loc.count():
+                loc.locator("button").click()
+                _closes_after(loc)
+        check("101 warning and error toasts stay until dismissed",
+              all(stayed) and warn.count() == 0 and err.count() == 0, f"stayed [warning, error]={stayed}")
+
+        # Keyboard dismissal keeps focus: next toast's button, then where focus was before the toasts.
+        first = _toast("CLAUDE-TEST-toast-101-kb-1", "error")
+        second = _toast("CLAUDE-TEST-toast-101-kb-2", "error")
+        page.locator("#swh-tab-general").focus()
+        second.locator("button").focus()
+        page.keyboard.press("Enter")
+        on_first = first.locator("button").evaluate("b => b === document.activeElement")
+        first.locator("button").focus()
+        page.keyboard.press("Enter")
+        back = page.evaluate("document.activeElement.id || document.activeElement.tagName")
+        check("101 keyboard dismiss moves focus to the remaining toast, then back",
+              on_first and back == "swh-tab-general", f"on remaining toast={on_first}, then {back}")
+
+
 def test_102_portal_title(page: Page):
     """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
     print("\n[102] Portal page title (#662)")
@@ -10216,6 +10447,7 @@ SECTIONS = [
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_100_inbound_email_attachments,        # 100 — v4.3.0 files sent with an inbound email (#386)
+    test_101_toast_timing,                     # 101 — v4.3.0 toast pause and persistence (#666)
     test_102_portal_title,                     # 102 — v4.3.0 portal page title names the ticket (#662)
     test_28_cleanup,                  # 28 — always last
 ]
