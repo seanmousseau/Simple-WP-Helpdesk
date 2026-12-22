@@ -1699,6 +1699,34 @@ const SWH_CSAT_BUSY = -1;
 /** Result of swh_record_csat(): the write failed and no rating is on file. */
 const SWH_CSAT_FAILED = -2;
 
+/** Result of swh_record_csat(): the ticket was no longer closed once the lock was held, nothing was stored. */
+const SWH_CSAT_NOT_CLOSED = -3;
+
+/**
+ * Takes the per-ticket (and per-site) database lock that a rating and a reopen share. Each successful call needs one
+ * swh_csat_unlock().
+ *
+ * @since 4.3.0
+ * @param int $ticket_id Ticket post ID.
+ * @param int $timeout   Seconds to wait.
+ * @return bool False on timeout or database error.
+ */
+function swh_csat_lock( int $ticket_id, int $timeout ): bool {
+	global $wpdb;
+	return 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $wpdb->prefix . 'swh_csat_' . $ticket_id, $timeout ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+}
+
+/**
+ * Releases the lock of swh_csat_lock().
+ *
+ * @since 4.3.0
+ * @param int $ticket_id Ticket post ID.
+ */
+function swh_csat_unlock( int $ticket_id ): void {
+	global $wpdb;
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $wpdb->prefix . 'swh_csat_' . $ticket_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+}
+
 /**
  * Stores a ticket's CSAT rating once per closure and fires `swh_csat_submitted`.
  *
@@ -1711,23 +1739,28 @@ const SWH_CSAT_FAILED = -2;
  * @param int $rating    Rating, 1 to 5.
  * @return int 0 when this call stored the rating; 1 to 5 when a rating was already stored (that rating);
  *             SWH_CSAT_BUSY when the lock could not be taken (nothing stored); SWH_CSAT_FAILED when the
- *             write failed with no rating on file.
+ *             write failed with no rating on file; SWH_CSAT_NOT_CLOSED when the ticket is not closed any more.
  */
 function swh_record_csat( int $ticket_id, int $rating ): int {
-	global $wpdb;
-
 	// add_post_meta( ..., true ) checks and then inserts, so two first ratings sent together
 	// could both be stored. A database lock per ticket (and per site) makes them take turns.
-	$lock   = $wpdb->prefix . 'swh_csat_' . $ticket_id;
-	$locked = 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 5 )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-	if ( ! $locked ) {
+	// A reopen holds the same lock until it has committed (swh_set_ticket_status()).
+	if ( ! swh_csat_lock( $ticket_id, 5 ) ) {
 		// Without the lock the one-rating rule cannot be kept, so nothing is stored.
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; a rating was not stored.
 		error_log( sprintf( 'SWH CSAT: could not take the rating lock for ticket %d.', $ticket_id ) );
 		return SWH_CSAT_BUSY;
 	}
+	// The status may have changed since the caller looked: read it again, past this request's cache.
+	wp_cache_delete( $ticket_id, 'post_meta' );
+	$defs   = swh_get_defaults();
+	$closed = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
+	if ( swh_get_string_meta( $ticket_id, '_ticket_status' ) !== $closed ) {
+		swh_csat_unlock( $ticket_id );
+		return SWH_CSAT_NOT_CLOSED;
+	}
 	$added = add_post_meta( $ticket_id, '_ticket_csat', $rating, true );
-	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	swh_csat_unlock( $ticket_id );
 	if ( ! $added ) {
 		wp_cache_delete( $ticket_id, 'post_meta' );
 		$kept = get_post_meta( $ticket_id, '_ticket_csat', true );
@@ -1787,6 +1820,9 @@ function swh_submit_csat_ajax() {
 	}
 
 	$stored = swh_record_csat( $ticket_id, $rating );
+	if ( SWH_CSAT_NOT_CLOSED === $stored ) {
+		wp_send_json_error( array( 'message' => __( 'Ticket is not closed.', 'simple-wp-helpdesk' ) ), 400 );
+	}
 	if ( SWH_CSAT_BUSY === $stored ) {
 		wp_send_json_error( array( 'message' => __( 'Please try again in a moment.', 'simple-wp-helpdesk' ) ), 503 );
 	}

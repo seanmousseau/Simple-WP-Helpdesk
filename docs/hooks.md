@@ -195,7 +195,7 @@ With the filter off, a reader can briefly see the new version before the new fie
 
 Inside the transaction, a tag change holds the shared term-count rows until COMMIT, so two tag edits on different tickets at the same moment can deadlock. The save is rolled back and answered as a server error (`503`, or `server_error` in a bulk action). Saving again works, and no data is lost.
 
-A listener that throws from one of the four deferred hooks (`swh_ticket_status_changed`, `swh_ticket_closed`, `swh_ticket_reopened`, `swh_ticket_assigned`) throws after COMMIT. The change is already stored, but REST, the drawer and bulk actions report a server error, so a client should read the ticket again before it retries.
+A listener that throws from one of the four deferred hooks (`swh_ticket_status_changed`, `swh_ticket_closed`, `swh_ticket_reopened`, `swh_ticket_assigned`) throws after the change is stored. Since 4.3.0 the other queued hooks still run, the error is logged once (ticket ID, exception class, file and line), and REST (`swh/v1`), the drawer and bulk actions answer success for the stored change. Callbacks left on the same action as the failing one are still skipped, as for any WordPress action, so catch your own errors. Outside REST, PHP code that writes through `TicketTransaction::run()` receives `SWH\Concurrency\HookFailedAfterCommit` (a `RuntimeException`; `getPrevious()` is your exception).
 
 ---
 

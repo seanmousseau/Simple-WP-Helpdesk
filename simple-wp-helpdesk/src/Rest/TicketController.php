@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SWH\Rest;
 
+use SWH\Concurrency\HookFailedAfterCommit;
 use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
 use WP_REST_Controller;
@@ -359,6 +360,8 @@ class TicketController extends WP_REST_Controller {
 					$this->write_patch( $id, $patch, $_field_patch, $tags );
 				}
 			);
+		} catch ( HookFailedAfterCommit $e ) {
+			$outcome = $e->outcome(); // The change is stored (and logged): a listener's failure is not the client's (#652).
 		} catch ( \RuntimeException $e ) {
 			return $this->version_unavailable( __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ) );
 		}
