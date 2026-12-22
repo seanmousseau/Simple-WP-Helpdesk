@@ -218,21 +218,89 @@ class InboundReplyTest extends DbTestCase {
 		}
 	}
 
-	public function test_a_throwing_replied_listener_keeps_the_saved_files(): void {
+	/**
+	 * Posts to a resolved ticket with one file while $hook throws, and checks that everything still happened.
+	 */
+	private function assert_post_succeeds_although( string $hook ): void {
 		$ticket = $this->ticket();
+		update_post_meta( $ticket, '_ticket_status', 'Closed' );
+		$log = (string) wp_tempnam( 'CLAUDE-TEST-log' );
+		ini_set( 'error_log', $log );
 		add_action(
-			'swh_ticket_replied',
+			$hook,
 			function () {
 				throw new \RuntimeException( 'CLAUDE-TEST listener' );
 			}
 		);
 
+		$response = $this->receive( array( 'attachments' => array( $this->file( 'CLAUDE-TEST-a.txt' ) ) ) );
+		$logged   = (string) file_get_contents( $log );
+		wp_delete_file( $log );
+
+		$this->assertSame( array( 'success' => true, 'attachments_saved' => 1, 'attachments_refused' => 0 ), $response );
+		$comment = $this->reply( $ticket );
+		$this->assertCount( 1, $this->new_files() );
+		$this->assertCount( 1, (array) get_comment_meta( (int) $comment->comment_ID, '_attachments', true ) );
+		$this->assertSame( '1', get_comment_meta( (int) $comment->comment_ID, '_is_user_reply', true ) );
+		$this->assertSame( 'Open', get_post_meta( $ticket, '_ticket_status', true ) );
+		$this->assertCount( 1, $this->mails );
+		$this->assertStringContainsString( 'RuntimeException: CLAUDE-TEST listener', $logged );
+		$this->assertStringNotContainsString( 'See the files.', $logged );
+	}
+
+	public function test_a_throwing_replied_listener_still_succeeds_with_one_reply(): void {
+		$this->assert_post_succeeds_although( 'swh_ticket_replied' );
+	}
+
+	public function test_a_throwing_insert_comment_listener_still_succeeds_with_one_reply(): void {
+		$this->assert_post_succeeds_although( 'wp_insert_comment' );
+	}
+
+	public function test_a_throwing_reopen_listener_does_not_stop_the_staff_email(): void {
+		$this->assert_post_succeeds_although( 'swh_ticket_reopened' );
+	}
+
+	public function test_a_throwing_mail_step_does_not_fail_the_request(): void {
+		$ticket = $this->ticket();
+		update_post_meta( $ticket, '_ticket_status', 'Closed' );
+		add_filter(
+			'pre_wp_mail',
+			function () {
+				throw new \RuntimeException( 'CLAUDE-TEST mail' );
+			},
+			5
+		);
+
+		$this->assertTrue( $this->receive( array() )['success'] );
+		$this->reply( $ticket );
+		$this->assertSame( 'Open', get_post_meta( $ticket, '_ticket_status', true ) );
+	}
+
+	public function test_files_are_kept_when_the_saved_reply_cannot_be_checked(): void {
+		global $wpdb;
+		$this->ticket();
+		$threw = false;
+		add_filter(
+			'query',
+			$break = function ( $query ) use ( $wpdb, &$threw ) {
+				if ( 0 === strpos( $query, "INSERT INTO `{$wpdb->comments}`" ) ) {
+					$threw = true;
+					throw new \RuntimeException( 'CLAUDE-TEST insert' );
+				}
+				// The check for the file fails too.
+				return $threw && false !== strpos( $query, "'_ticket_attachments'" ) ? 'CLAUDE-TEST broken' : $query;
+			}
+		);
+		$wpdb->suppress_errors( true );
+
 		try {
 			$this->receive( array( 'attachments' => array( $this->file( 'CLAUDE-TEST-a.txt' ) ) ) );
-			$this->fail( 'The exception propagates.' );
+			$this->fail( 'Before the save the exception propagates.' );
 		} catch ( \RuntimeException $e ) {
-			$this->reply( $ticket );
 			$this->assertCount( 1, $this->new_files() );
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( false );
 		}
 	}
 

@@ -152,6 +152,8 @@ The answer:
 | SendGrid Inbound Parse | Multipart form with `from`, `subject`, `text` and file uploads | A relay, to add the bearer header and convert files |
 | Postmark Inbound | JSON with `From`, `Subject`, `TextBody`, `Attachments` | A relay to add the bearer header, if Postmark cannot send it. The field names need no mapping |
 
+Postmark's `From` is a bare address (the name is in `FromName`, which is not read), and Postmark cannot send a Bearer header, so reading its field names helps only behind a relay that adds the header.
+
 ---
 
 ## Attachments
@@ -289,6 +291,8 @@ Read the note at the end of the reply. If there is no note, the files never arri
 ### The same reply appears twice
 
 The webhook does not detect repeats. A sender that retries after a slow `200`, or a sieve rule that runs once per mailbox, adds the reply each time. Allow at least 60 seconds for the request.
+
+Another plugin's error does not cause this: once the reply is saved, the webhook answers success even if code hooked to the reply, the reopen or the staff email fails. Look in the PHP error log for `Simple WP Helpdesk: inbound email on ticket`.
 
 ### Replies return `no_ticket_id`
 

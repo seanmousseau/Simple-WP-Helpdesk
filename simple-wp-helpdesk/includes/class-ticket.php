@@ -939,41 +939,45 @@ function swh_store_files( array $files, string $mode, ?array &$orig_names, ?arra
 	$url_name_map = array();
 	swh_ensure_upload_protection();
 	add_filter( 'upload_dir', 'swh_custom_upload_dir' );
-	foreach ( $files as $file ) {
-		$file_size = is_scalar( $file['size'] ) ? intval( $file['size'] ) : 0;
-		if ( $file_size > $max_bytes ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs oversized uploads for admin troubleshooting.
-			error_log( sprintf( 'SWH upload skipped: "%1$s" exceeds %2$dMB limit.', is_string( $file['name'] ) ? $file['name'] : '', $max_size_mb ) );
-			++$skipped_count;
-			++$rejected['size'];
-			continue;
+	try {
+		foreach ( $files as $file ) {
+			$file_size = is_scalar( $file['size'] ) ? intval( $file['size'] ) : 0;
+			if ( $file_size > $max_bytes ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs oversized uploads for admin troubleshooting.
+				error_log( sprintf( 'SWH upload skipped: "%1$s" exceeds %2$dMB limit.', is_string( $file['name'] ) ? $file['name'] : '', $max_size_mb ) );
+				++$skipped_count;
+				++$rejected['size'];
+				continue;
+			}
+			$original_name = is_string( $file['name'] ) ? sanitize_text_field( $file['name'] ) : '';
+			$typed_file    = array(
+				'name'     => is_string( $file['name'] ) ? $file['name'] : '',
+				'type'     => is_string( $file['type'] ) ? $file['type'] : '',
+				'tmp_name' => is_string( $file['tmp_name'] ) ? $file['tmp_name'] : '',
+				'error'    => is_scalar( $file['error'] ) ? intval( $file['error'] ) : UPLOAD_ERR_NO_FILE,
+				'size'     => $file_size,
+			);
+			// PHP refuses files above its own limit before the plugin sees their size.
+			$over_php_limit = in_array( $typed_file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true );
+			$movefile       = 'sideload' === $mode
+				? wp_handle_sideload( $typed_file, $overrides )
+				: wp_handle_upload( $typed_file, $overrides );
+			if ( $movefile && ! isset( $movefile['error'] ) && isset( $movefile['url'] ) && is_string( $movefile['url'] ) ) {
+				$file_url                  = $movefile['url'];
+				$uploaded_urls[]           = $file_url;
+				$url_name_map[ $file_url ] = $original_name;
+				continue;
+			}
+			++$rejected[ $over_php_limit ? 'size' : 'other' ];
+			if ( isset( $movefile['error'] ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs upload failures for admin troubleshooting.
+				error_log( 'SWH upload failed for "' . $original_name . '": ' . $movefile['error'] );
+			}
 		}
-		$original_name = is_string( $file['name'] ) ? sanitize_text_field( $file['name'] ) : '';
-		$typed_file    = array(
-			'name'     => is_string( $file['name'] ) ? $file['name'] : '',
-			'type'     => is_string( $file['type'] ) ? $file['type'] : '',
-			'tmp_name' => is_string( $file['tmp_name'] ) ? $file['tmp_name'] : '',
-			'error'    => is_scalar( $file['error'] ) ? intval( $file['error'] ) : UPLOAD_ERR_NO_FILE,
-			'size'     => $file_size,
-		);
-		// PHP refuses files above its own limit before the plugin sees their size.
-		$over_php_limit = in_array( $typed_file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true );
-		$movefile       = 'sideload' === $mode
-			? wp_handle_sideload( $typed_file, $overrides )
-			: wp_handle_upload( $typed_file, $overrides );
-		if ( $movefile && ! isset( $movefile['error'] ) && isset( $movefile['url'] ) && is_string( $movefile['url'] ) ) {
-			$file_url                  = $movefile['url'];
-			$uploaded_urls[]           = $file_url;
-			$url_name_map[ $file_url ] = $original_name;
-			continue;
-		}
-		++$rejected[ $over_php_limit ? 'size' : 'other' ];
-		if ( isset( $movefile['error'] ) ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs upload failures for admin troubleshooting.
-			error_log( 'SWH upload failed for "' . $original_name . '": ' . $movefile['error'] );
-		}
+	} finally {
+		// A throwing upload filter must not leave later uploads of the request in the plugin's folder.
+		remove_filter( 'upload_dir', 'swh_custom_upload_dir' );
 	}
-	remove_filter( 'upload_dir', 'swh_custom_upload_dir' );
 	$orig_names = $url_name_map;
 	return $uploaded_urls;
 }

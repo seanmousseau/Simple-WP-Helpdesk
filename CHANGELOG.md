@@ -21,6 +21,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 - Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
 - Inline pictures in an email, signature logos included, are saved as attachments and count toward **Max Files Per Upload** (#383).
 - Requests that carry files are much larger than text replies: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit (#383).
+- Once an inbound reply is saved, an error from a hook listener, the reopen or the staff email is logged and the webhook still answers success, so a retry cannot add the reply twice (#383).
 - A successful inbound request now also answers `attachments_saved` and `attachments_refused` (#383).
 
 ### Added
@@ -36,6 +37,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Fixed
 
+- A satisfaction rating sent at the same moment as a reopen can no longer hold up the reopen (#653).
 - Settings: a wrapped second row of tabs no longer runs into the first section heading (light and dark), and the Danger Zone email field is dark in dark mode (#670).
 - Dark mode: fixed the light strip above the inbox, white checkboxes and Canned Responses / Templates fields, the light page below short settings panels, faint select arrows and the low-contrast "Skip to settings content" link (#670).
 - Notification pop-ups pause while you hover over or focus them, and warnings and errors stay until you dismiss them (#666).

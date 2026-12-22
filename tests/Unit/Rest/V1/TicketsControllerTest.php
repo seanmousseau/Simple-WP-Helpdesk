@@ -290,7 +290,6 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 201, $response->get_status() );
 	}
 
-
 	// -----------------------------------------------------------------------
 	// swh_ticket_created (#565)
 	// -----------------------------------------------------------------------

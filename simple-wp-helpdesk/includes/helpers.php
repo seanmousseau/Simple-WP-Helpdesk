@@ -382,11 +382,54 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	if ( $old_status === $new_status ) {
 		return;
 	}
-	update_post_meta( $ticket_id, '_ticket_status', $new_status );
-	update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-	// A request that claimed the version has already raised it once.
-	if ( ! \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
-		\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+	$defs            = swh_get_defaults();
+	$closed_default  = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
+	$closed_status   = swh_get_option( 'general', 'closed_status', $closed_default );
+	$closed_statuses = is_array( $closed_status ) ? $closed_status : array( is_scalar( $closed_status ) ? (string) $closed_status : 'Closed' );
+
+	$was_closed = in_array( $old_status, $closed_statuses, true );
+	$is_closed  = in_array( $new_status, $closed_statuses, true );
+	$reopens    = $ticket_id > 0 && '' !== $old_status && $was_closed && ! $is_closed;
+	$locked     = false;
+	if ( $reopens ) {
+		// The rating belongs to one closure. The lock is taken before the status write, so that a rating cannot
+		// hold it while it waits for this write's row locks. It is held until the reopen is committed, so a
+		// rating sent meanwhile waits and then sees the ticket open (swh_record_csat()).
+		$locked = swh_csat_lock( $ticket_id, 5 );
+		if ( ! $locked ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; ID only.
+			error_log( sprintf( 'SWH CSAT: could not take the rating lock while reopening ticket %d.', $ticket_id ) );
+		}
+	}
+
+	try {
+		update_post_meta( $ticket_id, '_ticket_status', $new_status );
+		update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
+		// A request that claimed the version has already raised it once.
+		if ( ! \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
+			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+		}
+		if ( $reopens ) {
+			delete_post_meta( $ticket_id, '_ticket_csat' );
+		}
+	} finally {
+		if ( $reopens ) {
+			\SWH\Concurrency\TicketTransaction::on_end(
+				$ticket_id,
+				static function () use ( $ticket_id, $closed_statuses, $locked ): void {
+					// A transaction's snapshot can hide a rating stored just before the lock was taken, so the
+					// delete above may have missed it. Look again after COMMIT; after a rollback the ticket is
+					// still closed and keeps its rating.
+					wp_cache_delete( $ticket_id, 'post_meta' );
+					if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_statuses, true ) ) {
+						delete_post_meta( $ticket_id, '_ticket_csat' );
+					}
+					if ( $locked ) {
+						swh_csat_unlock( $ticket_id );
+					}
+				}
+			);
+		}
 	}
 
 	// Skip the change action when no prior status existed (initial create).
@@ -404,14 +447,6 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	 */
 	swh_do_ticket_action( 'swh_ticket_status_changed', $ticket_id, $old_status, $new_status );
 
-	$defs            = swh_get_defaults();
-	$closed_default  = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
-	$closed_status   = swh_get_option( 'general', 'closed_status', $closed_default );
-	$closed_statuses = is_array( $closed_status ) ? $closed_status : array( is_scalar( $closed_status ) ? (string) $closed_status : 'Closed' );
-
-	$was_closed = in_array( $old_status, $closed_statuses, true );
-	$is_closed  = in_array( $new_status, $closed_statuses, true );
-
 	if ( ! $was_closed && $is_closed ) {
 		/**
 		 * Fires when a ticket transitions from a non-closed status to a closed status.
@@ -422,31 +457,6 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 */
 		swh_do_ticket_action( 'swh_ticket_closed', $ticket_id, $old_status );
 	} elseif ( $was_closed && ! $is_closed ) {
-		if ( $ticket_id > 0 ) {
-			// The rating belongs to one closure. The lock is held until the reopen is committed, so a rating
-			// sent meanwhile waits and then sees the ticket open (swh_record_csat()).
-			$locked = swh_csat_lock( $ticket_id, 5 );
-			if ( ! $locked ) {
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; ID only.
-				error_log( sprintf( 'SWH CSAT: could not take the rating lock while reopening ticket %d.', $ticket_id ) );
-			}
-			delete_post_meta( $ticket_id, '_ticket_csat' );
-			\SWH\Concurrency\TicketTransaction::on_end(
-				$ticket_id,
-				static function () use ( $ticket_id, $closed_statuses, $locked ): void {
-					// A transaction's snapshot can hide a rating stored just before the lock was taken, so the
-					// delete above may have missed it. Look again after COMMIT; after a rollback the ticket is
-					// still closed and keeps its rating.
-					wp_cache_delete( $ticket_id, 'post_meta' );
-					if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_statuses, true ) ) {
-						delete_post_meta( $ticket_id, '_ticket_csat' );
-					}
-					if ( $locked ) {
-						swh_csat_unlock( $ticket_id );
-					}
-				}
-			);
-		}
 		/**
 		 * Fires when a ticket transitions from a closed status to a non-closed status.
 		 *
