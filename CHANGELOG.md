@@ -57,6 +57,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 - The release-candidate runbook matches the product again: inbox filter, rejection reasons, webhook test receiver, third-party requests and the disposable upgrade site (#664).
 - Release-candidate scripts: an expired SSH certificate now says so, and `email_delivery_check.py` has a `--since` option (#664).
+- Planning docs record the v4.3.0 scope, the parked features and the follow-up issues.
 
 ---
 

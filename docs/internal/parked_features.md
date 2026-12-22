@@ -2,7 +2,7 @@
 
 Features that were on a roadmap (or seriously considered) and have been intentionally deprioritized. Not cancelled — parked. Each entry says **why it's parked** and **what would have to change** to bring it back.
 
-Last updated: 2026-05-04
+Last updated: 2026-12-22
 
 ---
 
@@ -41,6 +41,54 @@ v4.1 REST API ([#362](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/
 **What would bring it back:** a maintainer decision, for example a community contributor willing to own a provider's integration, or clear demand that webhooks plus an automation service don't meet.
 
 **Successor / alternative:** outbound webhooks (`docs/developer/webhooks.md`), the REST API, and the action hooks. The FAQ entry "Can I integrate with Slack / Teams / Discord / Zapier?" tells operators how.
+
+---
+
+## Integrations overview page
+
+**What it was:** v4.3.0, [#385](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/385): a **Settings → Integrations** landing view with one card each for the REST API, webhooks, inbound email and SMTP. **Parked:** 2026-12-21.
+
+**Why parked:** without Slack, Teams, Discord and Zapier, the page would show four cards above an **Integrations** tab that already shows those four things, and the SMTP card can't report a real status.
+
+**What would bring it back:** the maintainer's review after v4.3.0 ships (keep or drop).
+
+**Successor / alternative:** the **Integrations** tab itself.
+
+---
+
+## Inbound email threading by `In-Reply-To` / `References`
+
+**What it was:** part of [#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383), split out as [#671](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/671). **Parked:** 2026-12-21.
+
+**Why parked:** every outbound template keeps the `[TKT-XXXX]` subject tag, which already matches a reply to its ticket, and reply-by-email is lightly used, so the gain is small.
+
+**What would bring it back:** unmatched replies showing up in practice, or the maintainer's review after v4.3.0 ships.
+
+**Successor / alternative:** keep the tag in the subject.
+
+---
+
+## HTTP Basic auth on the inbound webhook
+
+**What it was:** raised during v4.3.0 planning, [#673](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/673): accept the inbound secret as a Basic-auth password, so services that can't send a Bearer header (Postmark, SendGrid) could post directly. **Parked:** 2026-12-21.
+
+**Why parked:** it changes the [bearer auth decision](adr/0005-bearer-auth-inbound-webhook.md) and needs a security review (credentials in a URL stored by the provider, URL logging, Apache stripping `Authorization`). A relay already covers these services.
+
+**What would bring it back:** the maintainer's review after v4.3.0 ships, with a new or amended ADR.
+
+**Successor / alternative:** the relay in the [reference adapter](../examples/inbound-email/README.md).
+
+---
+
+## DKIM verification in the plugin (not planned)
+
+**What it was:** part of [#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383). **Decided:** 2026-12-21. This one is not parked for review.
+
+**Why not:** checking the sender (SPF, DKIM, DMARC) is the mail service's job. The plugin trusts what reaches its webhook and never sees the original message. See [the security model](security-model.md).
+
+**What would bring it back:** the plugin receiving mail itself over SMTP.
+
+**Successor / alternative:** enforce SPF, DKIM and DMARC on your mail server.
 
 ---
 
