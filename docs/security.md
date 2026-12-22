@@ -114,6 +114,10 @@ The reply-by-email endpoint (`POST /wp-json/swh/v1/inbound-email`) requires:
 
 This prevents unauthorized parties from injecting replies into tickets.
 
+**Sender authentication is your mail service's job.** The plugin trusts the address it is given. Set your mail server or provider to reject mail that fails SPF, DKIM or DMARC.
+
+*Since 4.3.0* the endpoint also accepts files, as base64 in the JSON body. They are decoded only after both checks pass, then get the same type, size and count checks and the same protected folder as portal uploads. The plugin does not scan them for malware.
+
 See [Inbound Email Webhook](inbound-webhook) for full payload format, rejection reasons, and provider configuration.
 
 ---

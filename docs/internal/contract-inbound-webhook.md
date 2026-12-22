@@ -48,6 +48,10 @@ Field-name compatibility across providers — first match wins:
 
 HTML payloads are ignored — only the plain-text body is consumed.
 
+### Attachments (4.3.0)
+
+Base64 files inside the JSON body; multipart uploads are not read. `attachments` present → Postmark's `Attachments` is not read. Only the first `swh_max_upload_count` entries are considered (0 = no limit). Accepted types are `swh_allowed_upload_mimes()`; the sent `content_type` is ignored; inline images are files like any other. The reference adapter that produces this format is in `docs/examples/inbound-email/`.
+
 ---
 
 ## Processing pipeline
@@ -61,7 +65,7 @@ HTML payloads are ignored — only the plain-text body is consumed.
 6. **Sender pinning.** `hash_equals( strtolower($_ticket_email), strtolower($from) )`. Mismatch → `200 {success:false, error:"sender_mismatch"}`.
 7. **Strip quoted reply lines** (lines starting with `>`).
 8. **Files.** Decoded and stored (`swh_inbound_parse_attachments()`, `swh_inbound_store_attachments()`; see `contract-file-uploads.md`), only after steps 1-6. Each file that is not added is named in a note after the text (`swh_inbound_refusal_note()`: at most 20 lines, then `- and N more`). No text and no files → `200 {success:false, error:"empty_body"}`; every file refused and no text → the reply is the note alone.
-9. **Save the reply** with `swh_insert_helpdesk_reply()` (invariant #20), `dispatch_email => false`: author name = display name or address. A body over `SWH_REPLY_MAX_BYTES` (65 535 bytes, measured after kses) is kept, not refused: the text is cut with `swh_utf8_cut()` (no multi-byte character is split) and ends with `[Message shortened: the original was N bytes, and only the first part is shown.]`, followed by any refusal note. The ticket ID is logged (never the body or the sender). Files with no text are saved as `Attached file(s)`. If the reply is not saved (helper returns `false`, or throws first), the stored files are deleted.
+9. **Save the reply.** One insert, after the files are stored, through `swh_insert_helpdesk_reply()` (invariant #20), `dispatch_email => false`: author name = display name or address. A body over `SWH_REPLY_MAX_BYTES` (65 535 bytes, measured after kses) is kept, not refused: the text is cut with `swh_utf8_cut()` (no multi-byte character is split) and ends with `[Message shortened: the original was N bytes, and only the first part is shown.]`, followed by any refusal note. The ticket ID is logged (never the body or the sender). Files with no text are saved as `Attached file(s)`. If the reply is not saved (helper returns `false`, or throws first), the stored files are deleted.
 10. **Helper side effects.** `_is_user_reply = 1`, `_attachments`, `_swh_reply_orignames` on the comment; `_swh_last_activity_at`, `_swh_unread = 1` on the ticket; clear `swh_unread_count`; bump `TicketVersion`.
 11. **Fire** `swh_ticket_replied( $ticket_id, $comment_id, false )` (inside the helper, after the bump and the meta).
 12. **Auto-reopen** if the ticket was in the configured Resolved or Closed status (unlike the portal, an inbound email reopens a Closed or Resolved ticket). Reopen via `swh_set_ticket_status()` — same hooks fire as a UI-driven reopen.
@@ -89,6 +93,8 @@ HTML payloads are ignored — only the plain-text body is consumed.
 Mail providers (Mailgun, SendGrid, Postmark) treat non-2xx as a delivery failure and retry — sometimes for days. Soft failures are inherent to email (typo in subject, CC'd reply from a different address) and would never succeed on retry. Returning `200 {success:false}` stops the retry storm and surfaces the cause in our own response body.
 
 Hard failures (`401`, `413`, `503`) are configuration problems on the provider's side or ours — there a real HTTP error is correct.
+
+`413` is the one exception that concerns the email itself. Providers retry it until they give up; it is an HTTP error so that a sender can act on it. The reference adapter sends once more without the files.
 
 ---
 

@@ -271,6 +271,8 @@ add_action( 'swh_ticket_replied', function ( int $ticket_id, int $comment_id, bo
 
 **Args:** `$ticket_id` (int), `$comment_id` (int), `$is_staff_reply` (bool).
 
+*Since 4.3.0* an inbound-email reply already has its files when the hook fires: the URLs are in the `_attachments` comment meta, and the original names in `_swh_reply_orignames`. The ticket's last activity time and version are also updated before the hook.
+
 ---
 
 ### `swh_ticket_status_changed`

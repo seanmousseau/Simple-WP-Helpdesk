@@ -140,6 +140,6 @@ Each of the four report cards shows a change chip against the range before it: a
 
 ### Inbound Email Webhook
 
-When configured, clients can simply hit **Reply** on a notification email and the reply lands on the right ticket automatically. The endpoint is `POST /wp-json/swh/v1/inbound-email`.
+When configured, clients can simply hit **Reply** on a notification email and the reply lands on the right ticket automatically, with its attached files (since 4.3.0). Inline pictures count as files, and a file that cannot be added is named at the end of the reply. The endpoint is `POST /wp-json/swh/v1/inbound-email`.
 
-See the [Inbound Email Webhook](inbound-webhook) guide for setup, payload format, security, and provider examples (Mailgun, SendGrid, Postmark).
+See the [Inbound Email Webhook](inbound-webhook) guide for setup, request format, limits, security, and provider examples (mail server adapter, Mailgun, SendGrid, Postmark).

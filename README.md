@@ -35,7 +35,7 @@ A lightweight, full-featured ticketing system built natively for WordPress. No t
 - **CSAT satisfaction prompt** — optional 1–5 star rating after ticket closure
 - **GDPR tools** — per-email data purge, retention policies, full uninstall cleanup
 - **Outbound webhooks** — signed JSON requests to your own service on ticket events, with retries, a delivery log and Resend. Receiver guide with PHP, Node.js and Python examples: [Receiving webhooks](https://seanmousseau.github.io/Simple-WP-Helpdesk/developer/webhooks)
-- **Inbound email webhook** — `POST /wp-json/swh/v1/inbound-email` with Bearer auth — see [end-user guide](https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook)
+- **Inbound email webhook** — `POST /wp-json/swh/v1/inbound-email` with Bearer auth; email attachments are attached to the reply; [reference adapter](docs/examples/inbound-email/) included — see [end-user guide](https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook)
 - **Public REST API v1** (`swh/v1`) — tickets CRUD, replies, technicians, categories, public-settings allowlist. Scoped, bcrypt-hashed, revocable API keys with per-key rate-limit override. OpenAPI 3.1 spec + admin Redoc viewer. See [API keys](https://seanmousseau.github.io/Simple-WP-Helpdesk/api-keys) and [API reference](https://seanmousseau.github.io/Simple-WP-Helpdesk/api-reference).
 - **Accessibility (WCAG 2.2 AA)** — semantic fieldsets, ARIA labels, focus rings in both themes
 - **Internationalization (i18n)** ready with full `.pot` file
@@ -59,7 +59,7 @@ Quick links:
 - [Usage Guide](https://seanmousseau.github.io/Simple-WP-Helpdesk/usage) — clients and technicians
 - [Configuration](https://seanmousseau.github.io/Simple-WP-Helpdesk/configuration) — all 10 settings tabs explained
 - [Shortcode Reference](https://seanmousseau.github.io/Simple-WP-Helpdesk/shortcodes) — `[submit_ticket]` + `[helpdesk_portal]`
-- [Inbound Email Webhook](https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook) — Mailgun / SendGrid / Postmark setup
+- [Inbound Email Webhook](https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook) — setup, attachments, server limits, Mailgun / SendGrid / Postmark
 - [Categories](https://seanmousseau.github.io/Simple-WP-Helpdesk/categories) — hierarchical departments and auto-routing
 - [Email Setup](https://seanmousseau.github.io/Simple-WP-Helpdesk/email-setup) — outbound deliverability via WP Mail SMTP
 - [FAQ](https://seanmousseau.github.io/Simple-WP-Helpdesk/faq) — common questions

@@ -351,11 +351,12 @@ function swh_handle_inbound_email( $request ) {
 	$clean_body  = trim( implode( "\n", $clean_lines ) );
 
 	// Files are decoded only now, after the secret, the ticket and the sender have all passed.
-	$stored       = swh_inbound_store_attachments( swh_inbound_parse_attachments( $params ) );
-	$urls         = $stored['urls'];
-	$refused      = $stored['refused'];
-	$refusal_note = $refused ? "\n\n" . swh_inbound_refusal_note( $refused ) : '';
+	$stored = swh_inbound_store_attachments( swh_inbound_parse_attachments( $params ) );
+	$urls   = array();
 	try {
+		$urls         = $stored['urls'];
+		$refused      = $stored['refused'];
+		$refusal_note = $refused ? "\n\n" . swh_inbound_refusal_note( $refused ) : '';
 		// A reply with files and no text says so, ahead of any refusal note.
 		if ( $urls && '' === trim( wp_kses_post( $clean_body ) ) ) {
 			$clean_body = __( 'Attached file(s)', 'simple-wp-helpdesk' );

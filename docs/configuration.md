@@ -207,7 +207,9 @@ Third-party integrations and inbound channels.
 | **Webhook URL** | `https://yoursite.com/wp-json/swh/v1/inbound-email` (read-only, shown for copy) |
 | **Webhook Secret** | Required. Blank disables the endpoint. Your mail provider must send `Authorization: Bearer <secret>` on every POST. Compared in constant time. |
 
-Full setup instructions, payload format, response codes, and troubleshooting: **[Inbound Email Webhook](inbound-webhook)**.
+*Since 4.3.0.* Files sent with an email are attached to the reply. **Max Upload Size** and **Max Files Per Upload** on the General tab apply to them, and PHP's `post_max_size` limits the whole email. See [Size limits and server settings](inbound-webhook#size-limits-and-server-settings).
+
+Full setup instructions, request format, response codes, and troubleshooting: **[Inbound Email Webhook](inbound-webhook)**.
 
 ### Outbound webhooks
 

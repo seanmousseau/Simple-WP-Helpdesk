@@ -17,7 +17,8 @@ info:
     `Retry-After`. List endpoints add `X-WP-Total` + `X-WP-TotalPages`.
 
     Error envelope is uniform across the namespace: `{ code, message, data }`
-    where `data.status` mirrors the HTTP status code.
+    where `data.status` mirrors the HTTP status code. The inbound email webhook
+    is the exception: it uses its own secret and its own response shapes.
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
@@ -44,6 +45,8 @@ tags:
     description: Public, allowlisted operator settings.
   - name: Meta
     description: API contract metadata (OpenAPI spec).
+  - name: Inbound email
+    description: Turns an email reply, with its files, into a ticket reply.
 security:
   - bearerAuth: []
 paths:
@@ -424,6 +427,101 @@ paths:
                 description: An OpenAPI 3.1 document.
                 additionalProperties: true
         '429': { $ref: '#/components/responses/RateLimited' }
+  /swh/v1/inbound-email:
+    post:
+      tags: [Inbound email]
+      summary: Add an email reply to a ticket
+      description: |
+        Authenticated with the **Webhook Secret**, not an API key. The subject
+        names the ticket (`[TKT-XXXX]`) and the sender must be the ticket's
+        client email. The plugin does not check SPF, DKIM or DMARC: the mail
+        service must.
+
+        Files are sent as base64 inside the JSON body. A file that is not added
+        is named in a note at the end of the reply. A request longer than PHP's
+        `post_max_size` answers `413`. A web server or proxy can refuse it first
+        with its own `413` page. Invalid JSON gets WordPress's own `400`.
+
+        Problems with the email itself answer `200` with `success: false`, so a
+        mail provider does not retry them. Requests are not de-duplicated.
+      operationId: receiveInboundEmail
+      security:
+        - inboundSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/InboundEmail'
+                - $ref: '#/components/schemas/InboundEmailPostmark'
+            examples:
+              reply-with-file:
+                value:
+                  sender: 'Jane Doe <jane@example.com>'
+                  subject: 'Re: [TKT-1234] Printer'
+                  body-plain: 'The log is attached.'
+                  attachments:
+                    - filename: printer.txt
+                      content_type: text/plain
+                      content: UGFwZXIgamFtCg==
+              postmark:
+                value:
+                  From: jane@example.com
+                  Subject: 'Re: [TKT-1234] Printer'
+                  TextBody: 'The log is attached.'
+                  Attachments:
+                    - Name: printer.txt
+                      ContentType: text/plain
+                      Content: UGFwZXIgamFtCg==
+          application/x-www-form-urlencoded:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/InboundEmail'
+                - $ref: '#/components/schemas/InboundEmailPostmark'
+      responses:
+        '200':
+          description: The reply was added, or the email was refused for good.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [success, attachments_saved, attachments_refused]
+                    properties:
+                      success: { type: boolean, const: true }
+                      attachments_saved: { type: integer, minimum: 0 }
+                      attachments_refused: { type: integer, minimum: 0 }
+                  - type: object
+                    required: [success, error]
+                    properties:
+                      success: { type: boolean, const: false }
+                      error:
+                        type: string
+                        enum: [no_ticket_id, ticket_not_found, sender_mismatch, empty_body, comment_insert_failed]
+        '401':
+          description: Missing or wrong bearer secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundError' }
+              example: { code: swh_unauthorized, message: 'Unauthorized.', data: { status: 401 } }
+        '413':
+          description: The request is larger than `post_max_size`. Nothing was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, error, message]
+                properties:
+                  success: { type: boolean, const: false }
+                  error: { type: string, const: payload_too_large }
+                  message: { type: string }
+        '503':
+          description: No Webhook Secret is set, so the endpoint is off.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundError' }
+              example: { code: swh_not_configured, message: 'Inbound email is not configured. Set a Webhook Secret in Simple WP Helpdesk settings.', data: { status: 503 } }
 components:
   securitySchemes:
     bearerAuth:
@@ -433,6 +531,12 @@ components:
         Custom API key generated under **Settings → Integrations → API Keys**.
         Format `swhk_<32 chars>`. Each key has a scope (`read` or `write`) and
         an optional per-key rate-limit override (default 60/min).
+    inboundSecret:
+      type: http
+      scheme: bearer
+      description: |
+        The **Webhook Secret** from **Settings → Integrations**. Used only by
+        `/swh/v1/inbound-email`.
     # NOTE: WordPress Application Passwords (WP 5.6+) work transparently for
     # logged-in WP users via core's auth pipeline — by the time the plugin's
     # permission_callback runs, the user is already authenticated and
@@ -553,6 +657,64 @@ components:
                 message: "Rate limit exceeded. Try again later."
                 data: { status: 429, retry_after: 42 }
   schemas:
+    InboundError:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: { type: string, enum: [swh_unauthorized, swh_not_configured] }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            status: { type: integer }
+    InboundEmail:
+      type: object
+      description: |
+        The plugin's field names. `body-plain` (or `text`) is required unless
+        files are sent.
+      required: [subject]
+      properties:
+        sender:
+          type: string
+          description: '`email@example.com` or `Name <email@example.com>`. `from` is read when `sender` is absent. One of them is required.'
+        from: { type: string }
+        subject: { type: string, description: 'Must contain `[TKT-XXXX]`.' }
+        body-plain: { type: string, description: Plain text. HTML is not read. }
+        text: { type: string, description: 'Read when `body-plain` is absent.' }
+        attachments:
+          type: array
+          description: |
+            JSON only. Only the first entries up to **Max Files Per Upload** are
+            considered. Accepted types: jpg, jpeg, jpe, gif, png, pdf, doc,
+            docx, txt.
+          items:
+            type: object
+            required: [filename, content]
+            properties:
+              filename: { type: string }
+              content_type: { type: string, description: Not used to decide the file type. }
+              content: { type: string, contentEncoding: base64 }
+    InboundEmailPostmark:
+      type: object
+      description: |
+        Postmark's field names. Each is read only when the plugin's own name is
+        absent. `From` and `Subject` are required, and `TextBody` unless files
+        are sent.
+      required: [Subject]
+      properties:
+        From: { type: string }
+        Subject: { type: string }
+        TextBody: { type: string }
+        Attachments:
+          type: array
+          description: Ignored when the request has an `attachments` key.
+          items:
+            type: object
+            required: [Name, Content]
+            properties:
+              Name: { type: string }
+              ContentType: { type: string }
+              Content: { type: string, contentEncoding: base64 }
     Error:
       type: object
       description: Locked error envelope for the `swh/v1` namespace.

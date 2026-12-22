@@ -49,6 +49,8 @@ One implementation, two modes: `swh_store_files( $files, $mode, $orig_names, $re
 
 Inbound email files go through `swh_inbound_store_attachments()` (v4.3+): one `sideload` call per file, so each refusal gets its own reason (`size`, `count`, `type`, `save`, or `decode` from parsing). The sent content type is ignored, control characters are removed from the name, and every temp file is deleted, stored or not.
 
+The inbound size limit for one file is checked twice: on the encoded length before decoding (`swh_inbound_parse_attachments()`), and on the decoded bytes in `swh_store_files()`. The whole request is limited by PHP's `post_max_size`, not `upload_max_filesize`. Stored files are linked to the reply through `_attachments` and `_swh_reply_orignames`; if the reply is not saved, they are deleted.
+
 ### Submission form
 
 1. Client drops or selects files.
@@ -210,6 +212,7 @@ The admin save-post path still owns the `$_FILES` pipeline; the helper accepts `
 | Token mismatch | 403 |
 | Attachment ID points outside the protected dir | 403 (realpath check) |
 | `wp_handle_upload` filesystem failure | Submission proceeds without the file; surfaces in JS as upload error |
+| Inbound email file refused | The reply is saved and ends with a note naming the file and the reason (`contract-inbound-webhook.md`) |
 
 ---
 
