@@ -268,6 +268,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 97 | portal_v2_guards | |
 | 98 | ticket_files_lifecycle | |
 | 99 | reply_length_limit | |
+| 100 | inbound_email_attachments | |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
 
@@ -288,6 +289,10 @@ Section 96 checks the unread dot (with its hidden "Unread" text) and the SLA war
 - **99 reply length and Site Health:** a 70,000-byte reply is refused on REST v1 (400, `data.errors.body`), in the admin editor, the portal and the classic reopen, and exactly 65,535 bytes is stored with backslashes intact; a damaged attachment list shows in Site Health with the ticket's edit link.
 
 Run `pytest scripts/test_helpdesk_pw.py -k "test_97 or test_98 or test_99"` to run just these sections.
+
+### v4.3.0 section 100 — inbound email attachments
+
+Files sent to the inbound handler (our format and Postmark's) show as links in the admin editor and the portal and download unchanged; a script named `.jpg` and an oversize file are named in a note on the reply; a text-only email is saved as before. The handler is called directly, as in section 47, but with `php` in the `wordpress` container as `www-data`: the WP-CLI user cannot write to the uploads folder. Docker only; skipped over SSH. The adapter's own tests run with `python3 -I -m unittest discover -s testing/scripts -p test_webhook_notify.py`.
 
 ### v4.1.0 sections 76–82 — REST surface
 

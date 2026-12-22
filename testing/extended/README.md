@@ -141,6 +141,10 @@ python3 webhook_direct_post.py --post-id <real-ticket-id> \
 # Omit a required field → expect 200 + success:false
 python3 webhook_direct_post.py --post-id <real-ticket-id> \
     --omit-sender --expect-status 200 --expect-success false
+
+# Send files with the post (repeat --attach for more than one)
+python3 webhook_direct_post.py --post-id <real-ticket-id> \
+    --attach ./CLAUDE-TEST-photo.png --expect-success true
 ```
 
 ### `email_delivery_check.py`
