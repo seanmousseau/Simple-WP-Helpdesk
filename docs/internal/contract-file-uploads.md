@@ -47,6 +47,8 @@ Enforced client-side in JS (XHR progress; pre-upload size check) **and** server-
 
 One implementation, two modes: `swh_store_files( $files, $mode, $orig_names, $rejected )` stores every file the plugin accepts. `upload` mode (`wp_handle_upload()`) is for `$_FILES` entries, and `swh_handle_multiple_uploads()` is that mode after `swh_normalize_files_array()`. `sideload` mode (`wp_handle_sideload()`) is for files the plugin wrote to a temporary path itself. Count, size and type checks, stored names, directory and directory protection are the same in both. The type list is `swh_allowed_upload_mimes()`.
 
+Inbound email files go through `swh_inbound_store_attachments()` (v4.3+): one `sideload` call per file, so each refusal gets its own reason (`size`, `count`, `type`, `save`, or `decode` from parsing). The sent content type is ignored, control characters are removed from the name, and every temp file is deleted, stored or not.
+
 ### Submission form
 
 1. Client drops or selects files.

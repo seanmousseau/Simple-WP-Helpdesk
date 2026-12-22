@@ -429,7 +429,7 @@ function swh_handle_inbound_email( $request ) {
  *
  * @since 4.3.0
  * @param array<mixed> $params Request parameters.
- * @return array{files: array<int, array{name: string, type: string, tmp_name: string, error: int, size: int}>, refused: array<int, array{name: string, reason: string}>} `reason` is decode, size or count.
+ * @return array{files: array<int, array{name: string, type: string, tmp_name: string, error: int, size: int}>, refused: array<int, array{name: string, reason: string}>} `reason` is decode, size, count or save.
  * @throws \Throwable Whatever stopped the parse, after the temp files written so far are deleted.
  */
 function swh_inbound_parse_attachments( array $params ): array {
@@ -470,6 +470,7 @@ function swh_inbound_parse_attachments( array $params ): array {
 			}
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Email attachments arrive base64-encoded; strict mode, bytes are only written to a temp file.
 			$bytes = base64_decode( $content, true );
+			unset( $content );
 			if ( false === $bytes || '' === $bytes ) {
 				$refused[] = $refusal + array( 'reason' => 'decode' );
 				continue;
@@ -483,7 +484,8 @@ function swh_inbound_parse_attachments( array $params ): array {
 				}
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin the temp folder failed.
 				error_log( 'SWH inbound attachment could not be written to a temp file.' );
-				$refused[] = $refusal + array( 'reason' => 'decode' );
+				$refused[] = $refusal + array( 'reason' => 'save' );
+				unset( $bytes );
 				continue;
 			}
 			$files[] = array(
@@ -500,6 +502,58 @@ function swh_inbound_parse_attachments( array $params ): array {
 		throw $e;
 	}
 	return compact( 'files', 'refused' );
+}
+
+/**
+ * Stores parsed inbound files with the portal's checks, and deletes their temp files.
+ *
+ * Files are stored one at a time so that each refusal can be named. The sent content type has no say:
+ * WordPress decides the type from the name and the bytes.
+ *
+ * @since 4.3.0
+ * @param array{files: array<int, array{name: string, type: string, tmp_name: string, error: int, size: int}>, refused: array<int, array{name: string, reason: string}>} $parsed From swh_inbound_parse_attachments().
+ * @return array{urls: string[], names: array<string, string>, refused: array<int, array{name: string, reason: string}>} `names` is url => original name. `reason` is also type or save.
+ */
+function swh_inbound_store_attachments( array $parsed ): array {
+	$urls      = array();
+	$names     = array();
+	$refused   = $parsed['refused'];
+	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
+	try {
+		foreach ( array_values( $parsed['files'] ) as $index => $file ) {
+			// JSON can carry control characters in a name, which a form upload cannot.
+			$file['name'] = (string) preg_replace( '/[\x00-\x1F\x7F]/', '', $file['name'] );
+			$refusal      = array( 'name' => sanitize_text_field( $file['name'] ) );
+			// swh_store_files() sees one file at a time, so the count limit is held here.
+			if ( $max_count > 0 && $index >= $max_count ) {
+				$refused[] = $refusal + array( 'reason' => 'count' );
+				continue;
+			}
+			$orig_names = array();
+			$rejected   = null;
+			$stored     = swh_store_files( array( $file ), 'sideload', $orig_names, $rejected );
+			if ( $stored ) {
+				$urls[]              = $stored[0];
+				$names[ $stored[0] ] = $orig_names[ $stored[0] ];
+				continue;
+			}
+			if ( $rejected['size'] > 0 ) {
+				$refused[] = $refusal + array( 'reason' => 'size' );
+				continue;
+			}
+			// A failed sideload leaves the temp file, so WordPress can be asked which check it was.
+			$check     = wp_check_filetype_and_ext( $file['tmp_name'], $file['name'], swh_allowed_upload_mimes() );
+			$refused[] = $refusal + array( 'reason' => $check['type'] && $check['ext'] ? 'save' : 'type' );
+		}
+	} finally {
+		// A stored file's temp copy is already gone.
+		foreach ( array_column( $parsed['files'], 'tmp_name' ) as $tmp ) {
+			if ( file_exists( $tmp ) ) {
+				wp_delete_file( $tmp );
+			}
+		}
+	}
+	return compact( 'urls', 'names', 'refused' );
 }
 
 /**

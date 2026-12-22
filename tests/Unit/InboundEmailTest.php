@@ -155,4 +155,149 @@ class InboundEmailTest extends TestCase {
 
 		$this->assertSame( $body, $clean_body );
 	}
+
+	// -------------------------------------------------------------------------
+	// swh_inbound_store_attachments() (#383). WordPress's own type and name checks
+	// are proven in Integration/Reply/InboundAttachmentsTest.
+	// -------------------------------------------------------------------------
+
+	/** @var array<int, array<string, mixed>> Files handed to wp_handle_sideload(). */
+	private array $sideloaded = array();
+
+	private string $dir = '';
+
+	private function mock_store(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		$this->sideloaded = array();
+		$this->dir        = sys_get_temp_dir() . '/' . uniqid( 'swh-store-in-', true );
+		mkdir( $this->dir . '/swh-helpdesk', 0755, true );
+		$options = array(
+			'swh_max_upload_count' => 3,
+			'swh_max_upload_size'  => 1,
+		);
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $fallback = false ) => $options[ $key ] ?? $fallback ) );
+		WP_Mock::userFunction( 'sanitize_text_field', array( 'return' => fn( $s ) => trim( (string) $s ) ) );
+		WP_Mock::userFunction( 'wp_get_upload_dir', array( 'return' => array( 'basedir' => $this->dir ) ) );
+		WP_Mock::userFunction( 'wp_mkdir_p', array( 'return' => true ) );
+		WP_Mock::userFunction( 'trailingslashit', array( 'return' => fn( $s ) => rtrim( (string) $s, '/' ) . '/' ) );
+		WP_Mock::userFunction( 'add_filter', array( 'return' => true ) );
+		WP_Mock::userFunction( 'remove_filter', array( 'return' => true ) );
+		WP_Mock::userFunction( 'wp_delete_file', array( 'return' => fn( $path ) => unlink( $path ) ) );
+		// The verdict WordPress gives: only .txt and .pdf names pass here.
+		WP_Mock::userFunction(
+			'wp_check_filetype_and_ext',
+			array(
+				'return' => function ( $tmp, $name ) {
+					$ok = (bool) preg_match( '/\.(txt|pdf)$/', $name );
+					return array(
+						'ext'  => $ok ? 'txt' : false,
+						'type' => $ok ? 'text/plain' : false,
+					);
+				},
+			)
+		);
+		WP_Mock::userFunction(
+			'wp_handle_sideload',
+			array(
+				'return' => function ( $file ) {
+					$this->sideloaded[] = $file;
+					if ( str_ends_with( $file['name'], '.jpg' ) ) {
+						return array( 'error' => 'Sorry, you are not allowed to upload this file type.' );
+					}
+					if ( str_starts_with( $file['name'], 'disk-full' ) ) {
+						return array( 'error' => 'The uploaded file could not be moved.' );
+					}
+					return array( 'url' => 'https://example.com/up/swh-helpdesk/stored-' . count( $this->sideloaded ) );
+				},
+			)
+		);
+	}
+
+	public function tearDown(): void {
+		if ( '' !== $this->dir ) {
+			foreach ( array( $this->dir . '/swh-helpdesk', $this->dir ) as $dir ) {
+				foreach ( scandir( $dir ) ?: array() as $f ) {
+					if ( is_file( $dir . '/' . $f ) ) {
+						unlink( $dir . '/' . $f );
+					}
+				}
+			}
+			rmdir( $this->dir . '/swh-helpdesk' );
+			rmdir( $this->dir );
+			$this->dir = '';
+		}
+		parent::tearDown();
+	}
+
+	/** @return array{name: string, type: string, tmp_name: string, error: int, size: int} */
+	private function parsed_file( string $name, int $size = 4, string $type = 'text/plain' ): array {
+		$tmp = (string) tempnam( $this->dir, 't' );
+		file_put_contents( $tmp, 'data' );
+		return array(
+			'name'     => $name,
+			'type'     => $type,
+			'tmp_name' => $tmp,
+			'error'    => 0,
+			'size'     => $size,
+		);
+	}
+
+	public function test_the_sent_content_type_is_not_trusted(): void {
+		$this->mock_store();
+		$file   = $this->parsed_file( 'x.jpg', 4, 'image/jpeg' );
+		$result = swh_inbound_store_attachments( array( 'files' => array( $file ), 'refused' => array() ) );
+		$this->assertSame( array(), $result['urls'] );
+		$this->assertSame( array(), $result['names'] );
+		$this->assertSame( array( array( 'name' => 'x.jpg', 'reason' => 'type' ) ), $result['refused'] );
+		$this->assertFileDoesNotExist( $file['tmp_name'] );
+	}
+
+	public function test_hostile_file_names_are_stored_safely(): void {
+		$this->mock_store();
+		$long  = str_repeat( 'n', 296 ) . '.txt';
+		$files = array(
+			$this->parsed_file( '../../wp-config.php.txt' ),
+			$this->parsed_file( "a\0b\r\n.txt" ),
+			$this->parsed_file( $long ),
+		);
+		$result = swh_inbound_store_attachments( array( 'files' => $files, 'refused' => array() ) );
+		$this->assertSame( array(), $result['refused'] );
+		$this->assertSame( array( '../../wp-config.php.txt', 'ab.txt', $long ), array_values( $result['names'] ) );
+		$this->assertSame( $result['urls'], array_keys( $result['names'] ) );
+		// The name WordPress is given carries no control characters either.
+		$this->assertSame( 'ab.txt', $this->sideloaded[1]['name'] );
+		foreach ( $files as $file ) {
+			$this->assertFileDoesNotExist( $file['tmp_name'] );
+		}
+	}
+
+	public function test_each_store_refusal_gets_its_reason_and_no_temp_file_is_left(): void {
+		$this->mock_store();
+		$files  = array(
+			$this->parsed_file( 'big.txt', 1048577 ),
+			$this->parsed_file( 'disk-full.txt' ),
+			$this->parsed_file( 'ok.txt' ),
+			$this->parsed_file( 'extra.txt' ),
+		);
+		$early  = array(
+			'name'   => 'early.txt',
+			'reason' => 'decode',
+		);
+		$result = swh_inbound_store_attachments( array( 'files' => $files, 'refused' => array( $early ) ) );
+		$this->assertSame( array( 'ok.txt' ), array_values( $result['names'] ) );
+		$this->assertSame(
+			array(
+				$early,
+				array( 'name' => 'big.txt', 'reason' => 'size' ),
+				array( 'name' => 'disk-full.txt', 'reason' => 'save' ),
+				array( 'name' => 'extra.txt', 'reason' => 'count' ),
+			),
+			$result['refused']
+		);
+		foreach ( $files as $file ) {
+			$this->assertFileDoesNotExist( $file['tmp_name'] );
+		}
+	}
 }

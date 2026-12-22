@@ -32,7 +32,7 @@ final class InboundAttachmentsParseTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
 		$this->tempnams       = 0;
 		$this->tempnam_faults = array();
-		$this->dir            = sys_get_temp_dir() . '/swh-inbound-' . getmypid();
+		$this->dir            = sys_get_temp_dir() . '/' . uniqid( 'swh-inbound-', true );
 		mkdir( $this->dir );
 		$options = array(
 			'swh_max_upload_count' => 5,
@@ -288,7 +288,7 @@ final class InboundAttachmentsParseTest extends TestCase {
 	public function test_a_file_that_cannot_be_written_is_refused_and_the_rest_are_kept(): void {
 		$this->tempnam_faults = array( 1 => 'fail' );
 		$result               = swh_inbound_parse_attachments( array( 'attachments' => array( $this->item( 'a.txt' ), $this->item( 'b.txt' ) ) ) );
-		$this->assertSame( array( array( 'name' => 'a.txt', 'reason' => 'decode' ) ), $result['refused'] );
+		$this->assertSame( array( array( 'name' => 'a.txt', 'reason' => 'save' ) ), $result['refused'] );
 		$this->assertSame( array( 'b.txt' ), array_column( $result['files'], 'name' ) );
 		$this->assertCount( 1, $this->temp_files() );
 	}
