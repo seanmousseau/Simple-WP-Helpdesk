@@ -37,9 +37,11 @@ Field-name compatibility across providers — first match wins:
 
 | Logical field | Accepted form-field names | Required |
 |---|---|---|
-| Subject | `subject` | ✅ (must contain `[TKT-XXXX]`) |
-| Body (plain text) | `body-plain`, `text` | ✅ |
-| Sender | `sender`, `from` | ✅ |
+| Subject | `subject`, `Subject` | ✅ (must contain `[TKT-XXXX]`) |
+| Body (plain text) | `body-plain`, `text`, `TextBody` | ✅ |
+| Sender | `sender`, `from`, `From` | ✅ |
+
+`Subject`, `TextBody` and `From` are Postmark's names (4.3.0); each is read only when ours are absent. Postmark's `FromName` and `FromFull` are not read.
 
 `sender` / `from` accepts either `email@example.com` or `Name <email@example.com>`. The display name (if present) is used as the comment author; the parsed email is used for sender pinning.
 

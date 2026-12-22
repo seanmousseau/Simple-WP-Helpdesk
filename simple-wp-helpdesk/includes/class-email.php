@@ -250,13 +250,20 @@ function swh_handle_inbound_email( $request ) {
 		return new WP_Error( 'swh_unauthorized', __( 'Unauthorized.', 'simple-wp-helpdesk' ), array( 'status' => 401 ) );
 	}
 
-	$params  = $request->get_params();
-	$subject = isset( $params['subject'] ) && is_string( $params['subject'] ) ? sanitize_text_field( $params['subject'] ) : '';
+	$params = $request->get_params();
+	// Postmark's names (Subject, TextBody, From) are read only when ours are absent.
+	$subject = isset( $params['subject'] ) && is_string( $params['subject'] ) ? sanitize_text_field( $params['subject'] ) : (
+		isset( $params['Subject'] ) && is_string( $params['Subject'] ) ? sanitize_text_field( $params['Subject'] ) : ''
+	);
 	$body    = isset( $params['body-plain'] ) && is_string( $params['body-plain'] ) ? $params['body-plain'] : (
-		isset( $params['text'] ) && is_string( $params['text'] ) ? $params['text'] : ''
+		isset( $params['text'] ) && is_string( $params['text'] ) ? $params['text'] : (
+			isset( $params['TextBody'] ) && is_string( $params['TextBody'] ) ? $params['TextBody'] : ''
+		)
 	);
 	$from    = isset( $params['sender'] ) && is_string( $params['sender'] ) ? $params['sender'] : (
-		isset( $params['from'] ) && is_string( $params['from'] ) ? $params['from'] : ''
+		isset( $params['from'] ) && is_string( $params['from'] ) ? $params['from'] : (
+			isset( $params['From'] ) && is_string( $params['From'] ) ? $params['From'] : ''
+		)
 	);
 
 	// Extract email address + display name from "Name <email@example.com>" format.
@@ -411,6 +418,88 @@ function swh_handle_inbound_email( $request ) {
 	swh_send_email( swh_get_admin_email( $ticket_id ), 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
 
 	return rest_ensure_response( array( 'success' => true ) );
+}
+
+/**
+ * Decodes the inbound JSON's base64 attachments to temp files.
+ *
+ * Reads `attachments[].filename|content_type|content`, or Postmark's `Attachments[].Name|ContentType|Content`
+ * when ours is absent. The count and size limits are applied before anything is decoded. The caller owns
+ * the temp files and deletes the ones it does not store.
+ *
+ * @since 4.3.0
+ * @param array<mixed> $params Request parameters.
+ * @return array{files: array<int, array{name: string, type: string, tmp_name: string, error: int, size: int}>, refused: array<int, array{name: string, reason: string}>} `reason` is decode, size or count.
+ * @throws \Throwable Whatever stopped the parse, after the temp files written so far are deleted.
+ */
+function swh_inbound_parse_attachments( array $params ): array {
+	$files   = array();
+	$refused = array();
+	$ours    = isset( $params['attachments'] );
+	$items   = $ours ? $params['attachments'] : ( $params['Attachments'] ?? null );
+	if ( ! is_array( $items ) ) {
+		return compact( 'files', 'refused' );
+	}
+	list( $name_key, $type_key, $content_key ) = $ours ? array( 'filename', 'content_type', 'content' ) : array( 'Name', 'ContentType', 'Content' );
+
+	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
+	$max_bytes = swh_get_int_option( 'swh_max_upload_size', 5 ) * 1048576;
+	if ( ! function_exists( 'wp_tempnam' ) ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+	}
+	try {
+		foreach ( array_values( $items ) as $index => $item ) {
+			$item    = is_array( $item ) ? $item : array();
+			$name    = isset( $item[ $name_key ] ) && is_string( $item[ $name_key ] ) ? $item[ $name_key ] : '';
+			$content = isset( $item[ $content_key ] ) && is_string( $item[ $content_key ] ) ? $item[ $content_key ] : '';
+			$refusal = array( 'name' => sanitize_text_field( $name ) );
+			if ( $max_count > 0 && $index >= $max_count ) {
+				$refused[] = $refusal + array( 'reason' => 'count' );
+				continue;
+			}
+			$content = str_replace( array( ' ', "\t", "\r", "\n" ), '', $content );
+			if ( '' === $name || '' === $content ) {
+				$refused[] = $refusal + array( 'reason' => 'decode' );
+				continue;
+			}
+			// The decoded length, from the encoded one, so an oversized file is never decoded.
+			$size = intdiv( strlen( rtrim( $content, '=' ) ) * 3, 4 );
+			if ( $size > $max_bytes ) {
+				$refused[] = $refusal + array( 'reason' => 'size' );
+				continue;
+			}
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Email attachments arrive base64-encoded; strict mode, bytes are only written to a temp file.
+			$bytes = base64_decode( $content, true );
+			if ( false === $bytes || '' === $bytes ) {
+				$refused[] = $refusal + array( 'reason' => 'decode' );
+				continue;
+			}
+			// No name argument: a sent file name must not shape a path, and a very long one would fail.
+			$tmp = wp_tempnam();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A temp file that wp_handle_sideload() then moves.
+			if ( '' === $tmp || strlen( $bytes ) !== file_put_contents( $tmp, $bytes ) ) {
+				if ( '' !== $tmp ) {
+					wp_delete_file( $tmp );
+				}
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin the temp folder failed.
+				error_log( 'SWH inbound attachment could not be written to a temp file.' );
+				$refused[] = $refusal + array( 'reason' => 'decode' );
+				continue;
+			}
+			$files[] = array(
+				'name'     => $name,
+				'type'     => isset( $item[ $type_key ] ) && is_string( $item[ $type_key ] ) ? $item[ $type_key ] : '',
+				'tmp_name' => $tmp,
+				'error'    => UPLOAD_ERR_OK,
+				'size'     => strlen( $bytes ),
+			);
+			unset( $bytes );
+		}
+	} catch ( \Throwable $e ) {
+		array_map( 'wp_delete_file', array_column( $files, 'tmp_name' ) );
+		throw $e;
+	}
+	return compact( 'files', 'refused' );
 }
 
 /**

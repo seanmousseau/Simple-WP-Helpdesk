@@ -13,6 +13,7 @@ starting from the next release after 1.8.
 ### Changed
 
 - Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
+- The inbound email webhook also reads Postmark's `From`, `Subject` and `TextBody` when its own field names are absent (#383).
 
 ### Fixed
 
