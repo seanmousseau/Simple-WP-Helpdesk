@@ -7357,6 +7357,10 @@ def test_83_webhooks_crud(page: Page):
         any_toast = page.locator(".swh-toast", has_text="CLAUDE-TEST-log-not-cleared")
         with suppress(PlaywrightTimeoutError):
             any_toast.first.wait_for(state="attached", timeout=5000)
+        # The toast is added first and gets --visible a frame later; wait for that before checking.
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-toast.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared").first.wait_for(
+                state="visible", timeout=5000)
         kinds = page.evaluate("""() => Array.from(document.querySelectorAll('.swh-toast')).map(t => t.className)""")
         warn = page.locator(".swh-toast.swh-toast--warning.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared")
         check("83 crud: a delete warning is a warning toast", warn.count() == 1, str(kinds))
