@@ -72,7 +72,7 @@ v4.1 REST API ([#362](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/
 
 **What it was:** raised during v4.3.0 planning, [#673](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/673): accept the inbound secret as a Basic-auth password, so services that can't send a Bearer header (Postmark, SendGrid) could post directly. **Parked:** 2026-12-21.
 
-**Why parked:** it changes the [bearer auth decision](adr/0005-bearer-auth-inbound-webhook.md) and needs a security review (credentials in a URL stored by the provider, URL logging, Apache stripping `Authorization`). A relay already covers these services.
+**Why parked:** pending a change to the [bearer auth ADR](adr/0005-bearer-auth-inbound-webhook.md) and a security review (credentials in the provider's stored URL, Apache stripping `Authorization`, logging of URLs with credentials). Reason to confirm with maintainer.
 
 **What would bring it back:** the maintainer's review after v4.3.0 ships, with a new or amended ADR.
 

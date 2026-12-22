@@ -159,7 +159,7 @@ Shipped 2026-12-21. Reports and dark-mode fixes, keyboard use, portal v2 and tic
 
 ## v4.3.0 — Email attachments & fixes
 
-Milestone: [#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21) — 13 issues.
+Milestone: [#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21) — 13 issues in scope.
 Theme: file attachments from email replies, and the v4.2.3 leftovers. Plan: `plan_v4.3.0.md`.
 
 - [ ] [#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383) — Inbound email keeps file attachments

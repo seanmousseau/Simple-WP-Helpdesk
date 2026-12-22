@@ -54,8 +54,14 @@ terminal for the whole run. Both files are read again for every connection. An
 expired certificate fails with `SSH certificate expired, refresh it …`.
 
 `bao-ssh` cannot do this: it signs a temporary key and deletes it after one
-connection. Run a refresher that signs your key with the same OpenBao role, with
-a token that may use it (`BAO_ADDR` set, `bao login` done):
+connection. Run a refresher that signs your key with the same OpenBao role. You
+need:
+
+- The OpenBao CLI (`bao`), with `BAO_ADDR` set and `bao login` done.
+- A private key with no passphrase: the scripts load it without one.
+- A token with sign permission on the role (`ssh/sign/<role>`).
+
+This loop has not been run yet. Check one iteration before you rely on it.
 
 ```bash
 KEY=<path-to-private-key>   # <path>.pub must exist

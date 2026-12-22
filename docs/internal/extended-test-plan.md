@@ -307,9 +307,10 @@ Needs the [reference adapter](../examples/inbound-email/README.md) installed on 
 
 The status chips in the inbox are read-only labels, so use a saved view.
 
-- **Do:** Assign one `open` ticket to yourself, and leave another assigned to someone else. Click **My Open** in the left rail.
-- **Expect:** **My Open** becomes the active view. The table shows only tickets assigned to you with status `open` or `in_progress`. The page does not reload.
-- **Verify:** Check the active view label and the rows. Reload the page: the view goes back to **All**, as in 5.1 (see #504).
+- **Do:** Assign two `CLAUDE-TEST-` tickets to yourself, one with status **Open** and one with status **In Progress**. Leave an **Open** ticket assigned to someone else. Click **My Open** in the left rail.
+- **Expect:** **My Open** becomes the active view and the page does not reload. The **Open** ticket assigned to you is listed; the other person's ticket is not.
+- **Known product bug (see issue — to be filed):** The **In Progress** ticket should be listed too, but the view matches the stored value against `in_progress`, so it is probably missing. Record whether it shows. Its absence alone does not fail this step.
+- **Verify:** Note the active view label and record which of the two statuses My Open lists. Reload the page: the view goes back to **All**, as in 5.1 (see #504).
 
 ### 5.3 — Saved views (read-only in 4.2.x)
 

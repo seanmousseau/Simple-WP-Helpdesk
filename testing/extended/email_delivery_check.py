@@ -202,7 +202,8 @@ def main() -> int:
                    help="Seconds between IMAP polls.")
     p.add_argument("--since", type=int, default=60,
                    help="Also accept a message dated up to this many seconds before the script started. "
-                        "Raise it when you run the step some time after the email was sent.")
+                        "A further 60 s of clock-skew tolerance is added. Raise it when you run the step "
+                        "some time after the email was sent.")
     args = p.parse_args()
 
     if args.timeout <= 0:
