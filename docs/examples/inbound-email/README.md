@@ -12,7 +12,7 @@ It needs Python 3.8 or later and no packages.
 | What it does | Detail |
 |---|---|
 | Sends | The one `From` address with its display name, the `Subject` (decoded), the plain-text body, and every part that has a file name and content |
-| Refuses | A message without exactly one `From` header holding one address. It is logged and not retried |
+| Refuses | A message without exactly one `From` header holding one address, a group, or an encoded word in the address. It is logged and not retried |
 | Requires HTTPS | `http://` is accepted for `localhost` and `127.0.0.1` only, for tests |
 | Keeps the secret out of the process list | The secret is read from a file, and the email travels in the request body |
 | Waits | 60 seconds for each request |

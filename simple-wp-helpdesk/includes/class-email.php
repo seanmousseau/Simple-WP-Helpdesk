@@ -460,24 +460,31 @@ function swh_handle_inbound_email( $request ) {
  * Splits a sender value into its address and display name.
  *
  * A display name can itself hold an address, so only the last `<…>`, at the end of the value, names
- * the sender. An address that sanitize_email() would have to change is refused, not repaired.
+ * the sender, and only one mailbox is accepted. An address that sanitize_email() would have to change is refused, not repaired.
  *
  * @since 4.3.0
  * @param string $from `email@example.com` or `Name <email@example.com>`.
  * @return array{email: string, name: string} `email` is '' when the sender is refused.
  */
 function swh_inbound_parse_sender( string $from ): array {
+	// No real sender value is this long; refused before any pattern runs on it.
+	if ( strlen( $from ) > 1000 ) {
+		return array(
+			'email' => '',
+			'name'  => '',
+		);
+	}
 	$from    = trim( $from );
 	$address = $from;
 	$name    = '';
 	if ( false !== strpbrk( $from, '<>' ) ) {
 		$address = '';
 		if ( preg_match( '/^(.*)<([^<>]+)>$/s', $from, $m ) ) {
-			$name    = trim( $m[1], " \t\r\n\"'" );
-			$address = trim( $m[2] );
-			// Brackets before it, outside quotes, mean the value lists more than one address.
-			if ( false !== strpbrk( (string) preg_replace( '/"(?:\\\\.|[^"\\\\])*"/', '', $m[1] ), '<>' ) ) {
-				$address = '';
+			$name = trim( $m[1], " \t\r\n\"'" );
+			// Outside quotes, these would make the value more than one mailbox. A failed match refuses too.
+			$unquoted = preg_replace( '/"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"/s', '', $m[1] );
+			if ( null !== $unquoted && false === strpbrk( $unquoted, '<>,;:@' ) ) {
+				$address = trim( $m[2] );
 			}
 		}
 	}

@@ -15,7 +15,8 @@ An environment variable of the same name takes priority over the file:
 
 The URL must be https://, except for localhost and 127.0.0.1 (for tests).
 
-A message without exactly one From header holding exactly one address is not sent.
+A message without exactly one From header holding exactly one address, written
+plainly (no group, no encoded word in the address), is not sent.
 
 Exit status: 0 when the webhook answered HTTP 200 (the answer may still be
 {"success": false}, which a retry would not change) or the message was refused for
@@ -33,6 +34,7 @@ import urllib.parse
 import urllib.request
 from email import policy
 from email.parser import BytesParser
+from email.utils import getaddresses
 
 TIMEOUT = 60
 TEMPFAIL = 75
@@ -109,7 +111,7 @@ def attachments(message):
 
 
 def sender_of(message):
-    """'Name <address>' from the only From address, or None when there is not exactly one.
+    """'"Name" <address>' from the only From address, or None when there is not exactly one.
 
     The raw header is never sent: a display name can hold another address.
     """
@@ -117,14 +119,22 @@ def sender_of(message):
         headers = message.get_all("From", [])
         if len(headers) != 1 or headers[0].defects or len(headers[0].addresses) != 1:
             return None
+        if len(headers[0].groups) != 1 or headers[0].groups[0].display_name is not None:
+            return None
         address = headers[0].addresses[0]
         spec = address.addr_spec
-        name = " ".join(address.display_name.translate({ord(c): None for c in '<>"'}).split())
+        # The undecoded header must give the same address: an encoded word can stand for one.
+        raw = [value for key, value in message.raw_items() if key.lower() == "from"]
+        written = getaddresses([raw[0].replace("\r", "").replace("\n", "")])
+        if len(written) != 1 or "=?" in written[0][1] or written[0][1] != spec:
+            return None
+        name = " ".join(address.display_name.translate({ord(c): None for c in '<>"\\'}).split())
     except Exception:  # A header the parser cannot read is refused too.
         return None
     if "@" not in spec or spec == "<>":
         return None
-    return "%s <%s>" % (name, spec) if name else spec
+    # Quoted, so that a comma or an @ in the name is not read as a second address.
+    return '"%s" <%s>' % (name, spec) if name else spec
 
 
 def build_payload(message, sender):

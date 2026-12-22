@@ -40,7 +40,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Security
 
-- The inbound email webhook refuses a sender address that `sanitize_email()` would have to change, or a value that lists several addresses, instead of repairing it or picking one. The reference adapter sends only the address parsed from a single `From` header (#383).
+- The inbound email webhook refuses a sender address that `sanitize_email()` would have to change, or a value that lists several addresses, instead of repairing it or picking one. A display name with `, ; : @ < >` must be quoted. The reference adapter sends only the address parsed from a single `From` header (#383).
 
 ### Security (dev tooling)
 

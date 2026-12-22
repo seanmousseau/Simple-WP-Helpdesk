@@ -174,6 +174,12 @@ class InboundEmailTest extends TestCase {
 			'brackets left open'        => array( 'Client <client@x.com', '', '' ),
 			'sanitising changes it'     => array( 'Client <cli ent@x.com>', '', '' ),
 			'two named addresses'       => array( 'Eve <eve@y.com>, Client <client@x.com>', '', '' ),
+			'bare address before one'   => array( 'eve@y.com, <client@x.com>', '', '' ),
+			'bare address before named' => array( 'eve@y.com, Client <client@x.com>', '', '' ),
+			'group'                     => array( 'team: <client@x.com>', '', '' ),
+			'punctuation quoted'        => array( '"Doe, Jane @ x; a:b" <client@x.com>', 'client@x.com', 'Doe, Jane @ x; a:b' ),
+			'oversized'                 => array( str_repeat( 'a', 1000 ) . ' <client@x.com>', '', '' ),
+			'pathological quotes'       => array( '"' . str_repeat( 'a\\"', 300 ) . ' eve@y.com, <client@x.com>', '', '' ),
 			'two bare addresses'        => array( 'client@x.com, attacker@y.com', '', '' ),
 		);
 	}
