@@ -10,7 +10,7 @@ High-level map of every test suite we run against Simple WP Helpdesk. Each suite
 
 | Suite | Doc | Trigger | Audience |
 |---|---|---|---|
-| **PHP suite** (lint, PHPCS, PHPStan, PHPUnit, Semgrep) | `testing-guide.md` | Every push (pre-push hook enforces `make test-docker`) | Automated |
+| **PHP suite** (lint, PHPCS, PHPStan, PHPUnit, each unit test file alone, Semgrep) | `testing-guide.md` | Every push (pre-push hook enforces `make test-docker`) | Automated |
 | **Integration suite** (wp-phpunit, real database; `DbTestCase` race harness) | `testing-guide.md` + `tests/Integration/README.md` | CI `integration` job on MySQL 8.0 and MariaDB 10.6 / 11.4 (pushes to main, dev and release branches, and pull requests into them); locally `make test-integration-docker` | Automated |
 | **E2E suite** (Playwright + pytest) | `testing-guide.md` | Per PR + every push to feature/step branches | Automated |
 | **Contrast sweeps** (E2E sections 93 and 94, computed WCAG ratios in dark themes) | `testing-guide.md` | With the E2E suite | Automated |
