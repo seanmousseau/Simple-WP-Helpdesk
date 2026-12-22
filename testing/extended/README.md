@@ -47,6 +47,26 @@ export WP_CONTAINER=<docker-container-name>
 export WP_PATH=<absolute-path-to-WP-inside-container>
 ```
 
+### Hosts that accept only short-lived certificates
+
+Set `SSH_KEY_FILE` to your own key and keep `<key>-cert.pub` fresh in a second
+terminal for the whole run. Both files are read again for every connection. An
+expired certificate fails with `SSH certificate expired, refresh it …`.
+
+`bao-ssh` cannot do this: it signs a temporary key and deletes it after one
+connection. Run a refresher that signs your key with the same OpenBao role, with
+a token that may use it (`BAO_ADDR` set, `bao login` done):
+
+```bash
+KEY=<path-to-private-key>   # <path>.pub must exist
+while true; do
+  bao write -field=signed_key ssh/sign/<role> \
+    public_key=@"$KEY.pub" valid_principals=<user> > "$KEY-cert.tmp" \
+    && mv "$KEY-cert.tmp" "$KEY-cert.pub"
+  sleep 300   # certificates last 10 minutes
+done
+```
+
 Pin the dev host key first. The scripts verify SSH host keys against your
 `known_hosts` (paramiko's `RejectPolicy`) and never auto-add an unknown host:
 
@@ -160,6 +180,10 @@ python3 email_delivery_check.py --to "$WP_TESTING_CLIENT_EMAIL_1" \
                                --body-contains "UNIQUE-MARKER-HERE" \
                                --timeout 60
 
+# The email was sent a while ago: look further back than the default 60 s.
+python3 email_delivery_check.py --to "$WP_TESTING_CLIENT_EMAIL_1" \
+                               --subject-contains "TKT-" --since 600
+
 python3 email_delivery_check.py --help
 ```
 
@@ -240,6 +264,11 @@ this directory should:
 3. Print a `PASS` / `FAIL` line as the LAST line of stdout when finished so the
    runbook operator can copy-paste the result into the PR.
 4. Be re-runnable. No "this only works once per session" state.
+
+## Script tests
+
+`testing/.venv/bin/python -m pytest testing/extended` checks the certificate
+handling, `--since` and the round-trip arguments, with no network.
 
 ## Loader tests
 

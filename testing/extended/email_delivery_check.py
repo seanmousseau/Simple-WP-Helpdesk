@@ -200,12 +200,17 @@ def main() -> int:
                    help="Total seconds to keep polling.")
     p.add_argument("--poll-interval", type=int, default=5,
                    help="Seconds between IMAP polls.")
+    p.add_argument("--since", type=int, default=60,
+                   help="Also accept a message dated up to this many seconds before the script started. "
+                        "Raise it when you run the step some time after the email was sent.")
     args = p.parse_args()
 
     if args.timeout <= 0:
         p.error("--timeout must be > 0")
     if args.poll_interval <= 0:
         p.error("--poll-interval must be > 0")
+    if args.since < 0:
+        p.error("--since cannot be negative")
     if args.poll_interval > args.timeout:
         p.error("--poll-interval cannot exceed --timeout")
 
@@ -226,7 +231,7 @@ def main() -> int:
     while time.time() < deadline:
         conn = connect_imap(imap_host, imap_port, imap_user, imap_pass)
         try:
-            messages = fetch_recent_messages(conn, started - 60)
+            messages = fetch_recent_messages(conn, started - args.since)
         finally:
             try:
                 conn.logout()
