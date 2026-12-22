@@ -290,6 +290,8 @@ Read the note at the end of the reply. If there is no note, the files never arri
 
 The webhook does not detect repeats. A sender that retries after a slow `200`, or a sieve rule that runs once per mailbox, adds the reply each time. Allow at least 60 seconds for the request.
 
+Another plugin's error does not cause this: once the reply is saved, the webhook answers success even if code hooked to the reply, the reopen or the staff email fails. Look in the PHP error log for `Simple WP Helpdesk: inbound email on ticket`.
+
 ### Replies return `no_ticket_id`
 
 The inbound subject didn't contain `[TKT-XXXX]`. Either:

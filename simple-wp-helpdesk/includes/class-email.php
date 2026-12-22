@@ -349,6 +349,15 @@ function swh_handle_inbound_email( $request ) {
 	// Files are decoded only now, after the secret, the ticket and the sender have all passed.
 	$stored = swh_inbound_store_attachments( swh_inbound_parse_attachments( $params ) );
 	$urls   = array();
+	// Set as soon as the reply's row exists, so that a listener that throws after it does not lose the id.
+	$saved_id  = 0;
+	$recovered = false;
+	$mail_body = '';
+	$capture   = static function ( $id, $comment ) use ( &$saved_id, $ticket_id ): void {
+		if ( ! $saved_id && $comment instanceof WP_Comment && 'helpdesk_reply' === $comment->comment_type && (int) $comment->comment_post_ID === (int) $ticket_id ) {
+			$saved_id = (int) $id;
+		}
+	};
 	try {
 		$urls         = $stored['urls'];
 		$refused      = $stored['refused'];
@@ -391,6 +400,7 @@ function swh_handle_inbound_email( $request ) {
 
 		// Attribute to the parsed sender (#438): display name when present, else the bare address;
 		// never the ticket-level _ticket_name, which would mis-attribute CC replies.
+		add_action( 'wp_insert_comment', $capture, PHP_INT_MIN, 2 );
 		$comment_id = swh_insert_helpdesk_reply(
 			(int) $ticket_id,
 			array(
@@ -403,15 +413,31 @@ function swh_handle_inbound_email( $request ) {
 			)
 		);
 	} catch ( \Throwable $e ) {
-		// Files with no saved reply are removed. A listener can throw after the save; those stay.
-		foreach ( $urls as $url ) {
-			if ( ! swh_ticket_has_file( (int) $ticket_id, basename( $url ), true ) ) {
-				swh_discard_uploads( array( $url ) );
+		$saved = $saved_id > 0 && null !== get_comment( $saved_id );
+		if ( ! $saved ) {
+			// Files with no saved reply are removed. When that cannot be told, they are kept.
+			foreach ( $urls as $url ) {
+				$on_reply = swh_inbound_file_on_reply( (int) $ticket_id, $url );
+				if ( true === $on_reply ) {
+					$saved = true;
+				} elseif ( false === $on_reply ) {
+					swh_discard_uploads( array( $url ) );
+				}
 			}
 		}
-		throw $e;
+		if ( ! $saved ) {
+			throw $e;
+		}
+		// The reply is stored. An error answer would make the sender retry and store it again.
+		swh_inbound_log_failure( 'a listener failed after the reply was saved', (int) $ticket_id, $e );
+		if ( $saved_id > 0 ) {
+			swh_inbound_complete_reply( (int) $ticket_id, $saved_id, $urls, $stored['names'] );
+		}
+		$recovered = true;
+	} finally {
+		remove_filter( 'wp_insert_comment', $capture, PHP_INT_MIN );
 	}
-	if ( ! $comment_id ) {
+	if ( ! $recovered && empty( $comment_id ) ) {
 		swh_discard_uploads( $urls );
 		return rest_ensure_response(
 			array(
@@ -421,31 +447,41 @@ function swh_handle_inbound_email( $request ) {
 		);
 	}
 
+	// The reply is saved: neither step below may fail the request, and neither may stop the other.
+
 	// Reopen ticket if resolved/closed.
-	$defs            = swh_get_defaults();
-	$closed_status   = swh_get_option( 'general', 'closed_status', $defs['swh_closed_status'] );
-	$resolved_status = swh_get_option( 'general', 'resolved_status', $defs['swh_resolved_status'] );
-	$statuses        = swh_get_statuses();
-	$open_status     = ! empty( $statuses ) ? $statuses[0] : 'Open';
-	$current_status  = swh_get_string_meta( $ticket_id, '_ticket_status' );
-	if ( $current_status === $closed_status || $current_status === $resolved_status ) {
-		swh_set_ticket_status( (int) $ticket_id, (string) $open_status );
+	try {
+		$defs            = swh_get_defaults();
+		$closed_status   = swh_get_option( 'general', 'closed_status', $defs['swh_closed_status'] );
+		$resolved_status = swh_get_option( 'general', 'resolved_status', $defs['swh_resolved_status'] );
+		$statuses        = swh_get_statuses();
+		$open_status     = ! empty( $statuses ) ? $statuses[0] : 'Open';
+		$current_status  = swh_get_string_meta( $ticket_id, '_ticket_status' );
+		if ( $current_status === $closed_status || $current_status === $resolved_status ) {
+			swh_set_ticket_status( (int) $ticket_id, (string) $open_status );
+		}
+	} catch ( \Throwable $e ) {
+		swh_inbound_log_failure( 'the ticket could not be reopened', (int) $ticket_id, $e );
 	}
 
 	// Notify admin.
-	$data = array(
-		'name'       => swh_get_string_meta( $ticket_id, '_ticket_name' ),
-		'email'      => $ticket_email,
-		'ticket_id'  => $ticket_uid,
-		'title'      => $ticket->post_title,
-		'status'     => swh_get_string_meta( $ticket_id, '_ticket_status' ),
-		'priority'   => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
-		'message'    => $mail_body,
-		'admin_url'  => swh_admin_ticket_url( $ticket_id ),
-		'ticket_url' => '',
-	);
-	// Admin-only notification — do not inject watcher Cc: headers.
-	swh_send_email( swh_get_admin_email( $ticket_id ), 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
+	try {
+		$data = array(
+			'name'       => swh_get_string_meta( $ticket_id, '_ticket_name' ),
+			'email'      => $ticket_email,
+			'ticket_id'  => $ticket_uid,
+			'title'      => $ticket->post_title,
+			'status'     => swh_get_string_meta( $ticket_id, '_ticket_status' ),
+			'priority'   => swh_get_string_meta( $ticket_id, '_ticket_priority' ),
+			'message'    => $mail_body,
+			'admin_url'  => swh_admin_ticket_url( $ticket_id ),
+			'ticket_url' => '',
+		);
+		// Admin-only notification — do not inject watcher Cc: headers.
+		swh_send_email( swh_get_admin_email( $ticket_id ), 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
+	} catch ( \Throwable $e ) {
+		swh_inbound_log_failure( 'the staff notification failed', (int) $ticket_id, $e );
+	}
 
 	return rest_ensure_response(
 		array(
@@ -454,6 +490,68 @@ function swh_handle_inbound_email( $request ) {
 			'attachments_refused' => count( $refused ),
 		)
 	);
+}
+
+/**
+ * Tells whether a stored inbound file is listed on a saved reply of the ticket.
+ *
+ * @since 4.3.0
+ * @param int    $ticket_id Ticket post ID.
+ * @param string $url       URL of the stored file.
+ * @return bool|null Null when the database could not answer.
+ */
+function swh_inbound_file_on_reply( int $ticket_id, string $url ): ?bool {
+	global $wpdb;
+	try {
+		if ( swh_ticket_has_file( $ticket_id, basename( $url ), true ) ) {
+			return true;
+		}
+	} catch ( \Throwable $e ) {
+		swh_inbound_log_failure( 'a stored file could not be checked and was kept', $ticket_id, $e );
+		return null;
+	}
+	// swh_ticket_has_file() answers false for a failed query too.
+	return empty( $wpdb->last_error ) ? false : null;
+}
+
+/**
+ * Writes what swh_insert_helpdesk_reply() had not yet written when a listener stopped it just after the insert.
+ *
+ * @since 4.3.0
+ * @param int                   $ticket_id  Ticket post ID.
+ * @param int                   $comment_id The saved reply.
+ * @param string[]              $urls       Stored files.
+ * @param array<string, string> $names      URL => original name.
+ */
+function swh_inbound_complete_reply( int $ticket_id, int $comment_id, array $urls, array $names ): void {
+	try {
+		if ( $urls && ! get_comment_meta( $comment_id, '_attachments', true ) ) {
+			update_comment_meta( $comment_id, '_attachments', $urls );
+			update_comment_meta( $comment_id, '_swh_reply_orignames', wp_slash( $names ) );
+		}
+		if ( '' === get_comment_meta( $comment_id, '_is_user_reply', true ) ) {
+			update_comment_meta( $comment_id, '_is_user_reply', '1' );
+			update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
+			update_post_meta( $ticket_id, '_swh_unread', '1' );
+			delete_transient( 'swh_unread_count' ); // Invariant #17.
+			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+		}
+	} catch ( \Throwable $e ) {
+		swh_inbound_log_failure( 'the saved reply could not be completed', $ticket_id, $e );
+	}
+}
+
+/**
+ * Logs a failure that does not fail the inbound request. The email body is never logged.
+ *
+ * @since 4.3.0
+ * @param string     $what      What failed.
+ * @param int        $ticket_id Ticket post ID.
+ * @param \Throwable $e         What was thrown.
+ */
+function swh_inbound_log_failure( string $what, int $ticket_id, \Throwable $e ): void {
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the request still succeeds, so this is the only trace.
+	error_log( sprintf( 'Simple WP Helpdesk: inbound email on ticket %d: %s: %s: %s', $ticket_id, $what, get_class( $e ), $e->getMessage() ) );
 }
 
 /**

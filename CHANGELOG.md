@@ -21,6 +21,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 - Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
 - Inline pictures in an email, signature logos included, are saved as attachments and count toward **Max Files Per Upload** (#383).
 - Requests that carry files are much larger than text replies: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit (#383).
+- Once an inbound reply is saved, an error from a hook listener, the reopen or the staff email is logged and the webhook still answers success, so a retry cannot add the reply twice (#383).
 - A successful inbound request now also answers `attachments_saved` and `attachments_refused` (#383).
 
 ### Added
