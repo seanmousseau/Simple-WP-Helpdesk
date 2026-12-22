@@ -9843,6 +9843,163 @@ def _ticket_files_permanent_delete_98():
             check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
 
 
+# ── Section 100: inbound email attachments ───────────────────────────────────
+
+# A 1x1 PNG and the smallest thing finfo calls a PDF.
+_PNG_100 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+_PDF_100 = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+
+
+def _php_as_web(php: str) -> str:
+    """Run PHP with WordPress loaded, as the web server's user (docker mode only).
+
+    `wp eval` in the CLI container runs as a user that cannot write to the uploads folder,
+    so a file sent to the inbound handler there could not be stored. The code goes in on
+    stdin, so its size has no command-line limit. Returns what follows the SWH100 marker.
+    """
+    repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    result = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.test.yml", "exec", "-T", "-u", "www-data", "wordpress", "php"],
+        input=f"<?php require '{WP_PATH}/wp-load.php';\n{php}",
+        capture_output=True, text=True, timeout=60, cwd=repo_root, check=False,
+    )
+    _, marker, out = result.stdout.partition("SWH100:")
+    if result.returncode != 0 or not marker:
+        raise RuntimeError(f"PHP failed ({result.returncode}): {result.stdout[-300:]} {result.stderr[-300:]}")
+    return out.strip()
+
+
+def _inbound_post_100(ticket_id: str, params: dict) -> dict:
+    """Give the params to the inbound handler; returns its answer and the newest reply."""
+    encoded = base64.b64encode(json.dumps(params).encode()).decode()
+    return json.loads(_php_as_web(f"""
+$old = get_option( 'swh_inbound_secret' );
+update_option( 'swh_inbound_secret', 'CLAUDE-TEST-secret-100' );
+$req = new WP_REST_Request( 'POST', '/swh/v1/inbound-email' );
+$req->set_header( 'Authorization', 'Bearer CLAUDE-TEST-secret-100' );
+foreach ( json_decode( base64_decode( '{encoded}' ), true ) as $k => $v ) {{ $req->set_param( $k, $v ); }}
+$resp = swh_handle_inbound_email( $req );
+false === $old ? delete_option( 'swh_inbound_secret' ) : update_option( 'swh_inbound_secret', $old );
+$c = get_comments( array( 'post_id' => {ticket_id}, 'type' => 'helpdesk_reply', 'orderby' => 'comment_ID', 'order' => 'DESC', 'number' => 1 ) );
+$id = $c ? $c[0]->comment_ID : 0;
+echo 'SWH100:', wp_json_encode( array(
+    'data'    => is_wp_error( $resp ) ? array( 'error' => $resp->get_error_code() ) : $resp->get_data(),
+    'content' => $c ? $c[0]->comment_content : '',
+    'files'   => $id ? count( array_filter( (array) get_comment_meta( $id, '_attachments', true ) ) ) : 0,
+) );
+"""))
+
+
+def test_100_inbound_email_attachments(page: Page):
+    """v4.3.0 #386 — files sent with an inbound email: stored, shown as chips, downloadable; refusals named."""
+    print("\n[100] Inbound email attachments (#383, #386)")
+
+    if WP_MODE != "docker":
+        skip("100 inbound attachments", "docker mode only (needs PHP as the web server's user)")
+        return
+
+    b64 = lambda data: base64.b64encode(data).decode("ascii")
+    ticket_id = ""
+    try:
+        token = f"CLAUDE-TEST-tok100-{_ts}"
+        ticket_id = _php_as_web(f"""
+$id = wp_insert_post( array( 'post_type' => 'helpdesk_ticket', 'post_status' => 'publish', 'post_title' => 'CLAUDE-TEST-inbound-100 fixture', 'post_author' => 1 ) );
+$meta = array( '_ticket_uid' => 'TKT-' . ( 900000 + $id ), '_ticket_status' => 'Open', '_ticket_priority' => 'Medium',
+    '_ticket_email' => '{_php_str(CLIENT1_EMAIL)}', '_ticket_name' => 'CLAUDE-TEST client', '_ticket_token' => '{token}', '_ticket_token_created' => time() );
+foreach ( $meta as $k => $v ) {{ update_post_meta( $id, $k, $v ); }}
+echo 'SWH100:', $id;
+""")
+        check("100 fixture ticket created", ticket_id.isdigit(), repr(ticket_id))
+        if not ticket_id.isdigit():
+            return
+        subject = f"Re: CLAUDE-TEST-100 [TKT-{900000 + int(ticket_id)}]"
+
+        def ours(text, *files):
+            params = {"sender": CLIENT1_EMAIL, "subject": subject, "body-plain": text}
+            if files:
+                params["attachments"] = [
+                    {"filename": n, "content_type": "application/octet-stream", "content": b64(d)} for n, d in files
+                ]
+            return params
+
+        # Our format with a PNG.
+        r = _inbound_post_100(ticket_id, ours("CLAUDE-TEST-100 png reply", ("CLAUDE-TEST-100-shot.png", _PNG_100)))
+        check("100 PNG: accepted with one file saved",
+              r["data"] == {"success": True, "attachments_saved": 1, "attachments_refused": 0}, str(r["data"]))
+        check("100 PNG: the reply carries the file", r["files"] == 1 and r["content"] == "CLAUDE-TEST-100 png reply", str(r))
+
+        # Postmark format with a PDF.
+        r = _inbound_post_100(ticket_id, {
+            "From": f"CLAUDE-TEST client <{CLIENT1_EMAIL}>", "Subject": subject, "TextBody": "CLAUDE-TEST-100 pdf reply",
+            "Attachments": [{"Name": "CLAUDE-TEST-100-doc.pdf", "ContentType": "application/pdf", "Content": b64(_PDF_100)}],
+        })
+        check("100 Postmark PDF: accepted with one file saved",
+              r["data"] == {"success": True, "attachments_saved": 1, "attachments_refused": 0}, str(r["data"]))
+        check("100 Postmark PDF: the reply carries the file", r["files"] == 1 and r["content"] == "CLAUDE-TEST-100 pdf reply", str(r))
+
+        # A PHP script named .jpg and a file over the size limit: the reply is kept and names both.
+        max_mb = int(_php_as_web("echo 'SWH100:', swh_get_int_option( 'swh_max_upload_size', 5 );"))
+        r = _inbound_post_100(ticket_id, ours(
+            "CLAUDE-TEST-100 refused reply",
+            ("CLAUDE-TEST-100-evil.jpg", b"<?php echo 'CLAUDE-TEST'; ?>\n"),
+            ("CLAUDE-TEST-100-big.txt", b"a" * (max_mb * 1024 * 1024 + 1)),
+        ))
+        check("100 refused: the reply is kept, both files refused",
+              r["data"] == {"success": True, "attachments_saved": 0, "attachments_refused": 2}, str(r["data"]))
+        note = r["content"]
+        check("100 refused: the note follows the text",
+              note.startswith("CLAUDE-TEST-100 refused reply\n\n[Some attached files were not added to this reply:]"), note[:200])
+        check("100 refused: the note names the script", "- CLAUDE-TEST-100-evil.jpg: the file type is not allowed" in note, note)
+        check("100 refused: the note names the big file",
+              f"- CLAUDE-TEST-100-big.txt: the file is larger than {max_mb} MB" in note, note)
+        check("100 refused: nothing attached", r["files"] == 0, str(r["files"]))
+
+        # Text only: the reply is as before.
+        r = _inbound_post_100(ticket_id, ours("CLAUDE-TEST-100 text only"))
+        check("100 text only: answer", r["data"] == {"success": True, "attachments_saved": 0, "attachments_refused": 0}, str(r["data"]))
+        check("100 text only: reply unchanged", r["content"] == "CLAUDE-TEST-100 text only" and r["files"] == 0, str(r))
+
+        wanted = (("CLAUDE-TEST-100-shot.png", _PNG_100), ("CLAUDE-TEST-100-doc.pdf", _PDF_100))
+
+        # Admin ticket editor: chips, download, note.
+        _clear_rate_limits()
+        wp_logout(page)
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _navigate_ticket_editor(page, ticket_id)
+        for name, data in wanted:
+            chip = page.locator(".swh-bubble-attachments a", has_text=name)
+            check(f"100 admin: chip for {name}", chip.count() == 1, f"{chip.count()} chip(s)")
+            if chip.count() == 1:
+                dl = page.request.get(chip.get_attribute("href") or "")
+                check(f"100 admin: {name} downloads", dl.status == 200 and dl.body() == data, f"HTTP {dl.status}")
+        bubble = page.locator(".swh-bubble", has_text="[Some attached files were not added to this reply:]")
+        check("100 admin: the refusal note is shown", bubble.count() == 1, f"{bubble.count()} bubble(s)")
+        screenshot(page, "100_admin_inbound_attachments")
+
+        # Client portal v2, without a login.
+        wp_logout(page)
+        _clear_rate_limits()
+        page.goto(wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip())
+        portal_root(page).wait_for(timeout=10000)
+        for name, data in wanted:
+            chip = page.locator("a.swh-msg-file", has_text=name)
+            check(f"100 portal: chip for {name}", chip.count() == 1, f"{chip.count()} chip(s)")
+            if chip.count() == 1:
+                dl = page.request.get(chip.get_attribute("href") or "")
+                check(f"100 portal: {name} downloads under its name",
+                      dl.status == 200 and dl.body() == data and name in dl.headers.get("content-disposition", ""),
+                      f"HTTP {dl.status} {dl.headers.get('content-disposition', '')}")
+        check("100 portal: the refusal note is shown", page.get_by_text("CLAUDE-TEST-100-evil.jpg: the file type is not allowed").count() == 1)
+        screenshot(page, "100_portal_inbound_attachments")
+    finally:
+        # Deleted as the web server's user, so that the ticket's files go with it.
+        if ticket_id.isdigit():
+            _php_as_web(f"wp_delete_post( {ticket_id}, true ); echo 'SWH100:';")
+        _clear_rate_limits()
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -9938,6 +10095,7 @@ SECTIONS = [
     test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
+    test_100_inbound_email_attachments,        # 100 — v4.3.0 files sent with an inbound email (#386)
     test_28_cleanup,                  # 28 — always last
 ]
 

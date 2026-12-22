@@ -174,6 +174,44 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Expect:** Both return `PASS` with HTTP 401 and `code: "swh_unauthorized"`.
 - **Verify:** Paste output.
 
+### 2.8 — Real mail round trip with an attachment (4.3.0)
+
+Needs the [reference adapter](../examples/inbound-email/README.md) installed on the mail server (mailcow: Dovecot Sieve). `webhook_roundtrip.py` sends text only, so this step is by hand.
+
+- **Do:** On a `CLAUDE-TEST-` ticket, reply from the ticket's client mailbox to an address in `$WP_WEBHOOK_TIED_TO`, keeping `[TKT-NNNN]` in the subject. Attach a small PNG and a PDF.
+- **Expect:** One new reply with both files as download links in the admin editor and in the portal. Both download and open. The adapter log shows `"attachments_saved":2,"attachments_refused":0`. A signature logo, if your mail client adds one, is saved as a third file.
+- **Verify:** Paste the adapter log line.
+
+### 2.9 — A post larger than `post_max_size` (4.3.0)
+
+- **Do:** Read **Tools → Site Health → Info → Server → PHP post max size**. Make a file larger than that (here for 8M) and post it:
+  ```bash
+  head -c 9000000 /dev/urandom > /tmp/CLAUDE-TEST-big.bin
+  python3 testing/extended/webhook_direct_post.py --post-id <any-real-ticket-id> \
+      --attach /tmp/CLAUDE-TEST-big.bin --expect-status 413 --expect-error payload_too_large
+  ```
+- **Expect:** `PASS`, and one line in the PHP error log that names `post_max_size`. No reply is added. If the web server's own body limit is lower, it answers 413 itself with no JSON body; note that in the PR.
+- **Verify:** Paste output.
+
+### 2.10 — Postmark-shaped post (4.3.0)
+
+- **Do:** Post Postmark's field names, with the secret and the ticket's client address in the environment (`SWH_INBOUND_SECRET`, `CLIENT`), so neither is on a command line:
+  ```bash
+  TICKET_UID=TKT-NNNN python3 - <<'PY'
+  import base64, os, requests
+  r = requests.post(os.environ["WP_TESTING_URL"].rstrip("/") + "/wp-json/swh/v1/inbound-email",
+      headers={"Authorization": "Bearer " + os.environ["SWH_INBOUND_SECRET"]},
+      json={"From": os.environ["CLIENT"], "Subject": "CLAUDE-TEST-postmark [%s]" % os.environ["TICKET_UID"],
+            "TextBody": "CLAUDE-TEST Postmark-shaped reply",
+            "Attachments": [{"Name": "CLAUDE-TEST-note.txt", "ContentType": "text/plain",
+                             "Content": base64.b64encode(b"CLAUDE-TEST").decode()}]},
+      timeout=60)
+  print(r.status_code, r.text)
+  PY
+  ```
+- **Expect:** `200 {"success":true,"attachments_saved":1,"attachments_refused":0}`; the reply and its file show on the ticket.
+- **Verify:** Paste output.
+
 - [ ] Section 2 complete.
 
 ---

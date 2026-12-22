@@ -32,7 +32,7 @@ Navigate to **Tickets → Settings** in your WordPress dashboard. Settings are o
 | **Closed Status** | Disables further client replies | `Closed` |
 | **Re-Opened Status** | Assigned when a client re-opens a closed ticket | `Open` |
 | **Auto-Close Days** | Days after "Resolved" before automatic closure (0 = disabled) | `3` |
-| **Max Upload Size** | Maximum file size per upload in MB | `5` |
+| **Max File Upload Size** | Maximum file size per upload in MB | `5` |
 | **Max Files Per Upload** | Maximum number of files per submission (0 = unlimited) | `5` |
 | **SLA Warn Hours** | Hours before a ticket is flagged as an SLA warning. Use fewer hours than the breach setting; otherwise no warning is given and a notice appears on the settings screen | `0` (disabled) |
 | **SLA Breach Hours** | Hours before a ticket is flagged as an SLA breach | `0` (disabled) |
@@ -207,7 +207,9 @@ Third-party integrations and inbound channels.
 | **Webhook URL** | `https://yoursite.com/wp-json/swh/v1/inbound-email` (read-only, shown for copy) |
 | **Webhook Secret** | Required. Blank disables the endpoint. Your mail provider must send `Authorization: Bearer <secret>` on every POST. Compared in constant time. |
 
-Full setup instructions, payload format, response codes, and troubleshooting: **[Inbound Email Webhook](inbound-webhook)**.
+*Since 4.3.0.* Files sent with an email are attached to the reply. **Max File Upload Size** and **Max Files Per Upload** on the General tab apply to them, and PHP's `post_max_size` limits the whole email. See [Size limits and server settings](inbound-webhook#size-limits-and-server-settings).
+
+Full setup instructions, request format, response codes, and troubleshooting: **[Inbound Email Webhook](inbound-webhook)**.
 
 ### Outbound webhooks
 

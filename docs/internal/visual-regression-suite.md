@@ -86,6 +86,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `editor-open` | Ticket editor, Open ticket, full conversation visible |
 | `editor-resolved` | Ticket editor, Resolved ticket, with internal note |
 | `editor-closed` | Ticket editor, Closed ticket |
+| `editor-inbound-refused` | Ticket editor, a reply from an inbound email with file links and the "[Some attached files were not added to this reply:]" note, one line per file (4.3.0) |
 | `merge-ui` | Ticket editor with the Merge panel open |
 | `reports` | Reports page, all five KPI cards (including Satisfaction (CSAT)) loaded, both charts painted |
 | `palette-open` | Tickets list with the command palette open (Ctrl/Cmd+K) and a query typed: window, input, placeholder, group headings, rows and the active row. Capture light, classic dark and violet dark (v4.2.3) |
@@ -101,6 +102,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `portal-resolved` | Portal view of a Resolved ticket — Close block visible |
 | `portal-closed` | Portal view of a Closed ticket — the `.swh-portal-v2-closed` notice and Reopen button visible, no reply box (light, dark, 375 px) |
 | `portal-attachments` | Portal view of a ticket whose messages carry download chips (light, dark, 375 px) |
+| `portal-inbound-refused` | Portal view of the same reply: chips and the refusal note, long file names wrapping (light, dark, 375 px) (4.3.0) |
 | `portal-send-timeout` | Portal reply composer after a send got no answer for 120 s: the "may already be sent" message, text and file kept |
 | `csat-prompt` | CSAT widget visible (just after close) |
 | `csat-thanks` | Post-rating thank-you state |

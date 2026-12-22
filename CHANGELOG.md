@@ -10,11 +10,37 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Behaviour change
+
+Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inbound-webhook.md#upgrading-to-430).
+
+- The inbound email webhook also reads Postmark's `From`, `Subject` and `TextBody` when its own field names are absent (#383).
+- Files sent with an inbound email (`attachments`, or Postmark's `Attachments`) are attached to the reply. They are checked and stored by the same code as portal uploads, and the sent content type is not trusted. A file that is not added is named in the reply and in the staff email; a photo with no text is accepted (#383).
+- An inbound email whose text is only markup that WordPress removes, with no files, now answers `empty_body`; 4.2.3 saved an empty reply here (#383).
+- The inbound webhook answers HTTP 413 `payload_too_large` when a request is larger than PHP's `post_max_size`, which is now the size limit for an inbound email; before, PHP could still pass such a body on and it was processed (#383).
+- Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
+- Inline pictures in an email, signature logos included, are saved as attachments and count toward **Max Files Per Upload** (#383).
+- Requests that carry files are much larger than text replies: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit (#383).
+- A successful inbound request now also answers `attachments_saved` and `attachments_refused` (#383).
+
+### Added
+
+- Attachments on inbound email replies, with a note in the reply that names each file that was not added (#383).
+- A reference mail adapter (Python, Dovecot Sieve, Postfix, serverless relay, Postmark) in `docs/examples/inbound-email/`, and an OpenAPI entry for `POST /swh/v1/inbound-email` (#383). The adapter still sends an email that holds a character it cannot decode, instead of retrying it for ever.
+
+### Changed
+
+- Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
+
 ### Fixed
 
 - A PHP `exit` or `die` in the middle of a ticket save now rolls the save back and restores the database connection, so writes made later in the same request are no longer silently lost (#651).
 - A third-party listener that throws after a ticket change is stored no longer makes REST, the inbox drawer or bulk actions report a server error: they answer success, the other ticket hooks still run, and the error is logged by ticket ID. PHP callers of `TicketTransaction::run()` now receive `HookFailedAfterCommit` (a `RuntimeException`) with the listener's error as its previous exception (#652).
 - A satisfaction rating sent while staff reopen the ticket can no longer stay on the reopened ticket: the reopen holds the rating lock until it has committed, and the rating handler checks the status again under that lock (#653).
+
+### Security
+
+- The inbound email webhook refuses a sender address that `sanitize_email()` would have to change, or a value that lists several addresses, instead of repairing it or picking one. A display name with `" ( ) < > , ; : @ \` must be quoted. The reference adapter sends only the address parsed from a single `From` header (#383).
 
 ### Security (dev tooling)
 

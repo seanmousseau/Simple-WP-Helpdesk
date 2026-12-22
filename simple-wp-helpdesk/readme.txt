@@ -31,6 +31,7 @@ Simple WP Helpdesk is a full-featured helpdesk and ticketing system that runs en
 * Token expiration with configurable TTL and auto-rotation for portal links
 * "Resend my ticket links" client lookup form
 * Internationalization (i18n) ready with full text-domain support
+* Reply by email: an inbound webhook turns email replies, with their attachments, into ticket replies
 * GDPR tools — per-email data purge, data retention policies, and full uninstall cleanup
 * GitHub auto-updater — new releases delivered directly to the WordPress dashboard
 
@@ -63,6 +64,10 @@ Honeypot (default, no config needed), Google reCAPTCHA v2, and Cloudflare Turnst
 = Can technicians be restricted to only their assigned tickets? =
 
 Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicians will only see tickets assigned to them. Admins always see all tickets.
+
+= Can clients reply by email with attachments? =
+
+Yes. Connect your mail server or inbound-email service to the webhook under Tickets > Settings > Integrations. Files sent with the email, inline pictures included, are attached to the reply with the same type, size and count limits as portal uploads. Your mail service must check SPF, DKIM and DMARC: the plugin trusts the sender address it is given. Setup guide: https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook
 
 == Screenshots ==
 

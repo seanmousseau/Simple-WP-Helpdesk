@@ -217,6 +217,12 @@ The test event. It is sent when a webhook is saved and by **Test**. It is not on
 
 ---
 
+## Inbound email
+
+### Reference adapter
+
+The example program in `docs/examples/inbound-email/` that turns a raw email into an inbound webhook request. It is documentation that runs: operators copy and change it. It is not part of the plugin and not in the release zip.
+
 ## Storage
 
 ### Meta

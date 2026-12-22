@@ -704,7 +704,7 @@ function swh_normalize_files_array( $files ) {
 /**
  * Redirects WordPress uploads to the protected swh-helpdesk subdirectory.
  *
- * Used as a temporary filter around wp_handle_upload() in swh_handle_multiple_uploads().
+ * Used as a temporary filter around the store loop in swh_store_files().
  *
  * @param array<string, string> $dirs The current upload directory info array.
  * @return array<string, string> Modified upload directory info pointing to swh-helpdesk/.
@@ -815,7 +815,7 @@ function swh_utf8_cut_bytes( string $text, int $bytes ): string {
 /**
  * Picks the stored name of a new upload: `<sanitized stem>-<16 hex><ext>`.
  *
- * Used as the `unique_filename_callback` of wp_handle_upload(). The random suffix means a name
+ * Used as the `unique_filename_callback` of wp_handle_upload() and wp_handle_sideload(). The random suffix means a name
  * that was issued once (and whose file retention later deleted) is never issued again, so an old
  * link can never open a different ticket's file that happens to carry the same name (#619).
  * Draws again up to 5 times if the name already exists in $dir, then falls back to
@@ -855,8 +855,7 @@ function swh_unique_upload_name( $dir, $name, $ext ) {
 /**
  * Handles uploading one or more files from a $_FILES sub-array to the protected directory.
  *
- * Validates file count, size, and MIME type. Uses wp_handle_upload() with a temporary
- * upload_dir filter to route files into swh-helpdesk/. Logs errors via error_log().
+ * Normalizes the sub-array and stores it with swh_store_files().
  *
  * Pass a reference as $orig_names to receive a url→original_name map for display purposes.
  * Pass a reference as $skipped_count to receive the number of files skipped due to size limit.
@@ -872,26 +871,17 @@ function swh_unique_upload_name( $dir, $name, $ext ) {
  * @return string[] Array of successfully uploaded file URLs.
  */
 function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skipped_count = 0, &$rejected = null ) {
-	$rejected = array(
-		'size'  => 0,
-		'count' => 0,
-		'other' => 0,
-	);
-	$files    = swh_normalize_files_array( $file_array );
-	if ( empty( $files ) ) {
-		return array();
-	}
-	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
-	if ( $max_count > 0 && count( $files ) > $max_count ) {
-		$rejected['count'] = count( $files ) - $max_count;
-		$files             = array_slice( $files, 0, $max_count );
-	}
-	if ( ! function_exists( 'wp_handle_upload' ) ) {
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-	}
-	$max_size_mb   = swh_get_int_option( 'swh_max_upload_size', 5 );
-	$max_bytes     = $max_size_mb * 1048576;
-	$allowed_mimes = array(
+	return swh_store_files( swh_normalize_files_array( $file_array ), 'upload', $orig_names, $rejected, $skipped_count );
+}
+
+/**
+ * The file types the helpdesk accepts.
+ *
+ * @since 4.3.0
+ * @return array<string, string> Extension pattern => MIME type, as wp_handle_upload() takes it.
+ */
+function swh_allowed_upload_mimes() {
+	return array(
 		'jpg|jpeg|jpe' => 'image/jpeg',
 		'gif'          => 'image/gif',
 		'png'          => 'image/png',
@@ -900,9 +890,47 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 		'docx'         => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 		'txt'          => 'text/plain',
 	);
-	$overrides     = array(
+}
+
+/**
+ * Stores files in the protected directory: the one path for form uploads and sideloads.
+ *
+ * Validates file count, size, and MIME type, with a temporary upload_dir filter to route files
+ * into swh-helpdesk/. Logs errors via error_log().
+ *
+ * @since 4.3.0
+ * @param array<int, array<string, mixed>> $files         Per-file arrays with name, type, tmp_name, error, size.
+ * @param string                           $mode          'upload' (wp_handle_upload) for files PHP received,
+ *                                                        'sideload' (wp_handle_sideload) for files the plugin wrote itself.
+ * @param array<string, string>|null       $orig_names    Populated with url→original_name map, unless $files is empty.
+ * @param-out array<string, string> $orig_names
+ * @param array<string, int>|null          $rejected      Populated with the number of refused files per reason.
+ * @param-out array{size: int, count: int, other: int} $rejected
+ * @param int                              $skipped_count Optional. Increased by the files over the plugin's size limit.
+ * @return string[] Array of stored file URLs.
+ */
+function swh_store_files( array $files, string $mode, ?array &$orig_names, ?array &$rejected, &$skipped_count = 0 ) {
+	$rejected = array(
+		'size'  => 0,
+		'count' => 0,
+		'other' => 0,
+	);
+	if ( empty( $files ) ) {
+		return array();
+	}
+	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
+	if ( $max_count > 0 && count( $files ) > $max_count ) {
+		$rejected['count'] = count( $files ) - $max_count;
+		$files             = array_slice( $files, 0, $max_count );
+	}
+	if ( ! function_exists( 'wp_handle_' . $mode ) ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+	}
+	$max_size_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
+	$max_bytes   = $max_size_mb * 1048576;
+	$overrides   = array(
 		'test_form'                => false,
-		'mimes'                    => $allowed_mimes,
+		'mimes'                    => swh_allowed_upload_mimes(),
 		'unique_filename_callback' => 'swh_unique_upload_name',
 	);
 	/* @var string[] $uploaded_urls */ // phpcs:ignore Squiz.PHP.CommentedOutCode.Found -- PHPStan type annotation
@@ -930,7 +958,9 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 		);
 		// PHP refuses files above its own limit before the plugin sees their size.
 		$over_php_limit = in_array( $typed_file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true );
-		$movefile       = wp_handle_upload( $typed_file, $overrides );
+		$movefile       = 'sideload' === $mode
+			? wp_handle_sideload( $typed_file, $overrides )
+			: wp_handle_upload( $typed_file, $overrides );
 		if ( $movefile && ! isset( $movefile['error'] ) && isset( $movefile['url'] ) && is_string( $movefile['url'] ) ) {
 			$file_url                  = $movefile['url'];
 			$uploaded_urls[]           = $file_url;
