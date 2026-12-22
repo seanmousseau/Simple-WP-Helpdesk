@@ -71,6 +71,7 @@ final class TicketAccessPathsTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 		if ( ! function_exists( 'absint' ) ) {
 			require_once __DIR__ . '/_csat_absint_stub.php';
@@ -120,6 +121,7 @@ final class TicketAccessPathsTest extends TestCase {
 			return array( 'do_not_allow' ) !== $caps;
 		} ) );
 		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => static fn( $hook, $args ) => $args[0] ) );
 		WP_Mock::userFunction( 'esc_html__', array( 'return_arg' => 0 ) );
 		WP_Mock::userFunction( 'sanitize_text_field', array( 'return_arg' => 0 ) );
 		WP_Mock::userFunction( 'sanitize_key', array( 'return' => fn( $v ) => strtolower( (string) $v ) ) );

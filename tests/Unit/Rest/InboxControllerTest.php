@@ -37,6 +37,12 @@ final class TestableInboxController extends InboxController {
 final class InboxControllerTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		// Unset options, so the open-status list comes from the plugin defaults.
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $fallback = false ) => $fallback ) );
+		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => static fn( $hook, $args ) => $args[0] ) );
 	}
 
 	protected function tearDown(): void {
