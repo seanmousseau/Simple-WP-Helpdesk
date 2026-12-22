@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace SWH\Rest;
 
+use SWH\Concurrency\HookFailedAfterCommit;
 use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
 use WP_REST_Controller;
@@ -164,6 +165,8 @@ class BulkController extends WP_REST_Controller {
 						$failure = $this->apply( $action, $id, $params );
 					}
 				);
+			} catch ( HookFailedAfterCommit $e ) {
+				$outcome = $e->outcome(); // Stored (and logged): report the ticket as for any won outcome (#652).
 			} catch ( \RuntimeException $e ) {
 				// Not a stale version: the caller must not retry it as one.
 				$conflicts[] = array(

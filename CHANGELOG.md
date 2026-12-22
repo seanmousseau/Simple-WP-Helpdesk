@@ -13,6 +13,7 @@ starting from the next release after 1.8.
 ### Fixed
 
 - A PHP `exit` or `die` in the middle of a ticket save now rolls the save back and restores the database connection, so writes made later in the same request are no longer silently lost (#651).
+- A third-party listener that throws after a ticket change is stored no longer makes REST, the inbox drawer or bulk actions report a server error: they answer success, the other ticket hooks still run, and the error is logged by ticket ID. PHP callers of `TicketTransaction::run()` now receive `HookFailedAfterCommit` (a `RuntimeException`) with the listener's error as its previous exception (#652).
 
 ### Security (dev tooling)
 

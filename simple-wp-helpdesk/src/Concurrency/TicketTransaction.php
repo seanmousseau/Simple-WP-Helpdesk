@@ -149,6 +149,7 @@ final class TicketTransaction {
 	 * @param callable $write     The field writes; its return value comes back as `result`.
 	 * @return array{won: bool, result: mixed} `won` false means the claim lost (409) and `$write` did not run, or its work was rolled back.
 	 * @throws \RuntimeException On any database failure or a failed verify (already logged by ticket ID); nothing was committed.
+	 * @throws HookFailedAfterCommit When the change is stored but a deferred hook's listener threw. It is a \RuntimeException: catch it first.
 	 */
 	public static function run( int $ticket_id, int $expected, callable $write ): array {
 		foreach ( self::$stack as $run ) {
@@ -202,6 +203,7 @@ final class TicketTransaction {
 	 * @param int      $depth     This run's place in the stack.
 	 * @return array{won: bool, result: mixed}
 	 * @throws \RuntimeException On any database failure; everything was rolled back.
+	 * @throws HookFailedAfterCommit When the change is committed but a deferred hook's listener threw.
 	 */
 	private static function run_in_transaction( int $ticket_id, int $expected, int $meta_id, callable $write, int $depth ): array {
 		$lost   = false;
@@ -241,11 +243,15 @@ final class TicketTransaction {
 				'result' => null,
 			);
 		}
-		self::replay( $depth );
-		return array(
+		$outcome = array(
 			'won'    => true,
 			'result' => $result,
 		);
+		$failure = self::replay( $depth );
+		if ( null !== $failure ) {
+			throw new HookFailedAfterCommit( $ticket_id, $outcome, $failure ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Carried for callers, never printed.
+		}
+		return $outcome;
 	}
 
 	/**
@@ -257,7 +263,8 @@ final class TicketTransaction {
 	 * @param callable $write     The field writes.
 	 * @param int      $depth     This run's place in the stack.
 	 * @return array{won: bool, result: mixed}
-	 * @throws \RuntimeException On a database failure in the claim.
+	 * @throws HookFailedAfterCommit When the writes are stored but a deferred hook's listener threw.
+	 * @throws \Throwable A database failure in the claim, or whatever the write threw.
 	 */
 	private static function run_plain( int $ticket_id, int $expected, int $meta_id, callable $write, int $depth ): array {
 		if ( ! TicketVersion::claim( $ticket_id, $expected, $meta_id ) ) {
@@ -268,13 +275,20 @@ final class TicketTransaction {
 		}
 		try {
 			$result = $write();
-		} finally {
-			self::replay( $depth ); // What was written stays written, so its hooks run, also when the write threw.
+		} catch ( \Throwable $e ) {
+			// What was written stays written, so its hooks run. The write's error stands: a listener failure here is only logged.
+			self::replay( $depth );
+			throw $e;
 		}
-		return array(
+		$outcome = array(
 			'won'    => true,
 			'result' => $result,
 		);
+		$failure = self::replay( $depth );
+		if ( null !== $failure ) {
+			throw new HookFailedAfterCommit( $ticket_id, $outcome, $failure ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Carried for callers, never printed.
+		}
+		return $outcome;
 	}
 
 	/**
@@ -431,9 +445,12 @@ final class TicketTransaction {
 	 *
 	 * A run for another ticket inside this one (the session is in the outer transaction, so it took the plain path) hands
 	 * its hooks to the outer run instead: they run after the outer COMMIT and are dropped if the outer rolls back.
-	 * A listener's exception stops the replay and propagates as it is: the data is already committed.
+	 * The data is already stored, so a listener that throws does not stop the hooks queued after its own (the callbacks
+	 * left on that same action are skipped, as in core). The first error is logged once and returned to the caller.
+	 *
+	 * @return \Throwable|null The first listener error.
 	 */
-	private static function replay( int $depth ): void {
+	private static function replay( int $depth ): ?\Throwable {
 		$queue = self::$stack[ $depth ]['queue'] ?? array();
 		if ( isset( self::$stack[ $depth ] ) ) {
 			self::$stack[ $depth ]['queue'] = array();
@@ -441,14 +458,23 @@ final class TicketTransaction {
 				foreach ( $queue as $hook ) {
 					self::$stack[ $depth - 1 ]['queue'][] = $hook;
 				}
-				return;
+				return null;
 			}
 			self::$stack[ $depth ]['id']   = 0; // deferring() is false while the listeners run: they act after the commit.
 			self::$stack[ $depth ]['done'] = true;
 		}
+		$failure = null;
 		foreach ( $queue as $hook ) {
-			do_action_ref_array( $hook[0], $hook[1] );
+			try {
+				do_action_ref_array( $hook[0], $hook[1] );
+			} catch ( \Throwable $e ) {
+				$failure = $failure ?? $e;
+			}
 		}
+		if ( null !== $failure ) {
+			self::log( self::$stack[ $depth ]['ticket'] ?? 0, $failure, 'a listener failed after the ticket was saved' );
+		}
+		return $failure;
 	}
 
 	/**
@@ -486,10 +512,10 @@ final class TicketTransaction {
 	}
 
 	/** Logs the ticket ID and, when known, where the failure came from: class and file:line only, never the message (it may hold customer data). */
-	private static function log( int $ticket_id, ?\Throwable $cause = null ): void {
+	private static function log( int $ticket_id, ?\Throwable $cause = null, string $what = 'ticket transaction failed' ): void {
 		$where = null === $cause ? '' : ' Cause: ' . get_class( $cause ) . ' at ' . basename( $cause->getFile() ) . ':' . $cause->getLine() . '.';
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a failed ticket transaction. ID, class and file:line only.
-		error_log( 'Simple WP Helpdesk: ticket transaction failed (ticket ' . $ticket_id . ').' . $where );
+		error_log( 'Simple WP Helpdesk: ' . $what . ' (ticket ' . $ticket_id . ').' . $where );
 	}
 
 	private static function clear_error(): void {

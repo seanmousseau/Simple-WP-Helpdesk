@@ -98,6 +98,23 @@ final class BulkControllerStateTest extends TestCase {
 		return $out;
 	}
 
+	public function test_bulk_reports_each_ticket_when_one_listener_throws(): void {
+		$this->ticket( 5 );
+		$this->ticket( 6 );
+		$this->ticket( 7 );
+		$this->on_plain_action = static function ( string $tag, array $args ): void {
+			if ( 6 === $args[0] ) {
+				throw new \LogicException( 'listener failed' );
+			}
+		};
+
+		$data = $this->run_bulk( 'close', array(), array( 5, 6, 7 ) );
+
+		$this->assertSame( array( 5, 6, 7 ), $data['succeeded'] );
+		$this->assertSame( array(), $data['conflicts'] );
+		$this->assertSame( 'Closed', $this->store->meta[6]['_ticket_status'] );
+	}
+
 	public function test_close_stores_configured_closed_label_and_fires_closed_once(): void {
 		$this->ticket( 5 );
 		$this->options->seed(

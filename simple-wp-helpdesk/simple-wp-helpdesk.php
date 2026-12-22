@@ -52,6 +52,7 @@ require_once SWH_PLUGIN_DIR . 'includes/theme-violet.php';
 // /wp-json/ calls where is_admin() is false, so guarding these behind
 // is_admin() means the routes never register and every endpoint 404s.
 require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
+require_once SWH_PLUGIN_DIR . 'src/Concurrency/HookFailedAfterCommit.php';
 require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
 // Outbound webhooks (v4.2): subscriptions, event body, request signing. Not admin-only:
 // deliveries are built and sent from front-end, REST and cron requests.
