@@ -314,7 +314,7 @@ If webhook settings or delivery records cannot be fully deleted, a factory reset
 
 ## Toast Notifications
 
-After saving settings, a toast notification slides in from the bottom-right corner confirming the save. It auto-dismisses after ~4 seconds and can be closed immediately with the **×** button.
+After saving settings, a toast notification slides in from the bottom-right corner confirming the save. It closes after about 4 seconds (the countdown pauses while you hover over or focus it) and can be closed immediately with the **×** button. Warning and error notifications stay until you close them.
 
 The `?swh_notice=saved` redirect query parameter triggers the toast on page load. The parameter is removed from the URL via `history.replaceState()` so a page refresh does not re-trigger the notification.
 

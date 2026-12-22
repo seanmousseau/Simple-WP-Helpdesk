@@ -10076,6 +10076,76 @@ echo 'SWH100:', $id;
         _clear_rate_limits()
 
 
+@pytest.mark.slow
+def test_101_toast_timing(page: Page):
+    """v4.3.0 #666 (WCAG 2.2.1) — a toast pauses on hover and focus; warnings and errors stay until dismissed."""
+    print("\n[101] Toast timing (#666)")
+
+    def _toast(mark: str, kind: str):
+        page.evaluate("([m, k]) => { window.swhToast(m, k); }", [mark, kind])
+        loc = page.locator(".swh-toast", has_text=mark)
+        page.locator(".swh-toast.swh-toast--visible", has_text=mark).wait_for(timeout=3000)
+        return loc
+
+    def _shown(mark: str) -> bool:
+        return page.locator(".swh-toast.swh-toast--visible", has_text=mark).count() == 1
+
+    def _closes_after(loc) -> float:
+        start = time.monotonic()
+        with suppress(PlaywrightTimeoutError):
+            loc.wait_for(state="detached", timeout=7000)
+        return time.monotonic() - start
+
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        _navigate_settings(page)
+        # Count how often each toast enters the page or changes: each is one live-region announcement.
+        page.evaluate("""() => { window.swhToastSeen = [];
+            new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
+                const t = (n.nodeType === 1 ? n : n.parentElement)?.closest('.swh-toast');
+                if (t) window.swhToastSeen.push(t.querySelector('.swh-toast__message').textContent);
+            }))).observe(document.body, { childList: true, subtree: true }); }""")
+
+        mark = "CLAUDE-TEST-toast-101-hover"
+        loc = _toast(mark, "success")
+        role, live = loc.get_attribute("role"), loc.get_attribute("aria-live")
+        loc.hover()
+        page.wait_for_timeout(5000)
+        stayed = _shown(mark)
+        page.mouse.move(5, 5)
+        took = _closes_after(loc)
+        check("101 success toast stays while hovered past 4 s, then closes about 4 s after leave",
+              stayed and loc.count() == 0 and 2.5 <= took <= 5.5, f"stayed={stayed}, closed after {took:.1f}s")
+        seen = page.evaluate("m => window.swhToastSeen.filter(t => t === m).length", mark)
+        check("101 the live-region announcement still happens once",
+              role == "status" and live == "polite" and seen == 1, f"role={role}, aria-live={live}, insertions={seen}")
+
+        mark = "CLAUDE-TEST-toast-101-focus"
+        loc = _toast(mark, "success")
+        loc.locator("button").focus()
+        loc.hover()
+        page.mouse.move(5, 5)  # the pointer leaving must not restart the clock while focus is inside
+        page.wait_for_timeout(5000)
+        stayed = _shown(mark)
+        ratio, ring, around = 0.0, "", ""
+        if stayed:
+            ratio, ring, around = ch.focus_ring_contrast(page, ".swh-toast button")
+            page.evaluate("() => document.activeElement.blur()")
+        took = _closes_after(loc)
+        check("101 focused toast stays", stayed and loc.count() == 0, f"stayed={stayed}, closed {took:.1f}s after blur")
+        check("101 dismiss button focus ring >= 3:1", ratio >= 3.0, f"{ring} on {around} = {ratio:.2f}:1")
+
+        warn = _toast("CLAUDE-TEST-toast-101-warning", "warning")
+        err = _toast("CLAUDE-TEST-toast-101-error", "error")
+        page.wait_for_timeout(9000)  # past the old 4 s and 8 s timers
+        stayed = [_shown("CLAUDE-TEST-toast-101-warning"), _shown("CLAUDE-TEST-toast-101-error")]
+        for loc in (err, warn):  # the error is on top
+            if loc.count():
+                loc.locator("button").click()
+                _closes_after(loc)
+        check("101 warning and error toasts stay until dismissed",
+              all(stayed) and warn.count() == 0 and err.count() == 0, f"stayed [warning, error]={stayed}")
+
+
 def test_102_portal_title(page: Page):
     """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
     print("\n[102] Portal page title (#662)")
@@ -10201,6 +10271,7 @@ SECTIONS = [
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_100_inbound_email_attachments,        # 100 — v4.3.0 files sent with an inbound email (#386)
+    test_101_toast_timing,                     # 101 — v4.3.0 toast pause and persistence (#666)
     test_102_portal_title,                     # 102 — v4.3.0 portal page title names the ticket (#662)
     test_28_cleanup,                  # 28 — always last
 ]

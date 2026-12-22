@@ -153,7 +153,7 @@ Error messages that appear without a page load use `role="alert"` on an element 
 - [x] A field error is shown under its field, tied with `aria-describedby`, marked `aria-invalid="true"`, and focus moves to the first invalid field. The error text never contains the URL.
 - [x] The form-level error uses `role="alert"`. It is shown first and its text set second.
 - [x] Results of save, test, pause, delete, new secret and threshold go to a polite live region (`#swh-webhooks-live`) as well as a toast.
-- [x] A success that carries warnings (a delete whose delivery log was not cleared) is a `swh-toast--warning` toast, shown for 8 s instead of 4 s and clear of `#wpfooter`. It is announced once, by the live region (the toast drops its own `role`). Contrast, measured 4.2.3: the toast text is 11.1:1 (light, `#333` on `#f0f0f1`) and 13.4:1 (classic dark and Midnight, `#f1f5f9` on `#1e293b`). The amber left border is `--swh-color-warning-ui` (`#b86e00`), a token of its own so the shared `--swh-color-warning` (`#d97706`, 2.8:1 on the light surface) is unchanged. Measured with the WCAG relative-luminance formula: 3.50:1 on `#f0f0f1`, 3.99:1 on `#fff` and 3.67:1 on `#1e293b`, so the 3px border meets 3:1 for UI parts everywhere; the message text still carries the meaning.
+- [x] A success that carries warnings (a delete whose delivery log was not cleared) is a `swh-toast--warning` toast, shown until dismissed (4.3.0; 4.2.3 showed it for 8 s) and clear of `#wpfooter`. It is announced once, by the live region (the toast drops its own `role`). Contrast, measured 4.2.3: the toast text is 11.1:1 (light, `#333` on `#f0f0f1`) and 13.4:1 (classic dark and Midnight, `#f1f5f9` on `#1e293b`). The amber left border is `--swh-color-warning-ui` (`#b86e00`), a token of its own so the shared `--swh-color-warning` (`#d97706`, 2.8:1 on the light surface) is unchanged. Measured with the WCAG relative-luminance formula: 3.50:1 on `#f0f0f1`, 3.99:1 on `#fff` and 3.67:1 on `#1e293b`, so the 3px border meets 3:1 for UI parts everywhere; the message text still carries the meaning.
 - [x] While a request runs, every control in the section is disabled and the section has `aria-busy="true"`. When it ends, focus goes to a sensible control, not `<body>`.
 - [x] Status is a word plus a shape (solid circle, hollow circle, two bars, triangle); never colour alone.
 - [x] Row buttons carry the label of their webhook in `aria-label` ("Delete CRM"), and the visible text is part of it.
@@ -208,6 +208,11 @@ In the admin Dark and Midnight schemes the page canvas (`#wpcontent`, `#wpbody-c
 Every check above applies in dark mode too. A focus ring that's visible in light mode but invisible in dark is a bug. Run audits in both modes.
 
 ---
+
+## Toasts and timing (2.2.1, v4.3.0)
+
+- [x] `swhToast()` pauses its timer while the toast is hovered or holds focus, and resumes with the time left.
+- [x] `warning` and `error` toasts have no timer; the Dismiss button (visible focus ring) closes them. `success` and `info` close after 4 s. Checked by `test_101`.
 
 ## Testing
 

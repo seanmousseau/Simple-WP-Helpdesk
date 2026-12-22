@@ -74,11 +74,12 @@ swh_render_empty_state( string $title, string $desc, string $icon_svg_path, stri
 - `.swh-toast--success` — green left border
 - `.swh-toast--error` — red left border
 - `.swh-toast--info` — primary blue left border
-- `.swh-toast--warning` (4.2.3) — amber left border (`--swh-color-warning-ui`, `#b86e00`, defined in `swh-shared.css`); `swhToast()` keeps it for 8000 ms instead of 4000. Used for a success that carries a warning. Contrast is recorded in `accessibility.md`. The footer offset applies only on pages with `body.swh-helpdesk-admin`: there every toast sits `40px` higher (`bottom: calc( var( --swh-space-lg ) + 40px )`). The 40px is a fixed measurement of `#wpfooter` at 375 px and 1280 px, not read from the page, so a footer of another height (a plugin adding to it) is not tracked.
+- `.swh-toast--warning` (4.2.3) — amber left border (`--swh-color-warning-ui`, `#b86e00`, defined in `swh-shared.css`); Used for a success that carries a warning. Contrast is recorded in `accessibility.md`. The footer offset applies only on pages with `body.swh-helpdesk-admin`: there every toast sits `40px` higher (`bottom: calc( var( --swh-space-lg ) + 40px )`). The 40px is a fixed measurement of `#wpfooter` at 375 px and 1280 px, not read from the page, so a footer of another height (a plugin adding to it) is not tracked.
 - `.swh-toast--visible` — applied by JS to fade/slide the toast in
 
 **A11y notes:**
 - The dismiss button has its own `:focus-visible` outline.
+- Timing contract (4.3.0, WCAG 2.2.1): `success` and `info` close after 4000 ms or the `duration` passed; the timer pauses while the toast is hovered or focused and resumes with the time left. `warning` and `error` set no timer (`duration` is ignored) and stay until dismissed.
 - The toast container is positioned `bottom-right` with `z-index: var(--swh-z-toast)` so it sits above modal/dropdown layers.
 - Integrators that wire toasts to ARIA live announcements should look at
   the v3.6.0 `aria-live` region (test_64) instead of relying on toast DOM

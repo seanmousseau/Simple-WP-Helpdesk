@@ -36,6 +36,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Fixed
 
+- Notification pop-ups pause while you hover over or focus them, and warnings and errors stay until you dismiss them (#666).
 - In light mode, the portal's "Allowed file types" hint and the "Revoked" label of a revoked API key now reach 4.5:1 contrast (#663).
 - A PHP `exit` or `die` in the middle of a ticket save now rolls the save back and restores the database connection, so writes made later in the same request are no longer silently lost (#651).
 - A third-party listener that throws after a ticket change is stored no longer makes REST, the inbox drawer or bulk actions report a server error: they answer success, the other ticket hooks still run, and the error is logged by ticket ID. PHP callers of `TicketTransaction::run()` now receive `HookFailedAfterCommit` (a `RuntimeException`) with the listener's error as its previous exception (#652).
