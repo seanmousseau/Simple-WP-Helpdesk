@@ -72,7 +72,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `07-webhooks-confirm` | Same, after choosing Delete | Confirmation dialog |
 | `08-canned` | Settings → Canned Responses | At least one entry |
 | `09-templates` | Settings → Templates | At least one entry |
-| `10-tools` | Settings → Tools | Retention values + danger zone visible |
+| `10-tools` | Settings → Tools | Retention values + danger zone visible; wrapped tab row clear of the first heading (every tab) |
 | `07-integrations-375` | Settings → Integrations at 375 px wide (v4.2.3) | Several API keys saved. The page does not scroll sideways; the API keys table scrolls inside its own region. Capture light and classic dark |
 
 ### Admin chrome
@@ -148,7 +148,7 @@ Captured from the E2E Docker stack (Python Playwright, 1440×900) in classic dar
 | `settings-canned`, `settings-templates` | Inputs and textareas are dark |
 | `settings-spam` | The page below the panel and the footer are dark; the select chevron is visible |
 | `settings-routing` | Select chevrons are visible |
-| `settings-tools` | The wrapped tab row is clear of the heading |
+| `settings-tools` (and every other settings tab) | The wrapped tab row is at least 8 px above the panel's first content, in light and dark. The Danger Zone email field is dark in dark mode |
 | `skip-link` | Readable when focused (dark text on indigo; white on violet) |
 
 For frontend: toggle OS appearance to Dark (or set portal theme to `Dark`).

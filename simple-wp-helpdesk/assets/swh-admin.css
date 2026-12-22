@@ -260,14 +260,15 @@ th[aria-sort="descending"] .sorting-indicator::after { content: " ▼"; font-siz
  * any tab on the last row visually detached from the rest of the bar.
  * Switch to flex-wrap and give each tab its own bottom border so every row
  * gets a clean underline regardless of how the bar wraps. Drop the wrapper
- * border to avoid the inter-row line.
+ * border to avoid the inter-row line. The bottom padding keeps a wrapped last
+ * row clear of the panel's first content, in both themes (#670).
  */
 #swh-tabs {
 	display: flex;
 	flex-wrap: wrap;
 	row-gap: 0;
 	border-bottom: 0;
-	padding-bottom: 0;
+	padding-bottom: 12px;
 }
 
 #swh-tabs .nav-tab {
@@ -730,7 +731,8 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(input, select, textarea, 
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-settings-group :is(input, select, textarea),
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table :is(input, select, textarea),
-body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.swh-canned-item, .swh-tmpl-item) :is(input, textarea) {
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.swh-canned-item, .swh-tmpl-item) :is(input, textarea),
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-danger-zone :is(input[type="email"], input[type="text"]) {
 	color-scheme: dark;
 	background-color: var( --swh-color-bg-subtle );
 	color: var( --swh-color-text );

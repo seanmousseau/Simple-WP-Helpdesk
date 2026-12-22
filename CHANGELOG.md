@@ -36,6 +36,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Fixed
 
+- Settings: a wrapped second row of tabs no longer runs into the first section heading (light and dark), and the Danger Zone email field is dark in dark mode (#670).
 - Dark mode: fixed the light strip above the inbox, white checkboxes and Canned Responses / Templates fields, the light page below short settings panels, faint select arrows and the low-contrast "Skip to settings content" link (#670).
 - Notification pop-ups pause while you hover over or focus them, and warnings and errors stay until you dismiss them (#666).
 - In light mode, the portal's "Allowed file types" hint and the "Revoked" label of a revoked API key now reach 4.5:1 contrast (#663).

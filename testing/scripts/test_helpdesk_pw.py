@@ -8262,6 +8262,39 @@ def _pixels(page: Page, x: float, y: float, w: float, h: float) -> list:
     return page.evaluate(_PIXELS_JS, [base64.b64encode(png).decode()])
 
 
+_TAB_GAP_JS = """() => {
+  const tabs = [...document.querySelectorAll('#swh-tabs [role=tab]')].map(t => t.getBoundingClientRect());
+  const panel = [...document.querySelectorAll('.swh-tab-content')].find(p => p.offsetHeight);
+  let top = Infinity, what = '';
+  panel.querySelectorAll('*').forEach(e => {
+    const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+    if (r.width < 2 || r.height < 2 || c.visibility === 'hidden') return;
+    const painted = e.matches('input, select, textarea, button, img, svg') || parseFloat(c.borderTopWidth) > 0
+      || c.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      || [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (painted && r.top < top) { top = r.top; what = `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)}`; }
+  });
+  return { rows: new Set(tabs.map(r => Math.round(r.top))).size,
+           gap: Math.round(top - Math.max(...tabs.map(r => r.bottom))), what };
+}"""
+
+
+def _tab_gap_checks(page: Page, tag: str) -> None:
+    """v4.3.0 #670 — on every settings tab the wrapped tab row keeps >= 8 px from the first content."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    bad, rows = [], set()
+    for tab in _SETTINGS_TABS:
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        page.evaluate("window.scrollTo(0, 0)")
+        st = page.evaluate(_TAB_GAP_JS)
+        rows.add(st["rows"])
+        if st["gap"] < 8:
+            bad.append(f"{tab} {st['gap']}px ({st['what']})")
+    check(f"93 {tag}: settings tabs wrap at 1440 px", min(rows) >= 2, f"rows {rows}")
+    ch.report(f"93 {tag}: wrapped tab row is >= 8 px above every panel's content", not bad, "; ".join(bad))
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+
 def _dark_leftover_checks(page: Page, tag: str) -> None:
     """v4.3.0 #670 — one measured check per leftover from the v4.2.3 visual sweep."""
     # 1. Inbox: nothing light between the admin bar and the "Tickets" header.
@@ -8308,13 +8341,18 @@ def _dark_leftover_checks(page: Page, tag: str) -> None:
     ch.sweep_contrast(page, f"93 {tag}: admin footer text", "#wpfooter", "p, a, span")
     page.set_viewport_size({"width": 1280, "height": 800})
 
-    # 5. Tools: the wrapped tab row keeps clear of the section heading.
-    page.locator("#swh-tab-tools").click(force=True)
-    gap = page.evaluate("""() => Math.round(document.querySelector('#tab-tools h2').getBoundingClientRect().top
-        - Math.max(...[...document.querySelectorAll('#swh-tabs [role=tab]')].map(t => t.getBoundingClientRect().bottom)))""")
-    ch.report(f"93 {tag}: Tools tab row does not touch the heading (>= 8 px)", gap >= 8, f"gap {gap}px")
+    # 5. The wrapped tab row keeps clear of every panel's content.
+    _tab_gap_checks(page, tag)
 
-    # 6. Select chevrons (a background image): the best painted pixel against the field fill.
+    # 6. Tools: the Danger Zone email field.
+    page.locator("#swh-tab-tools").click(force=True)
+    sel = '#tab-tools .swh-danger-zone input[type="email"]'
+    if ch.must_exist(page, f"93 {tag}: Danger Zone email field exists", sel):
+        ratio, fg, bg = ch.contrast_ratio(page, sel)
+        ch.report(f"93 {tag}: Danger Zone email field is dark with >= 4.5:1 text",
+                  ratio >= 4.5 and _luminance(bg) < 0.12, f"{fg} on {bg} = {ratio:.2f}:1")
+
+    # Select chevrons (a background image): the best painted pixel against the field fill.
     for tab in ("routing", "emails", "spam"):
         page.locator(f"#swh-tab-{tab}").click(force=True)
         sel = page.locator(f"#tab-{tab} select:visible").first
@@ -9000,6 +9038,7 @@ def test_93_admin_dark_contrast(page: Page):
             _navigate_settings(page)
             bg = ch.canvas_background(page, "#wpcontent")
             check("93 light: #wpcontent keeps rgb(240, 240, 241)", bg == "rgb(240, 240, 241)", bg)
+            _tab_gap_checks(page, "light")
             # v4.3.0 #663: light mode. The revoked row must not dim its own "Revoked" label.
             page.locator("#swh-tab-integrations").click(force=True)
             sel = ".swh-api-key-revoked-label"
@@ -10213,6 +10252,17 @@ def test_101_toast_timing(page: Page):
         check("101 the live-region announcement still happens once",
               role == "status" and live == "polite" and seen == 1, f"role={role}, aria-live={live}, insertions={seen}")
 
+        mark = "CLAUDE-TEST-toast-101-remaining"
+        loc = _toast(mark, "success")
+        page.wait_for_timeout(2000)
+        loc.hover()
+        page.wait_for_timeout(3000)
+        stayed = _shown(mark)
+        page.mouse.move(5, 5)
+        took = _closes_after(loc)
+        check("101 the timer resumes with the remaining time",
+              stayed and loc.count() == 0 and 0.8 <= took <= 3.0, f"stayed={stayed}, closed after {took:.1f}s (about 2 s)")
+
         mark = "CLAUDE-TEST-toast-101-focus"
         loc = _toast(mark, "success")
         loc.locator("button").focus()
@@ -10238,6 +10288,19 @@ def test_101_toast_timing(page: Page):
                 _closes_after(loc)
         check("101 warning and error toasts stay until dismissed",
               all(stayed) and warn.count() == 0 and err.count() == 0, f"stayed [warning, error]={stayed}")
+
+        # Keyboard dismissal keeps focus: next toast's button, then where focus was before the toasts.
+        first = _toast("CLAUDE-TEST-toast-101-kb-1", "error")
+        second = _toast("CLAUDE-TEST-toast-101-kb-2", "error")
+        page.locator("#swh-tab-general").focus()
+        second.locator("button").focus()
+        page.keyboard.press("Enter")
+        on_first = first.locator("button").evaluate("b => b === document.activeElement")
+        first.locator("button").focus()
+        page.keyboard.press("Enter")
+        back = page.evaluate("document.activeElement.id || document.activeElement.tagName")
+        check("101 keyboard dismiss moves focus to the remaining toast, then back",
+              on_first and back == "swh-tab-general", f"on remaining toast={on_first}, then {back}")
 
 
 def test_102_portal_title(page: Page):

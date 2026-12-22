@@ -16,6 +16,9 @@
 
 /* global swhAdmin */
 
+// Where focus was before it last entered a toast.
+let focusBeforeToasts = null;
+
 /**
  * Displays a toast notification in the bottom-right corner.
  *
@@ -27,6 +30,7 @@
 function swhToast( message, type, duration ) {
 	const allowed = [ 'success', 'error', 'info', 'warning' ];
 	type = ( allowed.indexOf( type ) !== -1 ) ? type : 'success';
+	const activeAtCreation = document.body.ownerDocument.activeElement;
 	const persistent = 'warning' === type || 'error' === type;
 
 	const dismissLabel = ( typeof swhAdmin !== 'undefined' && swhAdmin.i18n && swhAdmin.i18n.dismissNotification )
@@ -76,9 +80,25 @@ function swhToast( message, type, duration ) {
 		timer = setTimeout( dismiss, remaining );
 	}
 
+	// Removing the focused toast would drop focus to <body>.
+	function moveFocus() {
+		if ( ! toast.contains( toast.ownerDocument.activeElement ) ) {
+			return;
+		}
+		const next = document.querySelector( '.swh-toast:not([data-swh-dismissed]) .swh-toast__dismiss' );
+		const target = next || [ focusBeforeToasts, activeAtCreation ].find(
+			( el ) => el && el.isConnected && el !== document.body && ! el.closest( '.swh-toast' )
+		);
+		if ( target ) {
+			target.focus();
+		}
+	}
+
 	function dismiss() {
 		dismissed = true;
 		clearTimeout( timer );
+		toast.dataset.swhDismissed = '1';
+		moveFocus();
 		toast.classList.remove( 'swh-toast--visible' );
 		toast.addEventListener( 'transitionend', function () { toast.remove(); }, { once: true } );
 	}
@@ -92,7 +112,11 @@ function swhToast( message, type, duration ) {
 		hovered = false;
 		resume();
 	} );
-	toast.addEventListener( 'focusin', function () {
+	toast.addEventListener( 'focusin', function ( event ) {
+		const from = event.relatedTarget;
+		if ( from && ! from.closest( '.swh-toast' ) ) {
+			focusBeforeToasts = from;
+		}
 		focused = true;
 		pause();
 	} );
