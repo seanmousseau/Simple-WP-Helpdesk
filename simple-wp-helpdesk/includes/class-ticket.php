@@ -1787,9 +1787,7 @@ function swh_record_csat( int $ticket_id, int $rating ): int {
 	}
 	// The status may have changed since the caller looked: read it again, past this request's cache.
 	wp_cache_delete( $ticket_id, 'post_meta' );
-	$defs   = swh_get_defaults();
-	$closed = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
-	if ( swh_get_string_meta( $ticket_id, '_ticket_status' ) !== $closed ) {
+	if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), swh_closed_statuses(), true ) ) {
 		swh_csat_unlock( $ticket_id );
 		return SWH_CSAT_NOT_CLOSED;
 	}
@@ -1846,10 +1844,7 @@ function swh_submit_csat_ajax() {
 		wp_send_json_error( array( 'message' => 'Invalid ticket.' ), 400 );
 	}
 
-	$defs          = swh_get_defaults();
-	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
-	$ticket_status = swh_get_string_meta( $ticket_id, '_ticket_status' );
-	if ( $ticket_status !== $closed_status ) {
+	if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), swh_closed_statuses(), true ) ) {
 		wp_send_json_error( array( 'message' => __( 'Ticket is not closed.', 'simple-wp-helpdesk' ) ), 400 );
 	}
 

@@ -382,10 +382,7 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	if ( $old_status === $new_status ) {
 		return;
 	}
-	$defs            = swh_get_defaults();
-	$closed_default  = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
-	$closed_status   = swh_get_option( 'general', 'closed_status', $closed_default );
-	$closed_statuses = is_array( $closed_status ) ? $closed_status : array( is_scalar( $closed_status ) ? (string) $closed_status : 'Closed' );
+	$closed_statuses = swh_closed_statuses();
 
 	$was_closed = in_array( $old_status, $closed_statuses, true );
 	$is_closed  = in_array( $new_status, $closed_statuses, true );
@@ -631,6 +628,47 @@ function swh_get_statuses() {
 		'',
 		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
+}
+
+/**
+ * Returns the status labels that close a ticket.
+ *
+ * The one place that decides "closed": the grouped setting, else the flat option, else `Closed`.
+ *
+ * @since 4.3.0
+ * @return list<string> Empty when the stored setting is blank.
+ */
+function swh_closed_statuses(): array {
+	$defs    = swh_get_defaults();
+	$default = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
+	$closed  = swh_get_option( 'general', 'closed_status' );
+	$closed  = null === $closed ? swh_get_string_option( 'swh_closed_status', $default ) : $closed;
+	$closed  = is_array( $closed ) ? $closed : array( is_scalar( $closed ) ? $closed : 'Closed' );
+	$labels  = array();
+	foreach ( $closed as $label ) {
+		if ( is_scalar( $label ) && '' !== (string) $label ) {
+			$labels[] = (string) $label;
+		}
+	}
+	return $labels;
+}
+
+/**
+ * Returns every configured status that does not close a ticket, Resolved included.
+ *
+ * @since 4.3.0
+ * @return list<string>
+ */
+function swh_open_statuses(): array {
+	$closed = swh_closed_statuses();
+	$open   = array();
+	// The cast guards against a `swh_ticket_statuses` filter that returns no array.
+	foreach ( (array) swh_get_statuses() as $label ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( $label, $closed, true ) ) {
+			$open[] = $label;
+		}
+	}
+	return array_values( array_unique( $open ) );
 }
 
 /**

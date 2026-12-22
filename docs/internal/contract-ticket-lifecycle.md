@@ -44,6 +44,12 @@ Statuses are operator-configurable but always include four logical states (whose
 
 The "Resolved" and "Closed" labels are tracked in `swh_resolved_status` and `swh_closed_status` options so the plugin can match against operator-renamed labels.
 
+### Open and closed statuses (4.3.0, #678)
+
+`swh_closed_statuses()` is the one lookup for "closed": the grouped `closed_status` setting, else the flat `swh_closed_status` option, else `Closed`. `swh_open_statuses()` is every label of `swh_get_statuses()` that is not closed, **Resolved included**. `swh_set_ticket_status()` (reopen and closed hooks), the CSAT submit handler, `swh_record_csat()` and the stale-rating clean-up use the closed lookup; the clean-up also spares the literal `Closed` and labels that normalize alike. Other readers of the closed status still read the option themselves.
+
+The inbox views **Unassigned**, **My Open** and **High priority** list the open statuses. A `status:<key>` view resolves the key to a configured label with `swh_resolve_label()`, so `status:in_progress` lists `In Progress`.
+
 ### Transition rules
 
 - Any → any is allowed structurally. Status validation is by **label match**, not by graph.

@@ -24,7 +24,10 @@ use function get_current_user_id;
 use function get_post;
 use function register_rest_route;
 use function swh_get_int_meta;
+use function swh_get_statuses;
 use function swh_get_string_meta;
+use function swh_open_statuses;
+use function swh_resolve_label;
 
 /**
  * REST controller: GET /swh-admin/v1/tickets
@@ -232,7 +235,7 @@ class InboxController extends WP_REST_Controller {
 				$base['meta_query'] = array(
 					array(
 						'key'     => '_ticket_status',
-						'value'   => array( 'open', 'in_progress' ),
+						'value'   => $this->open_status_values(),
 						'compare' => 'IN',
 					),
 					// Match tickets where _ticket_assigned_to is empty OR missing
@@ -255,7 +258,7 @@ class InboxController extends WP_REST_Controller {
 				$base['meta_query'] = array(
 					array(
 						'key'     => '_ticket_status',
-						'value'   => array( 'open', 'in_progress' ),
+						'value'   => $this->open_status_values(),
 						'compare' => 'IN',
 					),
 					array(
@@ -268,7 +271,7 @@ class InboxController extends WP_REST_Controller {
 				$base['meta_query'] = array(
 					array(
 						'key'     => '_ticket_status',
-						'value'   => array( 'open', 'in_progress' ),
+						'value'   => $this->open_status_values(),
 						'compare' => 'IN',
 					),
 					array(
@@ -297,12 +300,17 @@ class InboxController extends WP_REST_Controller {
 				// status:open, status:resolved, status:in_progress, status:closed.
 				if ( 0 === strpos( $view, 'status:' ) ) {
 					$status = sanitize_key( substr( $view, strlen( 'status:' ) ) );
-					if ( in_array( $status, array( 'open', 'in_progress', 'resolved', 'closed' ), true ) ) {
+					// The key stands for a configured label: `in_progress` is `In Progress` (#678).
+					$label = swh_resolve_label( $status, (array) swh_get_statuses() );
+					if ( '' === $label && in_array( $status, array( 'open', 'in_progress', 'resolved', 'closed' ), true ) ) {
+						$label = $status;
+					}
+					if ( '' !== $label ) {
 						// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 						$base['meta_query'] = array(
 							array(
 								'key'     => '_ticket_status',
-								'value'   => $status,
+								'value'   => $label,
 								'compare' => '=',
 							),
 						);
@@ -312,6 +320,16 @@ class InboxController extends WP_REST_Controller {
 		}
 
 		return $base;
+	}
+
+	/**
+	 * The stored values of an open ticket's status: the configured labels (#678).
+	 *
+	 * @return list<string> Never empty, because an empty IN list would drop the condition.
+	 */
+	private function open_status_values(): array {
+		$open = swh_open_statuses();
+		return $open ? $open : array( '' );
 	}
 
 	/**
