@@ -223,10 +223,7 @@ add_action( 'admin_init', 'swh_run_upgrade_routine' );
 function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	global $wpdb;
 	$batch  = max( 1, $batch );
-	$defs   = swh_get_defaults();
-	$closed = swh_get_option( 'general', 'closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed' );
-	$closed = is_array( $closed ) ? $closed : array( is_scalar( $closed ) ? (string) $closed : 'Closed' );
-	$closed = array_values( array_filter( array_map( static fn( $label ): string => is_scalar( $label ) ? (string) $label : '', $closed ), static fn( string $label ): bool => '' !== $label ) );
+	$closed = swh_closed_statuses();
 	if ( array() === $closed ) {
 		return false; // No closed status to compare with: delete nothing.
 	}

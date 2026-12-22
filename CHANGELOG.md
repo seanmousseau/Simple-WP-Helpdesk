@@ -37,6 +37,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Fixed
 
+- Inbox: **Unassigned**, **My Open** and **High priority** left out "In Progress" tickets, and tickets with renamed statuses. They now list every configured status except Resolved and Closed, the same two the Reports **Open** figure leaves out. A `status:in_progress` inbox link now finds "In Progress" tickets (#678).
 - A satisfaction rating sent at the same moment as a reopen can no longer hold up the reopen (#653).
 - Settings: a wrapped second row of tabs no longer runs into the first section heading (light and dark), and the Danger Zone email field is dark in dark mode (#670).
 - Dark mode: fixed the light strip above the inbox, white checkboxes and Canned Responses / Templates fields, the light page below short settings panels, faint select arrows and the low-contrast "Skip to settings content" link (#670).

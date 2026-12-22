@@ -17,7 +17,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | Integration (wp-phpunit) | `make test-integration` (`tests/Integration/`) | Real WordPress on a real MySQL/MariaDB: REST permission callbacks, real queries, and race tests on `DbTestCase` (`interleave()` for deterministic races, `run_pair()` for two concurrent processes). Not in the per-push gate. Setup and the race-test guide: `tests/Integration/README.md`. | seconds, plus the installer |
 | Playwright E2E | `make e2e` / `make e2e-docker` | 95 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
-`make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
+`make test` chains lint → phpcs → phpstan → phpunit → phpunit-isolated → test-invariants → matrix-lint → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
 **PHP unit fixtures (`tests/Support/`).** `SqliteWpdb` is the in-memory `$wpdb`. `TicketVersionFixtures` (trait) sits on it for tests of `TicketVersion`: `boot_version_db()` / `shut_down_version_db()` set up and restore the fake, and `delete_version_row()`, `set_version_raw()`, `add_version_row()`, `version_rows()` and `stored_version()` change and read the `_swh_version` rows, so a test does not write SQL against `$this->db->pdo`.
 
@@ -141,7 +141,7 @@ make phpcs               # WordPress Coding Standards
 vendor/bin/phpcbf && make phpcs   # auto-fix then re-check
 make phpstan             # Level 9
 make phpunit             # Unit tests
-make phpunit-isolated    # Each unit test file in its own process (slow; CI runs it on the PHP 8.2 leg only)
+make phpunit-isolated    # Each unit test file in its own process (slow; part of `make test`, and CI runs it on the PHP 8.2 leg only)
 make semgrep             # SAST
 make coverage            # → coverage.xml
 make bench               # Performance baseline against Docker stack (COUNT=N to override)
