@@ -282,6 +282,43 @@ class InboundReplyTest extends DbTestCase {
 		$this->assertSame( array(), get_comments( array( 'post_id' => $ticket ) ) );
 	}
 
+	public function test_no_text_with_saved_and_refused_files_says_attached_files_then_the_note(): void {
+		$ticket = $this->ticket();
+
+		$this->receive( array( 'body-plain' => '', 'attachments' => array( $this->file( 'CLAUDE-TEST-a.txt' ), $this->file( 'CLAUDE-TEST-x.exe' ) ) ) );
+
+		$this->assertSame( "Attached file(s)\n\n" . self::NOTE_HEADER . "\n- CLAUDE-TEST-x.exe: the file type is not allowed", $this->reply( $ticket )->comment_content );
+	}
+
+	public function test_text_that_kses_empties_with_no_files_answers_empty_body(): void {
+		$this->ticket();
+
+		$this->assertSame( array( 'success' => false, 'error' => 'empty_body' ), $this->receive( array( 'body-plain' => '<nope>' ) ) );
+	}
+
+	public function test_a_throw_between_store_and_insert_discards_stored_files(): void {
+		$this->ticket();
+		$threw = false;
+		add_filter(
+			'pre_kses',
+			function ( $content ) use ( &$threw ) {
+				if ( $this->new_files() ) {
+					$threw = true;
+					throw new \RuntimeException( 'CLAUDE-TEST kses' );
+				}
+				return $content;
+			}
+		);
+
+		try {
+			$this->receive( array( 'attachments' => array( $this->file( 'CLAUDE-TEST-a.txt' ) ) ) );
+			$this->fail( 'The exception propagates.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertTrue( $threw );
+			$this->assertSame( array(), $this->new_files() );
+		}
+	}
+
 	public function test_refused_files_are_named_in_the_reply_and_the_staff_email(): void {
 		update_option( 'swh_max_upload_count', 4 );
 		update_option( 'swh_max_upload_size', 1 );
@@ -354,6 +391,7 @@ class InboundReplyTest extends DbTestCase {
 		$this->assertSame( array( 'wp_error' => 'swh_unauthorized' ), $this->receive( $files, 'wrong' ) );
 		$this->assertSame( 'sender_mismatch', $this->receive( $files + array( 'sender' => 'eve@example.com' ) )['error'] );
 		$this->assertSame( 'no_ticket_id', $this->receive( $files + array( 'subject' => 'Help' ) )['error'] );
+		$this->assertSame( 'ticket_not_found', $this->receive( $files + array( 'subject' => 'Re: [TKT-9999]' ) )['error'] );
 		$this->assertSame( 0, $temps );
 
 		$this->receive( $files );

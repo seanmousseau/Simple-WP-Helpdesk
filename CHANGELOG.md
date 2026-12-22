@@ -15,6 +15,8 @@ starting from the next release after 1.8.
 - Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
 - The inbound email webhook also reads Postmark's `From`, `Subject` and `TextBody` when its own field names are absent (#383).
 - Files sent with an inbound email (`attachments`, or Postmark's `Attachments`) are attached to the reply. They are checked and stored by the same code as portal uploads, and the sent content type is not trusted. A file that is not added is named in the reply and in the staff email; a photo with no text is accepted; a success response also has `attachments_saved` and `attachments_refused` (#383).
+- An inbound email whose text is only markup that WordPress removes, with no files, now answers `empty_body`; 4.2.3 saved an empty reply here.
+- The inbound webhook answers HTTP 413 `payload_too_large` when a request is larger than `post_max_size` and no body arrived (#383).
 - Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
 
 ### Fixed

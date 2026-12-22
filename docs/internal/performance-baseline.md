@@ -102,6 +102,19 @@ to fill them in:
 - **First-paint / largest-contentful-paint** for the portal/submission form
   are not captured for the same reason.
 
+## Inbound email with attachments (4.3.0)
+
+Peak memory while `swh_handle_inbound_email()` handles 5 files of 5 MB each (the default limits), MIME-wrapped base64, 36.8 MB of JSON. Measured once with `memory_get_peak_usage(true)` in the integration harness (PHP 8.2, `memory_limit` raised to 512 MB):
+
+| Point | Memory |
+|---|---|
+| Before the handler (test harness and raw request body) | 83.6 MiB |
+| Peak | 145.7 MiB |
+
+The raw body and its decoded JSON, about 35 MiB each, are held by PHP and WordPress before the plugin reads them. A total cap on decoded bytes would not lower the peak: the per-file and count limits already bound the total at size × count. A host with a 128 MB `memory_limit` can run out on an email this large.
+
+---
+
 ## How to re-run
 
 ```bash

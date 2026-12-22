@@ -300,4 +300,58 @@ class InboundEmailTest extends TestCase {
 			$this->assertFileDoesNotExist( $file['tmp_name'] );
 		}
 	}
+
+	// -------------------------------------------------------------------------
+	// A request larger than post_max_size (#383).
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Posts an empty body that claims to be larger than the server's limit.
+	 *
+	 * @return array{0: mixed, 1: string} The handler's answer and what was logged.
+	 */
+	private function post_too_large( string $bearer ): array {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $fallback = false ) => 'swh_inbound_secret' === $key ? 's3cret' : $fallback ) );
+		WP_Mock::userFunction( 'wp_convert_hr_to_bytes', array( 'return' => 100 ) );
+		$request = new WP_REST_Request( 'POST', '/swh/v1/inbound-email' );
+		$request->set_header( 'Authorization', 'Bearer ' . $bearer );
+
+		$log      = (string) tempnam( sys_get_temp_dir(), 'swh-log' );
+		$previous = (string) ini_get( 'error_log' );
+		ini_set( 'error_log', $log );
+		$_SERVER['CONTENT_LENGTH'] = '101';
+		try {
+			$response = swh_handle_inbound_email( $request );
+		} finally {
+			unset( $_SERVER['CONTENT_LENGTH'] );
+			ini_set( 'error_log', $previous );
+		}
+		$logged = (string) file_get_contents( $log );
+		unlink( $log );
+		return array( $response, $logged );
+	}
+
+	public function test_a_body_over_post_max_size_answers_413_payload_too_large(): void {
+		list( $response, $logged ) = $this->post_too_large( 's3cret' );
+
+		$this->assertSame( 413, $response->get_status() );
+		$this->assertSame(
+			array(
+				'success' => false,
+				'error'   => 'payload_too_large',
+				'message' => 'The email is larger than this server accepts (post_max_size). Ask the site administrator to raise the limit.',
+			),
+			$response->get_data()
+		);
+		$this->assertSame( 1, substr_count( $logged, 'post_max_size' ) );
+	}
+
+	public function test_a_bad_token_still_answers_401_before_413(): void {
+		list( $response, $logged ) = $this->post_too_large( 'wrong' );
+
+		$this->assertSame( 'swh_unauthorized', $response->get_error_code() );
+		$this->assertSame( '', $logged );
+	}
 }

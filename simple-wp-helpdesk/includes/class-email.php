@@ -251,6 +251,19 @@ function swh_handle_inbound_email( $request ) {
 	if ( ! hash_equals( $secret, $bearer ) ) {
 		return new WP_Error( 'swh_unauthorized', __( 'Unauthorized.', 'simple-wp-helpdesk' ), array( 'status' => 401 ) );
 	}
+	// Checked after the secret, so an unauthenticated caller learns nothing about the server.
+	if ( swh_inbound_payload_too_large() ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin an email was refused.
+		error_log( 'Simple WP Helpdesk: an inbound email was refused because it is larger than post_max_size.' );
+		return new WP_REST_Response(
+			array(
+				'success' => false,
+				'error'   => 'payload_too_large',
+				'message' => __( 'The email is larger than this server accepts (post_max_size). Ask the site administrator to raise the limit.', 'simple-wp-helpdesk' ),
+			),
+			413
+		);
+	}
 
 	$params = $request->get_params();
 	// Postmark's names (Subject, TextBody, From) are read only when ours are absent.
@@ -342,12 +355,16 @@ function swh_handle_inbound_email( $request ) {
 	$urls         = $stored['urls'];
 	$refused      = $stored['refused'];
 	$refusal_note = $refused ? "\n\n" . swh_inbound_refusal_note( $refused ) : '';
+	try {
+		// A reply with files and no text says so, ahead of any refusal note.
+		if ( $urls && '' === trim( wp_kses_post( $clean_body ) ) ) {
+			$clean_body = __( 'Attached file(s)', 'simple-wp-helpdesk' );
+		}
 
-	// Measured after kses, which can grow the body: what is stored must fit a comment.
-	$stored_body = wp_kses_post( ltrim( $clean_body . $refusal_note ) );
-	$mail_body   = ltrim( $clean_body . $refusal_note );
-	if ( '' === trim( $stored_body ) ) {
-		if ( ! $urls ) {
+		// Measured after kses, which can grow the body: what is stored must fit a comment.
+		$stored_body = wp_kses_post( ltrim( $clean_body . $refusal_note ) );
+		$mail_body   = ltrim( $clean_body . $refusal_note );
+		if ( '' === trim( $stored_body ) ) {
 			return rest_ensure_response(
 				array(
 					'success' => false,
@@ -355,32 +372,28 @@ function swh_handle_inbound_email( $request ) {
 				)
 			);
 		}
-		// The helper stores the same words for a reply that is only files.
-		$mail_body = __( 'Attached file(s)', 'simple-wp-helpdesk' );
-	}
-	if ( swh_reply_too_long( $stored_body ) ) {
-		$text = wp_kses_post( $clean_body );
-		$tail = "\n\n" . sprintf(
-			/* translators: %s: size in bytes of the original email body */
-			__( '[Message shortened: the original was %s bytes, and only the first part is shown.]', 'simple-wp-helpdesk' ),
-			(string) strlen( $text )
-		) . $refusal_note;
-		// The email is kept, shortened, rather than lost; staff are notified as for any reply.
-		// The helper runs kses again, which can grow a tag the cut left open, so measure after it.
-		$budget = SWH_REPLY_MAX_BYTES - strlen( $tail );
-		do {
-			$stored_body = wp_kses_post( swh_utf8_cut( $text, max( 0, $budget ) ) . $tail );
-			$budget     -= strlen( $stored_body ) - SWH_REPLY_MAX_BYTES;
-		} while ( swh_reply_too_long( $stored_body ) && $budget >= 0 );
-		// Staff see the same shortened text, with its note, and the mail stays bounded.
-		$mail_body = $stored_body;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin an email was shortened.
-		error_log( sprintf( 'Simple WP Helpdesk: an inbound email on ticket %d was over the length limit and was shortened.', (int) $ticket_id ) );
-	}
+		if ( swh_reply_too_long( $stored_body ) ) {
+			$text = wp_kses_post( $clean_body );
+			$tail = "\n\n" . sprintf(
+				/* translators: %s: size in bytes of the original email body */
+				__( '[Message shortened: the original was %s bytes, and only the first part is shown.]', 'simple-wp-helpdesk' ),
+				(string) strlen( $text )
+			) . $refusal_note;
+			// The email is kept, shortened, rather than lost; staff are notified as for any reply.
+			// The helper runs kses again, which can grow a tag the cut left open, so measure after it.
+			$budget = SWH_REPLY_MAX_BYTES - strlen( $tail );
+			do {
+				$stored_body = wp_kses_post( swh_utf8_cut( $text, max( 0, $budget ) ) . $tail );
+				$budget     -= strlen( $stored_body ) - SWH_REPLY_MAX_BYTES;
+			} while ( swh_reply_too_long( $stored_body ) && $budget >= 0 );
+			// Staff see the same shortened text, with its note, and the mail stays bounded.
+			$mail_body = $stored_body;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin an email was shortened.
+			error_log( sprintf( 'Simple WP Helpdesk: an inbound email on ticket %d was over the length limit and was shortened.', (int) $ticket_id ) );
+		}
 
-	// Attribute to the parsed sender (#438): display name when present, else the bare address;
-	// never the ticket-level _ticket_name, which would mis-attribute CC replies.
-	try {
+		// Attribute to the parsed sender (#438): display name when present, else the bare address;
+		// never the ticket-level _ticket_name, which would mis-attribute CC replies.
 		$comment_id = swh_insert_helpdesk_reply(
 			(int) $ticket_id,
 			array(
@@ -393,7 +406,7 @@ function swh_handle_inbound_email( $request ) {
 			)
 		);
 	} catch ( \Throwable $e ) {
-		// A listener can throw after the reply is saved; its files then stay.
+		// Files with no saved reply are removed. A listener can throw after the save; those stay.
 		foreach ( $urls as $url ) {
 			if ( ! swh_ticket_has_file( (int) $ticket_id, basename( $url ), true ) ) {
 				swh_discard_uploads( array( $url ) );
@@ -444,6 +457,19 @@ function swh_handle_inbound_email( $request ) {
 			'attachments_refused' => count( $refused ),
 		)
 	);
+}
+
+/**
+ * Whether PHP refused to read this request: longer than post_max_size, and no body arrived.
+ *
+ * @since 4.3.0
+ * @return bool
+ */
+function swh_inbound_payload_too_large(): bool {
+	$limit  = wp_convert_hr_to_bytes( (string) ini_get( 'post_max_size' ) );
+	$length = isset( $_SERVER['CONTENT_LENGTH'] ) && is_numeric( $_SERVER['CONTENT_LENGTH'] ) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
+	// A limit of 0 means none.
+	return $limit > 0 && $length > $limit && '' === (string) file_get_contents( 'php://input', false, null, 0, 1 );
 }
 
 /**

@@ -53,6 +53,7 @@ HTML payloads are ignored — only the plain-text body is consumed.
 ## Processing pipeline
 
 1. **Auth check.** `hash_equals( swh_inbound_secret, Bearer )` against the configured secret. Fail → `401`.
+   Then `swh_inbound_payload_too_large()`: `CONTENT_LENGTH` above `post_max_size` **and** an empty body → `413 {success:false, error:"payload_too_large", message}`, logged once. A request PHP can still read is processed, whatever its size.
 2. **Read fields** with the field-name fallbacks above.
 3. **Parse sender.** If `Name <email>` format, split. Sanitize email with `sanitize_email`.
 4. **Extract UID from subject.** Regex: `/\[(TKT-\d+)\]/i`. No match → `200 {success:false, error:"no_ticket_id"}`.
@@ -79,6 +80,7 @@ HTML payloads are ignored — only the plain-text body is consumed.
 | `200` | `{"success":false,"error":"sender_mismatch"}` | `from` doesn't match `_ticket_email` |
 | `200` | `{"success":false,"error":"empty_body"}` | Empty after quoted-line stripping, and no files |
 | `200` | `{"success":false,"error":"comment_insert_failed"}` | The reply could not be saved |
+| `413` | `{"success":false,"error":"payload_too_large","message":…}` | Larger than `post_max_size` and no body arrived |
 | `401` | `{"code":"swh_unauthorized"}` | Missing / wrong bearer |
 | `503` | `{"code":"swh_not_configured"}` | Secret is blank |
 
@@ -86,7 +88,7 @@ HTML payloads are ignored — only the plain-text body is consumed.
 
 Mail providers (Mailgun, SendGrid, Postmark) treat non-2xx as a delivery failure and retry — sometimes for days. Soft failures are inherent to email (typo in subject, CC'd reply from a different address) and would never succeed on retry. Returning `200 {success:false}` stops the retry storm and surfaces the cause in our own response body.
 
-Hard failures (`401`, `503`) are configuration problems on the provider's side or ours — there a real HTTP error is correct.
+Hard failures (`401`, `413`, `503`) are configuration problems on the provider's side or ours — there a real HTTP error is correct.
 
 ---
 

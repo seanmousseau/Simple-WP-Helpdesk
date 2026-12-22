@@ -161,6 +161,7 @@ final class InboundAttachmentsParseTest extends TestCase {
 	 */
 	private function post_to_handler( array $params ): array {
 		$inserted = array();
+		WP_Mock::userFunction( 'wp_convert_hr_to_bytes', array( 'return' => 0 ) );
 		WP_Mock::userFunction( 'sanitize_email', array( 'return' => fn( $s ) => $s ) );
 		WP_Mock::userFunction( 'get_posts', array( 'return' => array( (object) array( 'ID' => 7 ) ) ) );
 		$ticket = new \WP_Post(
