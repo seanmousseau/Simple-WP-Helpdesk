@@ -466,6 +466,26 @@ def _navigate_ticket_editor(page: Page, post_id):
     page.wait_for_selector("#publish")
 
 
+def _load_comments_box(page: Page):
+    """Show, open and fill the ticket editor's Comments box, whatever state the user left it in."""
+    box = page.locator("#commentsdiv")
+    # WordPress remembers both a hidden box (Screen Options) and a collapsed one per user.
+    if not box.is_visible():
+        page.locator("#show-settings-link").click()
+        page.locator("#commentsdiv-hide").check()
+        box.wait_for(timeout=10000)
+    if "closed" in (box.get_attribute("class") or "").split():
+        box.locator("button.handlediv").click()
+        page.locator("#commentsdiv:not(.closed)").wait_for(timeout=10000)
+    # A box that is not hidden requests its comments on page load and hides the link when they arrive,
+    # so let that request finish and click the link only if nothing was loaded.
+    page.locator("#commentsdiv .spinner.is-active").wait_for(state="detached", timeout=10000)
+    rows = page.locator("#the-comment-list tr[id^='comment-']")
+    if rows.count() == 0:
+        box.locator("#show-comments a").click()
+    rows.first.wait_for(timeout=10000)
+
+
 # ── Test sections ─────────────────────────────────────────────────────────────
 
 @pytest.mark.smoke
@@ -8879,8 +8899,7 @@ def test_93_admin_dark_contrast(page: Page):
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble meta", f"{sel} .swh-bubble-meta")
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
                     # v4.2.3 (Extended 7.5): the Comments list, the Categories terms and the internal-note box.
-                    page.locator("#commentsdiv #show-comments a").click()
-                    page.locator("#the-comment-list tr").first.wait_for(timeout=10000)
+                    _load_comments_box(page)
                     ch.assert_contrast(page, f"93 editor {tag}: Comments list activity text",
                                        "#the-comment-list .comment p", nth=0)
                     ch.sweep_contrast(page, f"93 editor {tag}: Comments list", "#commentsdiv",
