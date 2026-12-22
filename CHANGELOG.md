@@ -53,6 +53,12 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 - The test gate's Semgrep moves from 1.157.0 to 1.190.0 with a regenerated hash-pinned dependency set, clearing 21 of 27 Dependabot alerts. Nothing shipped in the plugin changes (#672).
 
+### Internal
+
+- The release-candidate runbook matches the product again: inbox filter, rejection reasons, webhook test receiver, third-party requests and the disposable upgrade site (#664).
+- Release-candidate scripts: an expired SSH certificate now says so, and `email_delivery_check.py` has a `--since` option (#664).
+- Planning docs record the v4.3.0 scope, the parked features and the follow-up issues.
+
 ---
 
 ## [4.2.3] — 2026-12-21 — Polish
