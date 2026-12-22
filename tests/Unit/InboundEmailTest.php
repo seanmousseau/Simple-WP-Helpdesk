@@ -157,6 +157,46 @@ class InboundEmailTest extends TestCase {
 	}
 
 	// -------------------------------------------------------------------------
+	// swh_inbound_parse_sender()
+	// -------------------------------------------------------------------------
+
+	/**
+	 * @return array<string, array{string, string, string}> From value, address, name.
+	 */
+	public static function senders(): array {
+		return array(
+			'bare'                      => array( 'client@x.com', 'client@x.com', '' ),
+			'name and address'          => array( 'Client <client@x.com>', 'client@x.com', 'Client' ),
+			'quoted name'               => array( '"Client One" <client@x.com>', 'client@x.com', 'Client One' ),
+			'address as the name'       => array( '"client@x.com" <attacker@y.com>', 'attacker@y.com', 'client@x.com' ),
+			'brackets inside the name'  => array( '"<client@x.com>" <attacker@y.com>', 'attacker@y.com', '<client@x.com>' ),
+			'text after the brackets'   => array( '"<client@x.com>" attacker@y.com', '', '' ),
+			'brackets left open'        => array( 'Client <client@x.com', '', '' ),
+			'sanitising changes it'     => array( 'Client <cli ent@x.com>', '', '' ),
+			'two named addresses'       => array( 'Eve <eve@y.com>, Client <client@x.com>', '', '' ),
+			'two bare addresses'        => array( 'client@x.com, attacker@y.com', '', '' ),
+		);
+	}
+
+	/**
+	 * @dataProvider senders
+	 */
+	public function test_parse_sender( string $from, string $email, string $name ): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		// As core does: characters that cannot be in an address are dropped.
+		\WP_Mock::userFunction( 'sanitize_email' )->andReturnUsing(
+			static fn( $value ) => preg_replace( '/[^a-z0-9.@_+-]/i', '', $value )
+		);
+
+		$sender = swh_inbound_parse_sender( $from );
+
+		$this->assertSame( $email, $sender['email'] );
+		if ( '' !== $email ) {
+			$this->assertSame( $name, $sender['name'] );
+		}
+	}
+
+	// -------------------------------------------------------------------------
 	// swh_inbound_store_attachments() (#383). WordPress's own type and name checks
 	// are proven in Integration/Reply/InboundAttachmentsTest.
 	// -------------------------------------------------------------------------

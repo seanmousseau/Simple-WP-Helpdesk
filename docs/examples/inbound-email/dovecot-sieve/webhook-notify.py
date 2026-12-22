@@ -13,9 +13,14 @@ An environment variable of the same name takes priority over the file:
     SWH_WEBHOOK_SECRET  the Webhook Secret from the plugin settings
     SWH_WEBHOOK_LOG     optional log file; messages also go to stderr
 
+The URL must be https://, except for localhost and 127.0.0.1 (for tests).
+
+A message without exactly one From header holding exactly one address is not sent.
+
 Exit status: 0 when the webhook answered HTTP 200 (the answer may still be
-{"success": false}, which a retry would not change), 75 (EX_TEMPFAIL) otherwise,
-so that a mail server that queues on 75 tries again later.
+{"success": false}, which a retry would not change) or the message was refused for
+its From header, 75 (EX_TEMPFAIL) otherwise, so that a mail server that queues on
+75 tries again later.
 """
 
 import base64
@@ -24,6 +29,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from email import policy
 from email.parser import BytesParser
@@ -51,8 +57,9 @@ def load_settings(path):
     except FileNotFoundError:
         pass
     for key in SETTINGS:
-        if os.environ.get(key):
-            settings[key] = os.environ[key]
+        value = os.environ.get(key, "").strip()
+        if value:
+            settings[key] = value
     return settings
 
 
@@ -101,10 +108,28 @@ def attachments(message):
     return found
 
 
-def build_payload(raw):
-    message = BytesParser(policy=policy.default).parsebytes(raw)
+def sender_of(message):
+    """'Name <address>' from the only From address, or None when there is not exactly one.
+
+    The raw header is never sent: a display name can hold another address.
+    """
+    try:
+        headers = message.get_all("From", [])
+        if len(headers) != 1 or headers[0].defects or len(headers[0].addresses) != 1:
+            return None
+        address = headers[0].addresses[0]
+        spec = address.addr_spec
+        name = " ".join(address.display_name.translate({ord(c): None for c in '<>"'}).split())
+    except Exception:  # A header the parser cannot read is refused too.
+        return None
+    if "@" not in spec or spec == "<>":
+        return None
+    return "%s <%s>" % (name, spec) if name else spec
+
+
+def build_payload(message, sender):
     return {
-        "sender": str(message.get("From", "")),
+        "sender": sender,
         "subject": str(message.get("Subject", "")),
         "body-plain": text_body(message),
         "attachments": attachments(message),
@@ -140,6 +165,16 @@ def post(url, secret, payload):
         return error.code, error.read(2000).decode("utf-8", "replace")
 
 
+def is_allowed_url(url):
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+
+
 def is_webhook_answer(body):
     try:
         return "success" in json.loads(body)
@@ -149,22 +184,33 @@ def is_webhook_answer(body):
 
 def main():
     default_env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webhook-notify.env")
-    settings = load_settings(sys.argv[1] if len(sys.argv) > 1 else default_env)
     # Read all of stdin first: the mail server reports an error if the pipe is left unread.
     raw = sys.stdin.buffer.read()
+    try:
+        settings = load_settings(sys.argv[1] if len(sys.argv) > 1 else default_env)
+    except (OSError, UnicodeDecodeError) as error:
+        log({}, "cannot read the settings file: %s" % type(error).__name__)
+        return TEMPFAIL
     url = settings.get("SWH_WEBHOOK_URL", "")
     secret = settings.get("SWH_WEBHOOK_SECRET", "")
-    if not url.startswith(("https://", "http://")) or not secret:
-        log(settings, "not configured: set SWH_WEBHOOK_URL and SWH_WEBHOOK_SECRET")
+    if not is_allowed_url(url) or not secret:
+        log(settings, "not configured: set SWH_WEBHOOK_URL (https://) and SWH_WEBHOOK_SECRET")
         return TEMPFAIL
     try:
-        payload = build_payload(raw)
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        sender = sender_of(message)
+        if sender is None:
+            log(settings, "refused, not sent: the message needs one From header with one address")
+            return 0
+        payload = build_payload(message, sender)
         status, body = post(url, secret, payload)
         if status == 413 and payload["attachments"]:
             log(settings, "HTTP 413, sending again without %d attachment(s)" % len(payload["attachments"]))
             status, body = post(url, secret, without_attachments(payload))
     except Exception as error:  # Any failure must end in a temporary-failure status.
-        log(settings, "not sent: %s: %s" % (type(error).__name__, error))
+        # Only network errors are quoted: other messages can hold header values or the secret.
+        detail = ": %s" % error if isinstance(error, OSError) else ""
+        log(settings, "not sent: %s%s" % (type(error).__name__, detail))
         return TEMPFAIL
     log(settings, "HTTP %d %s" % (status, body[:500]))
     # A 200 that is not the webhook's JSON is a challenge or error page.

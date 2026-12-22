@@ -281,16 +281,12 @@ function swh_handle_inbound_email( $request ) {
 		)
 	);
 
-	// Extract email address + display name from "Name <email@example.com>" format.
 	// Display name is kept separately so that each reply is attributed to its
 	// actual sender (#438) — important when CC'd parties reply to
 	// a ticket whose primary _ticket_email belongs to someone else.
-	$from_name = '';
-	if ( preg_match( '/^\s*(.*?)\s*<([^>]+)>\s*$/', $from, $m ) ) {
-		$from_name = trim( $m[1], " \t\"'" );
-		$from      = $m[2];
-	}
-	$from = sanitize_email( trim( $from ) );
+	$sender    = swh_inbound_parse_sender( $from );
+	$from      = $sender['email'];
+	$from_name = $sender['name'];
 
 	// Parse ticket UID from subject: [TKT-XXXX] where XXXX is the numeric portion.
 	if ( ! preg_match( '/\[(TKT-\d+)\]/i', $subject, $tm ) ) {
@@ -457,6 +453,37 @@ function swh_handle_inbound_email( $request ) {
 			'attachments_saved'   => count( $urls ),
 			'attachments_refused' => count( $refused ),
 		)
+	);
+}
+
+/**
+ * Splits a sender value into its address and display name.
+ *
+ * A display name can itself hold an address, so only the last `<…>`, at the end of the value, names
+ * the sender. An address that sanitize_email() would have to change is refused, not repaired.
+ *
+ * @since 4.3.0
+ * @param string $from `email@example.com` or `Name <email@example.com>`.
+ * @return array{email: string, name: string} `email` is '' when the sender is refused.
+ */
+function swh_inbound_parse_sender( string $from ): array {
+	$from    = trim( $from );
+	$address = $from;
+	$name    = '';
+	if ( false !== strpbrk( $from, '<>' ) ) {
+		$address = '';
+		if ( preg_match( '/^(.*)<([^<>]+)>$/s', $from, $m ) ) {
+			$name    = trim( $m[1], " \t\r\n\"'" );
+			$address = trim( $m[2] );
+			// Brackets before it, outside quotes, mean the value lists more than one address.
+			if ( false !== strpbrk( (string) preg_replace( '/"(?:\\\\.|[^"\\\\])*"/', '', $m[1] ), '<>' ) ) {
+				$address = '';
+			}
+		}
+	}
+	return array(
+		'email' => sanitize_email( $address ) === $address ? $address : '',
+		'name'  => $name,
 	);
 }
 

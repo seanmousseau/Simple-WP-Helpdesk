@@ -11,12 +11,14 @@ It needs Python 3.8 or later and no packages.
 
 | What it does | Detail |
 |---|---|
-| Sends | The `From` and `Subject` headers (decoded), the plain-text body, and every part that has a file name and content |
+| Sends | The one `From` address with its display name, the `Subject` (decoded), the plain-text body, and every part that has a file name and content |
+| Refuses | A message without exactly one `From` header holding one address. It is logged and not retried |
+| Requires HTTPS | `http://` is accepted for `localhost` and `127.0.0.1` only, for tests |
 | Keeps the secret out of the process list | The secret is read from a file, and the email travels in the request body |
 | Waits | 60 seconds for each request |
 | Handles `413` | Sends once more without the files, with a line in the text that lists their names |
 | Refuses redirects | A redirect would pass the secret to another address. Set the final URL |
-| Exit status | `0` when the webhook answered, also with `success: false`; `75` (temporary failure) for anything else |
+| Exit status | `0` when the webhook answered, also with `success: false`, or the `From` header was refused; `75` (temporary failure) for anything else, an unreadable settings file included |
 
 An email with HTML only has no plain-text body. It is added only if it has files.
 
@@ -34,14 +36,18 @@ SWH_WEBHOOK_SECRET=your-secret-here
 SWH_WEBHOOK_LOG=/var/log/swh-inbound.log
 ```
 
-`SWH_WEBHOOK_LOG` is optional. Messages also go to stderr. Only the account that runs the script needs to read the file:
+`SWH_WEBHOOK_LOG` is optional. Messages also go to stderr. Only the account that runs the script needs to read the file. That is `vmail` for Dovecot on many systems (mailcow included), and `swhmail` in the Postfix example below:
 
 ```bash
+# Dovecot
 # chown root:vmail webhook-notify.env
-# chmod 640 webhook-notify.env
+# Postfix pipe
+# chown root:swhmail /etc/swh/webhook-notify.env
+# Both
+# chmod 640 /path/to/webhook-notify.env
 ```
 
-Replace `vmail` with that account. Keep the file out of version control.
+Keep the file out of version control.
 
 ## Test it
 
@@ -90,6 +96,8 @@ The rule uses `:try`, so a failed call does not stop delivery, and the message s
 ## Postfix pipe
 
 Use this when there is no Dovecot, or when you want failed calls retried. Exit status `75` makes Postfix keep the message in its queue and try again.
+
+Create the `swhmail` account (no login, no home needed), and give it the settings file as shown above.
 
 In `master.cf`:
 
@@ -152,18 +160,23 @@ async function toPayload(request) {
   if ((request.headers.get('Content-Type') || '').includes('application/json')) {
     return request.json(); // Postmark: the webhook reads its field names.
   }
-  const payload = { attachments: [] };
+  const payload = {};
+  const files = [];
   for (const [key, value] of await request.formData()) {
     if (typeof value === 'string') {
-      payload[key] = value;
+      // SendGrid sends the number of files in a field named `attachments`.
+      if (key !== 'attachments' && key !== 'Attachments') {
+        payload[key] = value;
+      }
     } else {
-      payload.attachments.push({
+      files.push({
         filename: value.name,
         content_type: value.type,
         content: base64(new Uint8Array(await value.arrayBuffer())),
       });
     }
   }
+  payload.attachments = files;
   return payload;
 }
 

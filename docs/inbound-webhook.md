@@ -106,7 +106,7 @@ Send JSON (`Content-Type: application/json`). Form-encoded requests work for tex
 
 A Postmark name is read only when the plugin's own name is absent. If the request has an `attachments` key, `Attachments` is ignored. Postmark's `FromName` and `FromFull` are not read, so a reply that comes through Postmark's `From` is attributed to the address unless `From` carries a name.
 
-The display name in the sender field, when present, is the reply's author. Decode encoded headers (`=?utf-8?…?=`) before you send them.
+The display name in the sender field, when present, is the reply's author. Decode encoded headers (`=?utf-8?…?=`) before you send them. Send one address: the one in the last `<…>`, at the end of the value. A list of addresses, or an address the plugin would have to change, answers `sender_mismatch` (since 4.3.0).
 
 Content must be standard base64 (not the URL-safe alphabet). Spaces and line breaks inside it are allowed.
 
@@ -165,7 +165,7 @@ Every file in the list is treated alike, so **inline pictures are saved**, inclu
 | Limit | Value |
 |---|---|
 | File types | `jpg`, `jpeg`, `jpe`, `gif`, `png`, `pdf`, `doc`, `docx`, `txt`. The `swh_allowed_file_types` filter does not change this list |
-| Size of each file | **Max Upload Size** (default 5 MB) |
+| Size of each file | **Max File Upload Size** (default 5 MB) |
 | Files per email | **Max Files Per Upload** (default 5; 0 = no limit). Only the first entries in the list, up to this number, are considered |
 | Whole request | PHP's `post_max_size` |
 
@@ -186,7 +186,7 @@ The reasons are:
 | Reason | Cause |
 |---|---|
 | `the file type is not allowed` | The extension is not in the list, or the bytes do not match it |
-| `the file is larger than N MB` | Over **Max Upload Size** |
+| `the file is larger than N MB` | Over **Max File Upload Size** |
 | `more than N files were attached` | Past **Max Files Per Upload** |
 | `the file could not be read` | No file name, empty content, or invalid base64 |
 | `the file could not be saved` | The server could not write the file |
