@@ -174,6 +174,7 @@ final class InboundAttachmentsParseTest extends TestCase {
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => 'client@example.com' ) );
 		WP_Mock::userFunction( 'wp_kses_post', array( 'return' => fn( $s ) => $s ) );
 		WP_Mock::userFunction( 'wp_slash', array( 'return' => fn( $s ) => $s ) );
+		WP_Mock::userFunction( 'remove_filter', array( 'return' => true ) );
 		WP_Mock::userFunction( 'rest_ensure_response', array( 'return' => fn( $r ) => $r ) );
 		WP_Mock::userFunction(
 			'wp_insert_comment',
