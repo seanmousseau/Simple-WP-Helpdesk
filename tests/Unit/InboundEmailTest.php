@@ -180,6 +180,11 @@ class InboundEmailTest extends TestCase {
 			'punctuation quoted'        => array( '"Doe, Jane @ x; a:b" <client@x.com>', 'client@x.com', 'Doe, Jane @ x; a:b' ),
 			'oversized'                 => array( str_repeat( 'a', 1000 ) . ' <client@x.com>', '', '' ),
 			'pathological quotes'       => array( '"' . str_repeat( 'a\\"', 300 ) . ' eve@y.com, <client@x.com>', '', '' ),
+			'quotes across comments'    => array( '(") eve@y.com, (") <client@x.com>', '', '' ),
+			'comment before brackets'   => array( 'Jane (Sales) <client@x.com>', '', '' ),
+			'two quoted strings'        => array( '"a" "b" <client@x.com>', '', '' ),
+			'brackets only'             => array( '<client@x.com>', 'client@x.com', '' ),
+			'quoted name with a comma'  => array( '"Smith, John" <client@x.com>', 'client@x.com', 'Smith, John' ),
 			'two bare addresses'        => array( 'client@x.com, attacker@y.com', '', '' ),
 		);
 	}

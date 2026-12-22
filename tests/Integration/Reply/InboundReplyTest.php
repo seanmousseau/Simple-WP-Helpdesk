@@ -119,7 +119,7 @@ class InboundReplyTest extends DbTestCase {
 	public function test_an_address_in_the_display_name_does_not_pass_as_the_sender(): void {
 		$ticket = $this->ticket();
 
-		foreach ( array( '"cleo@example.com" <eve@example.com>', '"<cleo@example.com>" eve@example.com', 'Cleo <cle o@example.com>', 'eve@example.com, <cleo@example.com>', 'eve@example.com, Cleo <cleo@example.com>' ) as $from ) {
+		foreach ( array( '"cleo@example.com" <eve@example.com>', '"<cleo@example.com>" eve@example.com', 'Cleo <cle o@example.com>', 'eve@example.com, <cleo@example.com>', 'eve@example.com, Cleo <cleo@example.com>', '(") eve@example.com, (") <cleo@example.com>' ) as $from ) {
 			$this->assertSame( 'sender_mismatch', $this->receive( array( 'sender' => $from ) )['error'] ?? '', $from );
 		}
 		$this->assertCount( 0, get_comments( array( 'post_id' => $ticket, 'type' => 'helpdesk_reply' ) ) );

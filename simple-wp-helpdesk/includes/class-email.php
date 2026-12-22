@@ -481,9 +481,9 @@ function swh_inbound_parse_sender( string $from ): array {
 		$address = '';
 		if ( preg_match( '/^(.*)<([^<>]+)>$/s', $from, $m ) ) {
 			$name = trim( $m[1], " \t\r\n\"'" );
-			// Outside quotes, these would make the value more than one mailbox. A failed match refuses too.
-			$unquoted = preg_replace( '/"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"/s', '', $m[1] );
-			if ( null !== $unquoted && false === strpbrk( $unquoted, '<>,;:@' ) ) {
+			// The whole of what precedes it must be nothing, one quoted string, or a plain phrase.
+			// Anything else could be a second mailbox. A failed match (false) refuses too.
+			if ( 1 === preg_match( '/^\s*+(?:"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"|[^"()<>,;:@\\\\]*+)\s*+$/s', $m[1] ) ) {
 				$address = trim( $m[2] );
 			}
 		}

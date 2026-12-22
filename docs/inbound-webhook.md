@@ -106,7 +106,7 @@ Send JSON (`Content-Type: application/json`). Form-encoded requests work for tex
 
 A Postmark name is read only when the plugin's own name is absent. If the request has an `attachments` key, `Attachments` is ignored. Postmark's `FromName` and `FromFull` are not read, so a reply that comes through Postmark's `From` is attributed to the address unless `From` carries a name.
 
-The display name in the sender field, when present, is the reply's author. Decode encoded headers (`=?utf-8?…?=`) before you send them. Send one address: the one in the last `<…>`, at the end of the value. A list of addresses, an address the plugin would have to change, or a value over 1,000 bytes answers `sender_mismatch` (since 4.3.0). Put a display name that contains `, ; : @ < >` in double quotes.
+The display name in the sender field, when present, is the reply's author. Decode encoded headers (`=?utf-8?…?=`) before you send them. Send one address: the one in the last `<…>`, at the end of the value. A list of addresses, an address the plugin would have to change, or a value over 1,000 bytes answers `sender_mismatch` (since 4.3.0). Before `<…>`, send nothing, one double-quoted name, or a plain name without `" ( ) < > , ; : @ \`.
 
 Content must be standard base64 (not the URL-safe alphabet). Spaces and line breaks inside it are allowed.
 
@@ -316,7 +316,7 @@ Senders that post text only, with a well-formed sender value, need no change: th
 | Files are now stored and attached to replies. Before 4.3.0 they were ignored | Expect uploads to use disk space. If your sender already posts `attachments` or Postmark's `Attachments`, those files now appear on tickets |
 | Inline pictures count as files | Raise **Max Files Per Upload** if signature logos push out real files |
 | Requests with files are much larger | Raise `post_max_size`, `memory_limit` and your web server's limit |
-| The sender value must name one mailbox. An unquoted display name with `, ; : @ < >` answers `sender_mismatch` | Quote such names, as email headers do |
+| The sender value must name one mailbox. An unquoted display name with `" ( ) < > , ; : @ \` answers `sender_mismatch` | Quote such names, as email headers do |
 | A request over `post_max_size` answers `413`, also for text that PHP could read before | Check `post_max_size`, and that your sender handles `413` |
 | Success answers have two new keys, `attachments_saved` and `attachments_refused` | Only matters if your sender compares the whole body |
 | A message that is only markup WordPress removes, with no files, answers `empty_body`. It was saved as an empty reply | Nothing |

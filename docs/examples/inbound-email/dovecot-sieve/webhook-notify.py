@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from email import policy
+from email.errors import InvalidHeaderDefect
 from email.parser import BytesParser
 from email.utils import getaddresses
 
@@ -102,12 +103,21 @@ def attachments(message):
         if data:
             found.append(
                 {
-                    "filename": name,
+                    "filename": readable(name),
                     "content_type": part.get_content_type(),
                     "content": base64.b64encode(data).decode("ascii"),
                 }
             )
     return found
+
+
+def readable(text):
+    """Raw 8-bit header bytes as text: UTF-8, or Latin-1 when they are not UTF-8."""
+    data = text.encode("utf-8", "surrogateescape")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
 
 
 def sender_of(message):
@@ -117,7 +127,10 @@ def sender_of(message):
     """
     try:
         headers = message.get_all("From", [])
-        if len(headers) != 1 or headers[0].defects or len(headers[0].addresses) != 1:
+        if len(headers) != 1 or len(headers[0].addresses) != 1:
+            return None
+        # Raw 8-bit or dotted names are defects too, so only an unparseable address list counts.
+        if any(isinstance(defect, InvalidHeaderDefect) for defect in headers[0].defects):
             return None
         if len(headers[0].groups) != 1 or headers[0].groups[0].display_name is not None:
             return None
@@ -128,10 +141,11 @@ def sender_of(message):
         written = getaddresses([raw[0].replace("\r", "").replace("\n", "")])
         if len(written) != 1 or "=?" in written[0][1] or written[0][1] != spec:
             return None
-        name = " ".join(address.display_name.translate({ord(c): None for c in '<>"\\'}).split())
+        name = " ".join(readable(address.display_name).translate({ord(c): None for c in '<>"\\'}).split())
     except Exception:  # A header the parser cannot read is refused too.
         return None
-    if "@" not in spec or spec == "<>":
+    # A non-ASCII address cannot be a ticket's client address.
+    if "@" not in spec or spec == "<>" or not all(ord(c) < 128 for c in spec):
         return None
     # Quoted, so that a comma or an @ in the name is not read as a second address.
     return '"%s" <%s>' % (name, spec) if name else spec
@@ -140,7 +154,7 @@ def sender_of(message):
 def build_payload(message, sender):
     return {
         "sender": sender,
-        "subject": str(message.get("Subject", "")),
+        "subject": readable(str(message.get("Subject", ""))),
         "body-plain": text_body(message),
         "attachments": attachments(message),
     }
