@@ -10,6 +10,10 @@ starting from the next release after 1.8.
 
 ## [Unreleased]
 
+### Changed
+
+- Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
+
 ### Fixed
 
 - A PHP `exit` or `die` in the middle of a ticket save now rolls the save back and restores the database connection, so writes made later in the same request are no longer silently lost (#651).

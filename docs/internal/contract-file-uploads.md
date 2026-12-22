@@ -45,6 +45,8 @@ Enforced client-side in JS (XHR progress; pre-upload size check) **and** server-
 
 ## Upload flow
 
+One implementation, two modes: `swh_store_files( $files, $mode, $orig_names, $rejected )` stores every file the plugin accepts. `upload` mode (`wp_handle_upload()`) is for `$_FILES` entries, and `swh_handle_multiple_uploads()` is that mode after `swh_normalize_files_array()`. `sideload` mode (`wp_handle_sideload()`) is for files the plugin wrote to a temporary path itself. Count, size and type checks, stored names, directory and directory protection are the same in both. The type list is `swh_allowed_upload_mimes()`.
+
 ### Submission form
 
 1. Client drops or selects files.
@@ -186,7 +188,7 @@ The single most-attacked surface in any file-serving plugin. Hard rules:
 
 ## REST reply attachments (Phase 4, #363)
 
-`POST /swh/v1/tickets/{id}/replies` accepts `attachments` as an `int[]` of media IDs (NOT a multipart `$_FILES` upload — clients pre-upload through the media library or `/wp-json/wp/v2/media`, then reference the resulting IDs). The reply-insert helper (`swh_insert_helpdesk_reply()`, invariant #20) validates each ID against the same MIME allowlist as `swh_handle_multiple_uploads()` — image/jpeg, image/gif, image/png, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/plain. An ID that does not exist, is not an `attachment` post type, or whose MIME falls outside the allowlist rejects the whole POST with `swh_rest_validation_failed` and `data.errors.attachments` populated.
+`POST /swh/v1/tickets/{id}/replies` accepts `attachments` as an `int[]` of media IDs (NOT a multipart `$_FILES` upload — clients pre-upload through the media library or `/wp-json/wp/v2/media`, then reference the resulting IDs). The reply-insert helper (`swh_insert_helpdesk_reply()`, invariant #20) validates each ID against `swh_allowed_upload_mimes()` — image/jpeg, image/gif, image/png, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/plain. An ID that does not exist, is not an `attachment` post type, or whose MIME falls outside the allowlist rejects the whole POST with `swh_rest_validation_failed` and `data.errors.attachments` populated.
 
 **Downloading (v4.2.1, #583).** The `url` of each item in a reply's `attachments` (REST and the `ticket.replied` webhook body) is `GET /swh/v1/tickets/{id}/replies/{reply_id}/attachments/{index}`, which sends the file as an attachment after the same checks as reading the reply (see `security-model.md`). A webhook receiver needs an API key with `read` scope. Only files in `swh-helpdesk/` are served, and only they get the route URL. A Media Library item (the kind a REST reply attaches, stored under `uploads/YYYY/MM/`) keeps its own public address in `url`. The schema chooses by the stored relative path (`swh_upload_url_to_relative_path()` starts with `swh-helpdesk/`), not by the file on disk, so a protected file that is missing still gets the route URL, and the route answers `404` for it; the raw address of the protected folder is never given out.
 
