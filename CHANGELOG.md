@@ -31,6 +31,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 ### Changed
 
 - Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
+- The inbox command palette shows matching tickets as you type on, then replaces them with the server's answer, and waits 80 ms (was 150 ms) before it searches. An answer that arrives late no longer replaces a newer one (#661).
 
 ### Fixed
 

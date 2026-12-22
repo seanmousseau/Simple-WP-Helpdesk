@@ -8577,6 +8577,70 @@ def test_91_palette_keyboard(page: Page):
         check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
 
 
+def test_palette_suggestions_appear_within_200ms(page: Page):
+    """v4.3.0 #661 — typing on in the palette shows matching tickets within 200 ms (part of section 91).
+
+    Measured in the page from the third letter's keydown to the first frame with a
+    ticket option holding the three letters; the median of 5 runs. The list left
+    once the fetch has answered must be the server's.
+    """
+    print("\n[91] Palette suggestions within 200 ms (#661)")
+    subject = "CLAUDE-TEST-palette-speed qzv"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("91 speed: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    options = "#swh-palette-listbox [role=option][id^='swh-palette-opt-ticket-']"
+    fresh = "#swh-palette-listbox:not([aria-busy])"
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            page.locator("#swh-inbox-root").wait_for(timeout=10000)
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+k")
+            box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+            box.wait_for(timeout=5000)
+            times = []
+            for _ in range(5):
+                box.fill("qz")
+                page.locator(fresh).wait_for(timeout=5000)
+                page.locator(options, has_text=subject).wait_for(timeout=5000)
+                page.evaluate("""([selector, subject]) => {
+                    const input = document.activeElement;
+                    window.swhPaletteMs = null;
+                    input.addEventListener('keydown', () => {
+                        const start = performance.now();
+                        const poll = () => {
+                            const shown = input.value === 'qzv' && [...document.querySelectorAll(selector)]
+                                .some((el) => el.textContent.includes(subject));
+                            if (shown) { window.swhPaletteMs = performance.now() - start; }
+                            else if (performance.now() - start < 5000) { requestAnimationFrame(poll); }
+                        };
+                        requestAnimationFrame(poll);
+                    }, { once: true });
+                }""", [options, subject])
+                page.keyboard.press("v")
+                page.wait_for_function("() => window.swhPaletteMs !== null", timeout=6000)
+                times.append(page.evaluate("() => window.swhPaletteMs"))
+            median = sorted(times)[2]
+            check("91 speed: median keypress to first option is under 200 ms", median < 200,
+                  f"median {median:.0f} ms of {[round(t) for t in times]}")
+
+            page.locator(fresh).wait_for(timeout=5000)
+            server = page.evaluate(
+                "() => window.wp.apiFetch({ path: '/swh/v1/palette/suggest?q=qzv' })"
+                ".then((d) => d.tickets.map((t) => `swh-palette-opt-ticket-${t.id}`))")
+            shown = page.locator(options).evaluate_all("els => els.map((el) => el.id)")
+            check("91 speed: once the fetch answers the list is the server's", shown == server and bool(server),
+                  f"shown {shown}, server {server}")
+            page.keyboard.press("Escape")
+    finally:
+        wpcli(f"post delete {raw} --force")
+
+
 def test_92_drawer_focus(page: Page):
     """v4.2.3 #596 — the ticket drawer takes focus, traps Tab and returns focus on close."""
     print("\n[92] Drawer focus (#596)")
@@ -10068,6 +10132,7 @@ SECTIONS = [
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
+    test_palette_suggestions_appear_within_200ms,  # 91 — v4.3.0 palette shows results within 200 ms (#661)
     test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
