@@ -8,6 +8,14 @@ starting from the next release after 1.8.
 
 ---
 
+## [Unreleased]
+
+### Security (dev tooling)
+
+- The test gate's Semgrep moves from 1.157.0 to 1.190.0 with a regenerated hash-pinned dependency set, clearing 21 of 27 Dependabot alerts. Nothing shipped in the plugin changes (#672).
+
+---
+
 ## [4.2.3] — 2026-12-21 — Polish
 
 ### Added
