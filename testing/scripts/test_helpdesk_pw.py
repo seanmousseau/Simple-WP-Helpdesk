@@ -8908,6 +8908,11 @@ def test_93_admin_dark_contrast(page: Page):
             _navigate_settings(page)
             bg = ch.canvas_background(page, "#wpcontent")
             check("93 light: #wpcontent keeps rgb(240, 240, 241)", bg == "rgb(240, 240, 241)", bg)
+            # v4.3.0 #663: light mode. The revoked row must not dim its own "Revoked" label.
+            page.locator("#swh-tab-integrations").click(force=True)
+            sel = ".swh-api-key-revoked-label"
+            if ch.must_exist(page, "93 light: revoked key label exists", sel):
+                ch.assert_contrast(page, "93 light: revoked key label ≥ 4.5:1", sel)
 
         # Dark canvas is limited to plugin screens.
         wpcli("option update swh_admin_theme dark")
@@ -9038,8 +9043,7 @@ def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bo
     ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
     # v4.2.3 (Extended 7.5): the "Allowed file types" hint sat at 3.8:1 / 4.2:1 in dark.
     if ch.must_exist(page, f"94 {tag}: file-types hint exists", "#swh-file-hint"):
-        if expect_dark:
-            ch.assert_contrast(page, f"94 {tag}: 'Allowed file types' hint", "#swh-file-hint")
+        ch.assert_contrast(page, f"94 {tag}: portal file hint ≥ 4.5:1", "#swh-file-hint")
     # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
     toggle = page.locator("#swh-toggle-lookup")
     if toggle.count() > 0:

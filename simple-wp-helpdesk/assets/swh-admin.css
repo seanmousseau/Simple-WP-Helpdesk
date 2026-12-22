@@ -880,15 +880,6 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-note-area .button.swh-no
 body.swh-helpdesk-admin.swh-admin-theme-dark .postbox .swh-field-hint {
 	color: var( --swh-color-text-secondary );
 }
-/* A revoked key's row is dimmed per cell, so its "Revoked" label is not
- * dimmed twice: row-level opacity lowered it to 1.9:1 in dark. */
-body.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-key-row--revoked {
-	opacity: 1;
-}
-body.swh-helpdesk-admin.swh-admin-theme-dark .swh-api-key-row--revoked > td:not( :last-child ) {
-	opacity: 0.55;
-}
-
 /*
  * Ticket editor chrome in the dark schemes (v4.2.3). Core styles these for a light canvas: the editor box
  * and its status bar and Add Media strip stay light, so they take a dark ink; the Publish box and the client
