@@ -50,6 +50,7 @@ The "Resolved" and "Closed" labels are tracked in `swh_resolved_status` and `swh
 - Initial creation: status = `swh_default_status` (default `Open`).
 - Client `Close` action on a Resolved ticket: status → `swh_closed_status`.
 - Client `Reopen` action on a Closed ticket: status → `swh_reopened_status` (default `Open`). Any change from a closed status to another status goes through `swh_set_ticket_status()`, which deletes `_ticket_csat` before it fires `swh_ticket_reopened`, so the next closure can be rated again.
+- A reopen and a rating share the lock `{$wpdb->prefix}swh_csat_{id}` (`swh_csat_lock()`, 4.3.0, #653). `swh_set_ticket_status()` holds it until the reopen is committed (`TicketTransaction::on_end()`; released at once outside a run) and, before releasing it, deletes `_ticket_csat` again if the ticket is not closed, because the transaction's snapshot can hide a rating stored just before. `swh_record_csat()` re-reads `_ticket_status` under the lock and stores nothing on a ticket that is no longer closed (400 "Ticket is not closed."). A reopen that cannot take the lock within 5 s logs one line and deletes the rating anyway.
 - Client reply on a Resolved ticket: status → `swh_reopened_status`, but only after the reply is saved and only if a fresh status read still shows Resolved. Best-effort, not atomic (#587, #590).
 - Inbound email reply on Resolved/Closed: status → first label in `swh_get_statuses()` (default `Open`).
 - Auto-close cron: Resolved → Closed after `swh_autoclose_days` days of inactivity (0 disables).

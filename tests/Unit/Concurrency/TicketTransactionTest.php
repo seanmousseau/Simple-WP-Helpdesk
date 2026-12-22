@@ -1024,4 +1024,90 @@ final class TicketTransactionTest extends TestCase {
 		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
 		$this->assertNotContains( 'COMMIT', $this->trace() );
 	}
+
+	public function test_on_end_runs_after_commit_and_after_rollback(): void {
+		$this->row_with_version();
+		$seen = array();
+		$end  = function ( string $label ) use ( &$seen ): \Closure {
+			return function () use ( &$seen, $label ): void {
+				$seen[] = array( $label, in_array( 'COMMIT', $this->db->queries, true ), in_array( 'ROLLBACK', $this->db->queries, true ) );
+			};
+		};
+
+		TicketTransaction::run( 42, 3, function () use ( &$seen, $end ) {
+			TicketTransaction::on_end( 42, $end( 'commit' ) );
+			$this->assertSame( array(), $seen, 'Held while the transaction is open.' );
+		} );
+		$this->assertSame( array( array( 'commit', true, false ) ), $seen );
+
+		$seen              = array();
+		$this->db->queries = array();
+		try {
+			TicketTransaction::run( 42, 4, function () use ( $end ) {
+				TicketTransaction::on_end( 42, $end( 'rollback' ) );
+				throw new \LogicException( 'boom' );
+			} );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array( array( 'rollback', false, true ) ), $seen );
+		}
+	}
+
+	public function test_on_end_runs_when_a_listener_fails_after_the_commit(): void {
+		$this->row_with_version();
+		$this->throw_on = 'swh_test';
+		$ended          = 0;
+		try {
+			TicketTransaction::run( 42, 3, function () use ( &$ended ) {
+				TicketTransaction::on_end( 42, function () use ( &$ended ) {
+					++$ended;
+				} );
+				TicketTransaction::defer( 'swh_test', array() );
+			} );
+			$this->fail( 'HookFailedAfterCommit was expected.' );
+		} catch ( HookFailedAfterCommit $e ) {
+			$this->assertSame( 1, $ended );
+		}
+	}
+
+	public function test_on_end_of_a_ticket_inside_another_run_waits_for_the_outer_commit(): void {
+		$this->row_with_version();
+		$this->add_version_row( 43, '3' );
+		$committed = null;
+		TicketTransaction::run( 42, 3, function () use ( &$committed ) {
+			$this->session['autocommit'] = 0; // As on a real server: the outer transaction holds the session.
+			TicketTransaction::run( 43, 3, function () use ( &$committed ) {
+				TicketTransaction::on_end( 43, function () use ( &$committed ) {
+					$committed = in_array( 'COMMIT', $this->db->queries, true );
+				} );
+			} );
+			$this->assertNull( $committed );
+		} );
+		$this->assertTrue( $committed );
+	}
+
+	public function test_on_end_runs_at_shutdown_after_the_rollback(): void {
+		$this->row_with_version();
+		$rolled_back = null;
+		$write       = function () use ( &$rolled_back ) {
+			TicketTransaction::on_end( 42, function () use ( &$rolled_back ) {
+				$rolled_back = in_array( 'ROLLBACK', $this->db->queries, true );
+			} );
+			TicketTransaction::shutdown_rollback(); // What an `exit` here would run.
+		};
+		try {
+			TicketTransaction::run( 42, 3, $write );
+		} catch ( \RuntimeException $e ) {
+			unset( $e ); // Unlike after a real `exit`, the run goes on and finds its transaction gone.
+		}
+		$this->assertTrue( $rolled_back );
+	}
+
+	public function test_on_end_outside_a_run_runs_at_once(): void {
+		$ran = false;
+		TicketTransaction::on_end( 42, function () use ( &$ran ) {
+			$ran = true;
+		} );
+		$this->assertTrue( $ran );
+	}
 }

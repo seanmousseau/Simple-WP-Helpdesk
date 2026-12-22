@@ -12,6 +12,8 @@ namespace SWH\Tests\Support;
 
 final class VersionWpdb {
 
+	public string $prefix = 'wp_';
+
 	public string $postmeta = 'wp_postmeta';
 
 	public string $posts = 'wp_posts';
@@ -52,6 +54,11 @@ final class VersionWpdb {
 			},
 			$query
 		);
+	}
+
+	/** The rating lock a reopen takes: GET_LOCK and RELEASE_LOCK both succeed. Not logged with the version statements. */
+	public function get_var( string $sql ): ?string {
+		return 1 === preg_match( '/^SELECT (GET|RELEASE)_LOCK\(/', $sql ) ? '1' : null;
 	}
 
 	/**

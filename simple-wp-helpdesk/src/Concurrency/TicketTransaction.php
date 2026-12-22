@@ -81,7 +81,9 @@ final class TicketTransaction {
 	 *
 	 * `open` is true while the run's own transaction is open, from `SET autocommit = 0` to COMMIT or ROLLBACK.
 	 *
-	 * @var list<array{id:int, ticket:int, done:bool, open:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>}>
+	 * `ends` holds the on_end() callbacks.
+	 *
+	 * @var list<array{id:int, ticket:int, done:bool, open:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>, ends:list<callable>}>
 	 */
 	private static array $stack = array();
 
@@ -142,6 +144,44 @@ final class TicketTransaction {
 	}
 
 	/**
+	 * Runs a callback when the run for the ticket is over: in run()'s `finally`, after COMMIT or ROLLBACK, on every
+	 * exit path (shutdown_rollback() included). A run inside another run's transaction waits for that outer run.
+	 * Outside a run for the ticket it runs at once.
+	 *
+	 * @param int      $ticket_id Ticket post ID.
+	 * @param callable $callback  Called without arguments.
+	 */
+	public static function on_end( int $ticket_id, callable $callback ): void {
+		for ( $depth = count( self::$stack ) - 1; $depth >= 0; $depth-- ) {
+			if ( self::$stack[ $depth ]['ticket'] !== $ticket_id ) {
+				continue;
+			}
+			while ( $depth > 0 && ! self::$stack[ $depth - 1 ]['done'] ) {
+				--$depth;
+			}
+			self::$stack[ $depth ]['ends'][] = $callback;
+			return;
+		}
+		$callback();
+	}
+
+	/**
+	 * Runs on_end() callbacks. One that throws is logged and does not stop the rest or replace the run's own outcome.
+	 *
+	 * @param int                 $ticket_id Ticket post ID, for the log.
+	 * @param array<int,callable> $ends      The callbacks.
+	 */
+	private static function finish( int $ticket_id, array $ends ): void {
+		foreach ( $ends as $end ) {
+			try {
+				$end();
+			} catch ( \Throwable $e ) {
+				self::log( $ticket_id, $e, 'a callback failed at the end of a ticket write' );
+			}
+		}
+	}
+
+	/**
 	 * Claims the version and runs the write, committed together when the database allows it.
 	 *
 	 * @param int      $ticket_id Ticket post ID.
@@ -170,6 +210,7 @@ final class TicketTransaction {
 			'done'   => false,
 			'open'   => false,
 			'queue'  => array(),
+			'ends'   => array(),
 		);
 		try {
 			return $tx
@@ -179,7 +220,9 @@ final class TicketTransaction {
 			if ( $owned ) {
 				TicketVersion::release( $ticket_id );
 			}
+			$ends = self::$stack[ $depth ]['ends'] ?? array();
 			array_splice( self::$stack, $depth );
+			self::finish( $ticket_id, $ends );
 		}
 	}
 
@@ -396,11 +439,13 @@ final class TicketTransaction {
 	/**
 	 * Rolls back a transaction that `exit` or `die` left open inside run(): no `catch` or `finally` ran, so
 	 * autocommit is still off and every later write of the request would be discarded. Deferred hooks are dropped.
-	 * Does nothing when no run has a transaction open (no run, MyISAM, or an exit in a hook replayed after COMMIT).
+	 * With no transaction open (no run, MyISAM, or an exit in a hook replayed after COMMIT) there is nothing to roll
+	 * back. Either way the on_end() callbacks still waiting run last.
 	 *
 	 * @internal Public only for add_action().
 	 */
 	public static function shutdown_rollback(): void {
+		$runs = self::$stack;
 		foreach ( self::$stack as $depth => $run ) {
 			if ( ! $run['open'] ) {
 				continue;
@@ -415,7 +460,11 @@ final class TicketTransaction {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of an abandoned write. ID only.
 				error_log( sprintf( 'SWH: ticket write abandoned at shutdown (ticket %d); rolled back.', $lost['ticket'] ) );
 			}
-			return;
+			break;
+		}
+		self::$stack = array();
+		foreach ( $runs as $run ) {
+			self::finish( $run['ticket'], $run['ends'] );
 		}
 	}
 

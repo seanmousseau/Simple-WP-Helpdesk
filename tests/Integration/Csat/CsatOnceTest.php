@@ -82,6 +82,7 @@ class CsatOnceTest extends DbTestCase {
 	public function test_two_first_ratings_at_once_store_one_row_and_fire_one_hook(): void {
 		global $wpdb;
 		$ticket_id = $this->ticket( 'csat-race' );
+		update_post_meta( $ticket_id, '_ticket_status', 'Closed' );
 
 		$counts = array();
 		$rows   = $this->run_pair(
@@ -126,6 +127,7 @@ class CsatOnceTest extends DbTestCase {
 	public function test_a_held_lock_stores_nothing(): void {
 		global $wpdb;
 		$ticket_id = $this->ticket( 'csat-lock' );
+		update_post_meta( $ticket_id, '_ticket_status', 'Closed' );
 		$holder    = $this->connection( 'holder' );
 		$name      = $wpdb->prefix . 'swh_csat_' . $ticket_id;
 		$holder->query( "SELECT GET_LOCK('" . $holder->real_escape_string( $name ) . "', 0)" );
