@@ -4,6 +4,7 @@ Run: python3 -I -m unittest discover -s testing/scripts -p test_webhook_notify.p
 """
 
 import importlib.util
+import json
 import os
 import sys
 import unittest
@@ -58,6 +59,45 @@ class SenderOfTest(unittest.TestCase):
 
     def test_two_from_headers_are_refused(self):
         self.assertIsNone(sender_of("a@x.com", "b@y.com"))
+
+
+def payload_of(raw):
+    message = adapter.BytesParser(policy=adapter.POLICY).parsebytes(raw)
+    return adapter.build_payload(message, "a@x.com")
+
+
+class LoneSurrogateTest(unittest.TestCase):
+    """A header or body that decodes to half a surrogate pair must not stop the email for ever."""
+
+    def encodes(self, payload):
+        # The webhook reads UTF-8 JSON and refuses a lone surrogate, even written as an escape.
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        return payload
+
+    def test_readable_replaces_it(self):
+        self.assertEqual(adapter.readable("a\ud800b"), "a?b")
+
+    def test_in_an_encoded_subject(self):
+        payload = self.encodes(payload_of(b"Subject: [TKT-0001] =?utf-7?q?+2AA-?=\n\nx"))
+        self.assertIn("[TKT-0001]", payload["subject"])
+
+    def test_in_a_file_name(self):
+        for header in (
+            b'Content-Disposition: attachment; filename="=?utf-7?q?+2AA-?=.txt"',
+            b"Content-Disposition: attachment; filename*=utf-7''%2B2AA-.txt",
+            b"Content-Type: image/png; name*=utf-7''%2B2AA-.png",
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(len(self.encodes(payload_of(header + b"\n\nx"))["attachments"]), 1)
+
+    def test_in_the_body(self):
+        self.encodes(payload_of(b"Content-Type: text/plain; charset=utf-7\n\n+2AA-"))
+
+    def test_in_the_sender_is_still_refused(self):
+        message = adapter.BytesParser(policy=adapter.POLICY).parsebytes(
+            b"From: =?utf-7?q?+2AA-?= <a@x.com>\n\nx"
+        )
+        self.assertIsNone(adapter.sender_of(message))
 
 
 class AllowedUrlTest(unittest.TestCase):

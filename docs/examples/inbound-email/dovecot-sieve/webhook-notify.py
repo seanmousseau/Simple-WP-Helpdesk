@@ -32,14 +32,31 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from email import policy
 from email.errors import InvalidHeaderDefect
 from email.parser import BytesParser
+from email.policy import EmailPolicy
 from email.utils import getaddresses
 
 TIMEOUT = 60
 TEMPFAIL = 75
 SETTINGS = ("SWH_WEBHOOK_URL", "SWH_WEBHOOK_SECRET", "SWH_WEBHOOK_LOG")
+
+
+class Policy(EmailPolicy):
+    """The default policy, but one header that cannot be decoded does not stop the message."""
+
+    def header_fetch_parse(self, name, value):
+        try:
+            return super().header_fetch_parse(name, value)
+        except UnicodeError:
+            # The parser raises on half a surrogate pair. A sender it cannot read is refused.
+            if name.lower() == "from":
+                raise
+            # Any other header is read with its encoded words and character sets left as written.
+            return super().header_fetch_parse(name, value.replace("=?", "=_").replace("*=", "="))
+
+
+POLICY = Policy()
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -113,7 +130,10 @@ def attachments(message):
 
 def readable(text):
     """Raw 8-bit header bytes as text: UTF-8, or Latin-1 when they are not UTF-8."""
-    data = text.encode("utf-8", "surrogateescape")
+    try:
+        data = text.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:  # Half a surrogate pair, which UTF-8 cannot carry.
+        return text.encode("utf-8", "replace").decode("utf-8")
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
@@ -155,7 +175,7 @@ def build_payload(message, sender):
     return {
         "sender": sender,
         "subject": readable(str(message.get("Subject", ""))),
-        "body-plain": text_body(message),
+        "body-plain": readable(text_body(message)),
         "attachments": attachments(message),
     }
 
@@ -221,7 +241,7 @@ def main():
         log(settings, "not configured: set SWH_WEBHOOK_URL (https://) and SWH_WEBHOOK_SECRET")
         return TEMPFAIL
     try:
-        message = BytesParser(policy=policy.default).parsebytes(raw)
+        message = BytesParser(policy=POLICY).parsebytes(raw)
         sender = sender_of(message)
         if sender is None:
             log(settings, "refused, not sent: the message needs one From header with one address")

@@ -26,7 +26,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 ### Added
 
 - Attachments on inbound email replies, with a note in the reply that names each file that was not added (#383).
-- A reference mail adapter (Python, Dovecot Sieve, Postfix, serverless relay, Postmark) in `docs/examples/inbound-email/`, and an OpenAPI entry for `POST /swh/v1/inbound-email` (#383).
+- A reference mail adapter (Python, Dovecot Sieve, Postfix, serverless relay, Postmark) in `docs/examples/inbound-email/`, and an OpenAPI entry for `POST /swh/v1/inbound-email` (#383). The adapter still sends an email that holds a character it cannot decode, instead of retrying it for ever.
 
 ### Changed
 
