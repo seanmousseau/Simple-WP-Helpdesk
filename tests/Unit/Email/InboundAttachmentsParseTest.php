@@ -30,6 +30,7 @@ final class InboundAttachmentsParseTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
 		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		require_once SWH_PLUGIN_DIR . 'includes/insert-helpdesk-reply.php';
 		$this->tempnams       = 0;
 		$this->tempnam_faults = array();
 		$this->dir            = sys_get_temp_dir() . '/' . uniqid( 'swh-inbound-', true );
@@ -162,6 +163,13 @@ final class InboundAttachmentsParseTest extends TestCase {
 		$inserted = array();
 		WP_Mock::userFunction( 'sanitize_email', array( 'return' => fn( $s ) => $s ) );
 		WP_Mock::userFunction( 'get_posts', array( 'return' => array( (object) array( 'ID' => 7 ) ) ) );
+		$ticket = new \WP_Post(
+			array(
+				'ID'        => 7,
+				'post_type' => 'helpdesk_ticket',
+			)
+		);
+		WP_Mock::userFunction( 'get_post', array( 'return' => $ticket ) );
 		WP_Mock::userFunction( 'get_post_meta', array( 'return' => 'client@example.com' ) );
 		WP_Mock::userFunction( 'wp_kses_post', array( 'return' => fn( $s ) => $s ) );
 		WP_Mock::userFunction( 'wp_slash', array( 'return' => fn( $s ) => $s ) );

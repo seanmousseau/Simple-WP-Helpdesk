@@ -228,12 +228,14 @@ function swh_wrap_html_email( $body, $attachments = array(), $attachment_names =
  * Handles the inbound email REST endpoint (POST /wp-json/swh/v1/inbound-email).
  *
  * Extracts ticket ID from subject [TKT-XXXX], validates sender against `_ticket_email`,
- * strips quoted-reply lines, creates a helpdesk_reply comment, and notifies admin.
+ * strips quoted-reply lines, stores any attached files, saves the reply through
+ * swh_insert_helpdesk_reply(), and notifies admin.
  * Validates an optional Bearer token via `swh_inbound_secret` option.
  *
  * @since 3.0.0
  * @param WP_REST_Request $request The REST request object.
  * @return WP_REST_Response|WP_Error
+ * @throws \Throwable Whatever stopped the files or the reply from being saved; unused files are deleted first.
  */
 function swh_handle_inbound_email( $request ) {
 	// Require a shared secret — the webhook is disabled when none is configured.
@@ -267,8 +269,8 @@ function swh_handle_inbound_email( $request ) {
 	);
 
 	// Extract email address + display name from "Name <email@example.com>" format.
-	// Display name is kept separately so wp_insert_comment can attribute each
-	// reply to its actual sender (#438) — important when CC'd parties reply to
+	// Display name is kept separately so that each reply is attributed to its
+	// actual sender (#438) — important when CC'd parties reply to
 	// a ticket whose primary _ticket_email belongs to someone else.
 	$from_name = '';
 	if ( preg_match( '/^\s*(.*?)\s*<([^>]+)>\s*$/', $from, $m ) ) {
@@ -334,50 +336,73 @@ function swh_handle_inbound_email( $request ) {
 		}
 	);
 	$clean_body  = trim( implode( "\n", $clean_lines ) );
-	if ( '' === $clean_body ) {
-		return rest_ensure_response(
-			array(
-				'success' => false,
-				'error'   => 'empty_body',
-			)
-		);
-	}
 
-	// Create reply comment. Attribute to the parsed sender (#438) — display
-	// name when present, falling back to the bare address; never the
-	// ticket-level _ticket_name (which would mis-attribute CC replies).
-	$author_name = '' !== $from_name ? $from_name : $from;
+	// Files are decoded only now, after the secret, the ticket and the sender have all passed.
+	$stored       = swh_inbound_store_attachments( swh_inbound_parse_attachments( $params ) );
+	$urls         = $stored['urls'];
+	$refused      = $stored['refused'];
+	$refusal_note = $refused ? "\n\n" . swh_inbound_refusal_note( $refused ) : '';
+
 	// Measured after kses, which can grow the body: what is stored must fit a comment.
-	$stored_body = wp_kses_post( $clean_body );
-	$mail_body   = $clean_body;
+	$stored_body = wp_kses_post( ltrim( $clean_body . $refusal_note ) );
+	$mail_body   = ltrim( $clean_body . $refusal_note );
+	if ( '' === trim( $stored_body ) ) {
+		if ( ! $urls ) {
+			return rest_ensure_response(
+				array(
+					'success' => false,
+					'error'   => 'empty_body',
+				)
+			);
+		}
+		// The helper stores the same words for a reply that is only files.
+		$mail_body = __( 'Attached file(s)', 'simple-wp-helpdesk' );
+	}
 	if ( swh_reply_too_long( $stored_body ) ) {
-		$note = "\n\n" . sprintf(
+		$text = wp_kses_post( $clean_body );
+		$tail = "\n\n" . sprintf(
 			/* translators: %s: size in bytes of the original email body */
 			__( '[Message shortened: the original was %s bytes, and only the first part is shown.]', 'simple-wp-helpdesk' ),
-			(string) strlen( $stored_body )
-		);
+			(string) strlen( $text )
+		) . $refusal_note;
 		// The email is kept, shortened, rather than lost; staff are notified as for any reply.
-		$stored_body = swh_utf8_cut( $stored_body, max( 0, SWH_REPLY_MAX_BYTES - strlen( $note ) ) ) . $note;
+		// The helper runs kses again, which can grow a tag the cut left open, so measure after it.
+		$budget = SWH_REPLY_MAX_BYTES - strlen( $tail );
+		do {
+			$stored_body = wp_kses_post( swh_utf8_cut( $text, max( 0, $budget ) ) . $tail );
+			$budget     -= strlen( $stored_body ) - SWH_REPLY_MAX_BYTES;
+		} while ( swh_reply_too_long( $stored_body ) && $budget >= 0 );
 		// Staff see the same shortened text, with its note, and the mail stays bounded.
 		$mail_body = $stored_body;
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; tells the site admin an email was shortened.
 		error_log( sprintf( 'Simple WP Helpdesk: an inbound email on ticket %d was over the length limit and was shortened.', (int) $ticket_id ) );
 	}
-	// wp_insert_comment() expects slashed data and removes one level, which would eat every
-	// backslash of the email; slash the arguments once.
-	$comment_id = wp_insert_comment(
-		wp_slash(
+
+	// Attribute to the parsed sender (#438): display name when present, else the bare address;
+	// never the ticket-level _ticket_name, which would mis-attribute CC replies.
+	try {
+		$comment_id = swh_insert_helpdesk_reply(
+			(int) $ticket_id,
 			array(
-				'comment_post_ID'      => $ticket_id,
-				'comment_author'       => sanitize_text_field( $author_name ),
-				'comment_author_email' => $from,
-				'comment_content'      => $stored_body,
-				'comment_approved'     => 1,
-				'comment_type'         => 'helpdesk_reply',
+				'body'             => $stored_body,
+				'author_email'     => $from,
+				'author_name'      => '' !== $from_name ? $from_name : $from,
+				'attachment_urls'  => $urls,
+				'attachment_names' => $stored['names'],
+				'dispatch_email'   => false,
 			)
-		)
-	);
+		);
+	} catch ( \Throwable $e ) {
+		// A listener can throw after the reply is saved; its files then stay.
+		foreach ( $urls as $url ) {
+			if ( ! swh_ticket_has_file( (int) $ticket_id, basename( $url ), true ) ) {
+				swh_discard_uploads( array( $url ) );
+			}
+		}
+		throw $e;
+	}
 	if ( ! $comment_id ) {
+		swh_discard_uploads( $urls );
 		return rest_ensure_response(
 			array(
 				'success' => false,
@@ -385,11 +410,6 @@ function swh_handle_inbound_email( $request ) {
 			)
 		);
 	}
-	update_comment_meta( (int) $comment_id, '_is_user_reply', '1' );
-	update_post_meta( $ticket_id, '_swh_unread', '1' );
-	delete_transient( 'swh_unread_count' );
-	swh_fire_ticket_replied( (int) $ticket_id, $comment_id, 0 );
-	\SWH\Concurrency\TicketVersion::bump( $ticket_id );
 
 	// Reopen ticket if resolved/closed.
 	$defs            = swh_get_defaults();
@@ -417,7 +437,45 @@ function swh_handle_inbound_email( $request ) {
 	// Admin-only notification — do not inject watcher Cc: headers.
 	swh_send_email( swh_get_admin_email( $ticket_id ), 'swh_em_admin_reply_sub', 'swh_em_admin_reply_body', $data );
 
-	return rest_ensure_response( array( 'success' => true ) );
+	return rest_ensure_response(
+		array(
+			'success'             => true,
+			'attachments_saved'   => count( $urls ),
+			'attachments_refused' => count( $refused ),
+		)
+	);
+}
+
+/**
+ * The note added to an inbound reply, naming each file that was not added.
+ *
+ * The list and each name are cut short, so that the note always fits in a comment.
+ *
+ * @since 4.3.0
+ * @param array<int, array{name: string, reason: string}> $refused From swh_inbound_store_attachments().
+ * @return string
+ */
+function swh_inbound_refusal_note( array $refused ): string {
+	$reasons = array(
+		'type'   => __( 'the file type is not allowed', 'simple-wp-helpdesk' ),
+		/* translators: %s: size limit in megabytes */
+		'size'   => sprintf( __( 'the file is larger than %s MB', 'simple-wp-helpdesk' ), (string) swh_get_int_option( 'swh_max_upload_size', 5 ) ),
+		/* translators: %d: most files accepted in one email */
+		'count'  => sprintf( __( 'more than %d files were attached', 'simple-wp-helpdesk' ), swh_get_int_option( 'swh_max_upload_count', 5 ) ),
+		'decode' => __( 'the file could not be read', 'simple-wp-helpdesk' ),
+		'save'   => __( 'the file could not be saved', 'simple-wp-helpdesk' ),
+	);
+	$lines   = array( __( '[Some attached files were not added to this reply:]', 'simple-wp-helpdesk' ) );
+	foreach ( array_slice( $refused, 0, 20 ) as $file ) {
+		$name = '' !== $file['name'] ? swh_utf8_cut( $file['name'], 255 ) : __( '(unnamed file)', 'simple-wp-helpdesk' );
+		/* translators: 1: file name, 2: why it was not added */
+		$lines[] = sprintf( __( '- %1$s: %2$s', 'simple-wp-helpdesk' ), $name, $reasons[ $file['reason'] ] ?? $reasons['save'] );
+	}
+	if ( count( $refused ) > 20 ) {
+		/* translators: %d: number of further files that were not added */
+		$lines[] = sprintf( __( '- and %d more', 'simple-wp-helpdesk' ), count( $refused ) - 20 );
+	}
+	return implode( "\n", $lines );
 }
 
 /**
@@ -513,6 +571,7 @@ function swh_inbound_parse_attachments( array $params ): array {
  * @since 4.3.0
  * @param array{files: array<int, array{name: string, type: string, tmp_name: string, error: int, size: int}>, refused: array<int, array{name: string, reason: string}>} $parsed From swh_inbound_parse_attachments().
  * @return array{urls: string[], names: array<string, string>, refused: array<int, array{name: string, reason: string}>} `names` is url => original name. `reason` is also type or save.
+ * @throws \Throwable Whatever stopped the store, after the files stored so far are deleted.
  */
 function swh_inbound_store_attachments( array $parsed ): array {
 	$urls      = array();
@@ -545,6 +604,10 @@ function swh_inbound_store_attachments( array $parsed ): array {
 			$check     = wp_check_filetype_and_ext( $file['tmp_name'], $file['name'], swh_allowed_upload_mimes() );
 			$refused[] = $refusal + array( 'reason' => $check['type'] && $check['ext'] ? 'save' : 'type' );
 		}
+	} catch ( \Throwable $e ) {
+		// The caller never learns of these files, so they are removed here.
+		swh_discard_uploads( $urls );
+		throw $e;
 	} finally {
 		// A stored file's temp copy is already gone.
 		foreach ( array_column( $parsed['files'], 'tmp_name' ) as $tmp ) {

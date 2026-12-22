@@ -19,7 +19,6 @@ class ReplyInsertInvariantTest extends SourceScanTestCase {
 	public function test_only_approved_files_insert_replies_directly(): void {
 		$approved = array(
 			'includes/class-cron.php',             // Auto-close and retention notes.
-			'includes/class-email.php',            // Inbound email replies.
 			'includes/insert-helpdesk-reply.php',  // The helper itself.
 		);
 		$found    = array_map(
