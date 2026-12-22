@@ -85,6 +85,8 @@ Check with Chrome DevTools or `mcp__plugin_chrome-devtools-mcp_chrome-devtools__
 - Never skip a level (no `<h2>` → `<h4>`).
 - Use the `swh_render_empty_state` helper's `$heading_level` argument when rendering empty states inside an existing heading context.
 
+**Page titled (2.4.2, 4.3.0):** the client portal's document title names the ticket, `[<UID>] <subject>`, for a request with a valid token; `test_102` checks it.
+
 ### 7. ARIA only where HTML can't do the job
 
 Prefer native semantics:

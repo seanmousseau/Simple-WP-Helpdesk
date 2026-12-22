@@ -194,6 +194,73 @@ function swh_portal_render_thread( int $ticket_id ): string {
 }
 
 /**
+ * The sanitized `token` parameter of a portal request, or ''.
+ *
+ * @since 4.3.0 (#662)
+ * @return string
+ */
+function swh_portal_request_token(): string {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Token-based auth; verified with hash_equals() in swh_portal_requested_ticket_id().
+	return sanitize_text_field( wp_unslash( isset( $_GET['token'] ) && is_string( $_GET['token'] ) ? $_GET['token'] : '' ) );
+}
+
+/**
+ * The ticket the request's `swh_ticket` and `token` parameters open.
+ *
+ * Expiry is not checked here: the caller does that with swh_is_token_expired().
+ *
+ * @since 4.3.0 (#662)
+ * @return int<0, max> Ticket ID, or 0 when the parameters do not open a ticket.
+ */
+function swh_portal_requested_ticket_id(): int {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotValidated -- Token-based auth; params verified via hash_equals() below.
+	$ticket_id = isset( $_GET['swh_ticket'] ) && is_scalar( $_GET['swh_ticket'] ) ? absint( $_GET['swh_ticket'] ) : 0;
+	// phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotValidated
+	$token = swh_portal_request_token();
+	if ( $ticket_id < 1 || '' === $token ) {
+		return 0;
+	}
+	$post     = get_post( $ticket_id );
+	$db_token = swh_get_string_meta( $ticket_id, '_ticket_token' );
+	if ( ! $post || 'helpdesk_ticket' !== $post->post_type || '' === $db_token || ! hash_equals( $db_token, $token ) ) {
+		return 0;
+	}
+	return $ticket_id;
+}
+
+/**
+ * Names the ticket in the document title of its portal page (WCAG 2.4.2).
+ *
+ * Only a request carrying a valid, unexpired token gets the ticket's ID and
+ * subject; any other keeps the page's own title.
+ *
+ * @since 4.3.0 (#662)
+ * @param array<string, string> $parts Parts of the document title.
+ * @return array<string, string>
+ */
+function swh_portal_document_title( array $parts ): array {
+	static $titles = array();
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Checked in swh_portal_requested_ticket_id().
+	$requested = isset( $_GET['swh_ticket'] ) && is_scalar( $_GET['swh_ticket'] ) ? absint( $_GET['swh_ticket'] ) : 0;
+	$key       = $requested . ':' . swh_portal_request_token();
+
+	if ( ! isset( $titles[ $key ] ) ) {
+		$titles[ $key ] = '';
+		$ticket_id      = swh_portal_requested_ticket_id();
+		$post           = $ticket_id ? get_post( $ticket_id ) : null;
+		if ( $post && ! swh_is_token_expired( $ticket_id ) ) {
+			$uid            = swh_get_string_meta( $ticket_id, '_ticket_uid' );
+			$titles[ $key ] = esc_html( '' === $uid ? $post->post_title : sprintf( '[%s] %s', $uid, $post->post_title ) );
+		}
+	}
+	if ( '' !== $titles[ $key ] ) {
+		$parts['title'] = $titles[ $key ];
+	}
+	return $parts;
+}
+add_filter( 'document_title_parts', 'swh_portal_document_title' );
+
+/**
  * Renders the client portal view for a single ticket.
  *
  * Called from the router (swh_ticket_frontend or swh_helpdesk_portal_shortcode)
@@ -211,14 +278,11 @@ function swh_render_client_portal() {
 	$spam_method     = swh_get_string_option( 'swh_spam_method', 'none' );
 	$theme_attr      = ( in_array( swh_get_string_option( 'swh_portal_theme', 'auto' ), array( 'light', 'dark' ), true ) ? ' data-swh-theme="' . esc_attr( swh_get_string_option( 'swh_portal_theme', 'auto' ) ) . '"' : '' );
 
-	// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotValidated -- Token-based auth; params verified via hash_equals() below; isset() checked by callers.
-	$ticket_id = isset( $_GET['swh_ticket'] ) && is_scalar( $_GET['swh_ticket'] ) ? absint( $_GET['swh_ticket'] ) : 0;
-	$token     = sanitize_text_field( wp_unslash( isset( $_GET['token'] ) && is_string( $_GET['token'] ) ? $_GET['token'] : '' ) );
-	// phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotValidated
-	$post     = get_post( $ticket_id );
-	$db_token = swh_get_string_meta( $ticket_id, '_ticket_token' );
+	$ticket_id = swh_portal_requested_ticket_id();
+	$post      = $ticket_id ? get_post( $ticket_id ) : null;
+	$token     = swh_portal_request_token(); // The portal v2 templates read it.
 
-	if ( $ticket_id < 1 || ! $post || 'helpdesk_ticket' !== $post->post_type || '' === $db_token || '' === $token || ! hash_equals( $db_token, $token ) ) {
+	if ( ! $ticket_id || ! $post ) {
 		echo '<div class="swh-helpdesk-wrapper"' . $theme_attr . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- hardcoded attribute string
 		echo '<div class="swh-alert swh-alert-error" role="alert">' . esc_html( swh_get_string_option( 'swh_msg_err_invalid', is_string( $defs['swh_msg_err_invalid'] ) ? $defs['swh_msg_err_invalid'] : '' ) ) . '</div>';
 		echo '</div>';

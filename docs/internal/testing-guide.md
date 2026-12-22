@@ -269,6 +269,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 98 | ticket_files_lifecycle | |
 | 99 | reply_length_limit | |
 | 100 | inbound_email_attachments | |
+| 102 | portal_title | |
 
 (Section numbers are not consecutive; some are reserved for now-merged work.)
 

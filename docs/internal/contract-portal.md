@@ -52,6 +52,10 @@ For every portal request:
 
 Any failure → render the lookup form with the focus moved to the email field. Never leak which step failed — the messages are deliberately generic.
 
+### Document title
+
+`swh_portal_document_title()` (on `document_title_parts`, 4.3.0) sets the title part to `[<UID>] <subject>` when the request passes the checks above, expiry included. The ticket is resolved by the same `swh_portal_requested_ticket_id()` the page render uses. Any other request keeps the page's own title, so the title never says whether a ticket exists. The result is cached per request. A theme without `title-tag` support, or a plugin that answers `pre_get_document_title`, is not affected.
+
 ### Token rotation
 
 A new token is generated and stored on every successful lookup-form submission. Bookmarked links to the old token become invalid after the next legitimate email-resend.

@@ -9937,6 +9937,34 @@ echo 'SWH100:', wp_json_encode( array(
 """))
 
 
+def test_102_portal_title(page: Page):
+    """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
+    print("\n[102] Portal page title (#662)")
+    subject = "CLAUDE-TEST-title-102 printer jam"
+    token = f"CLAUDE-TEST-tok102-{_ts}"
+    ticket_id = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("102 title: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+    if not ticket_id.isdigit():
+        return
+    try:
+        for key, val in (("_ticket_status", "Open"), ("_ticket_uid", "TKT-0102"), ("_ticket_email", CLIENT1_EMAIL),
+                         ("_ticket_token", token), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        wp_logout(page)
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        check("102 title: a valid token names the ticket",
+              page.title().startswith(f"[TKT-0102] {subject}"), page.title())
+        page.goto(portal_url.replace(token, "wrong-token"))
+        check("102 title: a wrong token names no ticket",
+              "TKT-0102" not in page.title() and subject not in page.title(), page.title())
+    finally:
+        wpcli(f"post delete {ticket_id} --force")
+
+
 def test_100_inbound_email_attachments(page: Page):
     """v4.3.0 #386 — files sent with an inbound email: stored, shown as chips, downloadable; refusals named."""
     print("\n[100] Inbound email attachments (#383, #386)")
@@ -10142,6 +10170,7 @@ SECTIONS = [
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_100_inbound_email_attachments,        # 100 — v4.3.0 files sent with an inbound email (#386)
+    test_102_portal_title,                     # 102 — v4.3.0 portal page title names the ticket (#662)
     test_28_cleanup,                  # 28 — always last
 ]
 
