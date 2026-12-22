@@ -196,6 +196,9 @@ jobs:
       - name: Python receiver stays responsive (receive.py)
         run: python3 -m pip install pytest==9.2.0 && python3 -m pytest tests/webhook-examples/test_receive_threading.py
 
+      - name: Inbound email adapter (webhook-notify.py)
+        run: python3 -I testing/scripts/test_webhook_notify.py -v
+
   composer-audit:
     name: Composer Security Audit
     runs-on: ubuntu-latest
