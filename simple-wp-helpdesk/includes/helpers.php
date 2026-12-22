@@ -682,11 +682,11 @@ function swh_done_statuses(): array {
  * @return list<string>
  */
 function swh_open_statuses(): array {
-	$done = swh_done_statuses();
+	$done = array_map( 'swh_normalize_label', swh_done_statuses() ); // As the rating clean-up compares them.
 	$open = array();
 	// The cast guards against a `swh_ticket_statuses` filter that returns no array.
 	foreach ( (array) swh_get_statuses() as $label ) {
-		if ( is_string( $label ) && '' !== $label && ! in_array( $label, $done, true ) ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( swh_normalize_label( $label ), $done, true ) ) {
 			$open[] = $label;
 		}
 	}

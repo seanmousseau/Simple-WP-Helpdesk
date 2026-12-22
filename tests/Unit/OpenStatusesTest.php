@@ -94,6 +94,18 @@ final class OpenStatusesTest extends TestCase {
 		$this->assertSame( array( 'New' ), swh_open_statuses() );
 	}
 
+	public function test_case_and_separators_do_not_keep_a_done_status_open(): void {
+		$this->options(
+			array(
+				'swh_ticket_statuses' => 'New, On Hold, All Done, ARCHIVED',
+				'swh_resolved_status' => 'all_done',
+				'swh_closed_status'   => 'Archived',
+			)
+		);
+
+		$this->assertSame( array( 'New', 'On Hold' ), swh_open_statuses() );
+	}
+
 	public function test_empty_and_repeated_labels_are_dropped(): void {
 		$this->options( array( 'swh_ticket_statuses' => 'Open,, Open, Closed,' ) );
 

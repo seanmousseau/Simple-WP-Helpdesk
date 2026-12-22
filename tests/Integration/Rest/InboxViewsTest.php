@@ -77,6 +77,32 @@ final class InboxViewsTest extends \WP_UnitTestCase {
 		$this->assertSame( $open, $this->view( 'unassigned' ) );
 	}
 
+	public function test_the_reports_open_figure_excludes_what_the_inbox_excludes(): void {
+		if ( ! function_exists( 'swh_report_kpi_data_query' ) ) {
+			require_once SWH_PLUGIN_DIR . 'admin/class-reporting.php';
+		}
+		if ( ! function_exists( 'swh_enqueue_reporting_assets' ) ) {
+			require_once SWH_PLUGIN_DIR . 'admin/class-reporting-ui.php';
+		}
+		swh_set_option( 'general', 'ticket_statuses', 'New, Working, Done, Archived' );
+		swh_set_option( 'general', 'resolved_status', 'Done' );
+		swh_set_option( 'general', 'closed_status', 'Archived' );
+		$open = array( $this->ticket( 'New' ), $this->ticket( 'Working' ) );
+		$this->ticket( 'Done' );
+		$this->ticket( 'Archived' );
+
+		$this->assertSame( $open, $this->view( 'unassigned' ) );
+
+		// A range wide enough to hold every ticket made here.
+		$kpi = swh_report_kpi_data_query( gmdate( 'Y-m-d', time() - WEEK_IN_SECONDS ), gmdate( 'Y-m-d', time() + WEEK_IN_SECONDS ) );
+		$this->assertSame( count( $open ), $kpi['open'] );
+
+		swh_enqueue_reporting_assets( 'helpdesk_ticket_page_swh-reports' );
+		$data = (string) wp_scripts()->get_data( 'swh-reports', 'data' );
+		$this->assertSame( 1, preg_match( '/var swhReports = (\{.*\});/', $data, $m ) );
+		$this->assertSame( array( 'Done', 'Archived' ), json_decode( $m[1], true )['doneStatuses'] );
+	}
+
 	public function test_a_status_view_takes_the_key_of_a_label(): void {
 		$this->ticket( 'Open' );
 		$working = $this->ticket( 'In Progress' );
