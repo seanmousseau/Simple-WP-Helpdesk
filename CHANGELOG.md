@@ -34,6 +34,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 - Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
 - The inbox command palette shows matching tickets as you type on, then replaces them with the server's answer, and waits 80 ms (was 150 ms) before it searches. An answer that arrives late no longer replaces a newer one (#661).
+- The JS build tooling now uses `domutils` 4.1 (under `svgo` > `css-select`), clearing three Dependabot alerts. The tooling doesn't ship with the plugin, and the built files are unchanged.
 
 ### Fixed
 
