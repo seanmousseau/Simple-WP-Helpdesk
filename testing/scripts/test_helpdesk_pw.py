@@ -8246,6 +8246,93 @@ def _inbox_checkbox_checks(page: Page, tag: str, row: str, *, checked: bool) -> 
                   _rgb_ratio(st["bg"], row_bg) >= 3.0, f"fill {st['bg']} on row {row_bg} = {_rgb_ratio(st['bg'], row_bg):.2f}:1")
 
 
+_PIXELS_JS = """async ([b64]) => {
+  const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+  const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+  const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0);
+  const d = cx.getImageData(0, 0, img.width, img.height).data, out = [];
+  for (let i = 0; i < d.length; i += 4) out.push(`rgb(${d[i]}, ${d[i + 1]}, ${d[i + 2]})`);
+  return out;
+}"""
+
+
+def _pixels(page: Page, x: float, y: float, w: float, h: float) -> list:
+    """The painted colours of a viewport rectangle (a real screenshot, not computed style)."""
+    png = page.screenshot(clip={"x": x, "y": y, "width": w, "height": h}, scale="css")
+    return page.evaluate(_PIXELS_JS, [base64.b64encode(png).decode()])
+
+
+def _dark_leftover_checks(page: Page, tag: str) -> None:
+    """v4.3.0 #670 — one measured check per leftover from the v4.2.3 visual sweep."""
+    # 1. Inbox: nothing light between the admin bar and the "Tickets" header.
+    page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+    page.locator(".swh-inbox-topbar").wait_for(timeout=10000)
+    box = page.evaluate("""() => ({ bar: document.querySelector('#wpadminbar').getBoundingClientRect().bottom,
+        left: document.querySelector('#wpcontent').getBoundingClientRect().left,
+        top: document.querySelector('.swh-inbox-topbar').getBoundingClientRect().top })""")
+    strip = _pixels(page, box["left"] + 4, box["bar"], 1, max(box["top"] - box["bar"], 0) + 4)
+    light = sorted({c for c in strip if _luminance(c) >= 0.12})
+    ch.report(f"93 {tag}: no light strip between the admin bar and the inbox header", not light, f"light pixels {light}")
+
+    # 2. Legacy list checkboxes.
+    page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&legacy=1")
+    for sel, nm in (("#cb-select-all-1", "select-all"), ('#the-list input[type="checkbox"]', "row")):
+        if ch.must_exist(page, f"93 {tag}: legacy list {nm} checkbox exists", sel):
+            bg, bd = page.locator(sel).first.evaluate(
+                "e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderTopColor]")
+            around = ch.effective_background(page, sel)
+            row = page.locator(sel).first.evaluate("e => getComputedStyle(e.closest('tr')).backgroundColor")
+            ch.report(f"93 {tag}: legacy list {nm} checkbox is dark with a 3:1 border",
+                      _luminance(bg) < 0.12 and _rgb_ratio(bd, bg) >= 3.0,
+                      f"fill {bg}, border {bd}, around {around}, row {row}")
+
+    _navigate_settings(page)
+    # 3. Canned Responses and Templates fields.
+    for tab in ("canned", "templates"):
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        fields = f'#tab-{tab} input[type="text"], #tab-{tab} textarea'
+        visible = [i for i, v in enumerate(page.locator(fields).evaluate_all("els => els.map(e => !!e.offsetHeight)")) if v]
+        check(f"93 {tag}: {tab} tab has visible fields", len(visible) >= 2, f"{len(visible)} visible")
+        bad = []
+        for i in visible:
+            ratio, fg, bg = ch.contrast_ratio(page, fields, nth=i)
+            if ratio < 4.5 or _luminance(bg) >= 0.12:
+                bad.append(f"#{i} {fg} on {bg} = {ratio:.2f}")
+        ch.report(f"93 {tag}: {tab} inputs are dark with >= 4.5:1 text", not bad, "; ".join(bad))
+
+    # 4. Anti-Spam: the page below a short panel is dark.
+    page.set_viewport_size({"width": 1280, "height": 1600})
+    page.locator("#swh-tab-spam").click(force=True)
+    below = _pixels(page, 700, 1590, 1, 1)[0]
+    ch.report(f"93 {tag}: Anti-Spam page body is dark below the panel", _luminance(below) < 0.12, f"pixel {below}")
+    ch.sweep_contrast(page, f"93 {tag}: admin footer text", "#wpfooter", "p, a, span")
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    # 5. Tools: the wrapped tab row keeps clear of the section heading.
+    page.locator("#swh-tab-tools").click(force=True)
+    gap = page.evaluate("""() => Math.round(document.querySelector('#tab-tools h2').getBoundingClientRect().top
+        - Math.max(...[...document.querySelectorAll('#swh-tabs [role=tab]')].map(t => t.getBoundingClientRect().bottom)))""")
+    ch.report(f"93 {tag}: Tools tab row does not touch the heading (>= 8 px)", gap >= 8, f"gap {gap}px")
+
+    # 6. Select chevrons (a background image): the best painted pixel against the field fill.
+    for tab in ("routing", "emails", "spam"):
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        sel = page.locator(f"#tab-{tab} select:visible").first
+        if not sel.count():
+            check(f"93 {tag}: {tab} tab has a visible select", False, "none")
+            continue
+        sel.scroll_into_view_if_needed()
+        page.mouse.move(0, 0)
+        b = sel.bounding_box()
+        fill = sel.evaluate("e => getComputedStyle(e).backgroundColor")
+        best = max(_rgb_ratio(c, fill) for c in set(_pixels(page, b["x"] + b["width"] - 22, b["y"] + 4, 18, b["height"] - 8)))
+        ch.report(f"93 {tag}: {tab} select chevron >= 3:1", best >= 3.0, f"best pixel {best:.2f}:1 on {fill}")
+
+    # 7. Skip link, visible on keyboard focus only.
+    page.locator(".swh-skip-link").focus()
+    ch.assert_contrast(page, f"93 {tag}: skip link >= 4.5:1", ".swh-skip-link")
+
+
 def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
     """Assert the admin named elements in one theme combination."""
     wpcli(f"option update swh_admin_theme {admin_theme}")
@@ -8385,6 +8472,7 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                     _inbox_checkbox_checks(page, tag, ".swh-inbox-row.is-selected", checked=True)
                     if ch.must_exist(page, f"93 {tag}: inbox bulk bar count exists", ".swh-bulk-bar-count"):
                         ch.assert_contrast(page, f"93 {tag}: inbox bulk bar count", ".swh-bulk-bar-count")
+        _dark_leftover_checks(page, tag)
 
 
 def test_91_palette_keyboard(page: Page):
@@ -8892,6 +8980,10 @@ def test_93_admin_dark_contrast(page: Page):
           "'label' => 'CLAUDE-TEST-contrast-93', 'scope' => 'read', 'prefix' => 'swh_abcdefgh', 'hash' => 'x', "
           "'created_at' => time(), 'created_by' => 1, 'last_used_at' => 0, 'rate_limit' => null, "
           "'revoked_at' => time() ) ) );\"")
+    saved_tools = wpcli("eval \"echo base64_encode( serialize( array( swh_get_option( 'tools', 'canned_responses', array() ), "
+                        "swh_get_option( 'tools', 'ticket_templates', array() ) ) ) );\"").strip()
+    wpcli("eval \"swh_set_option( 'tools', 'canned_responses', array( array( 'title' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) ); "
+          "swh_set_option( 'tools', 'ticket_templates', array( array( 'label' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) );\"")
     inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
                        f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
                  for n in (1, 2)]
@@ -9017,6 +9109,8 @@ def test_93_admin_dark_contrast(page: Page):
         wpcli("eval \"foreach ( get_terms( array( 'taxonomy' => 'helpdesk_category', 'name' => 'CLAUDE-TEST-contrast-93-cat', "
               "'hide_empty' => false ) ) as \\$t ) { wp_delete_term( \\$t->term_id, 'helpdesk_category' ); }\"")
         wpcli("eval \"swh_set_option( 'integrations', 'api_keys', unserialize( base64_decode( '" + saved_keys + "' ) ) );\"")
+        wpcli("eval \"\\$s = unserialize( base64_decode( '" + saved_tools + "' ) ); swh_set_option( 'tools', 'canned_responses', \\$s[0] ); "
+              "swh_set_option( 'tools', 'ticket_templates', \\$s[1] );\"")
         wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
         wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
         _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")

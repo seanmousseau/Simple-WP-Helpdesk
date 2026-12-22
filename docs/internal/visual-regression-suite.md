@@ -137,6 +137,20 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `portal/portal-active` (capture `portal-active-dark`)
 - `portal/ticket-dark` (4.2.3): ticket view in Dark and Auto on a dark device, classic and violet: bubbles, header, composer, priority pill, composer-error banner and CSAT widget readable
 
+#### Retaken for #670 (v4.3.0)
+
+Captured from the E2E Docker stack (Python Playwright, 1440×900) in classic dark, Midnight and violet dark, as `releases/v4.3.0/visual/darkmode/v4.3.0-<name>-<mode>-1440.png` (local, git-ignored). Check on the next sweep:
+
+| Name | Expected |
+|---|---|
+| `inbox` | No light strip between the admin bar and the "Tickets" header |
+| `legacy-list` | Row and select-all checkboxes are dark |
+| `settings-canned`, `settings-templates` | Inputs and textareas are dark |
+| `settings-spam` | The page below the panel and the footer are dark; the select chevron is visible |
+| `settings-routing` | Select chevrons are visible |
+| `settings-tools` | The wrapped tab row is clear of the heading |
+| `skip-link` | Readable when focused (dark text on indigo; white on violet) |
+
 For frontend: toggle OS appearance to Dark (or set portal theme to `Dark`).
 For admin: switch the active WP user's Profile → Color Scheme to **Midnight**.
 

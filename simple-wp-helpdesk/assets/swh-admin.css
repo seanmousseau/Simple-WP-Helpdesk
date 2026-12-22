@@ -644,6 +644,7 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .swh-empty-state-desc {
  * text lands on it. One rule darkens the canvas, scoped to plugin screens by
  * the body classes, so /wp-admin/index.php and other screens are untouched.
  */
+body.swh-helpdesk-admin.swh-admin-theme-dark,
 body.swh-helpdesk-admin.swh-admin-theme-dark #wpcontent,
 body.swh-helpdesk-admin.swh-admin-theme-dark #wpbody-content {
 	background: var( --swh-color-bg );
@@ -728,7 +729,8 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(input, select, textarea, 
 	outline-offset: 2px;
 }
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-settings-group :is(input, select, textarea),
-body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table :is(input, select, textarea) {
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table :is(input, select, textarea),
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap :is(.swh-canned-item, .swh-tmpl-item) :is(input, textarea) {
 	color-scheme: dark;
 	background-color: var( --swh-color-bg-subtle );
 	color: var( --swh-color-text );
@@ -753,9 +755,41 @@ body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .striped > tbody > :nth-child
 body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .notice {
 	color: #3c434a;
 }
+body.swh-theme-violet.swh-helpdesk-admin.swh-admin-theme-dark,
 body.swh-theme-violet.swh-helpdesk-admin.swh-admin-theme-dark #wpcontent,
 body.swh-theme-violet.swh-helpdesk-admin.swh-admin-theme-dark #wpbody-content {
 	background: var( --swh-surface-page );
+}
+
+/* ── Dark-mode leftovers from the v4.2.3 visual sweep (#670) ────────────── */
+
+/* The inbox's top margin would otherwise collapse through to the page and show a light strip. */
+body.swh-helpdesk-admin.swh-admin-theme-dark #swh-inbox-root {
+	display: flow-root;
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark .swh-inbox {
+	border-color: var( --swh-color-border );
+}
+/* A panel shorter than the window leaves the page itself visible below it. */
+body.swh-helpdesk-admin.swh-admin-theme-dark #wpfooter {
+	color: var( --swh-color-text-secondary );
+}
+body.swh-helpdesk-admin.swh-admin-theme-dark #wpfooter a {
+	color: var( --swh-color-primary );
+}
+/* Classic (?legacy=1) list checkboxes: core paints them white. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .wp-list-table input[type="checkbox"] {
+	background-color: var( --swh-color-bg-subtle );
+	border-color: var( --swh-color-text-secondary );
+}
+/* Core's chevron is near-black; this one is slate-400, 3:1 or more on the dark field. */
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .swh-settings-group select,
+body.swh-helpdesk-admin.swh-admin-theme-dark .wrap .form-table select {
+	background-image: url( "data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M5%206l5%205%205-5%202%201-7%207-7-7%202-1z%22%20fill%3D%22%2394a3b8%22%2F%3E%3C%2Fsvg%3E" );
+}
+/* White on the dark-scheme indigo is 2.98:1. Violet's primary is dark enough for white. */
+body.swh-helpdesk-admin.swh-admin-theme-dark:not( .swh-theme-violet ) .swh-skip-link {
+	color: #0f172a;
 }
 
 /* ── #347: ≥44×44 touch targets (WCAG 2.5.5 AA) ─────────────────────────── */
