@@ -460,7 +460,9 @@ function swh_handle_inbound_email( $request ) {
 }
 
 /**
- * Whether PHP refused to read this request: longer than post_max_size, and no body arrived.
+ * Whether this request is longer than post_max_size, the size limit for an inbound email.
+ *
+ * PHP can still hand over a JSON body over that limit, so the body is not looked at.
  *
  * @since 4.3.0
  * @return bool
@@ -469,7 +471,7 @@ function swh_inbound_payload_too_large(): bool {
 	$limit  = wp_convert_hr_to_bytes( (string) ini_get( 'post_max_size' ) );
 	$length = isset( $_SERVER['CONTENT_LENGTH'] ) && is_numeric( $_SERVER['CONTENT_LENGTH'] ) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
 	// A limit of 0 means none.
-	return $limit > 0 && $length > $limit && '' === (string) file_get_contents( 'php://input', false, null, 0, 1 );
+	return $limit > 0 && $length > $limit;
 }
 
 /**

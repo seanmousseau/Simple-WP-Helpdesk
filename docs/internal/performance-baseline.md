@@ -111,7 +111,9 @@ Peak memory while `swh_handle_inbound_email()` handles 5 files of 5 MB each (the
 | Before the handler (test harness and raw request body) | 83.6 MiB |
 | Peak | 145.7 MiB |
 
-The raw body and its decoded JSON, about 35 MiB each, are held by PHP and WordPress before the plugin reads them. A total cap on decoded bytes would not lower the peak: the per-file and count limits already bound the total at size × count. A host with a 128 MB `memory_limit` can run out on an email this large.
+Peak is ≈ 4.2× the request size (145.7 MiB for 35.1 MiB), harness included; without the 83.6 MiB present before the handler but with the raw body counted, the request costs ≈ 2.8× its size. Guidance: `memory_limit` at least 5× `post_max_size`.
+
+The raw body and its decoded JSON, about 35 MiB each, are held by PHP and WordPress before the plugin reads them. A total cap on decoded bytes would not lower the peak: the per-file and count limits already bound the total at size × count. `post_max_size` bounds the request (larger → HTTP 413), so with PHP's default 8 MB an email this large is refused; a host that raises it must raise `memory_limit` with it.
 
 ---
 

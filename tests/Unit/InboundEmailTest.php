@@ -306,7 +306,7 @@ class InboundEmailTest extends TestCase {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * Posts an empty body that claims to be larger than the server's limit.
+	 * Posts a request that claims to be larger than the server's limit.
 	 *
 	 * @return array{0: mixed, 1: string} The handler's answer and what was logged.
 	 */
@@ -346,6 +346,29 @@ class InboundEmailTest extends TestCase {
 			$response->get_data()
 		);
 		$this->assertSame( 1, substr_count( $logged, 'post_max_size' ) );
+	}
+
+	public function test_the_limit_is_post_max_size_and_zero_means_none(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		$limit = 100;
+		WP_Mock::userFunction(
+			'wp_convert_hr_to_bytes',
+			array(
+				'return' => function () use ( &$limit ) {
+					return $limit;
+				},
+			)
+		);
+		try {
+			$_SERVER['CONTENT_LENGTH'] = '100';
+			$this->assertFalse( swh_inbound_payload_too_large(), 'At the limit.' );
+			$_SERVER['CONTENT_LENGTH'] = '101';
+			$this->assertTrue( swh_inbound_payload_too_large() );
+			$limit = 0;
+			$this->assertFalse( swh_inbound_payload_too_large() );
+		} finally {
+			unset( $_SERVER['CONTENT_LENGTH'] );
+		}
 	}
 
 	public function test_a_bad_token_still_answers_401_before_413(): void {
