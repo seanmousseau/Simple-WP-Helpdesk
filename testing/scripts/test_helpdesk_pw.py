@@ -8593,6 +8593,15 @@ def test_palette_suggestions_appear_within_200ms(page: Page):
         return
     wpcli(f"post meta update {raw} _ticket_status 'Open'")
     wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    # Title holds "qz" only, the body "qzv": narrowing drops it, the server's answer brings it back.
+    body_only = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      "--post_title='CLAUDE-TEST-palette-speed qz body' --post_content='CLAUDE-TEST qzv' "
+                      "--post_author=1 --porcelain").strip()
+    check("91 speed: body-match ticket created", body_only.isdigit(), f"wp post create returned {body_only!r}")
+    if body_only.isdigit():
+        wpcli(f"post meta update {body_only} _ticket_status 'Open'")
+        # Newer, so the server lists it first and an index-based selection would move to it.
+        wpcli(f"post meta update {body_only} _swh_last_activity_at {int(time.time()) + 60}")
     options = "#swh-palette-listbox [role=option][id^='swh-palette-opt-ticket-']"
     fresh = "#swh-palette-listbox:not([aria-busy])"
     try:
@@ -8626,6 +8635,7 @@ def test_palette_suggestions_appear_within_200ms(page: Page):
                 page.wait_for_function("() => window.swhPaletteMs !== null", timeout=6000)
                 times.append(page.evaluate("() => window.swhPaletteMs"))
             median = sorted(times)[2]
+            print(f"    palette keypress to first option: median {median:.0f} ms of {[round(t) for t in times]}")
             check("91 speed: median keypress to first option is under 200 ms", median < 200,
                   f"median {median:.0f} ms of {[round(t) for t in times]}")
 
@@ -8634,11 +8644,28 @@ def test_palette_suggestions_appear_within_200ms(page: Page):
                 "() => window.wp.apiFetch({ path: '/swh/v1/palette/suggest?q=qzv' })"
                 ".then((d) => d.tickets.map((t) => `swh-palette-opt-ticket-${t.id}`))")
             shown = page.locator(options).evaluate_all("els => els.map((el) => el.id)")
-            check("91 speed: once the fetch answers the list is the server's", shown == server and bool(server),
+            both = {f"swh-palette-opt-ticket-{i}" for i in (raw, body_only)}
+            check("91 speed: once the fetch answers the list is the server's", shown == server and both <= set(server),
                   f"shown {shown}, server {server}")
+            # The picked option stays picked when the server's answer arrives.
+            box.fill("qz")
+            page.locator(fresh).wait_for(timeout=5000)
+            page.locator(options, has_text=subject).wait_for(timeout=5000)
+            # Hold the next fetch back so the choice is made before the answer.
+            page.evaluate("() => window.wp.apiFetch.use((o, next) => "
+                          "new Promise((r) => setTimeout(r, 1000)).then(() => next(o)))")
+            page.keyboard.press("v")
+            page.keyboard.press("End")
+            picked = box.get_attribute("aria-activedescendant")
+            page.locator(fresh).wait_for(timeout=5000)
+            after = box.get_attribute("aria-activedescendant")
+            check("91 speed: the picked ticket stays active when the answer arrives",
+                  picked == f"swh-palette-opt-ticket-{raw}" and after == picked, f"{picked!r} -> {after!r}")
             page.keyboard.press("Escape")
     finally:
         wpcli(f"post delete {raw} --force")
+        if body_only.isdigit():
+            wpcli(f"post delete {body_only} --force")
 
 
 def test_92_drawer_focus(page: Page):
@@ -9937,34 +9964,6 @@ echo 'SWH100:', wp_json_encode( array(
 """))
 
 
-def test_102_portal_title(page: Page):
-    """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
-    print("\n[102] Portal page title (#662)")
-    subject = "CLAUDE-TEST-title-102 printer jam"
-    token = f"CLAUDE-TEST-tok102-{_ts}"
-    ticket_id = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
-                      f"--post_title='{subject}' --post_author=1 --porcelain").strip()
-    check("102 title: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
-    if not ticket_id.isdigit():
-        return
-    try:
-        for key, val in (("_ticket_status", "Open"), ("_ticket_uid", "TKT-0102"), ("_ticket_email", CLIENT1_EMAIL),
-                         ("_ticket_token", token), ("_ticket_token_created", str(int(time.time())))):
-            wpcli(f"post meta update {ticket_id} {key} '{val}'")
-        wp_logout(page)
-        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
-
-        page.goto(portal_url)
-        portal_root(page).wait_for(timeout=10000)
-        check("102 title: a valid token names the ticket",
-              page.title().startswith(f"[TKT-0102] {subject}"), page.title())
-        page.goto(portal_url.replace(token, "wrong-token"))
-        check("102 title: a wrong token names no ticket",
-              "TKT-0102" not in page.title() and subject not in page.title(), page.title())
-    finally:
-        wpcli(f"post delete {ticket_id} --force")
-
-
 def test_100_inbound_email_attachments(page: Page):
     """v4.3.0 #386 — files sent with an inbound email: stored, shown as chips, downloadable; refusals named."""
     print("\n[100] Inbound email attachments (#383, #386)")
@@ -10071,6 +10070,34 @@ echo 'SWH100:', $id;
         if ticket_id.isdigit():
             _php_as_web(f"wp_delete_post( {ticket_id}, true ); echo 'SWH100:';")
         _clear_rate_limits()
+
+
+def test_102_portal_title(page: Page):
+    """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
+    print("\n[102] Portal page title (#662)")
+    subject = "CLAUDE-TEST-title-102 printer jam"
+    token = f"CLAUDE-TEST-tok102-{_ts}"
+    ticket_id = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("102 title: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+    if not ticket_id.isdigit():
+        return
+    try:
+        for key, val in (("_ticket_status", "Open"), ("_ticket_uid", "TKT-0102"), ("_ticket_email", CLIENT1_EMAIL),
+                         ("_ticket_token", token), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        wp_logout(page)
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        check("102 title: a valid token names the ticket",
+              page.title().startswith(f"[TKT-0102] {subject}"), page.title())
+        page.goto(portal_url.replace(token, "wrong-token"))
+        check("102 title: a wrong token names no ticket",
+              "TKT-0102" not in page.title() and subject not in page.title(), page.title())
+    finally:
+        wpcli(f"post delete {ticket_id} --force")
 
 
 SECTIONS = [

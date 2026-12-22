@@ -71,7 +71,7 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 				error: null,
 			};
 		case 'SET_QUERY':
-			return { ...state, query: action.q };
+			return { ...state, query: action.q, error: null };
 		case 'FETCH_START':
 			return { ...state, loading: true, error: null };
 		case 'FETCH_SUCCESS':

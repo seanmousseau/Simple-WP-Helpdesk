@@ -39,13 +39,14 @@ const narrow = ( rows, query ) => {
 };
 
 export const CommandPalette = () => {
-	const { isOpen, query, tickets, ticketsQuery, loading } = useSelect(
+	const { isOpen, query, tickets, ticketsQuery, loading, error } = useSelect(
 		( s ) => ( {
 			isOpen: s( SWH_PALETTE_STORE ).isOpen(),
 			query: s( SWH_PALETTE_STORE ).getQuery(),
 			tickets: s( SWH_PALETTE_STORE ).getTickets(),
 			ticketsQuery: s( SWH_PALETTE_STORE ).getTicketsQuery(),
 			loading: s( SWH_PALETTE_STORE ).getLoading(),
+			error: s( SWH_PALETTE_STORE ).getError(),
 		} ),
 		[]
 	);
@@ -92,11 +93,13 @@ export const CommandPalette = () => {
 	const [ bulkRunning, setBulkRunning ] = useState( false );
 
 	// Keyboard cursor over the flat list of results (aria-activedescendant).
-	const [ active, setActive ] = useState( 0 );
+	// Held by item ID, so the choice stays when the server's answer reorders
+	// the list. null, or an item that has gone, means the first one.
+	const [ activeId, setActiveId ] = useState( null );
 	const resultsRef = useRef( null );
 	useEffect( () => {
-		setActive( 0 );
-	}, [ query, tickets, fresh ] );
+		setActiveId( null );
+	}, [ query, isOpen ] );
 
 	// Keep the active option visible while arrowing through a long list.
 	useEffect( () => {
@@ -106,7 +109,7 @@ export const CommandPalette = () => {
 		if ( el && typeof el.scrollIntoView === 'function' ) {
 			el.scrollIntoView( { block: 'nearest' } );
 		}
-	}, [ active, isOpen ] );
+	}, [ activeId, tickets, isOpen ] );
 
 	if ( ! isOpen ) {
 		return null;
@@ -182,7 +185,12 @@ export const CommandPalette = () => {
 			},
 		} )
 	);
-	const current = Math.min( active, items.length - 1 );
+	const current = items.length
+		? Math.max(
+				0,
+				items.findIndex( ( it ) => it.id === activeId )
+			)
+		: -1;
 	const optionProps = ( id ) => {
 		const idx = items.findIndex( ( it ) => it.id === id );
 		const item = items[ idx ];
@@ -192,7 +200,7 @@ export const CommandPalette = () => {
 			'aria-selected': idx === current,
 			tabIndex: -1,
 			onClick: item.run,
-			onMouseMove: () => idx !== active && setActive( idx ),
+			onMouseMove: () => id !== activeId && setActiveId( id ),
 		};
 	};
 
@@ -223,7 +231,7 @@ export const CommandPalette = () => {
 		}
 		if ( next !== null ) {
 			e.preventDefault();
-			setActive( next );
+			setActiveId( items[ next ].id );
 		}
 	};
 
@@ -264,7 +272,7 @@ export const CommandPalette = () => {
 				id="swh-palette-listbox"
 				role="listbox"
 				aria-label={ __( 'Results', 'simple-wp-helpdesk' ) }
-				aria-busy={ fresh ? undefined : 'true' }
+				aria-busy={ fresh || error ? undefined : 'true' }
 				ref={ resultsRef }
 			>
 				{ selectedIds.length > 0 && (
