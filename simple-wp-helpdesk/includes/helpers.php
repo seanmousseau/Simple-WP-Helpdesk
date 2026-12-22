@@ -654,17 +654,39 @@ function swh_closed_statuses(): array {
 }
 
 /**
- * Returns every configured status that does not close a ticket, Resolved included.
+ * Returns the status labels of finished work: the resolved status and the closed ones.
+ *
+ * The resolved status is looked up like the closed one: grouped setting, else flat option, else `Resolved`.
+ *
+ * @since 4.3.0
+ * @return list<string>
+ */
+function swh_done_statuses(): array {
+	$defs     = swh_get_defaults();
+	$default  = is_string( $defs['swh_resolved_status'] ) ? $defs['swh_resolved_status'] : 'Resolved';
+	$resolved = swh_get_option( 'general', 'resolved_status' );
+	$resolved = null === $resolved ? swh_get_string_option( 'swh_resolved_status', $default ) : $resolved;
+	$done     = swh_closed_statuses();
+	if ( is_scalar( $resolved ) && '' !== (string) $resolved ) {
+		array_unshift( $done, (string) $resolved );
+	}
+	return array_values( array_unique( $done ) );
+}
+
+/**
+ * Returns the configured statuses of open tickets: every one that is neither resolved nor closed.
+ *
+ * The inbox views list these; the Reports "Open" KPI excludes the same swh_done_statuses().
  *
  * @since 4.3.0
  * @return list<string>
  */
 function swh_open_statuses(): array {
-	$closed = swh_closed_statuses();
-	$open   = array();
+	$done = swh_done_statuses();
+	$open = array();
 	// The cast guards against a `swh_ticket_statuses` filter that returns no array.
 	foreach ( (array) swh_get_statuses() as $label ) {
-		if ( is_string( $label ) && '' !== $label && ! in_array( $label, $closed, true ) ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( $label, $done, true ) ) {
 			$open[] = $label;
 		}
 	}

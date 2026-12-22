@@ -230,11 +230,12 @@ function swh_cleanup_stale_csat( int $batch = 500 ): bool {
 	$closed[]    = 'Closed';
 	$closed_norm = array_map( 'swh_normalize_label', $closed ); // Case and separators ignored: excluding more is the safe direction.
 	$labels      = array();
-	foreach ( swh_open_statuses() as $label ) {
-		if ( ! in_array( swh_normalize_label( $label ), $closed_norm, true ) ) {
-			$labels[] = $label;
+	foreach ( swh_get_statuses() as $label ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( swh_normalize_label( $label ), $closed_norm, true ) ) {
+			$labels[ $label ] = $label;
 		}
 	}
+	$labels = array_values( $labels );
 	if ( array() === $labels ) {
 		return true; // No configured open status: nothing to delete.
 	}

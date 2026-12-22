@@ -51,6 +51,7 @@ final class InboxViewsTest extends \WP_UnitTestCase {
 
 	public function test_unassigned_and_high_priority_list_every_open_status(): void {
 		$open = array( $this->ticket( 'Open' ), $this->ticket( 'In Progress' ) );
+		$this->ticket( 'Resolved' );
 		$this->ticket( 'Closed' );
 
 		$this->assertSame( $open, $this->view( 'unassigned' ), 'unassigned' );
@@ -59,6 +60,7 @@ final class InboxViewsTest extends \WP_UnitTestCase {
 
 	public function test_my_open_lists_every_open_status(): void {
 		$mine = array( $this->ticket( 'Open', $this->me ), $this->ticket( 'In Progress', $this->me ) );
+		$this->ticket( 'Resolved', $this->me );
 		$this->ticket( 'Closed', $this->me );
 		$this->ticket( 'Open', self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 
@@ -67,7 +69,9 @@ final class InboxViewsTest extends \WP_UnitTestCase {
 
 	public function test_renamed_statuses_are_listed(): void {
 		swh_set_option( 'general', 'ticket_statuses', 'New, Working, Done, Closed' );
-		$open = array( $this->ticket( 'New' ), $this->ticket( 'Working' ), $this->ticket( 'Done' ) );
+		swh_set_option( 'general', 'resolved_status', 'Done' );
+		$open = array( $this->ticket( 'New' ), $this->ticket( 'Working' ) );
+		$this->ticket( 'Done' );
 		$this->ticket( 'Closed' );
 
 		$this->assertSame( $open, $this->view( 'unassigned' ) );

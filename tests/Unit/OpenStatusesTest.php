@@ -16,6 +16,7 @@ final class OpenStatusesTest extends TestCase {
 
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
 	}
 
@@ -36,22 +37,24 @@ final class OpenStatusesTest extends TestCase {
 		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => static fn( $hook, $args ) => $args[0] ) );
 	}
 
-	public function test_the_default_list_leaves_out_only_closed(): void {
+	public function test_the_default_list_leaves_out_resolved_and_closed(): void {
 		$this->options( array() );
 
 		$this->assertSame( array( 'Closed' ), swh_closed_statuses() );
-		$this->assertSame( array( 'Open', 'In Progress', 'Resolved' ), swh_open_statuses() );
+		$this->assertSame( array( 'Resolved', 'Closed' ), swh_done_statuses() );
+		$this->assertSame( array( 'Open', 'In Progress' ), swh_open_statuses() );
 	}
 
 	public function test_renamed_statuses(): void {
 		$this->options(
 			array(
-				'swh_ticket_statuses' => 'New, Working, Done, Closed',
-				'swh_closed_status'   => 'Closed',
+				'swh_ticket_statuses' => 'New, Working, Done, Archived',
+				'swh_resolved_status' => 'Done',
+				'swh_closed_status'   => 'Archived',
 			)
 		);
 
-		$this->assertSame( array( 'New', 'Working', 'Done' ), swh_open_statuses() );
+		$this->assertSame( array( 'New', 'Working' ), swh_open_statuses() );
 	}
 
 	public function test_the_grouped_closed_status_wins_over_the_flat_one(): void {
@@ -65,6 +68,18 @@ final class OpenStatusesTest extends TestCase {
 
 		$this->assertSame( array( 'Archived' ), swh_closed_statuses() );
 		$this->assertSame( array( 'New', 'Closed' ), swh_open_statuses() );
+	}
+
+	public function test_the_grouped_resolved_status_wins_over_the_flat_one(): void {
+		$this->options(
+			array(
+				'swh_ticket_statuses'  => 'New, Fixed, Done, Closed',
+				'swh_resolved_status'  => 'Fixed',
+				'swh_settings_general' => array( 'resolved_status' => 'Done' ),
+			)
+		);
+
+		$this->assertSame( array( 'New', 'Fixed' ), swh_open_statuses() );
 	}
 
 	public function test_a_list_of_closed_statuses(): void {
