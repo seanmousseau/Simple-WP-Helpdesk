@@ -25,18 +25,21 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Added
 
+- The client portal page's browser title names the ticket, `[TKT-0042] Printer jam`, when the link carries a valid token (#662).
 - Attachments on inbound email replies, with a note in the reply that names each file that was not added (#383).
 - A reference mail adapter (Python, Dovecot Sieve, Postfix, serverless relay, Postmark) in `docs/examples/inbound-email/`, and an OpenAPI entry for `POST /swh/v1/inbound-email` (#383). The adapter still sends an email that holds a character it cannot decode, instead of retrying it for ever.
 
 ### Changed
 
 - Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
+- The inbox command palette shows matching tickets as you type on, then replaces them with the server's answer, and waits 80 ms (was 150 ms) before it searches. An answer that arrives late no longer replaces a newer one (#661).
 
 ### Fixed
 
 - A PHP `exit` or `die` in the middle of a ticket save now rolls the save back and restores the database connection, so writes made later in the same request are no longer silently lost (#651).
 - A third-party listener that throws after a ticket change is stored no longer makes REST, the inbox drawer or bulk actions report a server error: they answer success, the other ticket hooks still run, and the error is logged by ticket ID. PHP callers of `TicketTransaction::run()` now receive `HookFailedAfterCommit` (a `RuntimeException`) with the listener's error as its previous exception (#652).
 - A satisfaction rating sent while staff reopen the ticket can no longer stay on the reopened ticket: the reopen holds the rating lock until it has committed, and the rating handler checks the status again under that lock (#653).
+- The Reports **Weekly Trend** counts tickets opened or closed on the first and last day of each week; Sunday's tickets, and those created at Monday 00:00 (GMT), were left out (#660).
 
 ### Security
 

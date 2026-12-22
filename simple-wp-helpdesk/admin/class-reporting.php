@@ -377,9 +377,10 @@ function swh_report_weekly_trend_query( string $start, string $end ): array {
 				'fields'         => 'ids',
 				'date_query'     => array(
 					array(
-						'column' => 'post_date_gmt',
-						'after'  => $week_start,
-						'before' => $week_end,
+						'column'    => 'post_date_gmt',
+						'after'     => $week_start,
+						'before'    => $week_end,
+						'inclusive' => true,
 					),
 				),
 			)
@@ -393,9 +394,10 @@ function swh_report_weekly_trend_query( string $start, string $end ): array {
 				'fields'         => 'ids',
 				'date_query'     => array(
 					array(
-						'column' => 'post_modified_gmt',
-						'after'  => $week_start,
-						'before' => $week_end,
+						'column'    => 'post_modified_gmt',
+						'after'     => $week_start,
+						'before'    => $week_end,
+						'inclusive' => true,
 					),
 				),
 				'meta_query'     => array(

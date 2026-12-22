@@ -85,6 +85,8 @@ Check with Chrome DevTools or `mcp__plugin_chrome-devtools-mcp_chrome-devtools__
 - Never skip a level (no `<h2>` → `<h4>`).
 - Use the `swh_render_empty_state` helper's `$heading_level` argument when rendering empty states inside an existing heading context.
 
+**Page titled (2.4.2, 4.3.0):** the client portal's document title names the ticket, `[<UID>] <subject>`, for a request with a valid token; `test_102` checks it.
+
 ### 7. ARIA only where HTML can't do the job
 
 Prefer native semantics:
@@ -187,7 +189,8 @@ ARIA 1.2 combobox with a listbox popup. Focus stays in the input; the selected o
 - [x] Input: `role="combobox"`, `aria-expanded="true"`, `aria-controls="swh-palette-listbox"`, `aria-autocomplete="list"`, `aria-activedescendant="swh-palette-opt-<id>"` (omitted when there are no results).
 - [x] Results container: `role="listbox"`, `id="swh-palette-listbox"`. Each result: `role="option"`, `id="swh-palette-opt-<id>"`, `aria-selected`, `tabIndex={-1}` (options are not tab stops; Tab leaves the palette's results).
 - [x] Keys in the input: `ArrowDown` / `ArrowUp` move the selection and wrap; `Home` / `End` jump to the first / last; `Enter` runs the selected result (ignored with no results or while a bulk command is running); `Esc` closes (handled by `Modal`).
-- [x] The selection resets to the first result when the query or the ticket list changes, and scrolls into view (`block: 'nearest'`).
+- [x] The selection resets to the first result when the query changes, stays on the same item when the server's answer arrives (first result if it is gone), and scrolls into view (`block: 'nearest'`).
+- [x] (4.3.0) While the query extends the answered one, the earlier rows that still match are options (the listbox stays `aria-busy`); other earlier rows are not options.
 - [x] The selected option has a 2 px inset outline as well as a background change, so it does not rely on colour. Section 91 asserts the outline is at least 3:1 against the option background in the light and dark admin themes.
 - [x] The window follows the dark admin schemes (classic dark, Midnight, violet dark). Section 93 asserts input text, placeholder, group heading, row, id, meta, active row and footer text at 4.5:1, the active-row ring at 3:1, and a dark window background in each scheme.
 - [x] Mouse behaviour is unchanged: clicking an option runs it; moving the pointer over one moves the selection there.

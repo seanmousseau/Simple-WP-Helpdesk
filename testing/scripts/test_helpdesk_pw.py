@@ -8597,6 +8597,97 @@ def test_91_palette_keyboard(page: Page):
         check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
 
 
+def test_palette_suggestions_appear_within_200ms(page: Page):
+    """v4.3.0 #661 — typing on in the palette shows matching tickets within 200 ms (part of section 91).
+
+    Measured in the page from the third letter's keydown to the first frame with a
+    ticket option holding the three letters; the median of 5 runs. The list left
+    once the fetch has answered must be the server's.
+    """
+    print("\n[91] Palette suggestions within 200 ms (#661)")
+    subject = "CLAUDE-TEST-palette-speed qzv"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("91 speed: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    # Title holds "qz" only, the body "qzv": narrowing drops it, the server's answer brings it back.
+    body_only = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      "--post_title='CLAUDE-TEST-palette-speed qz body' --post_content='CLAUDE-TEST qzv' "
+                      "--post_author=1 --porcelain").strip()
+    check("91 speed: body-match ticket created", body_only.isdigit(), f"wp post create returned {body_only!r}")
+    if body_only.isdigit():
+        wpcli(f"post meta update {body_only} _ticket_status 'Open'")
+        # Newer, so the server lists it first and an index-based selection would move to it.
+        wpcli(f"post meta update {body_only} _swh_last_activity_at {int(time.time()) + 60}")
+    options = "#swh-palette-listbox [role=option][id^='swh-palette-opt-ticket-']"
+    fresh = "#swh-palette-listbox:not([aria-busy])"
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            page.locator("#swh-inbox-root").wait_for(timeout=10000)
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+k")
+            box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+            box.wait_for(timeout=5000)
+            times = []
+            for _ in range(5):
+                box.fill("qz")
+                page.locator(fresh).wait_for(timeout=5000)
+                page.locator(options, has_text=subject).wait_for(timeout=5000)
+                page.evaluate("""([selector, subject]) => {
+                    const input = document.activeElement;
+                    window.swhPaletteMs = null;
+                    input.addEventListener('keydown', () => {
+                        const start = performance.now();
+                        const poll = () => {
+                            const shown = input.value === 'qzv' && [...document.querySelectorAll(selector)]
+                                .some((el) => el.textContent.includes(subject));
+                            if (shown) { window.swhPaletteMs = performance.now() - start; }
+                            else if (performance.now() - start < 5000) { requestAnimationFrame(poll); }
+                        };
+                        requestAnimationFrame(poll);
+                    }, { once: true });
+                }""", [options, subject])
+                page.keyboard.press("v")
+                page.wait_for_function("() => window.swhPaletteMs !== null", timeout=6000)
+                times.append(page.evaluate("() => window.swhPaletteMs"))
+            median = sorted(times)[2]
+            print(f"    palette keypress to first option: median {median:.0f} ms of {[round(t) for t in times]}")
+            check("91 speed: median keypress to first option is under 200 ms", median < 200,
+                  f"median {median:.0f} ms of {[round(t) for t in times]}")
+
+            page.locator(fresh).wait_for(timeout=5000)
+            server = page.evaluate(
+                "() => window.wp.apiFetch({ path: '/swh/v1/palette/suggest?q=qzv' })"
+                ".then((d) => d.tickets.map((t) => `swh-palette-opt-ticket-${t.id}`))")
+            shown = page.locator(options).evaluate_all("els => els.map((el) => el.id)")
+            both = {f"swh-palette-opt-ticket-{i}" for i in (raw, body_only)}
+            check("91 speed: once the fetch answers the list is the server's", shown == server and both <= set(server),
+                  f"shown {shown}, server {server}")
+            # The picked option stays picked when the server's answer arrives.
+            box.fill("qz")
+            page.locator(fresh).wait_for(timeout=5000)
+            page.locator(options, has_text=subject).wait_for(timeout=5000)
+            # Hold the next fetch back so the choice is made before the answer.
+            page.evaluate("() => window.wp.apiFetch.use((o, next) => "
+                          "new Promise((r) => setTimeout(r, 1000)).then(() => next(o)))")
+            page.keyboard.press("v")
+            page.keyboard.press("End")
+            picked = box.get_attribute("aria-activedescendant")
+            page.locator(fresh).wait_for(timeout=5000)
+            after = box.get_attribute("aria-activedescendant")
+            check("91 speed: the picked ticket stays active when the answer arrives",
+                  picked == f"swh-palette-opt-ticket-{raw}" and after == picked, f"{picked!r} -> {after!r}")
+            page.keyboard.press("Escape")
+    finally:
+        wpcli(f"post delete {raw} --force")
+        if body_only.isdigit():
+            wpcli(f"post delete {body_only} --force")
+
+
 def test_92_drawer_focus(page: Page):
     """v4.2.3 #596 — the ticket drawer takes focus, traps Tab and returns focus on close."""
     print("\n[92] Drawer focus (#596)")
@@ -10000,6 +10091,34 @@ echo 'SWH100:', $id;
         _clear_rate_limits()
 
 
+def test_102_portal_title(page: Page):
+    """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
+    print("\n[102] Portal page title (#662)")
+    subject = "CLAUDE-TEST-title-102 printer jam"
+    token = f"CLAUDE-TEST-tok102-{_ts}"
+    ticket_id = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("102 title: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+    if not ticket_id.isdigit():
+        return
+    try:
+        for key, val in (("_ticket_status", "Open"), ("_ticket_uid", "TKT-0102"), ("_ticket_email", CLIENT1_EMAIL),
+                         ("_ticket_token", token), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        wp_logout(page)
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        check("102 title: a valid token names the ticket",
+              page.title().startswith(f"[TKT-0102] {subject}"), page.title())
+        page.goto(portal_url.replace(token, "wrong-token"))
+        check("102 title: a wrong token names no ticket",
+              "TKT-0102" not in page.title() and subject not in page.title(), page.title())
+    finally:
+        wpcli(f"post delete {ticket_id} --force")
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -10087,6 +10206,7 @@ SECTIONS = [
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
+    test_palette_suggestions_appear_within_200ms,  # 91 — v4.3.0 palette shows results within 200 ms (#661)
     test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
@@ -10096,6 +10216,7 @@ SECTIONS = [
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
     test_100_inbound_email_attachments,        # 100 — v4.3.0 files sent with an inbound email (#386)
+    test_102_portal_title,                     # 102 — v4.3.0 portal page title names the ticket (#662)
     test_28_cleanup,                  # 28 — always last
 ]
 

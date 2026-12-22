@@ -22,22 +22,46 @@ const markableStatuses = () => {
 	);
 };
 
+// The rows of an earlier answer that still match the longer query, judged the
+// way the server does: a number is a ticket ID, otherwise every word must be in
+// the title. The server also searches the message text, so its answer may hold
+// more.
+const narrow = ( rows, query ) => {
+	const q = query.trim().toLowerCase();
+	if ( /^\d+$/.test( q ) ) {
+		return rows.filter( ( t ) => t.id === Number( q ) );
+	}
+	const words = q.split( /\s+/ );
+	return rows.filter( ( t ) => {
+		const title = String( t.title ).toLowerCase();
+		return words.every( ( w ) => title.includes( w ) );
+	} );
+};
+
 export const CommandPalette = () => {
-	const { isOpen, query, tickets, fresh, loading } = useSelect(
+	const { isOpen, query, tickets, ticketsQuery, loading, error } = useSelect(
 		( s ) => ( {
 			isOpen: s( SWH_PALETTE_STORE ).isOpen(),
 			query: s( SWH_PALETTE_STORE ).getQuery(),
 			tickets: s( SWH_PALETTE_STORE ).getTickets(),
-			// The rows answer the query they were fetched for. Once the user
-			// types on they are stale: still shown (dimmed, inert) so the list
-			// does not jump, but not options, so Enter acts only on a match.
-			fresh:
-				s( SWH_PALETTE_STORE ).getTicketsQuery() ===
-				s( SWH_PALETTE_STORE ).getQuery(),
+			ticketsQuery: s( SWH_PALETTE_STORE ).getTicketsQuery(),
 			loading: s( SWH_PALETTE_STORE ).getLoading(),
+			error: s( SWH_PALETTE_STORE ).getError(),
 		} ),
 		[]
 	);
+
+	// `tickets` answers `ticketsQuery`. While the user types on from it, the rows
+	// that still match are shown at once as options. Otherwise the old rows are
+	// stale: still shown (dimmed, inert) so the list does not jump, but not
+	// options, so Enter acts only on a match.
+	const fresh = ticketsQuery === query;
+	const narrowed =
+		! fresh && ticketsQuery !== null && query.startsWith( ticketsQuery )
+			? narrow( tickets, query )
+			: [];
+	const selectable = fresh || narrowed.length > 0;
+	const rows = ! fresh && selectable ? narrowed : tickets;
 
 	const selectedIds = useSelect(
 		( s ) => s( SWH_INBOX_STORE ).getSelectedIds(),
@@ -61,7 +85,7 @@ export const CommandPalette = () => {
 		}
 		const t = setTimeout( () => {
 			fetchSuggestions();
-		}, 150 );
+		}, 80 );
 		return () => clearTimeout( t );
 	}, [ query, isOpen ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -69,11 +93,13 @@ export const CommandPalette = () => {
 	const [ bulkRunning, setBulkRunning ] = useState( false );
 
 	// Keyboard cursor over the flat list of results (aria-activedescendant).
-	const [ active, setActive ] = useState( 0 );
+	// Held by item ID, so the choice stays when the server's answer reorders
+	// the list. null, or an item that has gone, means the first one.
+	const [ activeId, setActiveId ] = useState( null );
 	const resultsRef = useRef( null );
 	useEffect( () => {
-		setActive( 0 );
-	}, [ query, tickets, fresh ] );
+		setActiveId( null );
+	}, [ query, isOpen ] );
 
 	// Keep the active option visible while arrowing through a long list.
 	useEffect( () => {
@@ -83,7 +109,7 @@ export const CommandPalette = () => {
 		if ( el && typeof el.scrollIntoView === 'function' ) {
 			el.scrollIntoView( { block: 'nearest' } );
 		}
-	}, [ active, isOpen ] );
+	}, [ activeId, tickets, isOpen ] );
 
 	if ( ! isOpen ) {
 		return null;
@@ -141,7 +167,7 @@ export const CommandPalette = () => {
 			} )
 		);
 	}
-	( fresh ? tickets : [] ).forEach( ( t ) =>
+	( selectable ? rows : [] ).forEach( ( t ) =>
 		items.push( {
 			id: `ticket-${ t.id }`,
 			run: () => {
@@ -159,7 +185,12 @@ export const CommandPalette = () => {
 			},
 		} )
 	);
-	const current = Math.min( active, items.length - 1 );
+	const current = items.length
+		? Math.max(
+				0,
+				items.findIndex( ( it ) => it.id === activeId )
+			)
+		: -1;
 	const optionProps = ( id ) => {
 		const idx = items.findIndex( ( it ) => it.id === id );
 		const item = items[ idx ];
@@ -169,7 +200,7 @@ export const CommandPalette = () => {
 			'aria-selected': idx === current,
 			tabIndex: -1,
 			onClick: item.run,
-			onMouseMove: () => idx !== active && setActive( idx ),
+			onMouseMove: () => id !== activeId && setActiveId( id ),
 		};
 	};
 
@@ -200,7 +231,7 @@ export const CommandPalette = () => {
 		}
 		if ( next !== null ) {
 			e.preventDefault();
-			setActive( next );
+			setActiveId( items[ next ].id );
 		}
 	};
 
@@ -241,7 +272,7 @@ export const CommandPalette = () => {
 				id="swh-palette-listbox"
 				role="listbox"
 				aria-label={ __( 'Results', 'simple-wp-helpdesk' ) }
-				aria-busy={ fresh ? undefined : 'true' }
+				aria-busy={ fresh || error ? undefined : 'true' }
 				ref={ resultsRef }
 			>
 				{ selectedIds.length > 0 && (
@@ -307,7 +338,7 @@ export const CommandPalette = () => {
 							{ __( 'Loading…', 'simple-wp-helpdesk' ) }
 						</div>
 					) }
-					{ tickets.map( ( t ) => {
+					{ rows.map( ( t ) => {
 						const row = (
 							<>
 								<span>&#128233;</span>
@@ -320,7 +351,7 @@ export const CommandPalette = () => {
 								</span>
 							</>
 						);
-						return fresh ? (
+						return selectable ? (
 							<button
 								key={ t.id }
 								type="button"
