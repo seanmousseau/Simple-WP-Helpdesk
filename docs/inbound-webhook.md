@@ -152,6 +152,8 @@ The answer:
 | SendGrid Inbound Parse | Multipart form with `from`, `subject`, `text` and file uploads | A relay, to add the bearer header and convert files |
 | Postmark Inbound | JSON with `From`, `Subject`, `TextBody`, `Attachments` | A relay to add the bearer header, if Postmark cannot send it. The field names need no mapping |
 
+Postmark's `From` is a bare address (the name is in `FromName`, which is not read), and Postmark cannot send a Bearer header, so reading its field names helps only behind a relay that adds the header.
+
 ---
 
 ## Attachments
