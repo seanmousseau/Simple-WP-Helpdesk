@@ -50,6 +50,17 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 - A satisfaction rating sent while staff reopen the ticket can no longer stay on the reopened ticket: the reopen holds the rating lock until it has committed, and the rating handler checks the status again under that lock (#653).
 - The Reports **Weekly Trend** counts tickets opened or closed on the first and last day of each week; Sunday's tickets, and those created at Monday 00:00 (GMT), were left out (#660).
 
+### Known issues
+
+None of these is new in 4.3.0. They are planned for 4.3.1.
+
+- Inbox: custom saved views, which can only be created over REST, apply no filter. (#693)
+- Inbox: with the ticket drawer open, opening another ticket from Cmd+K leaves the drawer on "Loading ticket…". Close it with Esc and open the ticket again. (#694)
+- Reports, dark mode: the custom-range date inputs stay light and show even when hidden, and chart legend and axis text is low contrast. (#695)
+- Ticket editor, dark mode: the attachment link on an internal note has low contrast (2.69:1). (#696)
+- Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. (#697)
+- Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. (#698)
+
 ### Security
 
 - The inbound email webhook refuses a sender address that `sanitize_email()` would have to change, or a value that lists several addresses, instead of repairing it or picking one. A display name with `" ( ) < > , ; : @ \` must be quoted. The reference adapter sends only the address parsed from a single `From` header (#383).

@@ -44,6 +44,17 @@ Make a backup first. If your mail setup posts text only, with a well-formed send
 
 See [Upgrading to 4.3.0](../../docs/inbound-webhook.md#upgrading-to-430).
 
+## Known issues
+
+None of these is new in 4.3.0. They are planned for 4.3.1.
+
+- Inbox: custom saved views, which can only be created over REST, apply no filter. ([#693](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/693))
+- Inbox: with the ticket drawer open, opening another ticket from Cmd+K leaves the drawer on "Loading ticket…". Close it with Esc and open the ticket again. ([#694](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/694))
+- Reports, dark mode: the custom-range date inputs stay light and show even when hidden, and chart legend and axis text is low contrast. ([#695](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/695))
+- Ticket editor, dark mode: the attachment link on an internal note has low contrast (2.69:1). ([#696](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/696))
+- Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. ([#697](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/697))
+- Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. ([#698](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/698))
+
 ## Install
 
 Download the ZIP from the [GitHub Release page](https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/tag/v4.3.0). Upload it under **Plugins → Add New → Upload Plugin**. Sites that already run the plugin are offered the update in the dashboard.
