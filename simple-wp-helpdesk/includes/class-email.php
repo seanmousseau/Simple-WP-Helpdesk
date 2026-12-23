@@ -553,8 +553,8 @@ function swh_inbound_complete_reply( int $ticket_id, int $comment_id, array $url
  * @param \Throwable $e         What was thrown.
  */
 function swh_inbound_log_failure( string $what, int $ticket_id, \Throwable $e ): void {
-	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the request still succeeds, so this is the only trace.
 	$message = swh_utf8_cut( str_replace( array( "\r", "\n" ), ' ', $e->getMessage() ), 200 );
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the request still succeeds, so this is the only trace.
 	error_log( sprintf( 'Simple WP Helpdesk: inbound email on ticket %d: %s: %s: %s', $ticket_id, $what, get_class( $e ), $message ) );
 }
 
