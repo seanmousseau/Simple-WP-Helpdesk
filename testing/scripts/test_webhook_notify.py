@@ -1,4 +1,4 @@
-"""Tests for the inbound email reference adapter's sender and URL checks.
+"""Tests for the inbound email reference adapter's sender, URL and answer checks.
 
 Run: python3 -I -m unittest discover -s testing/scripts -p test_webhook_notify.py -v
 """
@@ -108,6 +108,24 @@ class AllowedUrlTest(unittest.TestCase):
         for url in ("http://example.com/x", "http://localhost.example.com/x", "file:///etc/hosts", "https://", "http://[", ""):
             with self.subTest(url=url):
                 self.assertFalse(adapter.is_allowed_url(url))
+
+
+class FinalAnswerTest(unittest.TestCase):
+    """Which HTTP 200 answers end the delivery (exit 0) and which are retried (exit 75)."""
+
+    def test_webhook_answers_are_final(self):
+        for body in ('{"success":true,"attachments_saved":2,"attachments_refused":0}',
+                     '{"success":false,"error":"sender_mismatch"}',
+                     '{"success":false,"error":"no_ticket_id"}'):
+            with self.subTest(body=body):
+                self.assertTrue(adapter.is_final_answer(body))
+
+    def test_retryable_answers(self):
+        for body in ('{"success":false,"error":"comment_insert_failed"}',
+                     "<br /><b>Warning</b>: PHP Request Startup: POST Content-Length exceeds the limit",
+                     "[]", "null", '"ok"', ""):
+            with self.subTest(body=body):
+                self.assertFalse(adapter.is_final_answer(body))
 
 
 if __name__ == "__main__":

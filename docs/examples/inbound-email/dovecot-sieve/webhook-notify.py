@@ -21,7 +21,8 @@ plainly (no group, no encoded word in the address), is not sent.
 Exit status: 0 when the webhook answered HTTP 200 (the answer may still be
 {"success": false}, which a retry would not change) or the message was refused for
 its From header, 75 (EX_TEMPFAIL) otherwise, so that a mail server that queues on
-75 tries again later.
+75 tries again later. {"success": false, "error": "comment_insert_failed"} also
+gives 75: nothing was saved, so a retry is safe.
 """
 
 import base64
@@ -219,11 +220,13 @@ def is_allowed_url(url):
     return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
 
 
-def is_webhook_answer(body):
+def is_final_answer(body):
+    """True for the webhook's JSON, unless it says nothing was saved (a retry may succeed)."""
     try:
-        return "success" in json.loads(body)
+        answer = json.loads(body)
     except (ValueError, TypeError):
         return False
+    return isinstance(answer, dict) and "success" in answer and answer.get("error") != "comment_insert_failed"
 
 
 def main():
@@ -258,7 +261,7 @@ def main():
         return TEMPFAIL
     log(settings, "HTTP %d %s" % (status, body[:500]))
     # A 200 that is not the webhook's JSON is a challenge or error page.
-    return 0 if status == 200 and is_webhook_answer(body) else TEMPFAIL
+    return 0 if status == 200 and is_final_answer(body) else TEMPFAIL
 
 
 if __name__ == "__main__":

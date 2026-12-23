@@ -153,7 +153,7 @@ Shipped 2026-12-18. Atomic ticket versions (#590), compare-and-set webhook write
 
 ## v4.2.3 — Polish
 
-Shipped 2026-12-21. Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite. Plan: `plan_v4.2.3.md`. Issues: #593, #596, #597, #630, #632 (plus PRs #603 and #544). Playwright sections 90–99.
+Shipped 2026-12-21. Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite. Plan: `archive/plan_v4.2.3.md`. Issues: #593, #596, #597, #630, #632 (plus PRs #603 and #544). Playwright sections 90–99.
 
 ---
 
