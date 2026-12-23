@@ -128,6 +128,7 @@ If your PR touches any of these, update the corresponding internal doc:
 | PHPUnit | `make phpunit` | `tests/Unit/`; WP-Mock for WP stubs |
 | Coverage | `make coverage` | Clover XML; requires pcov or xdebug |
 | Semgrep | `make semgrep` / MCP `semgrep_scan` | SAST; also CI via `.github/workflows/semgrep.yml` |
+| PR-Agent | automatic on PRs; comment `/review`, `/improve`, `/ask …` | Self-hosted AI review (`.github/workflows/pr-agent.yml`, settings `.pr_agent.toml`), trialled next to CodeRabbit. Needs repo secret `ANTHROPIC_KEY` |
 
 ### LSP (Language Intelligence)
 
