@@ -85,6 +85,7 @@ Yes. Connect your mail server or inbound-email service to the webhook under Tick
 * Changed: The inbound webhook also reads Postmark's `From`, `Subject` and `TextBody`; answers 413 `payload_too_large` above `post_max_size`; answers `empty_body` for markup-only text with no files; and refuses a sender address it would have to repair. Once a reply is saved, the webhook answers success, so a retry cannot add it twice. (#383)
 * Changed: The command palette shows matches as you type and waits 80 ms before searching. (#661)
 * Fixed: The Unassigned, My Open and High priority inbox views include "In Progress" and renamed statuses. (#678)
+* Fixed: The Resolved this week inbox view lists tickets resolved in the last 7 days; it was always empty.
 * Fixed: A PHP `exit` mid-save rolls the save back; a throwing hook listener no longer turns a stored change into a server error; a rating sent during a reopen can't stay on or hold up the reopened ticket. (#651, #652, #653)
 * Fixed: Reports Weekly Trend counts the first and last day of each week; dark-mode, contrast and settings-tab layout fixes; notifications pause on hover and warnings stay until dismissed. (#660, #663, #666, #670)
 
@@ -447,7 +448,7 @@ Yes. Connect your mail server or inbound-email service to the webhook under Tick
 == Upgrade Notice ==
 
 = 4.3.0 =
-Inbound email replies can now carry attachments, so requests get larger: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit. Senders that post text only need no change.
+Inbound email replies can now carry attachments, so requests get larger: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit, and keep PHP's `display_errors` off. Senders that post text only need no change.
 
 = 4.2.3 =
 Ticket hooks now fire after the change is fully stored; a new filter turns that off. Updating removes a satisfaction rating left on a ticket reopened earlier, so it can be rated again. Back up first.

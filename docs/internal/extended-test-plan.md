@@ -85,7 +85,7 @@ mangled by shell expansion, IMAP/SMTP not reachable).
 ### 1.1 — Admin login
 
 - **Do:** Open `$WP_TESTING_URL/wp-login.php` and log in with `$WP_TESTING_USER` / `$WP_TESTING_PASS`.
-- **Expect:** Land on the WP admin dashboard. No PHP notices in the page source. `Simple WP Helpdesk` appears in the left sidebar.
+- **Expect:** Land on the WP admin dashboard. No PHP notices in the page source. The helpdesk menu (labelled `Tickets`) appears in the left sidebar.
 - **Verify:** View source, search for `xdebug` / `Notice:` / `Warning:` / `Fatal` — none should be present.
 
 ### 1.2 — Technician role exists with documented caps
@@ -102,10 +102,10 @@ mangled by shell expansion, IMAP/SMTP not reachable).
 
 ### 1.4 — Restrict-to-assigned permission gate
 
-- **Do:** As admin, enable `Settings → Routing → Restrict technicians to assigned tickets`. Create three `CLAUDE-TEST-RTA-{1,2,3}` tickets via the public form. Assign #1 to tech1, #2 to tech2, leave #3 unassigned. In a private window, log in as tech1 and open the inbox.
+- **Do:** As admin, enable `Settings → Routing → Restrict technicians to assigned tickets`, and note then clear `Settings → Routing → Default Assignee` (otherwise new tickets are assigned and #3 is not unassigned). Create three `CLAUDE-TEST-RTA-{1,2,3}` tickets via the public form. Assign #1 to tech1, #2 to tech2, leave #3 unassigned. In a private window, log in as tech1 and open the inbox.
 - **Expect:** tech1 sees ONLY ticket #1. Tickets #2 and #3 are absent.
 - **Verify:** Manually attempt to open ticket #2's edit URL (`/wp-admin/post.php?post=NNN&action=edit`) directly. Expect HTTP 403 — "You are not assigned to this ticket."
-- **Cleanup at end:** disable the setting again so other sections work normally.
+- **Cleanup at end:** disable the setting again and restore the default assignee, so other sections work normally.
 
 - [ ] Section 1 complete.
 
@@ -192,6 +192,7 @@ Needs the [reference adapter](../examples/inbound-email/README.md) installed on 
   python3 testing/extended/webhook_direct_post.py --post-id <any-real-ticket-id> \
       --attach /tmp/CLAUDE-TEST-big.bin --expect-status 413 --expect-error payload_too_large
   ```
+- **Before:** PHP `display_errors` must be off (Site Health → Info → Server, or `php -i`). With it on, PHP answers 200 with its own warning before the plugin runs, and the step cannot pass (see `contract-inbound-webhook.md`). `memory_limit` must be at least 5 × `post_max_size`, as `docs/inbound-webhook.md` requires: WordPress reads and decodes the whole body before the plugin's check runs, so with less memory the post ends in a 500 (memory exhausted) instead of the 413.
 - **Expect:** `PASS`, and one line in the PHP error log that names `post_max_size`. No reply is added. If the web server's own body limit is lower, it answers 413 itself with no JSON body; note that in the PR.
 - **Verify:** Paste output.
 
@@ -258,12 +259,12 @@ Needs the [reference adapter](../examples/inbound-email/README.md) installed on 
 - **Do:** In the portal, post a reply with marker `PORTAL-REPLY-<timestamp>`.
 - **Expect:** Reply appears in the thread immediately (no full page reload, or reload completes within 2s). Status shown remains the same (or moves to "Open" if it was "Pending").
 - **Verify:** Admin inbox shows the ticket with the new client reply highlighted as unread. The reply marker is visible in the activity log.
-- **Verify (4.2.3):** Attach a file to the reply: it shows as a download chip under the new bubble at once and after a reload; clicking it downloads the file under its original name. A file on an internal note never shows a chip.
+- **Verify (4.2.3):** Attach a file to the reply: it shows as a download chip under the new bubble at once and after a reload; clicking it opens the file in a new tab (served `inline`), under its original name. A file on an internal note never shows a chip.
 
 ### 4.3 — Client close → reopen does not get rate-limited
 
 - **Do:** From the portal, click "Close ticket" (or equivalent). Immediately click "Reopen ticket".
-- **Expect:** Both actions succeed within ~3s of each other. **No "please wait" / rate-limit error.** (If you see one, gap #9 has regressed — file a P0.)
+- **Expect:** Both actions succeed, each one as soon as the page answers (mail is sent during the request, so each can take several seconds). **No "please wait" / rate-limit error.** (If you see one, gap #9 has regressed — file a P0.)
 - **Verify:** Ticket status returns to Open in the admin inbox.
 
 ### 4.4 — CSAT prompt after close
@@ -450,7 +451,7 @@ Tick each tab below:
 
 - **Do:** Inspect the inbox in DevTools accessibility tree (Chrome DevTools → Accessibility → enable full tree).
 - **Expect:** A single `main` landmark, named region for the left rail, name for the drawer when open.
-- **Verify:** Tree structure looks like the documented layout in `design-document.md`.
+- **Verify:** One `main`, a named region for the left rail, and a name on the drawer when it is open (`accessibility.md`, hard rule 7, lists the landmarks used).
 
 - [ ] Section 8 complete.
 
@@ -677,7 +678,7 @@ Section results:
 [ ]  3. Outbound email deliverability (scripts: email_delivery_check.py)
 [ ]  4. Portal flow
 [ ]  5. Admin inbox surfaces
-[ ]  6. Settings (each of 7 tabs)
+[ ]  6. Settings (each of 10 tabs)
 [ ]  7. Reports + dark mode visual
 [ ]  8. Accessibility spot-check
 [ ]  9. Post-run cleanup

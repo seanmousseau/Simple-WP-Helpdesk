@@ -209,8 +209,11 @@ Base64 makes files about one third larger. With the default 5 files of 5 MB, all
 |---|---|---|
 | PHP | `post_max_size` | The largest email you accept, for example `40M` |
 | PHP | `memory_limit` | At least 5 times `post_max_size`, for example `200M` |
+| PHP | `display_errors` | `Off`, as on any live site |
 | Apache | `LimitRequestBody` | At least `post_max_size` in bytes, if you set it |
 | nginx | `client_max_body_size` | At least `post_max_size`. The nginx default is `1m` |
+
+With `display_errors` on, PHP prints its own warning about an oversize request and sends HTTP `200` before the plugin can answer `413`. Your sender then gets a `200` whose body is that warning instead of JSON, and nothing is saved. The reference adapter treats such an answer as a temporary failure and tries again later. Turn `display_errors` off and log errors instead.
 
 `upload_max_filesize` does not apply: the files travel inside the JSON body. A CDN, firewall or proxy in front of the site can have its own limit. When the web server or a proxy refuses a request, you get its `413` page, not the JSON answer below.
 
@@ -283,6 +286,10 @@ The "from" address on the inbound email isn't the same one the ticket was opened
 ### Requests return `413`
 
 The email is larger than `post_max_size`, or the web server or proxy refused it. A JSON answer with `payload_too_large` comes from the plugin, and a line about it is in the PHP error log. An HTML page comes from the web server or proxy. See [Size limits and server settings](#size-limits-and-server-settings).
+
+### An oversize email gets `200` with a PHP warning
+
+The body starts with `PHP Warning: POST Content-Length of … bytes exceeds the limit`, or a similar message, instead of JSON. PHP's `display_errors` is on. Turn it off; the same request then gets `413`. See [Size limits and server settings](#size-limits-and-server-settings).
 
 ### Files are missing from a reply
 

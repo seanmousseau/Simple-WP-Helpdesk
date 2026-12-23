@@ -35,6 +35,7 @@ Make a backup first. If your mail setup posts text only, with a well-formed send
 
 - **Larger requests:** requests that carry files are much larger than text replies. Check `post_max_size`, set `memory_limit` to at least 5 times `post_max_size`, and check your web server's body limit.
 - **HTTP 413:** a request larger than `post_max_size` is answered with `413 payload_too_large`, even if PHP could have read it. `post_max_size` is now the size limit for an inbound email.
+- **`display_errors` must be off:** with PHP's `display_errors` on, an oversize request gets HTTP 200 with PHP's warning as the body instead of the 413, and nothing is saved. Live sites normally have it off.
 - **Markup-only text:** an email whose text is only markup that WordPress removes, with no files, answers `empty_body`. 4.2.3 saved an empty reply.
 - **Sender values:** an address that would need repair, or a list of addresses, is refused. Quote a display name that holds `" ( ) < > , ; : @ \`.
 - **Shared reply helper:** inbound replies now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires.

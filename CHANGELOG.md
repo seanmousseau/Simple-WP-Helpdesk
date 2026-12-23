@@ -21,6 +21,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 - Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
 - Inline pictures in an email, signature logos included, are saved as attachments and count toward **Max Files Per Upload** (#383).
 - Requests that carry files are much larger than text replies: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit (#383).
+- The `413` answer needs PHP's `display_errors` off. With it on, PHP sends HTTP 200 with its own warning before the plugin runs; the reference adapter retries such an answer later (#383).
 - Once an inbound reply is saved, an error from a hook listener, the reopen or the staff email is logged and the webhook still answers success, so a retry cannot add the reply twice (#383).
 - A successful inbound request now also answers `attachments_saved` and `attachments_refused` (#383).
 
@@ -37,6 +38,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Fixed
 
+- Inbox: the **Resolved this week** view was always empty. It matched the lower-case key `resolved` and a meta key nothing writes; it now matches the configured resolved status and the resolve time stored on resolving.
 - Inbox: **Unassigned**, **My Open** and **High priority** left out "In Progress" tickets, and tickets with renamed statuses. They now list every configured status except Resolved and Closed, the same two the Reports **Open** figure leaves out. A `status:in_progress` inbox link now finds "In Progress" tickets (#678).
 - A satisfaction rating sent at the same moment as a reopen can no longer hold up the reopen (#653).
 - Settings: a wrapped second row of tabs no longer runs into the first section heading (light and dark), and the Danger Zone email field is dark in dark mode (#670).
