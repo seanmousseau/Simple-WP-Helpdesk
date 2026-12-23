@@ -542,7 +542,10 @@ function swh_inbound_complete_reply( int $ticket_id, int $comment_id, array $url
 }
 
 /**
- * Logs a failure that does not fail the inbound request. The email body is never logged.
+ * Logs a failure that does not fail the inbound request. The plugin never logs the email body.
+ *
+ * The exception message comes from whoever threw it (a third-party listener among them) and may
+ * hold any text, so only its first 200 bytes are logged, on one line.
  *
  * @since 4.3.0
  * @param string     $what      What failed.
@@ -551,7 +554,8 @@ function swh_inbound_complete_reply( int $ticket_id, int $comment_id, array $url
  */
 function swh_inbound_log_failure( string $what, int $ticket_id, \Throwable $e ): void {
 	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the request still succeeds, so this is the only trace.
-	error_log( sprintf( 'Simple WP Helpdesk: inbound email on ticket %d: %s: %s: %s', $ticket_id, $what, get_class( $e ), $e->getMessage() ) );
+	$message = swh_utf8_cut( str_replace( array( "\r", "\n" ), ' ', $e->getMessage() ), 200 );
+	error_log( sprintf( 'Simple WP Helpdesk: inbound email on ticket %d: %s: %s: %s', $ticket_id, $what, get_class( $e ), $message ) );
 }
 
 /**

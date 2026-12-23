@@ -399,6 +399,30 @@ class InboundEmailTest extends TestCase {
 		$this->assertSame( 1, substr_count( $logged, 'post_max_size' ) );
 	}
 
+	public function test_a_listener_failure_logs_at_most_200_bytes_of_its_message_on_one_line(): void {
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
+		$message = "first line\r\nsecond line\n" . str_repeat( 'é', 300 );
+
+		$log      = (string) tempnam( sys_get_temp_dir(), 'swh-log' );
+		$previous = (string) ini_get( 'error_log' );
+		ini_set( 'error_log', $log );
+		try {
+			swh_inbound_log_failure( 'a listener failed', 42, new \RuntimeException( $message ) );
+		} finally {
+			ini_set( 'error_log', $previous );
+		}
+		$logged = (string) file_get_contents( $log );
+		unlink( $log );
+
+		$this->assertSame( 1, substr_count( rtrim( $logged, "\n" ), "\n" ) + 1, 'One log line.' );
+		$this->assertStringContainsString( 'inbound email on ticket 42: a listener failed: RuntimeException: first line  second line ', $logged );
+		$tail = substr( $logged, (int) strpos( $logged, 'RuntimeException: ' ) + strlen( 'RuntimeException: ' ) );
+		$this->assertLessThanOrEqual( 200, strlen( rtrim( $tail, "\n" ) ) );
+		$this->assertTrue( mb_check_encoding( $tail, 'UTF-8' ), 'No character is split.' );
+	}
+
 	public function test_the_limit_is_post_max_size_and_zero_means_none(): void {
 		require_once SWH_PLUGIN_DIR . 'includes/class-email.php';
 		$limit = 100;
