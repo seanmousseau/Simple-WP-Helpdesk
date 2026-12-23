@@ -46,7 +46,7 @@ See [Upgrading to 4.3.0](../../docs/inbound-webhook.md#upgrading-to-430).
 
 ## Known issues
 
-They are planned for 4.3.1. Only #703 concerns code new in 4.3.0 (the inbound recovery path); the others are older.
+They are planned for 4.3.1. Only #703 and #705 concern code new in 4.3.0 (the inbound recovery path and the reference adapter's retries); the others are older.
 
 - Inbox: custom saved views, which can only be created over REST, apply no filter. ([#693](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/693))
 - Inbox: with the ticket drawer open, opening another ticket from Cmd+K leaves the drawer on "Loading ticket…". Close it with Esc and open the ticket again. ([#694](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/694))
@@ -56,6 +56,7 @@ They are planned for 4.3.1. Only #703 concerns code new in 4.3.0 (the inbound re
 - Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. ([#698](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/698))
 - Ticket editor: a long attachment name in the Ticket Details box does not wrap, so the page scrolls sideways. ([#699](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/699))
 - Inbound email and ticket saves: when a third-party hook listener throws mid-save, a database write fails, or a listener calls `exit`, the inbound webhook can report a reply as saved while its file links, inbox state or `swh_ticket_replied` event are missing. A failed write of the attachment links loses the reply text; if removing that reply also fails, the reference adapter's retry posts it twice. Also, some clean-up after a reopen can be skipped. The command palette can open a ticket that a `-word` search would exclude, if Enter is pressed before the server answers. Normal mail and normal saves are not affected. ([#703](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/703))
+- Inbound email: the reference adapter and relay example retry a `200` answer that is not the webhook's JSON. If a plugin prints text after the reply is saved, the retry posts the reply twice; delete the copy. The webhook doesn't yet detect a repeated delivery. ([#705](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/705))
 
 ## Install
 

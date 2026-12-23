@@ -21,9 +21,11 @@ plainly (no group, no encoded word in the address), is not sent.
 Exit status: 0 when the webhook answered HTTP 200 (the answer may still be
 {"success": false}, which a retry would not change) or the message was refused for
 its From header, 75 (EX_TEMPFAIL) otherwise, so that a mail server that queues on
-75 tries again later. {"success": false, "error": "comment_insert_failed"} also
-gives 75: nearly always nothing was saved. In one rare case the reply
-stayed saved and a retry posts it twice (issue #703).
+75 tries again later. {"success": false, "error": "comment_insert_failed"} and a
+200 that is not the webhook's JSON also give 75: nearly always nothing was saved.
+In rare cases the reply was saved and a retry posts it twice: a plugin printed
+text after the save (issue #705), or the reply could not be removed after its
+files failed to link (issue #703).
 """
 
 import base64
