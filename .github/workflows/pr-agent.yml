@@ -1,7 +1,7 @@
 name: PR-Agent review
 
 # Self-hosted PR-Agent (https://github.com/The-PR-Agent/pr-agent) as a second automated reviewer,
-# trialled alongside CodeRabbit. Uses our own Anthropic API key (repo secret ANTHROPIC_KEY);
+# trialled alongside CodeRabbit. Uses our own OpenAI API key (repo secret OPENAI_KEY);
 # no checkout and no PR code is run: PR-Agent reads the diff through the GitHub API.
 # Settings shared by every run live in .pr_agent.toml.
 
@@ -44,11 +44,11 @@ jobs:
         uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ANTHROPIC.KEY: ${{ secrets.ANTHROPIC_KEY }}
-          config.model: "anthropic/claude-sonnet-5-6"
-          config.fallback_models: '["anthropic/claude-sonnet-5-5"]'
-          # v0.51.0's model table stops at Sonnet 5.5; declare the context size for 5.6.
-          config.custom_model_max_tokens: "200000"
+          OPENAI.KEY: ${{ secrets.OPENAI_KEY }}
+          # A non-Claude model on purpose: Claude is already on hand through @claude (claude.yml) and
+          # /code-review, so PR-Agent gives a second model family's opinion.
+          config.model: "gpt-6.1-sol"
+          config.fallback_models: '["gpt-6-luna"]'
           github_action_config.auto_review: "true"
           github_action_config.auto_improve: "true"
           # /describe rewrites the PR title and body, which our PR template fills in: run it by hand only.
