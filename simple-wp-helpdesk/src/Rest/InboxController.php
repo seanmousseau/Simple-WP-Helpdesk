@@ -282,13 +282,15 @@ class InboxController extends WP_REST_Controller {
 				);
 				break;
 			case 'resolved_this_week':
+				// The configured label (`Resolved` by default) and the meta that
+				// swh_update_ticket_fields() writes on resolve.
 				$base['meta_query'] = array(
 					array(
 						'key'   => '_ticket_status',
-						'value' => 'resolved',
+						'value' => swh_resolved_status(),
 					),
 					array(
-						'key'     => '_swh_resolved_at',
+						'key'     => '_resolved_timestamp',
 						'value'   => time() - WEEK_IN_SECONDS,
 						'compare' => '>=',
 						'type'    => 'NUMERIC',

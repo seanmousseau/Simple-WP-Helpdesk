@@ -654,21 +654,33 @@ function swh_closed_statuses(): array {
 }
 
 /**
- * Returns the status labels of finished work: the resolved status and the closed ones.
+ * Returns the configured resolved status label.
  *
- * The resolved status is looked up like the closed one: grouped setting, else flat option, else `Resolved`.
+ * Looked up like the closed one: grouped setting, else flat option, else `Resolved`.
+ * An empty string means no resolved status is set.
+ *
+ * @since 4.3.0
+ * @return string
+ */
+function swh_resolved_status(): string {
+	$defs     = swh_get_defaults();
+	$default  = is_string( $defs['swh_resolved_status'] ) ? $defs['swh_resolved_status'] : 'Resolved';
+	$resolved = swh_get_option( 'general', 'resolved_status' );
+	$resolved = null === $resolved ? swh_get_string_option( 'swh_resolved_status', $default ) : $resolved;
+	return is_scalar( $resolved ) ? (string) $resolved : '';
+}
+
+/**
+ * Returns the status labels of finished work: the resolved status and the closed ones.
  *
  * @since 4.3.0
  * @return list<string>
  */
 function swh_done_statuses(): array {
-	$defs     = swh_get_defaults();
-	$default  = is_string( $defs['swh_resolved_status'] ) ? $defs['swh_resolved_status'] : 'Resolved';
-	$resolved = swh_get_option( 'general', 'resolved_status' );
-	$resolved = null === $resolved ? swh_get_string_option( 'swh_resolved_status', $default ) : $resolved;
+	$resolved = swh_resolved_status();
 	$done     = swh_closed_statuses();
-	if ( is_scalar( $resolved ) && '' !== (string) $resolved ) {
-		array_unshift( $done, (string) $resolved );
+	if ( '' !== $resolved ) {
+		array_unshift( $done, $resolved );
 	}
 	return array_values( array_unique( $done ) );
 }
