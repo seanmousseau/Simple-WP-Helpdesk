@@ -18,7 +18,7 @@ It needs Python 3.8 or later and no packages.
 | Waits | 60 seconds for each request |
 | Handles `413` | Sends once more without the files, with a line in the text that lists their names |
 | Refuses redirects | A redirect would pass the secret to another address. Set the final URL |
-| Exit status | `0` when the webhook answered, also with `success: false`, or the `From` header was refused; `75` (temporary failure) for anything else: `comment_insert_failed` (nothing was saved), a `200` that is not the webhook's JSON, and an unreadable settings file included |
+| Exit status | `0` when the webhook answered, also with `success: false`, or the `From` header was refused; `75` (temporary failure) for anything else: `comment_insert_failed` (nearly always nothing was saved; see #703 for a rare case), a `200` that is not the webhook's JSON, and an unreadable settings file included |
 
 An email with HTML only has no plain-text body. It is added only if it has files.
 
@@ -237,7 +237,7 @@ export default {
 };
 ```
 
-The relay returns the webhook's status, so your provider retries when the site is down. It answers `503` instead of `200` when the answer is not the webhook's JSON, or is `comment_insert_failed` (nothing was saved), so those are retried too. Other `success: false` answers stay `200`: a retry would not change them. It refuses a `SWH_WEBHOOK_URL` that is not `https://`. The relay's own memory and request limits apply to large emails.
+The relay returns the webhook's status, so your provider retries when the site is down. It answers `503` instead of `200` when the answer is not the webhook's JSON, or is `comment_insert_failed`, so those are retried too. Nearly always nothing was saved; in one rare case (the files could not be linked and the reply could not then be removed) the retry posts the reply twice, tracked in #703. Other `success: false` answers stay `200`: a retry would not change them. It refuses a `SWH_WEBHOOK_URL` that is not `https://`. The relay's own memory and request limits apply to large emails.
 
 ---
 
