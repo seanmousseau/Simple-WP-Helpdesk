@@ -54,6 +54,7 @@ None of these is new in 4.3.0. They are planned for 4.3.1.
 - Ticket editor, dark mode: the attachment link on an internal note has low contrast (2.69:1). ([#696](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/696))
 - Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. ([#697](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/697))
 - Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. ([#698](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/698))
+- Ticket editor: a long attachment name in the Ticket Details box does not wrap, so the page scrolls sideways. ([#699](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/699))
 
 ## Install
 
