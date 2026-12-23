@@ -35,6 +35,7 @@ Make a backup first. If your mail setup posts text only, with a well-formed send
 
 - **Larger requests:** requests that carry files are much larger than text replies. Check `post_max_size`, set `memory_limit` to at least 5 times `post_max_size`, and check your web server's body limit.
 - **HTTP 413:** a request larger than `post_max_size` is answered with `413 payload_too_large`, even if PHP could have read it. `post_max_size` is now the size limit for an inbound email.
+- **`display_errors` must be off:** with PHP's `display_errors` on, an oversize request gets HTTP 200 with PHP's warning as the body instead of the 413, and nothing is saved. Live sites normally have it off.
 - **Markup-only text:** an email whose text is only markup that WordPress removes, with no files, answers `empty_body`. 4.2.3 saved an empty reply.
 - **Sender values:** an address that would need repair, or a list of addresses, is refused. Quote a display name that holds `" ( ) < > , ; : @ \`.
 - **Shared reply helper:** inbound replies now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires.
@@ -42,6 +43,17 @@ Make a backup first. If your mail setup posts text only, with a well-formed send
 - **Errors after a save:** once the reply is saved, an error from a hook listener, the reopen or the staff email is logged and the webhook still answers success.
 
 See [Upgrading to 4.3.0](../../docs/inbound-webhook.md#upgrading-to-430).
+
+## Known issues
+
+None of these is new in 4.3.0. They are planned for 4.3.1.
+
+- Inbox: custom saved views, which can only be created over REST, apply no filter. ([#693](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/693))
+- Inbox: with the ticket drawer open, opening another ticket from Cmd+K leaves the drawer on "Loading ticket…". Close it with Esc and open the ticket again. ([#694](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/694))
+- Reports, dark mode: the custom-range date inputs stay light and show even when hidden, and chart legend and axis text is low contrast. ([#695](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/695))
+- Ticket editor, dark mode: the attachment link on an internal note has low contrast (2.69:1). ([#696](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/696))
+- Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. ([#697](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/697))
+- Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. ([#698](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/698))
 
 ## Install
 

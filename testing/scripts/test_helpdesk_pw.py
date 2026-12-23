@@ -4698,6 +4698,38 @@ def test_65_inbox_renders_and_switches_views(page: Page):
     else:
         check("inbox v4.2.3: indicator fixture created", False, f"wp post create returned {ind!r}")
 
+    # v4.3.0 Gate 3: "Resolved this week" lists a ticket resolved today, not one
+    # resolved ten days ago. It was always empty before (wrong status value and meta key).
+    now = int(time.time())
+    fresh = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                  "--post_title='CLAUDE-TEST-resolved-week-new-65' --post_author=1 --porcelain").strip()
+    old = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                "--post_title='CLAUDE-TEST-resolved-week-old-65' --post_author=1 --porcelain").strip()
+    if fresh.isdigit() and old.isdigit():
+        try:
+            for tid, resolved in ((fresh, now - 3600), (old, now - 10 * 86400)):
+                wpcli(f"post meta update {tid} _ticket_status 'Resolved'")
+                wpcli(f"post meta update {tid} _resolved_timestamp {resolved}")
+                wpcli(f"post meta update {tid} _swh_last_activity_at {resolved}")
+            page.reload()
+            view = inbox_view_link(page, "Resolved this week")
+            with suppress(PlaywrightTimeoutError):
+                view.first.wait_for(timeout=10000)
+            if view.count() > 0:
+                view.first.click()
+                with suppress(PlaywrightTimeoutError):
+                    ticket_row(page, fresh).wait_for(timeout=10000)
+                check("inbox v4.3.0: Resolved this week lists a ticket resolved today",
+                      ticket_row(page, fresh).count() == 1)
+                check("inbox v4.3.0: Resolved this week leaves out one resolved 10 days ago",
+                      ticket_row(page, old).count() == 0)
+            else:
+                check("inbox v4.3.0: 'Resolved this week' view link present", False)
+        finally:
+            wpcli(f"post delete {fresh} {old} --force")
+    else:
+        check("inbox v4.3.0: resolved-week fixtures created", False, f"got {fresh!r}, {old!r}")
+
     wp_logout(page)
 
 

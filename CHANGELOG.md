@@ -21,6 +21,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 - Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
 - Inline pictures in an email, signature logos included, are saved as attachments and count toward **Max Files Per Upload** (#383).
 - Requests that carry files are much larger than text replies: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit (#383).
+- The `413` answer needs PHP's `display_errors` off. With it on, PHP sends HTTP 200 with its own warning before the plugin runs; the reference adapter retries such an answer later (#383).
 - Once an inbound reply is saved, an error from a hook listener, the reopen or the staff email is logged and the webhook still answers success, so a retry cannot add the reply twice (#383).
 - A successful inbound request now also answers `attachments_saved` and `attachments_refused` (#383).
 
@@ -37,6 +38,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 ### Fixed
 
+- Inbox: the **Resolved this week** view was always empty. It matched the lower-case key `resolved` and a meta key nothing writes; it now matches the configured resolved status and the resolve time stored on resolving.
 - Inbox: **Unassigned**, **My Open** and **High priority** left out "In Progress" tickets, and tickets with renamed statuses. They now list every configured status except Resolved and Closed, the same two the Reports **Open** figure leaves out. A `status:in_progress` inbox link now finds "In Progress" tickets (#678).
 - A satisfaction rating sent at the same moment as a reopen can no longer hold up the reopen (#653).
 - Settings: a wrapped second row of tabs no longer runs into the first section heading (light and dark), and the Danger Zone email field is dark in dark mode (#670).
@@ -47,6 +49,17 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 - A third-party listener that throws after a ticket change is stored no longer makes REST, the inbox drawer or bulk actions report a server error: they answer success, the other ticket hooks still run, and the error is logged by ticket ID. PHP callers of `TicketTransaction::run()` now receive `HookFailedAfterCommit` (a `RuntimeException`) with the listener's error as its previous exception (#652).
 - A satisfaction rating sent while staff reopen the ticket can no longer stay on the reopened ticket: the reopen holds the rating lock until it has committed, and the rating handler checks the status again under that lock (#653).
 - The Reports **Weekly Trend** counts tickets opened or closed on the first and last day of each week; Sunday's tickets, and those created at Monday 00:00 (GMT), were left out (#660).
+
+### Known issues
+
+None of these is new in 4.3.0. They are planned for 4.3.1.
+
+- Inbox: custom saved views, which can only be created over REST, apply no filter. (#693)
+- Inbox: with the ticket drawer open, opening another ticket from Cmd+K leaves the drawer on "Loading ticket…". Close it with Esc and open the ticket again. (#694)
+- Reports, dark mode: the custom-range date inputs stay light and show even when hidden, and chart legend and axis text is low contrast. (#695)
+- Ticket editor, dark mode: the attachment link on an internal note has low contrast (2.69:1). (#696)
+- Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. (#697)
+- Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. (#698)
 
 ### Security
 

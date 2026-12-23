@@ -45,7 +45,7 @@ The group argument is one of: `general`, `email`, `portal`, `notifications`, `to
 | `swh_max_upload_size` | `5` | int (MB) | General | Per-file upload size limit. |
 | `swh_max_upload_count` | `5` | int | General | Per-submission upload count limit. |
 
-Inbound email is also limited by PHP's `post_max_size` for the whole request (larger → HTTP 413); for its attachments, set `memory_limit` to at least 5× `post_max_size`.
+Inbound email is also limited by PHP's `post_max_size` for the whole request (larger → HTTP 413); for its attachments, set `memory_limit` to at least 5× `post_max_size`. The 413 needs PHP's `display_errors` off (with it on, PHP sends a 200 with its warning first).
 
 ### Appearance
 
