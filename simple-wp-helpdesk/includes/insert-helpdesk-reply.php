@@ -227,18 +227,8 @@ if ( ! function_exists( 'swh_insert_helpdesk_reply' ) ) {
 					$errors[] = (string) $att_id;
 					continue;
 				}
-				// MIME allowlist mirrors swh_handle_multiple_uploads().
-				$mime          = $att_post->post_mime_type;
-				$allowed_mimes = array(
-					'image/jpeg',
-					'image/gif',
-					'image/png',
-					'application/pdf',
-					'application/msword',
-					'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-					'text/plain',
-				);
-				if ( ! in_array( $mime, $allowed_mimes, true ) ) {
+				$mime = $att_post->post_mime_type;
+				if ( ! in_array( $mime, array_values( swh_allowed_upload_mimes() ), true ) ) {
 					$errors[] = (string) $att_id;
 					continue;
 				}

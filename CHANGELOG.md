@@ -8,6 +8,79 @@ starting from the next release after 1.8.
 
 ---
 
+## [4.3.0] — 2026-12-22 — Email attachments & fixes
+
+### Behaviour change
+
+Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inbound-webhook.md#upgrading-to-430).
+
+- The inbound email webhook also reads Postmark's `From`, `Subject` and `TextBody` when its own field names are absent (#383).
+- Files sent with an inbound email (`attachments`, or Postmark's `Attachments`) are attached to the reply. They are checked and stored by the same code as portal uploads, and the sent content type is not trusted. A file that is not added is named in the reply and in the staff email; a photo with no text is accepted (#383).
+- An inbound email whose text is only markup that WordPress removes, with no files, now answers `empty_body`; 4.2.3 saved an empty reply here (#383).
+- The inbound webhook answers HTTP 413 `payload_too_large` when a request is larger than PHP's `post_max_size`, which is now the size limit for an inbound email; before, PHP could still pass such a body on and it was processed (#383).
+- Inbound email replies are saved by the same helper as every other reply, so they now update the ticket's last activity time, and the ticket version changes before `swh_ticket_replied` fires (#383).
+- Inline pictures in an email, signature logos included, are saved as attachments and count toward **Max Files Per Upload** (#383).
+- Requests that carry files are much larger than text replies: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit (#383).
+- The `413` answer needs PHP's `display_errors` off. With it on, PHP sends HTTP 200 with its own warning before the plugin runs; the reference adapter retries such an answer later (#383).
+- Once an inbound reply is saved, an error from a hook listener, the reopen or the staff email is logged and the webhook still answers success, so a retry cannot add the reply twice (#383).
+- A successful inbound request now also answers `attachments_saved` and `attachments_refused` (#383).
+
+### Added
+
+- The client portal page's browser title names the ticket, `[TKT-0042] Printer jam`, when the link carries a valid token (#662).
+- Attachments on inbound email replies, with a note in the reply that names each file that was not added (#383).
+- A reference mail adapter (Python, Dovecot Sieve, Postfix, serverless relay, Postmark) in `docs/examples/inbound-email/`, and an OpenAPI entry for `POST /swh/v1/inbound-email` (#383). The adapter still sends an email that holds a character it cannot decode, instead of retrying it for ever.
+
+### Changed
+
+- Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
+- The inbox command palette shows matching tickets as you type on, then replaces them with the server's answer, and waits 80 ms (was 150 ms) before it searches. An answer that arrives late no longer replaces a newer one (#661).
+
+### Fixed
+
+- Inbox: the **Resolved this week** view was always empty. It matched the lower-case key `resolved` and a meta key nothing writes; it now matches the configured resolved status and the resolve time stored on resolving.
+- Inbox: **Unassigned**, **My Open** and **High priority** left out "In Progress" tickets, and tickets with renamed statuses. They now list every configured status except Resolved and Closed, the same two the Reports **Open** figure leaves out. A `status:in_progress` inbox link now finds "In Progress" tickets (#678).
+- A satisfaction rating sent at the same moment as a reopen can no longer hold up the reopen (#653).
+- Settings: a wrapped second row of tabs no longer runs into the first section heading (light and dark), and the Danger Zone email field is dark in dark mode (#670).
+- Dark mode: fixed the light strip above the inbox, white checkboxes and Canned Responses / Templates fields, the light page below short settings panels, faint select arrows and the low-contrast "Skip to settings content" link (#670).
+- Notification pop-ups pause while you hover over or focus them, and warnings and errors stay until you dismiss them (#666).
+- In light mode, the portal's "Allowed file types" hint and the "Revoked" label of a revoked API key now reach 4.5:1 contrast (#663).
+- A PHP `exit` or `die` in the middle of a ticket save now rolls the save back and restores the database connection, so writes made later in the same request are no longer silently lost (#651).
+- A third-party listener that throws after a ticket change is stored no longer makes REST, the inbox drawer or bulk actions report a server error: they answer success, the other ticket hooks still run, and the error is logged by ticket ID. PHP callers of `TicketTransaction::run()` now receive `HookFailedAfterCommit` (a `RuntimeException`) with the listener's error as its previous exception (#652).
+- A satisfaction rating sent while staff reopen the ticket can no longer stay on the reopened ticket: the reopen holds the rating lock until it has committed, and the rating handler checks the status again under that lock (#653).
+- The Reports **Weekly Trend** counts tickets opened or closed on the first and last day of each week; Sunday's tickets, and those created at Monday 00:00 (GMT), were left out (#660).
+
+### Known issues
+
+They are planned for 4.3.1. Only #703 and #705 concern code new in 4.3.0 (the inbound recovery path and the reference adapter's retries); the others are older.
+
+- Inbox: custom saved views, which can only be created over REST, apply no filter. (#693)
+- Inbox: with the ticket drawer open, opening another ticket from Cmd+K leaves the drawer on "Loading ticket…". Close it with Esc and open the ticket again. (#694)
+- Reports, dark mode: the custom-range date inputs stay light and show even when hidden, and chart legend and axis text is low contrast. (#695)
+- Ticket editor, dark mode: the attachment link on an internal note has low contrast (2.69:1). (#696)
+- Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. (#697)
+- Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. (#698)
+- Ticket editor: a long attachment name in the Ticket Details box does not wrap, so the page scrolls sideways. (#699)
+- Inbound email and ticket saves: when a third-party hook listener throws mid-save, a database write fails, or a listener calls `exit`, the inbound webhook can report a reply as saved while its file links, inbox state or `swh_ticket_replied` event are missing. A failed write of the attachment links loses the reply text; if removing that reply also fails, a retry posts it twice (the relay example retries; the reference adapter reports a temporary failure, which only its Postfix pipe set-up retries). Also, some clean-up after a reopen can be skipped. The command palette can open a ticket that a `-word` search would exclude, if Enter is pressed before the server answers. Normal mail and normal saves are not affected. (#703)
+- Inbound email: the relay example retries a `200` answer that is not the webhook's JSON, and the reference adapter reports it as a temporary failure (exit 75), which its Postfix pipe set-up retries; the Dovecot rule keeps the message in the mailbox and doesn't retry. If a plugin prints text after the reply is saved, a retry posts the reply twice; delete the copy. The webhook doesn't yet detect a repeated delivery. (#705)
+
+### Security
+
+- The inbound email webhook refuses a sender address that `sanitize_email()` would have to change, or a value that lists several addresses, instead of repairing it or picking one. A display name with `" ( ) < > , ; : @ \` must be quoted. The reference adapter sends only the address parsed from a single `From` header (#383).
+
+### Security (dev tooling)
+
+- The test gate's Semgrep moves from 1.157.0 to 1.190.0 with a regenerated hash-pinned dependency set, clearing 21 of 27 Dependabot alerts. Nothing shipped in the plugin changes (#672).
+- The JS build tooling uses `domutils` 4.1 (under `svgo` > `css-select`), clearing three more Dependabot alerts (#194, #197, #198). The tooling doesn't ship with the plugin, and the built files are unchanged.
+
+### Internal
+
+- The release-candidate runbook matches the product again: inbox filter, rejection reasons, webhook test receiver, third-party requests and the disposable upgrade site (#664).
+- Release-candidate scripts: an expired SSH certificate now says so, and `email_delivery_check.py` has a `--since` option (#664).
+- Planning docs record the v4.3.0 scope, the parked features and the follow-up issues.
+
+---
+
 ## [4.2.3] — 2026-12-21 — Polish
 
 ### Added
@@ -1096,7 +1169,8 @@ Theme: **Dark Mode Expansion & Accessibility Round 2.** Pure UX/a11y polish — 
 
 ---
 
-[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.3...HEAD
+[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.3...v4.3.0
 [4.2.3]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.2...v4.2.3
 [4.2.2]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.0...v4.2.1

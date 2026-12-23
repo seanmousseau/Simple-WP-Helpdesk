@@ -16,6 +16,9 @@ use WP_Mock;
 
 trait PlainTicketWrites {
 
+	/** A third-party listener on the deferred ticket actions (it may throw). Ignored where ReplyPathHarness fakes the action. */
+	private ?\Closure $on_plain_action = null;
+
 	/** Call from setUp(), after WP_Mock::setUp(). */
 	private function use_plain_ticket_writes(): void {
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketTransaction.php';
@@ -23,8 +26,11 @@ trait PlainTicketWrites {
 		WP_Mock::userFunction(
 			'do_action_ref_array',
 			array(
-				'return' => static function ( string $tag, array $args ): void {
+				'return' => function ( string $tag, array $args ): void {
 					do_action( $tag, ...$args );
+					if ( null !== $this->on_plain_action ) {
+						( $this->on_plain_action )( $tag, $args );
+					}
 				},
 			)
 		);

@@ -25,8 +25,12 @@ final class TestableInboxController extends InboxController {
 		'found_posts' => 0,
 	);
 
+	/** @var array<string,mixed> Arguments of the last query. */
+	public array $last_args = array();
+
 	/** @param array<string,mixed> $args */
 	protected function run_query( array $args ): array {
+		$this->last_args = $args;
 		return $this->stub_result;
 	}
 }
@@ -37,6 +41,12 @@ final class TestableInboxController extends InboxController {
 final class InboxControllerTest extends TestCase {
 	protected function setUp(): void {
 		WP_Mock::setUp();
+		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/deprecations.php';
+		// Unset options, so the open-status list comes from the plugin defaults.
+		WP_Mock::userFunction( 'get_option', array( 'return' => fn( $key, $fallback = false ) => $fallback ) );
+		WP_Mock::userFunction( '__', array( 'return_arg' => 0 ) );
+		WP_Mock::userFunction( 'apply_filters_deprecated', array( 'return' => static fn( $hook, $args ) => $args[0] ) );
 	}
 
 	protected function tearDown(): void {
@@ -442,5 +452,34 @@ final class InboxControllerTest extends TestCase {
 		$this->assertArrayHasKey( 'total', $data );
 		$this->assertSame( 0, $data['total'] );
 		$this->assertCount( 0, $data['tickets'] );
+	}
+	/**
+	 * "Resolved this week" matches the configured resolved label and the
+	 * `_resolved_timestamp` meta that resolving writes (Gate 3, 4.3.0).
+	 */
+	public function test_resolved_this_week_uses_configured_label_and_resolved_timestamp(): void {
+		WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
+
+		$controller = new TestableInboxController();
+		$req        = new WP_REST_Request( 'GET', '/swh/v1/tickets' );
+		$req->set_param( 'view', 'resolved_this_week' );
+		$req->set_param( 'page', 1 );
+		$req->set_param( 'per_page', 50 );
+		$req->set_param( 'sort', 'last_reply_desc' );
+		$req->set_param( 'search', '' );
+		$req->set_param( 'range_start', '' );
+		$req->set_param( 'range_end', '' );
+
+		$before = time() - WEEK_IN_SECONDS;
+		$this->assertSame( 200, $controller->get_items( $req )->get_status() );
+
+		$clauses = $controller->last_args['meta_query'] ?? null;
+		$this->assertIsArray( $clauses );
+		$this->assertSame( '_ticket_status', $clauses[0]['key'] );
+		$this->assertSame( 'Resolved', $clauses[0]['value'], 'The default label, not the lower-case key.' );
+		$this->assertSame( '_resolved_timestamp', $clauses[1]['key'] );
+		$this->assertSame( '>=', $clauses[1]['compare'] );
+		$this->assertGreaterThanOrEqual( $before, $clauses[1]['value'] );
+		$this->assertLessThanOrEqual( time() - WEEK_IN_SECONDS, $clauses[1]['value'] );
 	}
 }

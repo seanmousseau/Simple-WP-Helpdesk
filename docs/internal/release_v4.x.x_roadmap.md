@@ -2,7 +2,7 @@
 
 Major lane. **Breaking changes allowed.** Raises minimums (PHP 8.0, WP 6.0), introduces a new admin paradigm, and lays the integration foundation for everything downstream.
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
 ---
 
@@ -153,20 +153,43 @@ Shipped 2026-12-18. Atomic ticket versions (#590), compare-and-set webhook write
 
 ## v4.2.3 — Polish
 
-Ready for release (flipped to shipped after the tag). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite. Plan: `plan_v4.2.3.md`. Issues: #593, #596, #597, #630, #632 (plus PRs #603 and #544). Playwright sections 90–99.
+Shipped 2026-12-21. Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite. Plan: `archive/plan_v4.2.3.md`. Issues: #593, #596, #597, #630, #632 (plus PRs #603 and #544). Playwright sections 90–99.
 
 ---
 
-## v4.3.0 — Email
+## v4.3.0 — Email attachments & fixes
 
-Milestone: [#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21) — 0/4 open issues closed.
-Theme: reply-by-email v2, an SMTP abstraction, and an overview of what is connected.
-**Depends on:** v4.2 signed webhooks ([#372](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/372)).
+Milestone: [#21](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21) — 14 issues in scope. Ready for release (flipped to shipped after the tag).
+Theme: file attachments from email replies, and the v4.2.3 leftovers. Plan: `plan_v4.3.0.md`. Playwright sections 100–102.
 
-- [ ] [#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383) — Reply-by-email v2: DKIM + In-Reply-To threading + multipart attachments
-- [ ] [#384](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/384) — SMTP abstraction (compatible with WP Mail SMTP / FluentSMTP)
-- [ ] [#385](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/385) — Integrations overview page in admin (REST API, webhooks, inbound email, SMTP)
-- [ ] [#386](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/386) — Playwright: inbound email v2 and the overview page
+- [x] [#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383) — Inbound email keeps file attachments
+- [x] [#386](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/386) — Browser tests: inbound email attachments
+- [x] [#651](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/651) — A PHP `exit` mid-save leaves the database connection clean
+- [x] [#652](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/652) — A listener error after the save is no longer reported as a failed save
+- [x] [#653](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/653) — A rating can't stick on a ticket that staff are reopening
+- [x] [#660](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/660) — Reports Weekly Trend counts the first and last day of each week
+- [x] [#661](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/661) — Command palette suggestions appear faster
+- [x] [#662](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/662) — The portal page title names the ticket
+- [x] [#663](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/663) — Light-mode contrast: portal file hint, revoked API key label
+- [x] [#664](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/664) — Release runbook and test-tooling gaps
+- [x] [#666](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/666) — Toasts pause on hover and focus
+- [x] [#670](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/670) — Dark-mode leftovers from the v4.2.3 visual sweep
+- [x] [#672](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/672) — Semgrep bump to clear Dependabot alerts
+- [x] [#678](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/678) — Inbox views list "In Progress" tickets and renamed statuses (added during the build)
+
+[#384](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/384) (SMTP plugin compatibility) was closed as already done.
+
+Out of scope: DKIM verification (not planned), and [#385](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/385), [#671](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/671) and [#673](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/673) (parked; reviewed after v4.3.0 ships). See `parked_features.md`.
+
+### Follow-ups (outside v4.3.0, no milestone)
+
+Opened while building v4.3.0:
+
+- [#674](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/674) — the `swh_allowed_file_types` filter doesn't change the types the server accepts
+- [#675](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/675) — dark mode: legacy ticket list controls are still light
+- [#676](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/676) — toasts that stay on screen stack on top of each other
+- [#677](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/677) — light mode: revoked API key rows dim their text below 4.5:1
+- [#687](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/687) — the browser-test run got about 5 minutes slower per CI leg
 
 Removed 2026-12-19 (not planned; see `parked_features.md`):
 - ~~[#379](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/379) — Slack native~~

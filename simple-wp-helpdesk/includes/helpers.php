@@ -382,11 +382,51 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	if ( $old_status === $new_status ) {
 		return;
 	}
-	update_post_meta( $ticket_id, '_ticket_status', $new_status );
-	update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
-	// A request that claimed the version has already raised it once.
-	if ( ! \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
-		\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+	$closed_statuses = swh_closed_statuses();
+
+	$was_closed = in_array( $old_status, $closed_statuses, true );
+	$is_closed  = in_array( $new_status, $closed_statuses, true );
+	$reopens    = $ticket_id > 0 && '' !== $old_status && $was_closed && ! $is_closed;
+	$locked     = false;
+	if ( $reopens ) {
+		// The rating belongs to one closure. The lock is taken before the status write, so that a rating cannot
+		// hold it while it waits for this write's row locks. It is held until the reopen is committed, so a
+		// rating sent meanwhile waits and then sees the ticket open (swh_record_csat()).
+		$locked = swh_csat_lock( $ticket_id, 5 );
+		if ( ! $locked ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; ID only.
+			error_log( sprintf( 'SWH CSAT: could not take the rating lock while reopening ticket %d.', $ticket_id ) );
+		}
+	}
+
+	try {
+		update_post_meta( $ticket_id, '_ticket_status', $new_status );
+		update_post_meta( $ticket_id, '_swh_last_activity_at', time() );
+		// A request that claimed the version has already raised it once.
+		if ( ! \SWH\Concurrency\TicketVersion::claimed( $ticket_id ) ) {
+			\SWH\Concurrency\TicketVersion::bump( $ticket_id );
+		}
+		if ( $reopens ) {
+			delete_post_meta( $ticket_id, '_ticket_csat' );
+		}
+	} finally {
+		if ( $reopens ) {
+			\SWH\Concurrency\TicketTransaction::on_end(
+				$ticket_id,
+				static function () use ( $ticket_id, $closed_statuses, $locked ): void {
+					// A transaction's snapshot can hide a rating stored just before the lock was taken, so the
+					// delete above may have missed it. Look again after COMMIT; after a rollback the ticket is
+					// still closed and keeps its rating.
+					wp_cache_delete( $ticket_id, 'post_meta' );
+					if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), $closed_statuses, true ) ) {
+						delete_post_meta( $ticket_id, '_ticket_csat' );
+					}
+					if ( $locked ) {
+						swh_csat_unlock( $ticket_id );
+					}
+				}
+			);
+		}
 	}
 
 	// Skip the change action when no prior status existed (initial create).
@@ -404,14 +444,6 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 	 */
 	swh_do_ticket_action( 'swh_ticket_status_changed', $ticket_id, $old_status, $new_status );
 
-	$defs            = swh_get_defaults();
-	$closed_default  = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
-	$closed_status   = swh_get_option( 'general', 'closed_status', $closed_default );
-	$closed_statuses = is_array( $closed_status ) ? $closed_status : array( is_scalar( $closed_status ) ? (string) $closed_status : 'Closed' );
-
-	$was_closed = in_array( $old_status, $closed_statuses, true );
-	$is_closed  = in_array( $new_status, $closed_statuses, true );
-
 	if ( ! $was_closed && $is_closed ) {
 		/**
 		 * Fires when a ticket transitions from a non-closed status to a closed status.
@@ -422,9 +454,6 @@ function swh_set_ticket_status( int $ticket_id, string $new_status ): void {
 		 */
 		swh_do_ticket_action( 'swh_ticket_closed', $ticket_id, $old_status );
 	} elseif ( $was_closed && ! $is_closed ) {
-		if ( $ticket_id > 0 ) {
-			delete_post_meta( $ticket_id, '_ticket_csat' ); // The rating belongs to one closure.
-		}
 		/**
 		 * Fires when a ticket transitions from a closed status to a non-closed status.
 		 *
@@ -599,6 +628,81 @@ function swh_get_statuses() {
 		'',
 		'Filter is retained for back-compat through SWH 4.x (earliest removal: SWH 5.0); no direct replacement yet.'
 	);
+}
+
+/**
+ * Returns the status labels that close a ticket.
+ *
+ * The one place that decides "closed": the grouped setting, else the flat option, else `Closed`.
+ *
+ * @since 4.3.0
+ * @return list<string> Empty when the stored setting is blank.
+ */
+function swh_closed_statuses(): array {
+	$defs    = swh_get_defaults();
+	$default = is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : 'Closed';
+	$closed  = swh_get_option( 'general', 'closed_status' );
+	$closed  = null === $closed ? swh_get_string_option( 'swh_closed_status', $default ) : $closed;
+	$closed  = is_array( $closed ) ? $closed : array( is_scalar( $closed ) ? $closed : 'Closed' );
+	$labels  = array();
+	foreach ( $closed as $label ) {
+		if ( is_scalar( $label ) && '' !== (string) $label ) {
+			$labels[] = (string) $label;
+		}
+	}
+	return $labels;
+}
+
+/**
+ * Returns the configured resolved status label.
+ *
+ * Looked up like the closed one: grouped setting, else flat option, else `Resolved`.
+ * An empty string means no resolved status is set.
+ *
+ * @since 4.3.0
+ * @return string
+ */
+function swh_resolved_status(): string {
+	$defs     = swh_get_defaults();
+	$default  = is_string( $defs['swh_resolved_status'] ) ? $defs['swh_resolved_status'] : 'Resolved';
+	$resolved = swh_get_option( 'general', 'resolved_status' );
+	$resolved = null === $resolved ? swh_get_string_option( 'swh_resolved_status', $default ) : $resolved;
+	return is_scalar( $resolved ) ? (string) $resolved : '';
+}
+
+/**
+ * Returns the status labels of finished work: the resolved status and the closed ones.
+ *
+ * @since 4.3.0
+ * @return list<string>
+ */
+function swh_done_statuses(): array {
+	$resolved = swh_resolved_status();
+	$done     = swh_closed_statuses();
+	if ( '' !== $resolved ) {
+		array_unshift( $done, $resolved );
+	}
+	return array_values( array_unique( $done ) );
+}
+
+/**
+ * Returns the configured statuses of open tickets: every one that is neither resolved nor closed.
+ *
+ * The inbox views list these; the Reports "Open" KPI excludes the same swh_done_statuses().
+ *
+ * @since 4.3.0
+ * @return list<string>
+ */
+function swh_open_statuses(): array {
+	$done = array_map( 'swh_normalize_label', swh_done_statuses() ); // As the rating clean-up compares them.
+	$open = array();
+	// The cast guards against a `swh_ticket_statuses` filter that returns no array.
+	foreach ( (array) swh_get_statuses() as $label ) {
+		if ( is_string( $label ) && '' !== $label && ! in_array( swh_normalize_label( $label ), $done, true ) ) {
+			$open[] = $label;
+		}
+	}
+	return array_values( array_unique( $open ) );
 }
 
 /**

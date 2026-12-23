@@ -36,27 +36,31 @@ Ideas that violate identity don't make the roadmap — they go to `parked_featur
 
 ## Now
 
-**v4.2.3 — Polish.** Ready for release (`plan_v4.2.3.md`; flipped to released after the tag). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite (#593, #596, #597, #630, #632).
+**v4.3.0 — Email attachments and fixes.** Ready for release ([milestone](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21); `plan_v4.3.0.md`; flipped to released after the tag).
+
+- Inbound email replies keep their file attachments ([#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383), browser tests [#386](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/386)).
+- Ticket-save and satisfaction-rating edge cases ([#651](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/651), [#652](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/652), [#653](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/653)).
+- Reports, command palette, portal title, contrast, toast and dark-mode fixes ([#660](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/660), [#661](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/661), [#662](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/662), [#663](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/663), [#666](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/666), [#670](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/670)).
+- Inbox views list "In Progress" tickets and renamed statuses ([#678](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/678)).
+- Release-runbook and test-tooling gaps ([#664](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/664)) and the Semgrep dependency alerts ([#672](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/672)).
+
+See `release_v4.x.x_roadmap.md` for the issue list.
+
+**v4.2.3 — Polish.** Released 2026-12-21 (`archive/plan_v4.2.3.md`). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite (#593, #596, #597, #630, #632).
 
 **v4.2.2 — Concurrency and security.** Released 2026-12-18 (`archive/plan_v4.2.2.md`). New uploads never reuse a deleted file's name (#619). The REST ticket version check becomes one atomic step (#590), and webhook writes become compare-and-set so simultaneous changes can't undo each other (#587, #623). The open Dependabot and code-scanning alerts are cleared (#622). No new features.
 
 **v4.2.1 — Correctness patch.** Shipped 2026-12-18. A sweep of saves, deletes, upgrades, SLA, webhooks and the REST API so that a failed step no longer leaves half-saved data or a wrong answer. No new features. Its plan is `archive/plan_v4.2.1.md`.
 
-**v4.2.0 — Outbound webhooks and signing.**
-
-Signed HTTPS requests to an operator's own service when a ticket event happens: a management screen, a queue with retries, a delivery log with Resend, an address check that keeps webhooks off the private network, and [a guide for the developer who receives them](../developer/webhooks.md). Ships after the release gates in `planning-and-release-process.md`.
-
-See `release_v4.x.x_roadmap.md` for the issue list.
+**v4.2.0 — Outbound webhooks and signing.** Signed HTTPS requests to an operator's own service when a ticket event happens: a management screen, a queue with retries, a delivery log with Resend, an address check that keeps webhooks off the private network, and [a guide for the developer who receives them](../developer/webhooks.md).
 
 ---
 
 ## Next
 
-**v4.3.0 — Email.**
+Not planned yet. After v4.3.0 ships, the maintainer reviews the parked items: the Integrations overview page ([#385](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/385)), email threading ([#671](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/671)) and Basic auth on the inbound webhook ([#673](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/673)). See `parked_features.md`.
 
-Reply-by-email v2 (DKIM verification, `In-Reply-To` threading, multipart attachments, #383) and an SMTP abstraction that works with WP Mail SMTP and FluentSMTP (#384), plus an Integrations overview page (#385). Not yet planned in detail.
-
-Native Slack, Microsoft Teams, Discord and Zapier integrations are not planned (removed 2026-12-19; see `parked_features.md`). The v4.1 REST API and the v4.2 signed webhooks connect the helpdesk to those services.
+DKIM verification is not planned: it is the mail service's job. Native Slack, Microsoft Teams, Discord and Zapier integrations are not planned either; the v4.1 REST API and the v4.2 signed webhooks connect the helpdesk to those services.
 
 ---
 

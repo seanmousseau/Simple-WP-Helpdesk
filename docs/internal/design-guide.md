@@ -42,7 +42,7 @@ For PHP-rendered empty states, prefer the helper `swh_render_empty_state( $title
 
 ### Toasts
 
-Use `.swh-toast` via `window.swhToast( msg, type )` for transient feedback (`success`, `error`, `info`, `warning`). Use `warning` when an action worked but something was left undone (a webhook deleted, its log not cleared); never `error`, which says the action failed. A warning stays 8 s. The JS is enqueued via `swh_enqueue_toast_script()` (`includes/helpers.php:864-891`), built by `@wordpress/scripts` to `assets/dist/toast.js` with a generated `toast.asset.php` manifest driving deps and cache-busting.
+Use `.swh-toast` via `window.swhToast( msg, type )` for transient feedback (`success`, `error`, `info`, `warning`). Use `warning` when an action worked but something was left undone (a webhook deleted, its log not cleared); never `error`, which says the action failed. `warning` and `error` stay until dismissed; `success` and `info` close after 4 s, paused on hover and focus. The JS is enqueued via `swh_enqueue_toast_script()` (`includes/helpers.php:864-891`), built by `@wordpress/scripts` to `assets/dist/toast.js` with a generated `toast.asset.php` manifest driving deps and cache-busting.
 
 ### Panel groups
 
@@ -81,6 +81,10 @@ See `js-architecture.md`. The short version: vanilla JS, `@wordpress/scripts` bu
 | Email | `<meta name="color-scheme">` + inline `@media (prefers-color-scheme: dark)` | inline in wrapper | `swh_wrap_html_email()` at `class-email.php:145` |
 
 **Dark canvas rule (4.2.3).** The dark schemes flip tokens, so the WordPress canvas must go dark too. One rule under `body.swh-helpdesk-admin.swh-admin-theme-dark` sets `#wpcontent, #wpbody-content` to `--swh-color-bg` (violet: `--swh-surface-page`). `.wrap` text, headings, legends, labels, descriptions and `.nav-tab` states read tokens there. The scope is the plugin-screen body class, so `/wp-admin/index.php` and other screens keep the light canvas. Do not add token colours on text that sits on the canvas without this rule; do not add colours outside the existing dark palette.
+
+**Wrapped settings tabs (4.3.0).** `#swh-tabs` has `padding-bottom: 12px` in both themes, so a second tab row never touches the panel.
+
+**Dark leftovers (4.3.0, #670).** The dark canvas rule now includes `body`, so a short screen stays dark below the panel; `#wpfooter` text and links read tokens. `#swh-inbox-root` is `display: flow-root` in dark, so the inbox margin cannot show a light strip. Core paints checkboxes white and a near-black select chevron: legacy-list checkboxes and `.swh-settings-group` / `.form-table` selects are restyled (the chevron is a fixed `#94a3b8` SVG). Canned-response and template fields share the settings field rule. The skip link takes `#0f172a` text on the non-violet dark primary. Verified by `test_93`.
 
 **Inbox rows (4.2.3).** `.swh-inbox`, `-list`, `-row` (odd `#0f172a`, even `#1e293b`, hover and selected `#1e3a5f`), `-id`, `-email`, `-age`, chips, empty, loading and error states have a `body.swh-admin-theme-dark:not(.swh-theme-violet)` branch in `admin-inbox/style.scss`. Violet dark reads its own tokens in `theme-violet/components.scss` (`.swh-inbox-list` on `--swh-surface-card`, even rows on `--swh-surface-elev`). Light rows keep `#fff` / `#f6f7f7`. Rows and their checkboxes take a 2px inset `:focus-visible` outline (`#005fcc` in light, through an undefined `--swh-color-focus` hook that falls back; `#93c5fd` in classic dark, `--swh-primary` in violet).
 

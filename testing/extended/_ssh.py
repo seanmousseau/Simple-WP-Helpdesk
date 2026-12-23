@@ -18,7 +18,10 @@ Why paramiko rather than `subprocess.run(["ssh", ...])`:
 Auth chain:
     - If SSH_KEY_FILE is set, only that key is used, with its certificate when
       a sibling `<key>-cert.pub` exists (for hosts that accept only
-      short-lived certificates, such as ones signed by OpenBao).
+      short-lived certificates, such as ones signed by OpenBao). Both files are
+      read again for every connection, so a certificate that is renewed during
+      a run is used at once. An expired certificate raises
+      `CertificateExpired` before anything is sent.
     - Otherwise each is tried in order:
         1. SSH agent (preferred — what the operator uses interactively).
         2. Default key files (~/.ssh/id_ed25519, ~/.ssh/id_rsa).
@@ -36,10 +39,14 @@ from __future__ import annotations
 
 import os
 import shlex
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 import paramiko
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
 
 
 @dataclass
@@ -58,6 +65,27 @@ def _parse_ssh_target(target: str) -> tuple[str, str]:
     else:
         user, host = os.environ.get("USER", "root"), target
     return user, host
+
+
+class CertificateExpired(paramiko.SSHException):
+    """The `-cert.pub` file beside SSH_KEY_FILE is past its validity."""
+
+
+def _check_cert_not_expired(key_file: str) -> None:
+    """
+    Fail with a clear message instead of the server's plain "Authentication
+    failed". A missing or unreadable certificate is left to paramiko.
+    """
+    suffix = "-cert.pub"
+    path = Path(key_file if key_file.endswith(suffix) else key_file + suffix).expanduser()
+    if not path.exists():
+        return
+    try:
+        cert = serialization.load_ssh_public_identity(path.read_bytes().strip())
+    except (ValueError, UnsupportedAlgorithm):
+        return
+    if isinstance(cert, serialization.SSHCertificate) and cert.valid_before <= time.time():
+        raise CertificateExpired(f"SSH certificate expired, refresh it and run the step again: {path}")
 
 
 def ssh_run(
@@ -93,6 +121,7 @@ def ssh_run(
     key_file = os.environ.get("SSH_KEY_FILE", "")
     try:
         if key_file:
+            _check_cert_not_expired(key_file)
             # from_path() also loads `<key_file>-cert.pub` when it exists.
             client.connect(
                 hostname=host,

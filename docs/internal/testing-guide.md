@@ -15,9 +15,9 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
 | Integration (wp-phpunit) | `make test-integration` (`tests/Integration/`) | Real WordPress on a real MySQL/MariaDB: REST permission callbacks, real queries, and race tests on `DbTestCase` (`interleave()` for deterministic races, `run_pair()` for two concurrent processes). Not in the per-push gate. Setup and the race-test guide: `tests/Integration/README.md`. | seconds, plus the installer |
-| Playwright E2E | `make e2e` / `make e2e-docker` | 95 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
+| Playwright E2E | `make e2e` / `make e2e-docker` | 99 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
-`make test` chains lint → phpcs → phpstan → phpunit → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
+`make test` chains lint → phpcs → phpstan → phpunit → phpunit-isolated → test-invariants → matrix-lint → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
 **PHP unit fixtures (`tests/Support/`).** `SqliteWpdb` is the in-memory `$wpdb`. `TicketVersionFixtures` (trait) sits on it for tests of `TicketVersion`: `boot_version_db()` / `shut_down_version_db()` set up and restore the fake, and `delete_version_row()`, `set_version_raw()`, `add_version_row()`, `version_rows()` and `stored_version()` change and read the `_swh_version` rows, so a test does not write SQL against `$this->db->pdo`.
 
@@ -35,7 +35,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 
 If a change touches both logic and UX, both layers get tests.
 
-New Playwright sections continue from the next available number (currently 99, so the next is 100). Add the section to the taxonomy table below.
+New Playwright sections continue from the next available number (currently 102, so the next is 103). Add the section to the taxonomy table below.
 
 ### Race recipe: ticket versions (v4.2.3)
 
@@ -141,7 +141,7 @@ make phpcs               # WordPress Coding Standards
 vendor/bin/phpcbf && make phpcs   # auto-fix then re-check
 make phpstan             # Level 9
 make phpunit             # Unit tests
-make phpunit-isolated    # Each unit test file in its own process (slow; CI runs it on the PHP 8.2 leg only)
+make phpunit-isolated    # Each unit test file in its own process (slow; part of `make test`, and CI runs it on the PHP 8.2 leg only)
 make semgrep             # SAST
 make coverage            # → coverage.xml
 make bench               # Performance baseline against Docker stack (COUNT=N to override)
@@ -171,7 +171,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 
 ## Playwright test taxonomy
 
-95 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
+99 sections, the entries in `SECTIONS` in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
 
 | # | Name | Marks |
 |---|------|-------|
@@ -261,15 +261,21 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 86 | webhooks_ssrf | security |
 | 87 | restrict_assigned_everywhere | security |
 | 90 | reports_csat_tile | slow |
+| 91 | palette_keyboard | |
+| 91 | palette_suggestions_appear_within_200ms | |
+| 92 | drawer_focus | |
 | 93 | admin_dark_contrast | slow |
 | 94 | portal_dark_contrast | slow |
-| 95 | settings_reflow_375 | |
-| 96 | inbox_indicators | |
-| 97 | portal_v2_guards | |
+| 95 | settings_reflow_375 | slow |
+| 96 | inbox_indicators | slow |
+| 97 | portal_v2_guards | slow |
 | 98 | ticket_files_lifecycle | |
-| 99 | reply_length_limit | |
+| 99 | reply_length_limit | slow |
+| 100 | inbound_email_attachments | |
+| 101 | toast_timing | slow |
+| 102 | portal_title | |
 
-(Section numbers are not consecutive; some are reserved for now-merged work.)
+(Numbers 31, 32, 88 and 89 are unused, and two tests share number 91.)
 
 ### v4.2.3 sections 93–94 — computed contrast sweeps
 
@@ -288,6 +294,10 @@ Section 96 checks the unread dot (with its hidden "Unread" text) and the SLA war
 - **99 reply length and Site Health:** a 70,000-byte reply is refused on REST v1 (400, `data.errors.body`), in the admin editor, the portal and the classic reopen, and exactly 65,535 bytes is stored with backslashes intact; a damaged attachment list shows in Site Health with the ticket's edit link.
 
 Run `pytest scripts/test_helpdesk_pw.py -k "test_97 or test_98 or test_99"` to run just these sections.
+
+### v4.3.0 section 100 — inbound email attachments
+
+Files sent to the inbound handler (our format and Postmark's) show as links in the admin editor and the portal and download unchanged; a script named `.jpg` and an oversize file are named in a note on the reply; a text-only email is saved as before. The handler is called directly, as in section 47, but with `php` in the `wordpress` container as `www-data`: the WP-CLI user cannot write to the uploads folder. Docker only; skipped over SSH. The adapter's own tests run with `python3 -I -m unittest discover -s testing/scripts -p test_webhook_notify.py`.
 
 ### v4.1.0 sections 76–82 — REST surface
 

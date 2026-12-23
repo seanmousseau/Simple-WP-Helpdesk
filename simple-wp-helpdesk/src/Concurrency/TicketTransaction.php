@@ -36,6 +36,9 @@ use function wp_installing;
  *    statements and the verify; the hooks still wait for the write and run after it returns or throws, because the
  *    writes that happened cannot be undone.
  *
+ * `exit` or `die` inside the writes skips every `catch` and `finally`: shutdown_rollback() then rolls back. After a fatal
+ * error WordPress may end the request before `shutdown`: the server rolls back when the connection closes, without a log line.
+ *
  * Locking: the claim is one UPDATE by primary key. A loser blocks on that row and holds nothing else, so two claimers
  * cannot form a cycle; the winner holds the row until COMMIT, which with the hooks deferred is the time of the field
  * writes. Core's own `updated_post_meta`, `save_post` and `set_object_terms` still run inside the transaction.
@@ -76,9 +79,27 @@ final class TicketTransaction {
 	 * `id` is zeroed while the run's hooks replay; `ticket` stays, so a run that starts then can tell it is inside a replay.
 	 * `done` is true once the run's own hooks are replaying: a run that starts then no longer hands its hooks to this one.
 	 *
-	 * @var list<array{id:int, ticket:int, done:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>}>
+	 * `open` is true while the run's own transaction is open, from `SET autocommit = 0` to COMMIT or ROLLBACK.
+	 *
+	 * `ends` holds the on_end() callbacks.
+	 *
+	 * @var list<array{id:int, ticket:int, done:bool, open:bool, queue:list<array{0:non-empty-string, 1:list<mixed>}>, ends:list<callable>}>
 	 */
 	private static array $stack = array();
+
+	/**
+	 * Whether shutdown_rollback() is hooked for this request.
+	 *
+	 * @var bool
+	 */
+	private static bool $shutdown_registered = false;
+
+	/**
+	 * The `query` filter guarded() has attached while the writes run.
+	 *
+	 * @var \Closure|null
+	 */
+	private static ?\Closure $watch = null;
 
 	/**
 	 * Replaces the database probes. Null restores them, and either way the request's cached engine answer is dropped.
@@ -123,6 +144,44 @@ final class TicketTransaction {
 	}
 
 	/**
+	 * Runs a callback when the run for the ticket is over: in run()'s `finally`, after COMMIT or ROLLBACK, on every
+	 * exit path (shutdown_rollback() included). A run inside another run's transaction waits for that outer run.
+	 * Outside a run for the ticket it runs at once.
+	 *
+	 * @param int      $ticket_id Ticket post ID.
+	 * @param callable $callback  Called without arguments.
+	 */
+	public static function on_end( int $ticket_id, callable $callback ): void {
+		for ( $depth = count( self::$stack ) - 1; $depth >= 0; $depth-- ) {
+			if ( self::$stack[ $depth ]['ticket'] !== $ticket_id ) {
+				continue;
+			}
+			while ( $depth > 0 && ! self::$stack[ $depth - 1 ]['done'] ) {
+				--$depth;
+			}
+			self::$stack[ $depth ]['ends'][] = $callback;
+			return;
+		}
+		$callback();
+	}
+
+	/**
+	 * Runs on_end() callbacks. One that throws is logged and does not stop the rest or replace the run's own outcome.
+	 *
+	 * @param int                 $ticket_id Ticket post ID, for the log.
+	 * @param array<int,callable> $ends      The callbacks.
+	 */
+	private static function finish( int $ticket_id, array $ends ): void {
+		foreach ( $ends as $end ) {
+			try {
+				$end();
+			} catch ( \Throwable $e ) {
+				self::log( $ticket_id, $e, 'a callback failed at the end of a ticket write' );
+			}
+		}
+	}
+
+	/**
 	 * Claims the version and runs the write, committed together when the database allows it.
 	 *
 	 * @param int      $ticket_id Ticket post ID.
@@ -130,6 +189,7 @@ final class TicketTransaction {
 	 * @param callable $write     The field writes; its return value comes back as `result`.
 	 * @return array{won: bool, result: mixed} `won` false means the claim lost (409) and `$write` did not run, or its work was rolled back.
 	 * @throws \RuntimeException On any database failure or a failed verify (already logged by ticket ID); nothing was committed.
+	 * @throws HookFailedAfterCommit When the change is stored but a deferred hook's listener threw. It is a \RuntimeException: catch it first.
 	 */
 	public static function run( int $ticket_id, int $expected, callable $write ): array {
 		foreach ( self::$stack as $run ) {
@@ -148,7 +208,9 @@ final class TicketTransaction {
 			'id'     => $ticket_id,
 			'ticket' => $ticket_id,
 			'done'   => false,
+			'open'   => false,
 			'queue'  => array(),
+			'ends'   => array(),
 		);
 		try {
 			return $tx
@@ -158,7 +220,9 @@ final class TicketTransaction {
 			if ( $owned ) {
 				TicketVersion::release( $ticket_id );
 			}
+			$ends = self::$stack[ $depth ]['ends'] ?? array();
 			array_splice( self::$stack, $depth );
+			self::finish( $ticket_id, $ends );
 		}
 	}
 
@@ -182,12 +246,18 @@ final class TicketTransaction {
 	 * @param int      $depth     This run's place in the stack.
 	 * @return array{won: bool, result: mixed}
 	 * @throws \RuntimeException On any database failure; everything was rolled back.
+	 * @throws HookFailedAfterCommit When the change is committed but a deferred hook's listener threw.
 	 */
 	private static function run_in_transaction( int $ticket_id, int $expected, int $meta_id, callable $write, int $depth ): array {
 		$lost   = false;
 		$wrote  = false;
 		$result = null;
+		if ( ! self::$shutdown_registered ) {
+			self::$shutdown_registered = true;
+			add_action( 'shutdown', array( self::class, 'shutdown_rollback' ), PHP_INT_MIN ); // First, so other shutdown listeners find autocommit on.
+		}
 		try {
+			self::$stack[ $depth ]['open'] = true;
 			self::statement( 'SET autocommit = 0' );
 			if ( TicketVersion::claim( $ticket_id, $expected, $meta_id, false ) ) {
 				$wrote  = true;
@@ -204,6 +274,7 @@ final class TicketTransaction {
 				self::autocommit_on( $ticket_id );
 				self::clean_caches( $ticket_id ); // A reader may have cached the old rows while the transaction was open.
 			}
+			self::$stack[ $depth ]['open'] = false;
 		} catch ( \Throwable $e ) {
 			self::abandon( $ticket_id, $depth, $e );
 			throw new \RuntimeException( 'Ticket write transaction failed.', 0, $e ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The cause is chained for callers and logged by abandon() as class and file:line, never printed.
@@ -215,11 +286,15 @@ final class TicketTransaction {
 				'result' => null,
 			);
 		}
-		self::replay( $depth );
-		return array(
+		$outcome = array(
 			'won'    => true,
 			'result' => $result,
 		);
+		$failure = self::replay( $depth );
+		if ( null !== $failure ) {
+			throw new HookFailedAfterCommit( $ticket_id, $outcome, $failure ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Carried for callers, never printed.
+		}
+		return $outcome;
 	}
 
 	/**
@@ -231,7 +306,8 @@ final class TicketTransaction {
 	 * @param callable $write     The field writes.
 	 * @param int      $depth     This run's place in the stack.
 	 * @return array{won: bool, result: mixed}
-	 * @throws \RuntimeException On a database failure in the claim.
+	 * @throws HookFailedAfterCommit When the writes are stored but a deferred hook's listener threw.
+	 * @throws \Throwable A database failure in the claim, or whatever the write threw.
 	 */
 	private static function run_plain( int $ticket_id, int $expected, int $meta_id, callable $write, int $depth ): array {
 		if ( ! TicketVersion::claim( $ticket_id, $expected, $meta_id ) ) {
@@ -242,13 +318,20 @@ final class TicketTransaction {
 		}
 		try {
 			$result = $write();
-		} finally {
-			self::replay( $depth ); // What was written stays written, so its hooks run, also when the write threw.
+		} catch ( \Throwable $e ) {
+			// What was written stays written, so its hooks run. The write's error stands: a listener failure here is only logged.
+			self::replay( $depth );
+			throw $e;
 		}
-		return array(
+		$outcome = array(
 			'won'    => true,
 			'result' => $result,
 		);
+		$failure = self::replay( $depth );
+		if ( null !== $failure ) {
+			throw new HookFailedAfterCommit( $ticket_id, $outcome, $failure ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Carried for callers, never printed.
+		}
+		return $outcome;
 	}
 
 	/**
@@ -264,23 +347,31 @@ final class TicketTransaction {
 	 * @throws \RuntimeException When a statement in the writes failed.
 	 */
 	private static function guarded( callable $write ) {
-		$errored = false;
-		$watch   = static function ( $query ) use ( &$errored ) {
+		$errored     = false;
+		self::$watch = static function ( $query ) use ( &$errored ) {
 			if ( self::statement_failed() ) {
 				$errored = true;
 			}
 			return $query;
 		};
-		add_filter( 'query', $watch, PHP_INT_MAX );
+		add_filter( 'query', self::$watch, PHP_INT_MAX );
 		try {
 			$result = $write();
 		} finally {
-			remove_filter( 'query', $watch, PHP_INT_MAX );
+			self::unwatch();
 		}
 		if ( $errored || self::statement_failed() ) {
 			self::fail();
 		}
 		return $result;
+	}
+
+	/** Removes guarded()'s `query` filter, if attached. */
+	private static function unwatch(): void {
+		if ( null !== self::$watch ) {
+			remove_filter( 'query', self::$watch, PHP_INT_MAX );
+			self::$watch = null;
+		}
 	}
 
 	/**
@@ -334,12 +425,52 @@ final class TicketTransaction {
 		}
 	}
 
-	/** Rolls back after a failure: best effort, because the connection may be gone. A rollback that fails closes the connection and opens a new one. */
+	/** Rolls back after a failure and logs the cause. */
 	private static function abandon( int $ticket_id, int $depth, \Throwable $cause ): void {
-		global $wpdb;
 		if ( isset( self::$stack[ $depth ] ) ) {
 			self::$stack[ $depth ]['queue'] = array();
+			self::$stack[ $depth ]['open']  = false;
 		}
+		self::rollback( $ticket_id );
+		self::clean_caches( $ticket_id );
+		self::log( $ticket_id, $cause );
+	}
+
+	/**
+	 * Rolls back a transaction that `exit` or `die` left open inside run(): no `catch` or `finally` ran, so
+	 * autocommit is still off and every later write of the request would be discarded. Deferred hooks are dropped.
+	 * With no transaction open (no run, MyISAM, or an exit in a hook replayed after COMMIT) there is nothing to roll
+	 * back. Either way the on_end() callbacks still waiting run last.
+	 *
+	 * @internal Public only for add_action().
+	 */
+	public static function shutdown_rollback(): void {
+		$runs = self::$stack;
+		foreach ( self::$stack as $depth => $run ) {
+			if ( ! $run['open'] ) {
+				continue;
+			}
+			$abandoned   = array_slice( self::$stack, $depth ); // The open run and the runs nested in its transaction.
+			self::$stack = array();
+			self::unwatch(); // The `finally` in guarded() never ran.
+			self::rollback( $run['ticket'] );
+			foreach ( $abandoned as $lost ) {
+				TicketVersion::release( $lost['ticket'] );
+				self::clean_caches( $lost['ticket'] );
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of an abandoned write. ID only.
+				error_log( sprintf( 'SWH: ticket write abandoned at shutdown (ticket %d); rolled back.', $lost['ticket'] ) );
+			}
+			break;
+		}
+		self::$stack = array();
+		foreach ( $runs as $run ) {
+			self::finish( $run['ticket'], $run['ends'] );
+		}
+	}
+
+	/** ROLLBACK and back to autocommit: best effort, because the connection may be gone. A rollback that fails closes the connection and opens a new one. */
+	private static function rollback( int $ticket_id ): void {
+		global $wpdb;
 		$wpdb->last_error = '';
 		if ( false === $wpdb->query( 'ROLLBACK' ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			// Without a rollback, `SET autocommit = 1` would COMMIT the half-written transaction: drop the connection instead.
@@ -350,8 +481,6 @@ final class TicketTransaction {
 		} else {
 			$wpdb->query( 'SET autocommit = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
-		self::clean_caches( $ticket_id );
-		self::log( $ticket_id, $cause );
 	}
 
 	private static function clean_caches( int $ticket_id ): void {
@@ -365,9 +494,12 @@ final class TicketTransaction {
 	 *
 	 * A run for another ticket inside this one (the session is in the outer transaction, so it took the plain path) hands
 	 * its hooks to the outer run instead: they run after the outer COMMIT and are dropped if the outer rolls back.
-	 * A listener's exception stops the replay and propagates as it is: the data is already committed.
+	 * The data is already stored, so a listener that throws does not stop the hooks queued after its own (the callbacks
+	 * left on that same action are skipped, as in core). The first error is logged once and returned to the caller.
+	 *
+	 * @return \Throwable|null The first listener error.
 	 */
-	private static function replay( int $depth ): void {
+	private static function replay( int $depth ): ?\Throwable {
 		$queue = self::$stack[ $depth ]['queue'] ?? array();
 		if ( isset( self::$stack[ $depth ] ) ) {
 			self::$stack[ $depth ]['queue'] = array();
@@ -375,14 +507,23 @@ final class TicketTransaction {
 				foreach ( $queue as $hook ) {
 					self::$stack[ $depth - 1 ]['queue'][] = $hook;
 				}
-				return;
+				return null;
 			}
 			self::$stack[ $depth ]['id']   = 0; // deferring() is false while the listeners run: they act after the commit.
 			self::$stack[ $depth ]['done'] = true;
 		}
+		$failure = null;
 		foreach ( $queue as $hook ) {
-			do_action_ref_array( $hook[0], $hook[1] );
+			try {
+				do_action_ref_array( $hook[0], $hook[1] );
+			} catch ( \Throwable $e ) {
+				$failure = $failure ?? $e;
+			}
 		}
+		if ( null !== $failure ) {
+			self::log( self::$stack[ $depth ]['ticket'] ?? 0, $failure, 'a listener failed after the ticket was saved' );
+		}
+		return $failure;
 	}
 
 	/**
@@ -420,10 +561,10 @@ final class TicketTransaction {
 	}
 
 	/** Logs the ticket ID and, when known, where the failure came from: class and file:line only, never the message (it may hold customer data). */
-	private static function log( int $ticket_id, ?\Throwable $cause = null ): void {
+	private static function log( int $ticket_id, ?\Throwable $cause = null, string $what = 'ticket transaction failed' ): void {
 		$where = null === $cause ? '' : ' Cause: ' . get_class( $cause ) . ' at ' . basename( $cause->getFile() ) . ':' . $cause->getLine() . '.';
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; the only trace of a failed ticket transaction. ID, class and file:line only.
-		error_log( 'Simple WP Helpdesk: ticket transaction failed (ticket ' . $ticket_id . ').' . $where );
+		error_log( 'Simple WP Helpdesk: ' . $what . ' (ticket ' . $ticket_id . ').' . $where );
 	}
 
 	private static function clear_error(): void {

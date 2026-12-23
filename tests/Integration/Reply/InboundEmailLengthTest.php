@@ -128,6 +128,18 @@ class InboundEmailLengthTest extends DbTestCase {
 		$this->assertStringContainsString( '[Message shortened: the original was 68000' . self::NOTE_TAIL, $stored );
 	}
 
+	public function test_a_cut_that_splits_an_entity_is_still_saved(): void {
+		$ticket = $this->ticket();
+		// Four starting offsets, so the cut lands inside an entity whatever the note's length.
+		foreach ( array( '', 'a', 'aa', 'aaa' ) as $offset ) {
+			$result = $this->receive( $offset . str_repeat( '&', 20000 ) );
+			$this->assertTrue( $result['success'], "offset '{$offset}'" );
+		}
+		foreach ( get_comments( array( 'post_id' => $ticket, 'type' => 'helpdesk_reply' ) ) as $comment ) {
+			$this->assertLessThanOrEqual( 65535, strlen( $comment->comment_content ) );
+		}
+	}
+
 	public function test_a_backslash_in_an_inbound_email_is_stored_unchanged(): void {
 		$ticket = $this->ticket( 'Open' );
 		$body   = 'C:\temp\new \\server\share';

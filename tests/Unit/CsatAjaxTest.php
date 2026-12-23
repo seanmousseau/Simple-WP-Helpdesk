@@ -433,4 +433,41 @@ final class CsatAjaxTest extends TestCase {
 		$this->assertArrayNotHasKey( 'rating', $stop->payload );
 		$this->assertSame( 0, $this->hook_count );
 	}
+
+	public function test_record_csat_refuses_when_the_ticket_is_no_longer_closed_under_the_lock(): void {
+		$_POST = array(
+			'ticket_id' => '42',
+			'rating'    => '3',
+			'nonce'     => 'good-nonce',
+		);
+		WP_Mock::userFunction( 'wp_verify_nonce', array( 'return' => 1 ) );
+		WP_Mock::userFunction(
+			'get_post',
+			array(
+				'return' => (object) array(
+					'ID'        => 42,
+					'post_type' => 'helpdesk_ticket',
+				),
+			)
+		);
+		// Closed when the handler looks, reopened by the time the lock is held.
+		$reads = 0;
+		WP_Mock::userFunction(
+			'get_post_meta',
+			array(
+				'return' => function () use ( &$reads ) {
+					return 1 === ++$reads ? 'Closed' : 'Open';
+				},
+			)
+		);
+		$this->count_hook();
+
+		$stop = $this->invoke();
+
+		$this->assertFalse( $stop->is_success );
+		$this->assertSame( 400, $stop->status );
+		$this->assertSame( 'Ticket is not closed.', $stop->payload['message'] );
+		$this->assertSame( array(), $this->meta_writes );
+		$this->assertSame( 0, $this->hook_count );
+	}
 }

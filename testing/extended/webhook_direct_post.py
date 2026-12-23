@@ -27,6 +27,10 @@ Usage:
     python testing/extended/webhook_direct_post.py --post-id 123 \\
         --omit-sender --expect-status 200 --expect-success false
 
+    # With files (repeat --attach for more than one)
+    python testing/extended/webhook_direct_post.py --post-id 123 \\
+        --attach ./CLAUDE-TEST-photo.png --expect-success true
+
 Exit codes:
     0  PASS — actual status / success bit matched expectations
     1  FAIL
@@ -42,7 +46,9 @@ Environment:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import mimetypes
 import os
 import sys
 
@@ -94,6 +100,8 @@ def main() -> int:
                    help="Send no `subject` field in the payload.")
     p.add_argument("--omit-body", action="store_true",
                    help="Send no `body-plain` field in the payload.")
+    p.add_argument("--attach", action="append", default=[], metavar="PATH",
+                   help="Send this file as an attachment. Repeatable.")
     p.add_argument("--expect-status", type=int, default=200,
                    help="Expected HTTP status. Default 200.")
     p.add_argument("--expect-success", choices=["true", "false", "any"], default="any",
@@ -115,7 +123,7 @@ def main() -> int:
         bearer = args.bearer
 
     # Build payload.
-    payload: dict[str, str] = {}
+    payload: dict[str, object] = {}
     if not args.omit_subject:
         payload["subject"] = f"Re: [TKT-{args.post_id:04d}] direct-post test"
     if not args.omit_body:
@@ -124,6 +132,22 @@ def main() -> int:
         # Reuse the configured client alias — sender match only matters if
         # the ticket exists and this address matches its _ticket_email.
         payload["sender"] = env("WP_TESTING_CLIENT_EMAIL_1")
+
+    if args.attach:
+        files = []
+        for path in args.attach:
+            try:
+                with open(path, "rb") as handle:
+                    data = handle.read()
+            except OSError as e:
+                print(f"ERROR: cannot read {path}: {e}", file=sys.stderr)
+                return 2
+            files.append({
+                "filename": os.path.basename(path),
+                "content_type": mimetypes.guess_type(path)[0] or "application/octet-stream",
+                "content": base64.b64encode(data).decode("ascii"),
+            })
+        payload["attachments"] = files
 
     headers = {"Content-Type": "application/json"}
     if not args.no_auth_header:
@@ -135,7 +159,7 @@ def main() -> int:
     print(f"  bearer        : {'real' if bearer == (args.bearer or '') else 'real (resolved)'}")
     print(f"  payload keys  : {list(payload.keys())}")
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=15)
+    resp = requests.post(url, headers=headers, json=payload, timeout=60)
     print(f"\nResponse:")
     print(f"  status: {resp.status_code}")
     try:

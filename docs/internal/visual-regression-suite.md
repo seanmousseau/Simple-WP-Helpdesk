@@ -72,7 +72,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `07-webhooks-confirm` | Same, after choosing Delete | Confirmation dialog |
 | `08-canned` | Settings → Canned Responses | At least one entry |
 | `09-templates` | Settings → Templates | At least one entry |
-| `10-tools` | Settings → Tools | Retention values + danger zone visible |
+| `10-tools` | Settings → Tools | Retention values + danger zone visible; wrapped tab row clear of the first heading (every tab) |
 | `07-integrations-375` | Settings → Integrations at 375 px wide (v4.2.3) | Several API keys saved. The page does not scroll sideways; the API keys table scrolls inside its own region. Capture light and classic dark |
 
 ### Admin chrome
@@ -86,6 +86,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `editor-open` | Ticket editor, Open ticket, full conversation visible |
 | `editor-resolved` | Ticket editor, Resolved ticket, with internal note |
 | `editor-closed` | Ticket editor, Closed ticket |
+| `editor-inbound-refused` | Ticket editor, a reply from an inbound email with file links and the "[Some attached files were not added to this reply:]" note, one line per file (4.3.0) |
 | `merge-ui` | Ticket editor with the Merge panel open |
 | `reports` | Reports page, all five KPI cards (including Satisfaction (CSAT)) loaded, both charts painted |
 | `palette-open` | Tickets list with the command palette open (Ctrl/Cmd+K) and a query typed: window, input, placeholder, group headings, rows and the active row. Capture light, classic dark and violet dark (v4.2.3) |
@@ -101,6 +102,7 @@ For every screenshot below, save as `vX.Y.Z-<group>-<slug>.png` under the corres
 | `portal-resolved` | Portal view of a Resolved ticket — Close block visible |
 | `portal-closed` | Portal view of a Closed ticket — the `.swh-portal-v2-closed` notice and Reopen button visible, no reply box (light, dark, 375 px) |
 | `portal-attachments` | Portal view of a ticket whose messages carry download chips (light, dark, 375 px) |
+| `portal-inbound-refused` | Portal view of the same reply: chips and the refusal note, long file names wrapping (light, dark, 375 px) (4.3.0) |
 | `portal-send-timeout` | Portal reply composer after a send got no answer for 120 s: the "may already be sent" message, text and file kept |
 | `csat-prompt` | CSAT widget visible (just after close) |
 | `csat-thanks` | Post-rating thank-you state |
@@ -134,6 +136,20 @@ For each light-mode capture below, also capture the dark-mode equivalent (`-dark
 - `portal/submit-form` (capture `submit-form-dark`)
 - `portal/portal-active` (capture `portal-active-dark`)
 - `portal/ticket-dark` (4.2.3): ticket view in Dark and Auto on a dark device, classic and violet: bubbles, header, composer, priority pill, composer-error banner and CSAT widget readable
+
+#### Retaken for #670 (v4.3.0)
+
+Captured from the E2E Docker stack (Python Playwright, 1440×900) in classic dark, Midnight and violet dark, as `releases/v4.3.0/visual/darkmode/v4.3.0-<name>-<mode>-1440.png` (local, git-ignored). Check on the next sweep:
+
+| Name | Expected |
+|---|---|
+| `inbox` | No light strip between the admin bar and the "Tickets" header |
+| `legacy-list` | Row and select-all checkboxes are dark |
+| `settings-canned`, `settings-templates` | Inputs and textareas are dark |
+| `settings-spam` | The page below the panel and the footer are dark; the select chevron is visible |
+| `settings-routing` | Select chevrons are visible |
+| `settings-tools` (and every other settings tab) | The wrapped tab row is at least 8 px above the panel's first content, in light and dark. The Danger Zone email field is dark in dark mode |
+| `skip-link` | Readable when focused (dark text on indigo; white on violet) |
 
 For frontend: toggle OS appearance to Dark (or set portal theme to `Dark`).
 For admin: switch the active WP user's Profile → Color Scheme to **Midnight**.

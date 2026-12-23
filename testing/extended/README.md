@@ -47,6 +47,32 @@ export WP_CONTAINER=<docker-container-name>
 export WP_PATH=<absolute-path-to-WP-inside-container>
 ```
 
+### Hosts that accept only short-lived certificates
+
+Set `SSH_KEY_FILE` to your own key and keep `<key>-cert.pub` fresh in a second
+terminal for the whole run. Both files are read again for every connection. An
+expired certificate fails with `SSH certificate expired, refresh it …`.
+
+`bao-ssh` cannot do this: it signs a temporary key and deletes it after one
+connection. Run a refresher that signs your key with the same OpenBao role. You
+need:
+
+- The OpenBao CLI (`bao`), with `BAO_ADDR` set and `bao login` done.
+- A private key with no passphrase: the scripts load it without one.
+- A token with sign permission on the role (`ssh/sign/<role>`).
+
+This loop has not been run yet. Check one iteration before you rely on it.
+
+```bash
+KEY=<path-to-private-key>   # <path>.pub must exist
+while true; do
+  bao write -field=signed_key ssh/sign/<role> \
+    public_key=@"$KEY.pub" valid_principals=<user> > "$KEY-cert.tmp" \
+    && mv "$KEY-cert.tmp" "$KEY-cert.pub"
+  sleep 300   # certificates last 10 minutes
+done
+```
+
 Pin the dev host key first. The scripts verify SSH host keys against your
 `known_hosts` (paramiko's `RejectPolicy`) and never auto-add an unknown host:
 
@@ -141,6 +167,10 @@ python3 webhook_direct_post.py --post-id <real-ticket-id> \
 # Omit a required field → expect 200 + success:false
 python3 webhook_direct_post.py --post-id <real-ticket-id> \
     --omit-sender --expect-status 200 --expect-success false
+
+# Send files with the post (repeat --attach for more than one)
+python3 webhook_direct_post.py --post-id <real-ticket-id> \
+    --attach ./CLAUDE-TEST-photo.png --expect-success true
 ```
 
 ### `email_delivery_check.py`
@@ -155,6 +185,10 @@ python3 email_delivery_check.py --to "$WP_TESTING_CLIENT_EMAIL_1" \
                                --subject-contains "TKT-" \
                                --body-contains "UNIQUE-MARKER-HERE" \
                                --timeout 60
+
+# The email was sent a while ago: look further back than the default 60 s.
+python3 email_delivery_check.py --to "$WP_TESTING_CLIENT_EMAIL_1" \
+                               --subject-contains "TKT-" --since 600
 
 python3 email_delivery_check.py --help
 ```
@@ -236,6 +270,11 @@ this directory should:
 3. Print a `PASS` / `FAIL` line as the LAST line of stdout when finished so the
    runbook operator can copy-paste the result into the PR.
 4. Be re-runnable. No "this only works once per session" state.
+
+## Script tests
+
+`testing/.venv/bin/python -m pytest testing/extended` checks the certificate
+handling, `--since` and the round-trip arguments, with no network.
 
 ## Loader tests
 

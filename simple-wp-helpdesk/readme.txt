@@ -3,7 +3,7 @@ Contributors: seanmousseau
 Tags: helpdesk, tickets, support, customer service, ticketing
 Requires at least: 6.0
 Tested up to: 6.7
-Stable tag: 4.2.3
+Stable tag: 4.3.0
 Requires PHP: 8.0
 License: AGPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/agpl-3.0.html
@@ -31,6 +31,7 @@ Simple WP Helpdesk is a full-featured helpdesk and ticketing system that runs en
 * Token expiration with configurable TTL and auto-rotation for portal links
 * "Resend my ticket links" client lookup form
 * Internationalization (i18n) ready with full text-domain support
+* Reply by email: an inbound webhook turns email replies, with their attachments, into ticket replies
 * GDPR tools — per-email data purge, data retention policies, and full uninstall cleanup
 * GitHub auto-updater — new releases delivered directly to the WordPress dashboard
 
@@ -64,6 +65,10 @@ Honeypot (default, no config needed), Google reCAPTCHA v2, and Cloudflare Turnst
 
 Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicians will only see tickets assigned to them. Admins always see all tickets.
 
+= Can clients reply by email with attachments? =
+
+Yes. Connect your mail server or inbound-email service to the webhook under Tickets > Settings > Integrations. Files sent with the email, inline pictures included, are attached to the reply with the same type, size and count limits as portal uploads. Your mail service must check SPF, DKIM and DMARC: the plugin trusts the sender address it is given. Setup guide: https://seanmousseau.github.io/Simple-WP-Helpdesk/inbound-webhook
+
 == Screenshots ==
 
 1. Frontend ticket submission form
@@ -73,6 +78,16 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 5. Settings page — Email Templates tab
 
 == Changelog ==
+
+= 4.3.0 =
+* Added: Inbound email replies keep their attachments (`attachments`, or Postmark's `Attachments`); files are checked and stored like portal uploads, and any file not added is named in the reply. A reference mail adapter is in `docs/examples/inbound-email/`. (#383)
+* Added: The portal page's browser title names the ticket when the link carries a valid token. (#662)
+* Changed: The inbound webhook also reads Postmark's `From`, `Subject` and `TextBody`; answers 413 `payload_too_large` above `post_max_size`; answers `empty_body` for markup-only text with no files; and refuses a sender address it would have to repair. Once a reply is saved, the webhook answers success, so a retry cannot add it twice. (#383)
+* Changed: The command palette shows matches as you type and waits 80 ms before searching. (#661)
+* Fixed: The Unassigned, My Open and High priority inbox views include "In Progress" and renamed statuses. (#678)
+* Fixed: The Resolved this week inbox view lists tickets resolved in the last 7 days; it was always empty.
+* Fixed: A PHP `exit` mid-save rolls the save back; a throwing hook listener no longer turns a stored change into a server error; a rating sent during a reopen can't stay on or hold up the reopened ticket. (#651, #652, #653)
+* Fixed: Reports Weekly Trend counts the first and last day of each week; dark-mode, contrast and settings-tab layout fixes; notifications pause on hover and warnings stay until dismissed. (#660, #663, #666, #670)
 
 = 4.2.3 =
 * Added: A Satisfaction tile in Reports; portal v2 lists each reply's attachments and shows a "Reopen ticket" notice on a closed ticket; unread and SLA indicators in the inbox; revoked API keys can be deleted; "Send Test Email" has a template picker. (#593, #596)
@@ -431,6 +446,9 @@ Yes. Enable "Restrict Technicians" in Settings > Assignment & Routing. Technicia
 * Added: Internationalization (i18n) support
 
 == Upgrade Notice ==
+
+= 4.3.0 =
+Inbound email replies can now carry attachments, so requests get larger: check `post_max_size`, `memory_limit` (at least 5 times `post_max_size`) and your web server's body limit, and keep PHP's `display_errors` off. Senders that post text only need no change.
 
 = 4.2.3 =
 Ticket hooks now fire after the change is fully stored; a new filter turns that off. Updating removes a satisfaction rating left on a ticket reopened earlier, so it can be rated again. Back up first.
