@@ -129,7 +129,7 @@ In our test harness (Docker), we bypass HTTP entirely and call `swh_handle_inbou
 - `swh_ticket_replied( $ticket_id, $comment_id, false )` — always `$is_staff_reply=false`.
 - `swh_ticket_status_changed`, `swh_ticket_reopened` — fired only when auto-reopen runs.
 
-No webhook-specific hooks today. Future "outbound webhooks" (v4.2 per `roadmap.md`) will add `swh_inbound_email_received` so integrators can audit inbound traffic.
+There are no hooks specific to the inbound webhook.
 
 ---
 

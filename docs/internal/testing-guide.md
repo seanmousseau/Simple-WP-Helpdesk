@@ -15,7 +15,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 | Semgrep | `make semgrep` | SAST rules from the packs `p/php`, `p/owasp-top-ten` and `p/security-audit`, the same as CI. The Makefile sets them with `override`, so neither an environment variable nor `make SEMGREP_CONFIG=...` can change them. | tens of seconds |
 | Coverage | `make coverage` → `coverage.xml` | PHPUnit Clover coverage. Requires pcov or xdebug. | tens of seconds |
 | Integration (wp-phpunit) | `make test-integration` (`tests/Integration/`) | Real WordPress on a real MySQL/MariaDB: REST permission callbacks, real queries, and race tests on `DbTestCase` (`interleave()` for deterministic races, `run_pair()` for two concurrent processes). Not in the per-push gate. Setup and the race-test guide: `tests/Integration/README.md`. | seconds, plus the installer |
-| Playwright E2E | `make e2e` / `make e2e-docker` | 95 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
+| Playwright E2E | `make e2e` / `make e2e-docker` | 99 sections in `testing/scripts/test_helpdesk_pw.py` against a real WP stack. | minutes |
 
 `make test` chains lint → phpcs → phpstan → phpunit → phpunit-isolated → test-invariants → matrix-lint → semgrep on the host. `make test-docker` runs the same chain inside the `phptest` container — preferred because no host PHP / Semgrep install is needed.
 
@@ -35,7 +35,7 @@ The pre-push hook calls `make test-docker`. A push without a green gate is rejec
 
 If a change touches both logic and UX, both layers get tests.
 
-New Playwright sections continue from the next available number (currently 99, so the next is 100). Add the section to the taxonomy table below.
+New Playwright sections continue from the next available number (currently 102, so the next is 103). Add the section to the taxonomy table below.
 
 ### Race recipe: ticket versions (v4.2.3)
 
@@ -171,7 +171,7 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 
 ## Playwright test taxonomy
 
-95 sections in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
+99 sections, the entries in `SECTIONS` in `testing/scripts/test_helpdesk_pw.py`. Marks: `smoke`, `security`, `slow`.
 
 | # | Name | Marks |
 |---|------|-------|
@@ -261,17 +261,21 @@ After opening a PR, run `/review`. Address every actionable finding before merge
 | 86 | webhooks_ssrf | security |
 | 87 | restrict_assigned_everywhere | security |
 | 90 | reports_csat_tile | slow |
+| 91 | palette_keyboard | |
+| 91 | palette_suggestions_appear_within_200ms | |
+| 92 | drawer_focus | |
 | 93 | admin_dark_contrast | slow |
 | 94 | portal_dark_contrast | slow |
-| 95 | settings_reflow_375 | |
-| 96 | inbox_indicators | |
-| 97 | portal_v2_guards | |
+| 95 | settings_reflow_375 | slow |
+| 96 | inbox_indicators | slow |
+| 97 | portal_v2_guards | slow |
 | 98 | ticket_files_lifecycle | |
-| 99 | reply_length_limit | |
+| 99 | reply_length_limit | slow |
 | 100 | inbound_email_attachments | |
+| 101 | toast_timing | slow |
 | 102 | portal_title | |
 
-(Section numbers are not consecutive; some are reserved for now-merged work.)
+(Numbers 31, 32, 88 and 89 are unused, and two tests share number 91.)
 
 ### v4.2.3 sections 93–94 — computed contrast sweeps
 
