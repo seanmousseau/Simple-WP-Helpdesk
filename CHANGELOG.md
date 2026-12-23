@@ -8,7 +8,7 @@ starting from the next release after 1.8.
 
 ---
 
-## [4.3.0] — 2026-12-22 — Email attachments & fixes
+## [4.3.0] — 2026-12-23 — Email attachments & fixes
 
 ### Behaviour change
 
