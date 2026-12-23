@@ -8,7 +8,7 @@ starting from the next release after 1.8.
 
 ---
 
-## [4.3.0] — 2026-12-22 — Email attachments & fixes
+## [4.3.0] — 2026-12-23 — Email attachments & fixes
 
 ### Behaviour change
 
@@ -61,8 +61,8 @@ They are planned for 4.3.1. Only #703 and #705 concern code new in 4.3.0 (the in
 - Inbox: the filtered views leave out tickets that have no last-activity time, such as tickets created with wp-cli. The All view lists them. (#697)
 - Reports: when nothing was resolved in the period, the resolution chip reads "down 100%" while the tile reads N/A. (#698)
 - Ticket editor: a long attachment name in the Ticket Details box does not wrap, so the page scrolls sideways. (#699)
-- Inbound email and ticket saves: when a third-party hook listener throws mid-save, a database write fails, or a listener calls `exit`, the inbound webhook can report a reply as saved while its file links, inbox state or `swh_ticket_replied` event are missing. A failed write of the attachment links loses the reply text; if removing that reply also fails, a retry posts it twice (the relay example retries; the reference adapter reports a temporary failure, which only its Postfix pipe set-up retries). Also, some clean-up after a reopen can be skipped. The command palette can open a ticket that a `-word` search would exclude, if Enter is pressed before the server answers. Normal mail and normal saves are not affected. (#703)
-- Inbound email: the relay example retries a `200` answer that is not the webhook's JSON, and the reference adapter reports it as a temporary failure (exit 75), which its Postfix pipe set-up retries; the Dovecot rule keeps the message in the mailbox and doesn't retry. If a plugin prints text after the reply is saved, a retry posts the reply twice; delete the copy. The webhook doesn't yet detect a repeated delivery. (#705)
+- Inbound email and ticket saves: when a third-party hook listener throws mid-save, a database write fails, or a listener calls `exit`, the inbound webhook can report a reply as saved while its file links, inbox state or `swh_ticket_replied` event are missing. A failed write of the attachment links loses the reply text; if removing that reply also fails, a redelivery posts it twice (the relay example answers 503, so the reply is delivered again only if your provider retries 503 answers; the reference adapter reports a temporary failure, which only its Postfix pipe set-up retries). Also, some clean-up after a reopen can be skipped. The command palette can open a ticket that a `-word` search would exclude, if Enter is pressed before the server answers. Normal mail and normal saves are not affected. (#703)
+- Inbound email: for a `200` answer that is not the webhook's JSON, the relay example answers 503, so the reply is delivered again only if your provider retries 503 answers. The reference adapter reports it as a temporary failure (exit 75), which its Postfix pipe set-up retries; the Dovecot rule keeps the message in the mailbox and doesn't retry. If a plugin prints text after the reply is saved, a redelivery posts the reply twice; delete the copy. The webhook doesn't yet detect a repeated delivery. (#705)
 
 ### Security
 
