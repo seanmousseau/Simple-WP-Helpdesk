@@ -128,7 +128,7 @@ If your PR touches any of these, update the corresponding internal doc:
 | PHPUnit | `make phpunit` | `tests/Unit/`; WP-Mock for WP stubs |
 | Coverage | `make coverage` | Clover XML; requires pcov or xdebug |
 | Semgrep | `make semgrep` / MCP `semgrep_scan` | SAST; also CI via `.github/workflows/semgrep.yml` |
-| PR-Agent | automatic on PRs; comment `/review`, `/improve`, `/ask …` | Self-hosted AI review (`.github/workflows/pr-agent.yml`, settings `.pr_agent.toml`), trialled next to CodeRabbit. OpenAI `gpt-6.1-sol` (a second model family next to `@claude`); repo secret `OPENAI_KEY` |
+| PR-Agent | automatic on non-draft PRs from this repo (not forks or bots); owners, members and collaborators can comment `/review`, `/improve`, `/ask …`, `/describe` | Self-hosted AI review (`.github/workflows/pr-agent.yml`, settings `.pr_agent.toml`), trialled next to CodeRabbit. Comment commands only work once the workflow is on `main`. OpenAI `gpt-6.1-sol` (a second model family next to `@claude`); repo secret `OPENAI_KEY` |
 
 ### LSP (Language Intelligence)
 

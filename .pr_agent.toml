@@ -15,6 +15,11 @@ glob = [
     'simple-wp-helpdesk/languages/*.pot',
 ]
 
+[config]
+# PR-Agent defaults to AGENTS.md, which this repo does not have. CLAUDE.md holds the hot invariants and
+# PR-time gates the instructions below refer to. PR-Agent reads it from the default branch (main).
+repo_context_files = ["CLAUDE.md"]
+
 [pr_reviewer]
 num_max_findings = 6
 extra_instructions = """
