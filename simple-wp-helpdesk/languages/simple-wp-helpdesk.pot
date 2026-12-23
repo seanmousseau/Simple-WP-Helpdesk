@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Sean Mousseau
-# This file is distributed under the same license as the Simple WP Helpdesk plugin.
+# This file is distributed under the AGPL-3.0-or-later.
 msgid ""
 msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
@@ -8,8 +8,8 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-21T06:57:33+00:00\n"
-"Project-Id-Version: Simple WP Helpdesk 4.2.3\n"
+"POT-Creation-Date: 2026-12-23T00:01:57+00:00\n"
+"Project-Id-Version: Simple WP Helpdesk 4.3.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/simple-wp-helpdesk\n"
 "X-Domain: simple-wp-helpdesk\n"
 "X-Generator: WP-CLI 3.0.1\n"
@@ -44,7 +44,7 @@ msgid "Docs"
 msgstr ""
 
 #: admin/class-reporting-ui.php:22
-#: admin/class-reporting-ui.php:150
+#: admin/class-reporting-ui.php:147
 msgid "Helpdesk Reports"
 msgstr ""
 
@@ -52,167 +52,167 @@ msgstr ""
 msgid "Reports"
 msgstr ""
 
-#: admin/class-reporting-ui.php:82
+#: admin/class-reporting-ui.php:79
 msgid "Opened"
 msgstr ""
 
-#: admin/class-reporting-ui.php:83
+#: admin/class-reporting-ui.php:80
 msgid "Open"
 msgstr ""
 
-#: admin/class-reporting-ui.php:84
+#: admin/class-reporting-ui.php:81
 msgid " — better"
 msgstr ""
 
-#: admin/class-reporting-ui.php:85
+#: admin/class-reporting-ui.php:82
 msgid " — worse"
 msgstr ""
 
-#: admin/class-reporting-ui.php:86
+#: admin/class-reporting-ui.php:83
 msgid " — no change"
 msgstr ""
 
-#: admin/class-reporting-ui.php:87
+#: admin/class-reporting-ui.php:84
 msgid "Closed"
 msgstr ""
 
-#: admin/class-reporting-ui.php:88
+#: admin/class-reporting-ui.php:85
 msgid "Could not load report data."
 msgstr ""
 
-#: admin/class-reporting-ui.php:89
+#: admin/class-reporting-ui.php:86
 msgid "Request failed."
 msgstr ""
 
-#: admin/class-reporting-ui.php:90
+#: admin/class-reporting-ui.php:87
 msgid "Server error"
 msgstr ""
 
 #. translators: %s: average CSAT rating out of 5, e.g. 4.3
-#: admin/class-reporting-ui.php:92
+#: admin/class-reporting-ui.php:89
 #, php-format
 msgid "%s / 5"
 msgstr ""
 
 #. translators: %d: number of CSAT ratings (singular form)
 #. translators: %d: number of CSAT ratings (plural form)
-#: admin/class-reporting-ui.php:94
-#: admin/class-reporting-ui.php:96
+#: admin/class-reporting-ui.php:91
+#: admin/class-reporting-ui.php:93
 #, php-format
 msgid "%d rating"
 msgid_plural "%d ratings"
 msgstr[0] ""
 msgstr[1] ""
 
-#: admin/class-reporting-ui.php:97
+#: admin/class-reporting-ui.php:94
 msgid "No ratings yet"
 msgstr ""
 
-#: admin/class-reporting-ui.php:145
+#: admin/class-reporting-ui.php:142
 #: admin/class-reporting.php:28
 #: admin/class-settings.php:1381
-#: simple-wp-helpdesk.php:281
+#: simple-wp-helpdesk.php:284
 msgid "Permission denied."
 msgstr ""
 
-#: admin/class-reporting-ui.php:149
+#: admin/class-reporting-ui.php:146
 msgid "Skip to report content"
 msgstr ""
 
-#: admin/class-reporting-ui.php:152
+#: admin/class-reporting-ui.php:149
 msgid "Reporting time range"
 msgstr ""
 
-#: admin/class-reporting-ui.php:154
+#: admin/class-reporting-ui.php:151
 msgid "7d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:155
+#: admin/class-reporting-ui.php:152
 msgid "30d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:156
+#: admin/class-reporting-ui.php:153
 msgid "90d"
 msgstr ""
 
-#: admin/class-reporting-ui.php:157
+#: admin/class-reporting-ui.php:154
 msgid "YTD"
 msgstr ""
 
-#: admin/class-reporting-ui.php:158
+#: admin/class-reporting-ui.php:155
 msgid "Custom"
 msgstr ""
 
-#: admin/class-reporting-ui.php:161
+#: admin/class-reporting-ui.php:158
 msgid "From"
 msgstr ""
 
-#: admin/class-reporting-ui.php:164
+#: admin/class-reporting-ui.php:161
 msgid "To"
 msgstr ""
 
-#: admin/class-reporting-ui.php:167
+#: admin/class-reporting-ui.php:164
 msgid "Apply"
 msgstr ""
 
-#: admin/class-reporting-ui.php:170
+#: admin/class-reporting-ui.php:167
 msgid "Period:"
 msgstr ""
 
-#: admin/class-reporting-ui.php:172
+#: admin/class-reporting-ui.php:169
 msgid "vs prior:"
 msgstr ""
 
-#: admin/class-reporting-ui.php:176
+#: admin/class-reporting-ui.php:173
 msgid "Key performance indicators"
 msgstr ""
 
-#: admin/class-reporting-ui.php:178
+#: admin/class-reporting-ui.php:175
 msgid "View all tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:182
+#: admin/class-reporting-ui.php:179
 msgid "Total Tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:184
+#: admin/class-reporting-ui.php:181
 msgid "View open tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:188
+#: admin/class-reporting-ui.php:185
 msgid "Open Tickets"
 msgstr ""
 
-#: admin/class-reporting-ui.php:194
+#: admin/class-reporting-ui.php:191
 msgid "Avg. Resolution"
 msgstr ""
 
-#: admin/class-reporting-ui.php:200
+#: admin/class-reporting-ui.php:197
 msgid "Avg. First Response"
 msgstr ""
 
-#: admin/class-reporting-ui.php:211
+#: admin/class-reporting-ui.php:208
 msgid "Satisfaction (CSAT)"
 msgstr ""
 
-#: admin/class-reporting-ui.php:218
+#: admin/class-reporting-ui.php:215
 msgid "Tickets by Status"
 msgstr ""
 
-#: admin/class-reporting-ui.php:225
-#: admin/class-reporting-ui.php:234
+#: admin/class-reporting-ui.php:222
+#: admin/class-reporting-ui.php:231
 msgid "No ticket data yet."
 msgstr ""
 
-#: admin/class-reporting-ui.php:229
+#: admin/class-reporting-ui.php:226
 msgid "Weekly Trend"
 msgstr ""
 
-#: admin/class-reporting-ui.php:238
+#: admin/class-reporting-ui.php:235
 msgid "Avg. Resolution Time"
 msgstr ""
 
-#: admin/class-reporting-ui.php:245
+#: admin/class-reporting-ui.php:242
 msgid "First Response Time"
 msgstr ""
 
@@ -604,7 +604,7 @@ msgstr ""
 
 #: admin/class-settings.php:725
 #: admin/class-ticket-list.php:110
-#: includes/class-installer.php:760
+#: includes/class-installer.php:757
 msgid "Category"
 msgstr ""
 
@@ -1073,7 +1073,7 @@ msgid "Pre-written reply templates. Select one in the ticket editor to insert it
 msgstr ""
 
 #: admin/class-settings.php:1170
-#: simple-wp-helpdesk.php:211
+#: simple-wp-helpdesk.php:214
 msgid "Canned responses"
 msgstr ""
 
@@ -1404,7 +1404,7 @@ msgstr ""
 #: assets/dist/admin-inbox.js:5
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/BulkBar.jsx:113
-#: assets/src/admin-inbox/components/CommandPalette.jsx:267
+#: assets/src/admin-inbox/components/CommandPalette.jsx:299
 msgid "Close"
 msgstr ""
 
@@ -1605,7 +1605,7 @@ msgid "Conversation & Reply"
 msgstr ""
 
 #: admin/class-ticket-editor.php:274
-#: includes/class-installer.php:722
+#: includes/class-installer.php:719
 #: assets/dist/admin-inbox.js:9
 #: assets/src/admin-inbox/components/TicketDrawer.jsx:150
 msgid "Ticket"
@@ -1645,8 +1645,8 @@ msgstr ""
 #: admin/class-ticket-editor.php:300
 #: admin/class-ticket-list.php:109
 #: includes/insert-helpdesk-reply.php:159
-#: includes/insert-helpdesk-reply.php:421
-#: src/Rest/TicketController.php:548
+#: includes/insert-helpdesk-reply.php:411
+#: src/Rest/TicketController.php:551
 msgid "Client"
 msgstr ""
 
@@ -1808,12 +1808,13 @@ msgid "Save Note"
 msgstr ""
 
 #: admin/class-ticket-editor.php:849
-#: frontend/class-portal.php:335
-#: frontend/class-portal.php:352
-#: frontend/class-portal.php:398
+#: frontend/class-portal.php:399
 #: frontend/class-portal.php:416
-#: frontend/class-portal.php:818
-#: includes/insert-helpdesk-reply.php:264
+#: frontend/class-portal.php:462
+#: frontend/class-portal.php:480
+#: frontend/class-portal.php:882
+#: includes/class-email.php:367
+#: includes/insert-helpdesk-reply.php:254
 msgid "Attached file(s)"
 msgstr ""
 
@@ -1902,7 +1903,7 @@ msgid "All Statuses"
 msgstr ""
 
 #: admin/class-ticket-list.php:505
-#: includes/class-installer.php:761
+#: includes/class-installer.php:758
 msgid "All Categories"
 msgstr ""
 
@@ -2387,178 +2388,178 @@ msgstr ""
 msgid "You have not copied the secret yet. Close anyway?"
 msgstr ""
 
-#: frontend/class-portal.php:263
-#: frontend/class-portal.php:782
-#: frontend/class-portal.php:932
-#: frontend/class-portal.php:1029
-#: frontend/class-portal.php:1127
+#: frontend/class-portal.php:327
+#: frontend/class-portal.php:846
+#: frontend/class-portal.php:996
+#: frontend/class-portal.php:1093
+#: frontend/class-portal.php:1191
 #: frontend/class-shortcode.php:163
 #: frontend/class-shortcode.php:296
 msgid "Please wait a moment before submitting again."
 msgstr ""
 
-#: frontend/class-portal.php:276
-#: frontend/class-portal.php:958
+#: frontend/class-portal.php:340
+#: frontend/class-portal.php:1022
 msgid "TICKET CLOSED BY CLIENT"
 msgstr ""
 
 #. translators: %d: the star rating the client gave, 1 to 5
-#: frontend/class-portal.php:290
-#: frontend/class-portal.php:471
+#: frontend/class-portal.php:354
+#: frontend/class-portal.php:535
 #: frontend/templates/portal-v2/closed.php:26
 #, php-format
 msgid "Your rating: %d of 5"
 msgstr ""
 
-#: frontend/class-portal.php:295
-#: frontend/class-portal.php:476
+#: frontend/class-portal.php:359
+#: frontend/class-portal.php:540
 msgid "Customer satisfaction rating"
 msgstr ""
 
-#: frontend/class-portal.php:295
-#: frontend/class-portal.php:476
-#: includes/class-ticket.php:1794
+#: frontend/class-portal.php:359
+#: frontend/class-portal.php:540
+#: includes/class-ticket.php:1859
 msgid "Your rating could not be saved. Please try again."
 msgstr ""
 
 #. translators: %d: star rating value
-#: frontend/class-portal.php:300
-#: frontend/class-portal.php:481
+#: frontend/class-portal.php:364
+#: frontend/class-portal.php:545
 #, php-format
 msgid "%d star"
 msgstr ""
 
-#: frontend/class-portal.php:315
-#: frontend/class-portal.php:333
-#: frontend/class-portal.php:335
+#: frontend/class-portal.php:379
+#: frontend/class-portal.php:397
+#: frontend/class-portal.php:399
 msgid "TICKET RE-OPENED:"
 msgstr ""
 
-#: frontend/class-portal.php:319
-#: frontend/class-portal.php:387
-#: frontend/class-portal.php:805
+#: frontend/class-portal.php:383
+#: frontend/class-portal.php:451
+#: frontend/class-portal.php:869
 msgid "Your reply is too long. The limit is 64 KB."
 msgstr ""
 
-#: frontend/class-portal.php:337
-#: frontend/class-portal.php:1056
+#: frontend/class-portal.php:401
+#: frontend/class-portal.php:1120
 msgid "TICKET RE-OPENED BY CLIENT"
 msgstr ""
 
-#: frontend/class-portal.php:367
+#: frontend/class-portal.php:431
 msgid "Your ticket was re-opened, but your message could not be saved. Please send it again as a reply."
 msgstr ""
 
-#: frontend/class-portal.php:380
-#: frontend/class-portal.php:789
+#: frontend/class-portal.php:444
+#: frontend/class-portal.php:853
 msgid "This ticket is closed. Reopen it to send a reply."
 msgstr ""
 
-#: frontend/class-portal.php:429
-#: frontend/class-portal.php:857
+#: frontend/class-portal.php:493
+#: frontend/class-portal.php:921
 msgid "Your reply could not be saved. Please try again."
 msgstr ""
 
-#: frontend/class-portal.php:438
-#: frontend/class-portal.php:794
+#: frontend/class-portal.php:502
+#: frontend/class-portal.php:858
 msgid "Please type a message or attach a file."
 msgstr ""
 
-#: frontend/class-portal.php:444
+#: frontend/class-portal.php:508
 msgid "This page is out of date, so nothing was sent. Please reload it and try again."
 msgstr ""
 
-#: frontend/class-portal.php:544
+#: frontend/class-portal.php:608
 msgid "My Open Tickets"
 msgstr ""
 
-#: frontend/class-portal.php:551
+#: frontend/class-portal.php:615
 msgid "No open tickets"
 msgstr ""
 
-#: frontend/class-portal.php:552
+#: frontend/class-portal.php:616
 msgid "Submit a ticket to get started."
 msgstr ""
 
-#: frontend/class-portal.php:555
+#: frontend/class-portal.php:619
 msgid "My open tickets"
 msgstr ""
 
 #. translators: %s: ticket subject
-#: frontend/class-portal.php:581
+#: frontend/class-portal.php:645
 #, php-format
 msgid "View ticket: %s"
 msgstr ""
 
-#: frontend/class-portal.php:581
+#: frontend/class-portal.php:645
 msgid "View"
 msgstr ""
 
-#: frontend/class-portal.php:583
+#: frontend/class-portal.php:647
 msgid "Link unavailable"
 msgstr ""
 
-#: frontend/class-portal.php:719
+#: frontend/class-portal.php:783
 msgid "Back to your ticket"
 msgstr ""
 
-#: frontend/class-portal.php:760
-#: frontend/class-portal.php:916
-#: frontend/class-portal.php:1013
-#: frontend/class-portal.php:1103
-#: frontend/class-portal.php:1110
+#: frontend/class-portal.php:824
+#: frontend/class-portal.php:980
+#: frontend/class-portal.php:1077
+#: frontend/class-portal.php:1167
+#: frontend/class-portal.php:1174
 #: includes/class-ticket.php:619
 msgid "Invalid request."
 msgstr ""
 
-#: frontend/class-portal.php:764
-#: frontend/class-portal.php:921
-#: frontend/class-portal.php:1018
+#: frontend/class-portal.php:828
+#: frontend/class-portal.php:985
+#: frontend/class-portal.php:1082
 msgid "This link has expired. Please request a new link."
 msgstr ""
 
 #. translators: %s: which files were refused and why
-#: frontend/class-portal.php:864
+#: frontend/class-portal.php:928
 #, php-format
 msgid "Your reply was sent. %s"
 msgstr ""
 
-#: frontend/class-portal.php:886
+#: frontend/class-portal.php:950
 msgid "Reply sent."
 msgstr ""
 
-#: frontend/class-portal.php:943
+#: frontend/class-portal.php:1007
 msgid "This ticket is already closed."
 msgstr ""
 
-#: frontend/class-portal.php:983
+#: frontend/class-portal.php:1047
 msgid "Ticket closed."
 msgstr ""
 
-#: frontend/class-portal.php:1040
+#: frontend/class-portal.php:1104
 msgid "This ticket is not closed."
 msgstr ""
 
-#: frontend/class-portal.php:1080
+#: frontend/class-portal.php:1144
 msgid "Ticket re-opened."
 msgstr ""
 
-#: frontend/class-portal.php:1189
+#: frontend/class-portal.php:1253
 msgid "Enter your email address to receive links to your open tickets."
 msgstr ""
 
-#: frontend/class-portal.php:1193
+#: frontend/class-portal.php:1257
 #: frontend/class-shortcode.php:468
 msgid "Your Email Address:"
 msgstr ""
 
-#: frontend/class-portal.php:1197
+#: frontend/class-portal.php:1261
 #: frontend/class-shortcode.php:423
 #: frontend/class-shortcode.php:472
 msgid "Leave this empty"
 msgstr ""
 
-#: frontend/class-portal.php:1200
+#: frontend/class-portal.php:1264
 #: frontend/class-shortcode.php:475
 msgid "Send My Ticket Links"
 msgstr ""
@@ -2605,7 +2606,7 @@ msgstr ""
 
 #. translators: 1: number of skipped files, 2: upload size limit in MB
 #: frontend/class-shortcode.php:273
-#: includes/class-ticket.php:968
+#: includes/class-ticket.php:1002
 #, php-format
 msgid "%1$d file was not uploaded because it exceeds the %2$dMB size limit."
 msgid_plural "%1$d files were not uploaded because they exceed the %2$dMB size limit."
@@ -2761,104 +2762,152 @@ msgstr ""
 msgid "You received this email because a helpdesk ticket was submitted at %s."
 msgstr ""
 
-#: includes/class-email.php:242
+#: includes/class-email.php:244
 msgid "Inbound email is not configured. Set a Webhook Secret in Simple WP Helpdesk settings."
 msgstr ""
 
-#: includes/class-email.php:250
+#: includes/class-email.php:252
 msgid "Unauthorized."
 msgstr ""
 
+#: includes/class-email.php:262
+msgid "The email is larger than this server accepts (post_max_size). Ask the site administrator to raise the limit."
+msgstr ""
+
 #. translators: %s: size in bytes of the original email body
-#: includes/class-email.php:349
+#: includes/class-email.php:385
 #, php-format
 msgid "[Message shortened: the original was %s bytes, and only the first part is shown.]"
 msgstr ""
 
-#: includes/class-installer.php:577
+#: includes/class-email.php:621
+msgid "the file type is not allowed"
+msgstr ""
+
+#. translators: %s: size limit in megabytes
+#: includes/class-email.php:623
+#, php-format
+msgid "the file is larger than %s MB"
+msgstr ""
+
+#. translators: %d: most files accepted in one email
+#: includes/class-email.php:625
+#, php-format
+msgid "more than %d files were attached"
+msgstr ""
+
+#: includes/class-email.php:626
+msgid "the file could not be read"
+msgstr ""
+
+#: includes/class-email.php:627
+msgid "the file could not be saved"
+msgstr ""
+
+#: includes/class-email.php:629
+msgid "[Some attached files were not added to this reply:]"
+msgstr ""
+
+#: includes/class-email.php:631
+msgid "(unnamed file)"
+msgstr ""
+
+#. translators: 1: file name, 2: why it was not added
+#: includes/class-email.php:633
+#, php-format
+msgid "- %1$s: %2$s"
+msgstr ""
+
+#. translators: %d: number of further files that were not added
+#: includes/class-email.php:637
+#, php-format
+msgid "- and %d more"
+msgstr ""
+
+#: includes/class-installer.php:574
 msgid "A database error stopped the deletion of the helpdesk data. Some tickets or files may be left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:664
+#: includes/class-installer.php:661
 msgid "A database error stopped the deletion of the webhook data. The tickets are deleted, but some files are left in the uploads folder, and some webhook settings or delivery records are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:665
+#: includes/class-installer.php:662
 msgid "A database error stopped the deletion of the webhook data. The tickets and files are deleted, but some webhook settings or delivery records are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:684
+#: includes/class-installer.php:681
 msgid "A database error stopped the deletion of the helpdesk settings. The tickets are deleted, but some files are left in the uploads folder, and some settings are left. The plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:685
+#: includes/class-installer.php:682
 msgid "A database error stopped the deletion of the helpdesk settings. The tickets and files are deleted, but some settings are left, and the plugin was not removed. To try again, activate the plugin, deactivate it, and delete it once more. Check the PHP error log if it keeps happening."
 msgstr ""
 
-#: includes/class-installer.php:721
-#: includes/class-installer.php:725
-#: includes/class-installer.php:730
+#: includes/class-installer.php:718
+#: includes/class-installer.php:722
+#: includes/class-installer.php:727
 #: assets/dist/admin-inbox.js:1
 #: assets/dist/admin-inbox.js:10
-#: assets/src/admin-inbox/components/CommandPalette.jsx:302
+#: assets/src/admin-inbox/components/CommandPalette.jsx:334
 #: assets/src/admin-inbox/components/TopBar.jsx:6
 msgid "Tickets"
 msgstr ""
 
-#: includes/class-installer.php:723
+#: includes/class-installer.php:720
 msgid "Add New Ticket"
 msgstr ""
 
-#: includes/class-installer.php:724
+#: includes/class-installer.php:721
 msgid "Edit Ticket"
 msgstr ""
 
-#: includes/class-installer.php:726
+#: includes/class-installer.php:723
 msgid "View Ticket"
 msgstr ""
 
-#: includes/class-installer.php:727
+#: includes/class-installer.php:724
 msgid "Search Tickets"
 msgstr ""
 
-#: includes/class-installer.php:728
+#: includes/class-installer.php:725
 msgid "No tickets found."
 msgstr ""
 
-#: includes/class-installer.php:729
+#: includes/class-installer.php:726
 msgid "No tickets found in Trash."
 msgstr ""
 
-#: includes/class-installer.php:759
-#: includes/class-installer.php:769
+#: includes/class-installer.php:756
+#: includes/class-installer.php:766
 msgid "Categories"
 msgstr ""
 
-#: includes/class-installer.php:762
+#: includes/class-installer.php:759
 msgid "Edit Category"
 msgstr ""
 
-#: includes/class-installer.php:763
+#: includes/class-installer.php:760
 msgid "View Category"
 msgstr ""
 
-#: includes/class-installer.php:764
+#: includes/class-installer.php:761
 msgid "Update Category"
 msgstr ""
 
-#: includes/class-installer.php:765
+#: includes/class-installer.php:762
 msgid "Add New Category"
 msgstr ""
 
-#: includes/class-installer.php:766
+#: includes/class-installer.php:763
 msgid "New Category Name"
 msgstr ""
 
-#: includes/class-installer.php:767
+#: includes/class-installer.php:764
 msgid "Search Categories"
 msgstr ""
 
-#: includes/class-installer.php:768
+#: includes/class-installer.php:765
 msgid "No categories found."
 msgstr ""
 
@@ -2882,7 +2931,7 @@ msgid "This link has expired."
 msgstr ""
 
 #. translators: 1: number of skipped files, 2: maximum number of files per message
-#: includes/class-ticket.php:976
+#: includes/class-ticket.php:1010
 #, php-format
 msgid "%1$d file was not uploaded because the limit is %2$d files per message."
 msgid_plural "%1$d files were not uploaded because the limit is %2$d files per message."
@@ -2890,22 +2939,23 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of refused files
-#: includes/class-ticket.php:984
+#: includes/class-ticket.php:1018
 #, php-format
 msgid "%d file could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgid_plural "%d files could not be uploaded. Allowed types: JPG, PNG, GIF, PDF, DOC, DOCX, TXT."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-ticket.php:1786
+#: includes/class-ticket.php:1848
+#: includes/class-ticket.php:1853
 msgid "Ticket is not closed."
 msgstr ""
 
-#: includes/class-ticket.php:1791
+#: includes/class-ticket.php:1856
 msgid "Please try again in a moment."
 msgstr ""
 
-#: includes/class-ticket.php:1799
+#: includes/class-ticket.php:1864
 msgid "This ticket has already been rated."
 msgstr ""
 
@@ -2985,7 +3035,7 @@ msgstr ""
 msgid "This is a test message sent from Simple WP Helpdesk settings to verify email delivery."
 msgstr ""
 
-#: includes/helpers.php:1409
+#: includes/helpers.php:1501
 msgid "This reply is too long. The limit is 64 KB (65,535 bytes), and non-Latin text uses more than one byte per character."
 msgstr ""
 
@@ -2998,8 +3048,8 @@ msgstr ""
 #: includes/ticket-update-fields.php:89
 #: src/Rest/V1/RepliesController.php:142
 #: src/Rest/V1/RepliesController.php:268
-#: src/Rest/V1/TicketsController.php:316
-#: src/Rest/V1/TicketsController.php:433
+#: src/Rest/V1/TicketsController.php:317
+#: src/Rest/V1/TicketsController.php:434
 msgid "Ticket not found."
 msgstr ""
 
@@ -3007,20 +3057,20 @@ msgstr ""
 msgid "Staff"
 msgstr ""
 
-#: includes/insert-helpdesk-reply.php:256
+#: includes/insert-helpdesk-reply.php:246
 msgid "Reply body or at least one attachment is required."
 msgstr ""
 
-#: includes/insert-helpdesk-reply.php:288
+#: includes/insert-helpdesk-reply.php:278
 #: src/Rest/V1/RepliesController.php:324
 msgid "Failed to insert reply."
 msgstr ""
 
-#: includes/insert-helpdesk-reply.php:298
+#: includes/insert-helpdesk-reply.php:288
 msgid "Failed to save the internal note."
 msgstr ""
 
-#: includes/insert-helpdesk-reply.php:316
+#: includes/insert-helpdesk-reply.php:306
 msgid "Failed to save the attached files."
 msgstr ""
 
@@ -3068,179 +3118,179 @@ msgstr ""
 msgid "Requester email must be a valid email address."
 msgstr ""
 
-#: simple-wp-helpdesk.php:204
+#: simple-wp-helpdesk.php:207
 msgid "Tickets as Custom Post Types"
 msgstr ""
 
-#: simple-wp-helpdesk.php:204
+#: simple-wp-helpdesk.php:207
 msgid "all data lives in standard WP tables; no schema migrations or DB cleanup needed on uninstall"
 msgstr ""
 
 #. translators: %s: [submit_ticket] shortcode name wrapped in <code> tags
-#: simple-wp-helpdesk.php:206
+#: simple-wp-helpdesk.php:209
 msgid "Frontend submission form"
 msgstr ""
 
-#: simple-wp-helpdesk.php:206
+#: simple-wp-helpdesk.php:209
 #, php-format
 msgid "%s shortcode with configurable priority, status, and lookup form visibility"
 msgstr ""
 
-#: simple-wp-helpdesk.php:207
+#: simple-wp-helpdesk.php:210
 msgid "Secure token-based client portal"
 msgstr ""
 
-#: simple-wp-helpdesk.php:207
+#: simple-wp-helpdesk.php:210
 msgid "clients view conversation history, reply, upload attachments, and close or reopen their ticket"
 msgstr ""
 
-#: simple-wp-helpdesk.php:208
+#: simple-wp-helpdesk.php:211
 msgid "My Tickets dashboard"
 msgstr ""
 
-#: simple-wp-helpdesk.php:208
+#: simple-wp-helpdesk.php:211
 msgid "portal without a token shows a ticket table for logged-in users or the lookup form for guests"
 msgstr ""
 
 #. translators: %s: [helpdesk_portal] shortcode name wrapped in <code> tags
-#: simple-wp-helpdesk.php:210
+#: simple-wp-helpdesk.php:213
 msgid "Standalone portal shortcode"
 msgstr ""
 
-#: simple-wp-helpdesk.php:210
+#: simple-wp-helpdesk.php:213
 #, php-format
 msgid "optional %s for a dedicated support hub page"
 msgstr ""
 
-#: simple-wp-helpdesk.php:211
+#: simple-wp-helpdesk.php:214
 msgid "save reply templates in Settings and insert them from within the ticket editor"
 msgstr ""
 
 #. translators: %s: {if key}…{endif key} template conditional syntax wrapped in <code> tags
-#: simple-wp-helpdesk.php:213
+#: simple-wp-helpdesk.php:216
 msgid "14 customizable email templates"
 msgstr ""
 
-#: simple-wp-helpdesk.php:213
+#: simple-wp-helpdesk.php:216
 #, php-format
 msgid "HTML and plain-text, with dynamic placeholders and %s conditional blocks"
 msgstr ""
 
-#: simple-wp-helpdesk.php:214
+#: simple-wp-helpdesk.php:217
 msgid "Multi-file uploads"
 msgstr ""
 
-#: simple-wp-helpdesk.php:214
+#: simple-wp-helpdesk.php:217
 msgid "XHR progress bar on submission, configurable size/count limits, files served via a secure proxy endpoint"
 msgstr ""
 
-#: simple-wp-helpdesk.php:215
+#: simple-wp-helpdesk.php:218
 msgid "Technician role"
 msgstr ""
 
-#: simple-wp-helpdesk.php:215
+#: simple-wp-helpdesk.php:218
 msgid "optional restriction so technicians only see tickets assigned to them"
 msgstr ""
 
-#: simple-wp-helpdesk.php:216
+#: simple-wp-helpdesk.php:219
 msgid "Bulk status changes"
 msgstr ""
 
-#: simple-wp-helpdesk.php:216
+#: simple-wp-helpdesk.php:219
 msgid "update multiple tickets at once directly from the ticket list"
 msgstr ""
 
-#: simple-wp-helpdesk.php:217
+#: simple-wp-helpdesk.php:220
 msgid "CSAT satisfaction prompt"
 msgstr ""
 
-#: simple-wp-helpdesk.php:217
+#: simple-wp-helpdesk.php:220
 msgid "1&#x2013;5 star rating shown to clients after closing a ticket, stored as post meta"
 msgstr ""
 
-#: simple-wp-helpdesk.php:218
+#: simple-wp-helpdesk.php:221
 msgid "Background automation"
 msgstr ""
 
-#: simple-wp-helpdesk.php:218
+#: simple-wp-helpdesk.php:221
 msgid "auto-close resolved tickets and scheduled data retention with cron locking"
 msgstr ""
 
-#: simple-wp-helpdesk.php:219
+#: simple-wp-helpdesk.php:222
 msgid "Anti-spam"
 msgstr ""
 
-#: simple-wp-helpdesk.php:219
+#: simple-wp-helpdesk.php:222
 msgid "honeypot (zero config), Google reCAPTCHA v2/Enterprise, and Cloudflare Turnstile on all public forms"
 msgstr ""
 
 #. translators: %s: wp_options WordPress table name wrapped in <code> tags
-#: simple-wp-helpdesk.php:221
+#: simple-wp-helpdesk.php:224
 msgid "CDN/proxy-aware rate limiting"
 msgstr ""
 
-#: simple-wp-helpdesk.php:221
+#: simple-wp-helpdesk.php:224
 #, php-format
 msgid "persistent via %s, survives cache flushes"
 msgstr ""
 
-#: simple-wp-helpdesk.php:222
+#: simple-wp-helpdesk.php:225
 msgid "Token expiration"
 msgstr ""
 
-#: simple-wp-helpdesk.php:222
+#: simple-wp-helpdesk.php:225
 msgid "configurable TTL with auto-rotation for portal links"
 msgstr ""
 
-#: simple-wp-helpdesk.php:223
+#: simple-wp-helpdesk.php:226
 msgid "Tabbed settings panel"
 msgstr ""
 
-#: simple-wp-helpdesk.php:223
+#: simple-wp-helpdesk.php:226
 msgid "8 tabs: General, Assignment &amp; Routing, Email Templates, Messages, Anti-Spam, Canned Responses, Templates, Tools"
 msgstr ""
 
-#: simple-wp-helpdesk.php:224
+#: simple-wp-helpdesk.php:227
 msgid "GDPR tools"
 msgstr ""
 
-#: simple-wp-helpdesk.php:224
+#: simple-wp-helpdesk.php:227
 msgid "per-email data purge, retention policies, and thorough uninstall cleanup"
 msgstr ""
 
-#: simple-wp-helpdesk.php:225
+#: simple-wp-helpdesk.php:228
 msgid "Internationalization"
 msgstr ""
 
-#: simple-wp-helpdesk.php:225
+#: simple-wp-helpdesk.php:228
 msgid "i18n ready with full text-domain support"
 msgstr ""
 
-#: simple-wp-helpdesk.php:226
+#: simple-wp-helpdesk.php:229
 msgid "GitHub auto-updater"
 msgstr ""
 
-#: simple-wp-helpdesk.php:226
+#: simple-wp-helpdesk.php:229
 msgid "new releases delivered directly to the WordPress dashboard via plugin-update-checker"
 msgstr ""
 
-#: simple-wp-helpdesk.php:228
+#: simple-wp-helpdesk.php:231
 msgid "Simple WP Helpdesk is a full-featured helpdesk and ticketing system built entirely on WordPress core data structures. No custom database tables, no external services, no subscriptions — your data stays on your server."
 msgstr ""
 
-#: simple-wp-helpdesk.php:229
+#: simple-wp-helpdesk.php:232
 msgid "Key Features:"
 msgstr ""
 
-#: simple-wp-helpdesk.php:288
+#: simple-wp-helpdesk.php:291
 msgid "Invalid ticket IDs."
 msgstr ""
 
-#: simple-wp-helpdesk.php:291
+#: simple-wp-helpdesk.php:294
 msgid "Merge failed. Check that both tickets exist, then try again. Running the merge again finishes any part that was left."
 msgstr ""
 
-#: simple-wp-helpdesk.php:293
+#: simple-wp-helpdesk.php:296
 msgid "Tickets merged successfully."
 msgstr ""
 
@@ -3649,44 +3699,44 @@ msgstr ""
 msgid "Rate limit exceeded. Try again later."
 msgstr ""
 
-#: src/Rest/BulkController.php:173
+#: src/Rest/BulkController.php:176
 #: assets/dist/admin-inbox.js:5
 #: assets/src/admin-inbox/util/bulk-action.js:23
 msgid "The ticket could not be updated because of a database error. Try again."
 msgstr ""
 
-#: src/Rest/BulkController.php:263
+#: src/Rest/BulkController.php:266
 msgid "The ticket could not be updated."
 msgstr ""
 
-#: src/Rest/TicketController.php:250
-#: src/Rest/TicketController.php:363
-#: src/Rest/V1/TicketsController.php:476
+#: src/Rest/TicketController.php:251
+#: src/Rest/TicketController.php:366
+#: src/Rest/V1/TicketsController.php:479
 msgid "The ticket could not be updated. Please try again."
 msgstr ""
 
-#: src/Rest/TicketController.php:276
-#: src/Rest/V1/TicketsController.php:452
+#: src/Rest/TicketController.php:277
+#: src/Rest/V1/TicketsController.php:453
 msgid "The ticket could not be read. Please try again."
 msgstr ""
 
-#: src/Rest/TicketController.php:337
+#: src/Rest/TicketController.php:338
 msgid "One of the changes is not allowed, so nothing was saved."
 msgstr ""
 
-#: src/Rest/TicketController.php:478
+#: src/Rest/TicketController.php:481
 msgid "Write a reply or attach a file before sending."
 msgstr ""
 
-#: src/Rest/TicketController.php:519
+#: src/Rest/TicketController.php:522
 msgid "The reply could not be saved. Please try again."
 msgstr ""
 
-#: src/Rest/TicketController.php:569
+#: src/Rest/TicketController.php:572
 msgid "The reply was saved, but the ticket could not be marked resolved. Check the Resolved status in the helpdesk settings."
 msgstr ""
 
-#: src/Rest/TicketController.php:570
+#: src/Rest/TicketController.php:573
 msgid "The ticket could not be marked resolved. Check the Resolved status in the helpdesk settings."
 msgstr ""
 
@@ -3711,35 +3761,35 @@ msgid "Reply not found after create."
 msgstr ""
 
 #: src/Rest/V1/RepliesController.php:432
-#: src/Rest/V1/TicketsController.php:667
+#: src/Rest/V1/TicketsController.php:670
 msgid "Validation failed."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:338
+#: src/Rest/V1/TicketsController.php:339
 msgid "Subject is required."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:341
+#: src/Rest/V1/TicketsController.php:342
 msgid "A valid requester_email is required."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:359
+#: src/Rest/V1/TicketsController.php:360
 msgid "Failed to create ticket."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:411
+#: src/Rest/V1/TicketsController.php:412
 msgid "Ticket not found after create."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:503
+#: src/Rest/V1/TicketsController.php:506
 msgid "Ticket not found after update."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:562
+#: src/Rest/V1/TicketsController.php:565
 msgid "expected_version must be a whole number of 1 or more."
 msgstr ""
 
-#: src/Rest/V1/TicketsController.php:574
+#: src/Rest/V1/TicketsController.php:577
 msgid "The ticket was changed by someone else. Reload it and try again."
 msgstr ""
 
@@ -3790,7 +3840,7 @@ msgstr ""
 
 #: assets/dist/admin-inbox.js:1
 #: assets/dist/admin-inbox.js:10
-#: assets/src/admin-inbox/components/CommandPalette.jsx:353
+#: assets/src/admin-inbox/components/CommandPalette.jsx:385
 #: assets/src/admin-inbox/components/LeftRail.jsx:111
 #: assets/src/admin-inbox/components/LeftRail.jsx:132
 msgid "Saved views"
@@ -3882,7 +3932,7 @@ msgstr ""
 #: assets/dist/admin-inbox.js:5
 #: assets/dist/admin-inbox.js:10
 #: assets/dist/views-settings.js:1
-#: assets/src/admin-inbox/components/CommandPalette.jsx:306
+#: assets/src/admin-inbox/components/CommandPalette.jsx:338
 #: assets/src/admin-inbox/components/TicketList.jsx:31
 #: assets/src/views-settings/ViewsSettingsPage.jsx:102
 msgid "Loading…"
@@ -3993,49 +4043,50 @@ msgid "Loading ticket…"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:209
+#: assets/src/admin-inbox/components/CommandPalette.jsx:240
+#: assets/src/admin-inbox/components/CommandPalette.jsx:241
 msgid "Command palette"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:219
+#: assets/src/admin-inbox/components/CommandPalette.jsx:251
 msgid "Type a ticket, view, or command…"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:242
+#: assets/src/admin-inbox/components/CommandPalette.jsx:274
 msgid "Results"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:256
+#: assets/src/admin-inbox/components/CommandPalette.jsx:288
 msgid "Bulk commands"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:9
-#: assets/src/admin-inbox/components/CommandPalette.jsx:269
+#: assets/src/admin-inbox/components/CommandPalette.jsx:301
 msgid "selected tickets"
 msgstr ""
 
 #. translators: %s: configured ticket status label, e.g. Resolved
 #: assets/dist/admin-inbox.js:10
-#: assets/src/admin-inbox/components/CommandPalette.jsx:282
+#: assets/src/admin-inbox/components/CommandPalette.jsx:314
 #, js-format
 msgid "Mark selected as %s"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:10
-#: assets/src/admin-inbox/components/CommandPalette.jsx:368
+#: assets/src/admin-inbox/components/CommandPalette.jsx:400
 msgid "Switch to view:"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:10
-#: assets/src/admin-inbox/components/CommandPalette.jsx:381
+#: assets/src/admin-inbox/components/CommandPalette.jsx:413
 msgid "↑↓ navigate · ↵ select · esc close"
 msgstr ""
 
 #: assets/dist/admin-inbox.js:10
-#: assets/src/admin-inbox/components/CommandPalette.jsx:389
+#: assets/src/admin-inbox/components/CommandPalette.jsx:421
 msgid "tickets selected"
 msgstr ""
 

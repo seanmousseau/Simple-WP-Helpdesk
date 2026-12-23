@@ -152,8 +152,9 @@ These are **the** authoritative description of each major functional area. Read 
 - `archive/plan_v4.2.0.md` — v4.2.0 implementation plan.
 - `archive/plan_v4.2.1.md` — v4.2.1 implementation plan.
 - `archive/plan_v4.2.2.md` — v4.2.2 implementation plan.
+- `archive/plan_v4.2.3.md` — v4.2.3 implementation plan.
 
-The active plan, `plan_v4.2.3.md`, stays in `docs/internal/` until 4.2.3 ships; then it moves to `archive/`.
+The active plan, `plan_v4.3.0.md`, stays in `docs/internal/` until 4.3.0 ships; then it moves to `archive/`.
 
 ## Update protocol
 

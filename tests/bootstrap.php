@@ -26,7 +26,7 @@ define( 'SWH_PLUGIN_URL', 'https://example.com/wp-content/plugins/simple-wp-help
 define( 'SWH_PLUGIN_FILE', SWH_PLUGIN_DIR . 'simple-wp-helpdesk.php' );
 // A content folder of its own, so the uploads-folder fallbacks can be tested on disk.
 define( 'WP_CONTENT_DIR', sys_get_temp_dir() . '/swh-wp-content-' . getmypid() );
-define( 'SWH_VERSION', '4.2.3' );
+define( 'SWH_VERSION', '4.3.0' );
 define( 'SWH_REPLY_MAX_BYTES', 65535 );
 
 WP_Mock::setUsePatchwork( false );

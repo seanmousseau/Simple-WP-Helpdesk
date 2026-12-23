@@ -8,7 +8,7 @@ starting from the next release after 1.8.
 
 ---
 
-## [Unreleased]
+## [4.3.0] — 2026-12-22 — Email attachments & fixes
 
 ### Behaviour change
 
@@ -34,7 +34,6 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 
 - Form uploads and file sideloads now share one store path and one list of accepted file types. Uploads behave as before (#383).
 - The inbox command palette shows matching tickets as you type on, then replaces them with the server's answer, and waits 80 ms (was 150 ms) before it searches. An answer that arrives late no longer replaces a newer one (#661).
-- The JS build tooling now uses `domutils` 4.1 (under `svgo` > `css-select`), clearing three Dependabot alerts. The tooling doesn't ship with the plugin, and the built files are unchanged.
 
 ### Fixed
 
@@ -56,6 +55,7 @@ Senders that post text only need no change. See [Upgrading to 4.3.0](docs/inboun
 ### Security (dev tooling)
 
 - The test gate's Semgrep moves from 1.157.0 to 1.190.0 with a regenerated hash-pinned dependency set, clearing 21 of 27 Dependabot alerts. Nothing shipped in the plugin changes (#672).
+- The JS build tooling uses `domutils` 4.1 (under `svgo` > `css-select`), clearing three more Dependabot alerts (#194, #197, #198). The tooling doesn't ship with the plugin, and the built files are unchanged.
 
 ### Internal
 
@@ -1153,7 +1153,8 @@ Theme: **Dark Mode Expansion & Accessibility Round 2.** Pure UX/a11y polish — 
 
 ---
 
-[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.3...HEAD
+[Unreleased]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.3...v4.3.0
 [4.2.3]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.2...v4.2.3
 [4.2.2]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/seanmousseau/Simple-WP-Helpdesk/compare/v4.2.0...v4.2.1

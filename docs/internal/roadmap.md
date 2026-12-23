@@ -36,11 +36,12 @@ Ideas that violate identity don't make the roadmap — they go to `parked_featur
 
 ## Now
 
-**v4.3.0 — Email attachments and fixes.** In development on `release/v4.3.0` ([milestone](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21); `plan_v4.3.0.md`).
+**v4.3.0 — Email attachments and fixes.** Ready for release ([milestone](https://github.com/seanmousseau/Simple-WP-Helpdesk/milestone/21); `plan_v4.3.0.md`; flipped to released after the tag).
 
 - Inbound email replies keep their file attachments ([#383](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/383), browser tests [#386](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/386)).
 - Ticket-save and satisfaction-rating edge cases ([#651](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/651), [#652](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/652), [#653](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/653)).
 - Reports, command palette, portal title, contrast, toast and dark-mode fixes ([#660](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/660), [#661](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/661), [#662](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/662), [#663](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/663), [#666](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/666), [#670](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/670)).
+- Inbox views list "In Progress" tickets and renamed statuses ([#678](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/678)).
 - Release-runbook and test-tooling gaps ([#664](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/664)) and the Semgrep dependency alerts ([#672](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/672)).
 
 See `release_v4.x.x_roadmap.md` for the issue list.

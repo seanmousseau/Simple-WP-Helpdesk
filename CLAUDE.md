@@ -6,7 +6,7 @@ Working-memory for AI agents on Simple WP Helpdesk. Hot invariants, dev commands
 
 Simple WP Helpdesk — a WordPress helpdesk/ticketing plugin. No custom DB tables; uses CPT (`helpdesk_ticket`), comments, post meta, and `wp_options`.
 
-- **Version:** 4.2.3 | **WP:** 6.0+ | **PHP:** 8.0+ | **Repo:** seanmousseau/Simple-WP-Helpdesk
+- **Version:** 4.3.0 | **WP:** 6.0+ | **PHP:** 8.0+ | **Repo:** seanmousseau/Simple-WP-Helpdesk
 - **Plugin lives in:** `simple-wp-helpdesk/` subdir. Repo root holds dev tooling only.
 
 ## Session start — read these every session
@@ -73,7 +73,7 @@ These are the ones that bite most often. The full numbered table is in `docs/int
 | `make test-docker` | **Required before push** — full PHP gate (lint, PHPCS, PHPStan L9, PHPUnit, each unit test file alone, Semgrep) inside Docker. Enforced by pre-push hook. |
 | `make test-integration` | wp-phpunit integration suite against an installed test DB (run `bin/install-wp-tests.sh` first). CI runs it on MySQL 8.0 and MariaDB 10.6 / 11.4. |
 | `make test-integration-docker` | Integration suite inside Docker against the compose `db` service; installs the test environment itself. |
-| `make e2e-docker` | Self-contained Playwright — spins stack, runs 95 sections, tears down. ~6 min. |
+| `make e2e-docker` | Self-contained Playwright — spins stack, runs 99 sections, tears down. Roughly 15–18 min in CI. |
 | `make e2e` | Playwright against an existing stack (`WP_MODE=docker` or SSH vars). |
 | `make js-build` | Build `simple-wp-helpdesk/assets/dist/` from `assets/src/` via `@wordpress/scripts`. |
 | `make bench` | Perf baseline against the Docker stack (`COUNT=N`, default 100). |
