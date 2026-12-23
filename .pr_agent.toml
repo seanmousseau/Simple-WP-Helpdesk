@@ -1,0 +1,38 @@
+# PR-Agent settings (https://github.com/The-PR-Agent/pr-agent), read by .github/workflows/pr-agent.yml.
+# Ported from .coderabbit.yaml; keep the two in step while both run.
+
+[ignore]
+glob = [
+    'simple-wp-helpdesk/vendor/**',
+    'vendor/**',
+    'releases/**',
+    'testing/screenshots/**',
+    'testing/scripts/__pycache__/**',
+    '*.min.js',
+    '*.min.css',
+    'composer.lock',
+    'phpunit.xml',
+    'simple-wp-helpdesk/languages/*.pot',
+]
+
+[config]
+# PR-Agent defaults to AGENTS.md, which this repo does not have. CLAUDE.md holds the hot invariants and
+# PR-time gates the instructions below refer to. PR-Agent reads it from the default branch (main).
+repo_context_files = ["CLAUDE.md"]
+
+[pr_reviewer]
+num_max_findings = 6
+extra_instructions = """
+This is Simple WP Helpdesk, a WordPress plugin. The load-bearing rules are the "Hot invariants" in CLAUDE.md; flag any change that breaks one. In particular:
+- PHP security: nonce checks (wp_verify_nonce / check_ajax_referer) on every form and AJAX handler; capability checks (manage_options for admin actions, edit_post for ticket saves); all output escaped (esc_html, esc_attr, esc_url, wp_kses_post); all input sanitized; token and sender comparisons with hash_equals(), never == or ===; file paths confined to the uploads directory; rate limiting via swh_get_client_ip(), never $_SERVER['REMOTE_ADDR']; $wpdb->prepare() around all raw SQL.
+- Conventions: functions prefixed swh_, classes SWH_; new options registered in swh_get_defaults(); mail only through swh_send_email(), never wp_mail(); webhook deliveries only through SWH\\Webhooks\\Deliveries / Transport::send(), never wp_remote_post(); replies use comment_type helpdesk_reply and internal notes (_is_internal_note) never reach the frontend; no custom DB tables; schema changes bump the version and add an upgrade path in swh_run_upgrade_routine().
+- Docs: a change to settings, hooks, REST routes, the inbound webhook, the portal or the ticket lifecycle must update the internal doc named in CLAUDE.md "PR-time gates".
+- Tests: PHPUnit with WP_Mock (no patchwork, no DB); Playwright E2E in testing/scripts uses semantic selectors.
+- Workflows: actions pinned by full SHA or digest, least-privilege permissions, secrets only via secrets.*.
+Report real defects; skip style nits that PHPCS or PHPStan would catch.
+"""
+
+[pr_code_suggestions]
+extra_instructions = """
+Follow the same rules as the review (CLAUDE.md "Hot invariants"). Prefer suggestions that fix a defect or a security gap over stylistic rewrites.
+"""

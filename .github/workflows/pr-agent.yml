@@ -1,0 +1,61 @@
+name: PR-Agent review
+
+# Self-hosted PR-Agent (https://github.com/The-PR-Agent/pr-agent) as a second automated reviewer,
+# trialled alongside CodeRabbit. Uses our own OpenAI API key (repo secret OPENAI_KEY);
+# no checkout and no PR code is run: PR-Agent reads the diff through the GitHub API.
+# Settings shared by every run live in .pr_agent.toml.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  pr_agent:
+    # Automatic runs: non-draft PRs from branches of this repo only (fork PRs get no secrets anyway).
+    # Comment commands (/review, /improve, /ask ...): only from the owner, members and collaborators,
+    # so nobody else can spend the API key by commenting on a PR.
+    if: >-
+      github.event.sender.type != 'Bot' && (
+        (github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request &&
+          # Only PR-Agent's own commands, matched at a word boundary (`/review` or `/review …`), so other
+          # slash commands such as /code-review do not start it. The trailing space appended by format()
+          # lets a bare `/review` match too.
+          (startsWith(format('{0} ', github.event.comment.body), '/review ') ||
+           startsWith(format('{0} ', github.event.comment.body), '/improve ') ||
+           startsWith(format('{0} ', github.event.comment.body), '/ask ') ||
+           startsWith(format('{0} ', github.event.comment.body), '/describe ')) &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: PR-Agent
+        # pragent/pr-agent:0.51.0-github_action, pinned by digest (see the project's SECURITY.md)
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI.KEY: ${{ secrets.OPENAI_KEY }}
+          # A non-Claude model on purpose: Claude is already on hand through @claude (claude.yml) and
+          # /code-review, so PR-Agent gives a second model family's opinion.
+          config.model: "gpt-6.1-sol"
+          config.fallback_models: '["gpt-6-luna"]'
+          github_action_config.auto_review: "true"
+          github_action_config.auto_improve: "true"
+          # /describe rewrites the PR title and body, which our PR template fills in: run it by hand only.
+          github_action_config.auto_describe: "false"
