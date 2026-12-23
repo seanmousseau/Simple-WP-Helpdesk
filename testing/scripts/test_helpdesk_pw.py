@@ -9,7 +9,7 @@ XSS escaping, rate limiting, and email trigger verification.
 
 34 original + 11 v3.0.0 + 7 v3.1.0 + 1 v3.2.0 + 1 v3.3.0 + 2 v3.4.0 + 2 v3.5.0 + 6 v3.6.0
 + 9 v4.0.0 (inbox/drawer/palette/bulk/views/violet/portal-v2/reports/csat) + 2 v4.0.3 + 7 v4.1.0
-+ 4 v4.2.0 (outbound webhooks) = 86 sections
++ 4 v4.2.0 (outbound webhooks) + 13 v4.2.1–v4.3.0 = 99 sections
 
 Running with pytest (recommended):
     source testing/.venv/bin/activate
