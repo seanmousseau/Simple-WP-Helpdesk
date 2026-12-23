@@ -8759,7 +8759,7 @@ def test_91_palette_keyboard(page: Page):
         check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
 
 
-def test_palette_suggestions_appear_within_200ms(page: Page):
+def test_91_palette_suggestions_within_200ms(page: Page):
     """v4.3.0 #661 — typing on in the palette shows matching tickets within 200 ms (part of section 91).
 
     Measured in the page from the third letter's keydown to the first frame with a
@@ -9070,22 +9070,23 @@ def test_93_admin_dark_contrast(page: Page):
     ticket_id = ""
     # v4.2.3 (Extended 7.5): a revoked API key so its row label can be measured; the option is restored in finally.
     saved_keys = wpcli("eval \"echo base64_encode( serialize( swh_get_option( 'integrations', 'api_keys', array() ) ) );\"").strip()
-    wpcli("eval \"swh_set_option( 'integrations', 'api_keys', array( array( 'id' => 'k_contrast93', "
-          "'label' => 'CLAUDE-TEST-contrast-93', 'scope' => 'read', 'prefix' => 'swh_abcdefgh', 'hash' => 'x', "
-          "'created_at' => time(), 'created_by' => 1, 'last_used_at' => 0, 'rate_limit' => null, "
-          "'revoked_at' => time() ) ) );\"")
     saved_tools = wpcli("eval \"echo base64_encode( serialize( array( swh_get_option( 'tools', 'canned_responses', array() ), "
                         "swh_get_option( 'tools', 'ticket_templates', array() ) ) ) );\"").strip()
-    wpcli("eval \"swh_set_option( 'tools', 'canned_responses', array( array( 'title' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) ); "
-          "swh_set_option( 'tools', 'ticket_templates', array( array( 'label' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) );\"")
-    inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
-                       f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
-                 for n in (1, 2)]
-    for iid in inbox_ids:
-        if iid.isdigit():
-            wpcli(f"post meta update {iid} _ticket_status 'Open'")
-            wpcli(f"post meta update {iid} _swh_last_activity_at {int(time.time())}")  # the palette search needs it
+    inbox_ids: list[str] = []
     try:
+        wpcli("eval \"swh_set_option( 'integrations', 'api_keys', array( array( 'id' => 'k_contrast93', "
+              "'label' => 'CLAUDE-TEST-contrast-93', 'scope' => 'read', 'prefix' => 'swh_abcdefgh', 'hash' => 'x', "
+              "'created_at' => time(), 'created_by' => 1, 'last_used_at' => 0, 'rate_limit' => null, "
+              "'revoked_at' => time() ) ) );\"")
+        wpcli("eval \"swh_set_option( 'tools', 'canned_responses', array( array( 'title' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) ); "
+              "swh_set_option( 'tools', 'ticket_templates', array( array( 'label' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) );\"")
+        inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                           f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
+                     for n in (1, 2)]
+        for iid in inbox_ids:
+            if iid.isdigit():
+                wpcli(f"post meta update {iid} _ticket_status 'Open'")
+                wpcli(f"post meta update {iid} _swh_last_activity_at {int(time.time())}")  # the palette search needs it
         # Light theme canvas stays WordPress grey (hard check, passes today).
         wpcli("option update swh_admin_theme light")
         wpcli(f"user meta update {ADMIN_USER} admin_color fresh")
@@ -10144,8 +10145,11 @@ update_option( 'swh_inbound_secret', 'CLAUDE-TEST-secret-100' );
 $req = new WP_REST_Request( 'POST', '/swh/v1/inbound-email' );
 $req->set_header( 'Authorization', 'Bearer CLAUDE-TEST-secret-100' );
 foreach ( json_decode( base64_decode( '{encoded}' ), true ) as $k => $v ) {{ $req->set_param( $k, $v ); }}
-$resp = swh_handle_inbound_email( $req );
-false === $old ? delete_option( 'swh_inbound_secret' ) : update_option( 'swh_inbound_secret', $old );
+try {{
+    $resp = swh_handle_inbound_email( $req );
+}} finally {{
+    false === $old ? delete_option( 'swh_inbound_secret' ) : update_option( 'swh_inbound_secret', $old );
+}}
 $c = get_comments( array( 'post_id' => {ticket_id}, 'type' => 'helpdesk_reply', 'orderby' => 'comment_ID', 'order' => 'DESC', 'number' => 1 ) );
 $id = $c ? $c[0]->comment_ID : 0;
 echo 'SWH100:', wp_json_encode( array(
@@ -10473,7 +10477,7 @@ SECTIONS = [
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
-    test_palette_suggestions_appear_within_200ms,  # 91 — v4.3.0 palette shows results within 200 ms (#661)
+    test_91_palette_suggestions_within_200ms,  # 91 — v4.3.0 palette shows results within 200 ms (#661)
     test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)

@@ -46,7 +46,7 @@ Ideas that violate identity don't make the roadmap — they go to `parked_featur
 
 See `release_v4.x.x_roadmap.md` for the issue list.
 
-**v4.2.3 — Polish.** Released 2026-12-21 (`plan_v4.2.3.md`). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite (#593, #596, #597, #630, #632).
+**v4.2.3 — Polish.** Released 2026-12-21 (`archive/plan_v4.2.3.md`). Reports and dark-mode fixes, keyboard use, portal v2 and ticket files, a Satisfaction tile, ticket edits stored in one transaction, webhook pause and resend fixes, and a working integration test suite (#593, #596, #597, #630, #632).
 
 **v4.2.2 — Concurrency and security.** Released 2026-12-18 (`archive/plan_v4.2.2.md`). New uploads never reuse a deleted file's name (#619). The REST ticket version check becomes one atomic step (#590), and webhook writes become compare-and-set so simultaneous changes can't undo each other (#587, #623). The open Dependabot and code-scanning alerts are cleared (#622). No new features.
 

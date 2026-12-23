@@ -282,7 +282,7 @@ Exact copy (translatable):
 
 **Files:** Modify `assets/src/admin-inbox/components/CommandPalette.jsx:55-70` (debounce 150 → 80; keep `lastResults` in a ref and render it at once for a query that extends the previous one, filtered client-side by the new text, until the fetch answers). Test: `testing/scripts/test_helpdesk_pw.py` (extend the palette section, 5.5 timing). Docs: `extended-test-plan.md` 5.5 unchanged target; `component-inventory.md` if it lists the debounce.
 
-- [ ] **Step 1: Failing browser check** `test_palette_suggestions_appear_within_200ms`: type a 3-letter query after a 2-letter one; measure keypress → first option visible; median of 5 < 200 ms.
+- [ ] **Step 1: Failing browser check** `test_91_palette_suggestions_within_200ms`: type a 3-letter query after a 2-letter one; measure keypress → first option visible; median of 5 < 200 ms.
 - [ ] **Step 2–4:** Implement, `make js-build`, pass. Stale results never stay after the fetch answers (assert the final list equals the server's). Commit `perf(palette): show results at once and shorten the debounce (#661)`.
 
 ### Task 4.3: The portal page title names the ticket (#662)

@@ -18,7 +18,7 @@ It needs Python 3.8 or later and no packages.
 | Waits | 60 seconds for each request |
 | Handles `413` | Sends once more without the files, with a line in the text that lists their names |
 | Refuses redirects | A redirect would pass the secret to another address. Set the final URL |
-| Exit status | `0` when the webhook answered, also with `success: false`, or the `From` header was refused; `75` (temporary failure) for anything else, an unreadable settings file included |
+| Exit status | `0` when the webhook answered, also with `success: false`, or the `From` header was refused; `75` (temporary failure) for anything else: `comment_insert_failed` and a `200` that is not the webhook's JSON (nearly always nothing was saved; for the rare cases that post a reply twice, see #703 and #705), and an unreadable settings file included |
 
 An email with HTML only has no plain-text body. It is added only if it has files.
 
@@ -198,6 +198,10 @@ export default {
     if (request.method !== 'POST' || !(await allowed(request, env))) {
       return new Response('Unauthorized', { status: 401 });
     }
+    // Never send the secret in plain text.
+    if (new URL(env.SWH_WEBHOOK_URL).protocol !== 'https:') {
+      return new Response('SWH_WEBHOOK_URL must be https://', { status: 500 });
+    }
     const send = (payload) =>
       fetch(env.SWH_WEBHOOK_URL, {
         method: 'POST',
@@ -213,12 +217,27 @@ export default {
     if (response.status === 413 && (payload.attachments?.length || payload.Attachments?.length)) {
       response = await send(withoutFiles(payload));
     }
-    return new Response(response.body, { status: response.status });
+    const text = await response.text();
+    if (response.status === 200) {
+      let answer = null;
+      try {
+        answer = JSON.parse(text);
+      } catch (e) {}
+      // A 200 that is not the webhook's JSON (a PHP warning with display_errors on),
+      // or a reply that could not be saved: answer 503 so the provider retries.
+      if (!answer || typeof answer.success !== 'boolean' || answer.error === 'comment_insert_failed') {
+        return new Response(text, { status: 503 });
+      }
+    }
+    return new Response(text, {
+      status: response.status,
+      headers: { 'Content-Type': response.headers.get('Content-Type') || 'text/plain' },
+    });
   },
 };
 ```
 
-The relay returns the webhook's status, so your provider retries when the site is down. The relay's own memory and request limits apply to large emails.
+The relay returns the webhook's status, so your provider retries when the site is down. It answers `503` instead of `200` when the answer is not the webhook's JSON, or is `comment_insert_failed`, so those are retried too. Nearly always nothing was saved. In two rare cases the reply was saved and the retry posts it twice: a plugin printed text after the reply was saved, so the answer is not JSON (#705), or the files could not be linked and the reply could not then be removed (#703). The webhook doesn't yet detect a repeated delivery; a duplicate can be deleted, while a lost reply can't be recovered. Other `success: false` answers stay `200`: a retry would not change them. It refuses a `SWH_WEBHOOK_URL` that is not `https://`. The relay's own memory and request limits apply to large emails.
 
 ---
 
