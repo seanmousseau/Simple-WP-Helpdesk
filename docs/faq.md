@@ -68,7 +68,7 @@ Tokens also **rotate** on every successful lookup. Old links become invalid afte
 
 ### Can clients reply by email?
 
-Yes, with the [Inbound Email Webhook](inbound-webhook). Configure your mail provider (Mailgun, SendGrid, Postmark) to POST inbound mail to the SWH endpoint, and replies thread back to the original ticket automatically. The subject must include `[TKT-XXXX]` (default templates do).
+Yes, with the [Inbound Email Webhook](inbound-webhook). Connect your mail server or provider to the SWH endpoint, and replies and their attachments thread back to the original ticket automatically. Mailgun, SendGrid and Postmark may need a small relay in between: see [the provider table](inbound-webhook#mailgun-sendgrid-and-postmark). The subject must include `[TKT-XXXX]` (default templates do).
 
 ---
 

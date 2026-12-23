@@ -9,7 +9,7 @@ XSS escaping, rate limiting, and email trigger verification.
 
 34 original + 11 v3.0.0 + 7 v3.1.0 + 1 v3.2.0 + 1 v3.3.0 + 2 v3.4.0 + 2 v3.5.0 + 6 v3.6.0
 + 9 v4.0.0 (inbox/drawer/palette/bulk/views/violet/portal-v2/reports/csat) + 2 v4.0.3 + 7 v4.1.0
-+ 4 v4.2.0 (outbound webhooks) = 86 sections
++ 4 v4.2.0 (outbound webhooks) + 13 v4.2.1–v4.3.0 = 99 sections
 
 Running with pytest (recommended):
     source testing/.venv/bin/activate
@@ -464,6 +464,26 @@ def _navigate_ticket_editor(page: Page, post_id):
     page.goto(f"{WP_ADMIN_URL}/post.php?post={post_id}&action=edit")
     page.wait_for_load_state("load")
     page.wait_for_selector("#publish")
+
+
+def _load_comments_box(page: Page):
+    """Show, open and fill the ticket editor's Comments box, whatever state the user left it in."""
+    box = page.locator("#commentsdiv")
+    # WordPress remembers both a hidden box (Screen Options) and a collapsed one per user.
+    if not box.is_visible():
+        page.locator("#show-settings-link").click()
+        page.locator("#commentsdiv-hide").check()
+        box.wait_for(timeout=10000)
+    if "closed" in (box.get_attribute("class") or "").split():
+        box.locator("button.handlediv").click()
+        page.locator("#commentsdiv:not(.closed)").wait_for(timeout=10000)
+    # A box that is not hidden requests its comments on page load and hides the link when they arrive,
+    # so let that request finish and click the link only if nothing was loaded.
+    page.locator("#commentsdiv .spinner.is-active").wait_for(state="detached", timeout=10000)
+    rows = page.locator("#the-comment-list tr[id^='comment-']")
+    if rows.count() == 0:
+        box.locator("#show-comments a").click()
+    rows.first.wait_for(timeout=10000)
 
 
 # ── Test sections ─────────────────────────────────────────────────────────────
@@ -7357,6 +7377,10 @@ def test_83_webhooks_crud(page: Page):
         any_toast = page.locator(".swh-toast", has_text="CLAUDE-TEST-log-not-cleared")
         with suppress(PlaywrightTimeoutError):
             any_toast.first.wait_for(state="attached", timeout=5000)
+        # The toast is added first and gets --visible a frame later; wait for that before checking.
+        with suppress(PlaywrightTimeoutError):
+            page.locator(".swh-toast.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared").first.wait_for(
+                state="visible", timeout=5000)
         kinds = page.evaluate("""() => Array.from(document.querySelectorAll('.swh-toast')).map(t => t.className)""")
         warn = page.locator(".swh-toast.swh-toast--warning.swh-toast--visible", has_text="CLAUDE-TEST-log-not-cleared")
         check("83 crud: a delete warning is a warning toast", warn.count() == 1, str(kinds))
@@ -8246,6 +8270,131 @@ def _inbox_checkbox_checks(page: Page, tag: str, row: str, *, checked: bool) -> 
                   _rgb_ratio(st["bg"], row_bg) >= 3.0, f"fill {st['bg']} on row {row_bg} = {_rgb_ratio(st['bg'], row_bg):.2f}:1")
 
 
+_PIXELS_JS = """async ([b64]) => {
+  const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+  const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+  const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0);
+  const d = cx.getImageData(0, 0, img.width, img.height).data, out = [];
+  for (let i = 0; i < d.length; i += 4) out.push(`rgb(${d[i]}, ${d[i + 1]}, ${d[i + 2]})`);
+  return out;
+}"""
+
+
+def _pixels(page: Page, x: float, y: float, w: float, h: float) -> list:
+    """The painted colours of a viewport rectangle (a real screenshot, not computed style)."""
+    png = page.screenshot(clip={"x": x, "y": y, "width": w, "height": h}, scale="css")
+    return page.evaluate(_PIXELS_JS, [base64.b64encode(png).decode()])
+
+
+_TAB_GAP_JS = """() => {
+  const tabs = [...document.querySelectorAll('#swh-tabs [role=tab]')].map(t => t.getBoundingClientRect());
+  const panel = [...document.querySelectorAll('.swh-tab-content')].find(p => p.offsetHeight);
+  let top = Infinity, what = '';
+  panel.querySelectorAll('*').forEach(e => {
+    const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+    if (r.width < 2 || r.height < 2 || c.visibility === 'hidden') return;
+    const painted = e.matches('input, select, textarea, button, img, svg') || parseFloat(c.borderTopWidth) > 0
+      || c.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      || [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (painted && r.top < top) { top = r.top; what = `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)}`; }
+  });
+  return { rows: new Set(tabs.map(r => Math.round(r.top))).size,
+           gap: Math.round(top - Math.max(...tabs.map(r => r.bottom))), what };
+}"""
+
+
+def _tab_gap_checks(page: Page, tag: str) -> None:
+    """v4.3.0 #670 — on every settings tab the wrapped tab row keeps >= 8 px from the first content."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    bad, rows = [], set()
+    for tab in _SETTINGS_TABS:
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        page.evaluate("window.scrollTo(0, 0)")
+        st = page.evaluate(_TAB_GAP_JS)
+        rows.add(st["rows"])
+        if st["gap"] < 8:
+            bad.append(f"{tab} {st['gap']}px ({st['what']})")
+    check(f"93 {tag}: settings tabs wrap at 1440 px", min(rows) >= 2, f"rows {rows}")
+    ch.report(f"93 {tag}: wrapped tab row is >= 8 px above every panel's content", not bad, "; ".join(bad))
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+
+def _dark_leftover_checks(page: Page, tag: str) -> None:
+    """v4.3.0 #670 — one measured check per leftover from the v4.2.3 visual sweep."""
+    # 1. Inbox: nothing light between the admin bar and the "Tickets" header.
+    page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket")
+    page.locator(".swh-inbox-topbar").wait_for(timeout=10000)
+    box = page.evaluate("""() => ({ bar: document.querySelector('#wpadminbar').getBoundingClientRect().bottom,
+        left: document.querySelector('#wpcontent').getBoundingClientRect().left,
+        top: document.querySelector('.swh-inbox-topbar').getBoundingClientRect().top })""")
+    strip = _pixels(page, box["left"] + 4, box["bar"], 1, max(box["top"] - box["bar"], 0) + 4)
+    light = sorted({c for c in strip if _luminance(c) >= 0.12})
+    ch.report(f"93 {tag}: no light strip between the admin bar and the inbox header", not light, f"light pixels {light}")
+
+    # 2. Legacy list checkboxes.
+    page.goto(f"{WP_ADMIN_URL}/edit.php?post_type=helpdesk_ticket&legacy=1")
+    for sel, nm in (("#cb-select-all-1", "select-all"), ('#the-list input[type="checkbox"]', "row")):
+        if ch.must_exist(page, f"93 {tag}: legacy list {nm} checkbox exists", sel):
+            bg, bd = page.locator(sel).first.evaluate(
+                "e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderTopColor]")
+            around = ch.effective_background(page, sel)
+            row = page.locator(sel).first.evaluate("e => getComputedStyle(e.closest('tr')).backgroundColor")
+            ch.report(f"93 {tag}: legacy list {nm} checkbox is dark with a 3:1 border",
+                      _luminance(bg) < 0.12 and _rgb_ratio(bd, bg) >= 3.0,
+                      f"fill {bg}, border {bd}, around {around}, row {row}")
+
+    _navigate_settings(page)
+    # 3. Canned Responses and Templates fields.
+    for tab in ("canned", "templates"):
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        fields = f'#tab-{tab} input[type="text"], #tab-{tab} textarea'
+        visible = [i for i, v in enumerate(page.locator(fields).evaluate_all("els => els.map(e => !!e.offsetHeight)")) if v]
+        check(f"93 {tag}: {tab} tab has visible fields", len(visible) >= 2, f"{len(visible)} visible")
+        bad = []
+        for i in visible:
+            ratio, fg, bg = ch.contrast_ratio(page, fields, nth=i)
+            if ratio < 4.5 or _luminance(bg) >= 0.12:
+                bad.append(f"#{i} {fg} on {bg} = {ratio:.2f}")
+        ch.report(f"93 {tag}: {tab} inputs are dark with >= 4.5:1 text", not bad, "; ".join(bad))
+
+    # 4. Anti-Spam: the page below a short panel is dark.
+    page.set_viewport_size({"width": 1280, "height": 1600})
+    page.locator("#swh-tab-spam").click(force=True)
+    below = _pixels(page, 700, 1590, 1, 1)[0]
+    ch.report(f"93 {tag}: Anti-Spam page body is dark below the panel", _luminance(below) < 0.12, f"pixel {below}")
+    ch.sweep_contrast(page, f"93 {tag}: admin footer text", "#wpfooter", "p, a, span")
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    # 5. The wrapped tab row keeps clear of every panel's content.
+    _tab_gap_checks(page, tag)
+
+    # 6. Tools: the Danger Zone email field.
+    page.locator("#swh-tab-tools").click(force=True)
+    sel = '#tab-tools .swh-danger-zone input[type="email"]'
+    if ch.must_exist(page, f"93 {tag}: Danger Zone email field exists", sel):
+        ratio, fg, bg = ch.contrast_ratio(page, sel)
+        ch.report(f"93 {tag}: Danger Zone email field is dark with >= 4.5:1 text",
+                  ratio >= 4.5 and _luminance(bg) < 0.12, f"{fg} on {bg} = {ratio:.2f}:1")
+
+    # Select chevrons (a background image): the best painted pixel against the field fill.
+    for tab in ("routing", "emails", "spam"):
+        page.locator(f"#swh-tab-{tab}").click(force=True)
+        sel = page.locator(f"#tab-{tab} select:visible").first
+        if not sel.count():
+            check(f"93 {tag}: {tab} tab has a visible select", False, "none")
+            continue
+        sel.scroll_into_view_if_needed()
+        page.mouse.move(0, 0)
+        b = sel.bounding_box()
+        fill = sel.evaluate("e => getComputedStyle(e).backgroundColor")
+        best = max(_rgb_ratio(c, fill) for c in set(_pixels(page, b["x"] + b["width"] - 22, b["y"] + 4, 18, b["height"] - 8)))
+        ch.report(f"93 {tag}: {tab} select chevron >= 3:1", best >= 3.0, f"best pixel {best:.2f}:1 on {fill}")
+
+    # 7. Skip link, visible on keyboard focus only.
+    page.locator(".swh-skip-link").focus()
+    ch.assert_contrast(page, f"93 {tag}: skip link >= 4.5:1", ".swh-skip-link")
+
+
 def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: str, violet: bool):
     """Assert the admin named elements in one theme combination."""
     wpcli(f"option update swh_admin_theme {admin_theme}")
@@ -8385,6 +8534,7 @@ def _admin_contrast_combo(page: Page, tag: str, admin_theme: str, admin_color: s
                     _inbox_checkbox_checks(page, tag, ".swh-inbox-row.is-selected", checked=True)
                     if ch.must_exist(page, f"93 {tag}: inbox bulk bar count exists", ".swh-bulk-bar-count"):
                         ch.assert_contrast(page, f"93 {tag}: inbox bulk bar count", ".swh-bulk-bar-count")
+        _dark_leftover_checks(page, tag)
 
 
 def test_91_palette_keyboard(page: Page):
@@ -8575,6 +8725,97 @@ def test_91_palette_keyboard(page: Page):
             wpcli(f"post delete {raw} --force")
         left = wpcli("post list --post_type=helpdesk_ticket --s=CLAUDE-TEST-palette-91 --format=count").strip()
         check("91 cleanup: no CLAUDE-TEST-palette-91 tickets remain", left == "0", f"left {left!r}")
+
+
+def test_palette_suggestions_appear_within_200ms(page: Page):
+    """v4.3.0 #661 — typing on in the palette shows matching tickets within 200 ms (part of section 91).
+
+    Measured in the page from the third letter's keydown to the first frame with a
+    ticket option holding the three letters; the median of 5 runs. The list left
+    once the fetch has answered must be the server's.
+    """
+    print("\n[91] Palette suggestions within 200 ms (#661)")
+    subject = "CLAUDE-TEST-palette-speed qzv"
+    raw = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("91 speed: fixture ticket created", raw.isdigit(), f"wp post create returned {raw!r}")
+    if not raw.isdigit():
+        return
+    wpcli(f"post meta update {raw} _ticket_status 'Open'")
+    wpcli(f"post meta update {raw} _swh_last_activity_at {int(time.time())}")
+    # Title holds "qz" only, the body "qzv": narrowing drops it, the server's answer brings it back.
+    body_only = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      "--post_title='CLAUDE-TEST-palette-speed qz body' --post_content='CLAUDE-TEST qzv' "
+                      "--post_author=1 --porcelain").strip()
+    check("91 speed: body-match ticket created", body_only.isdigit(), f"wp post create returned {body_only!r}")
+    if body_only.isdigit():
+        wpcli(f"post meta update {body_only} _ticket_status 'Open'")
+        # Newer, so the server lists it first and an index-based selection would move to it.
+        wpcli(f"post meta update {body_only} _swh_last_activity_at {int(time.time()) + 60}")
+    options = "#swh-palette-listbox [role=option][id^='swh-palette-opt-ticket-']"
+    fresh = "#swh-palette-listbox:not([aria-busy])"
+    try:
+        with as_user(page, ADMIN_USER, ADMIN_PASS):
+            page.goto(WP_ADMIN_URL + "edit.php?post_type=helpdesk_ticket")
+            page.locator("#swh-inbox-root").wait_for(timeout=10000)
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+k")
+            box = page.get_by_role("dialog", name="Command palette").get_by_role("combobox")
+            box.wait_for(timeout=5000)
+            times = []
+            for _ in range(5):
+                box.fill("qz")
+                page.locator(fresh).wait_for(timeout=5000)
+                page.locator(options, has_text=subject).wait_for(timeout=5000)
+                page.evaluate("""([selector, subject]) => {
+                    const input = document.activeElement;
+                    window.swhPaletteMs = null;
+                    input.addEventListener('keydown', () => {
+                        const start = performance.now();
+                        const poll = () => {
+                            const shown = input.value === 'qzv' && [...document.querySelectorAll(selector)]
+                                .some((el) => el.textContent.includes(subject));
+                            if (shown) { window.swhPaletteMs = performance.now() - start; }
+                            else if (performance.now() - start < 5000) { requestAnimationFrame(poll); }
+                        };
+                        requestAnimationFrame(poll);
+                    }, { once: true });
+                }""", [options, subject])
+                page.keyboard.press("v")
+                page.wait_for_function("() => window.swhPaletteMs !== null", timeout=6000)
+                times.append(page.evaluate("() => window.swhPaletteMs"))
+            median = sorted(times)[2]
+            print(f"    palette keypress to first option: median {median:.0f} ms of {[round(t) for t in times]}")
+            check("91 speed: median keypress to first option is under 200 ms", median < 200,
+                  f"median {median:.0f} ms of {[round(t) for t in times]}")
+
+            page.locator(fresh).wait_for(timeout=5000)
+            server = page.evaluate(
+                "() => window.wp.apiFetch({ path: '/swh/v1/palette/suggest?q=qzv' })"
+                ".then((d) => d.tickets.map((t) => `swh-palette-opt-ticket-${t.id}`))")
+            shown = page.locator(options).evaluate_all("els => els.map((el) => el.id)")
+            both = {f"swh-palette-opt-ticket-{i}" for i in (raw, body_only)}
+            check("91 speed: once the fetch answers the list is the server's", shown == server and both <= set(server),
+                  f"shown {shown}, server {server}")
+            # The picked option stays picked when the server's answer arrives.
+            box.fill("qz")
+            page.locator(fresh).wait_for(timeout=5000)
+            page.locator(options, has_text=subject).wait_for(timeout=5000)
+            # Hold the next fetch back so the choice is made before the answer.
+            page.evaluate("() => window.wp.apiFetch.use((o, next) => "
+                          "new Promise((r) => setTimeout(r, 1000)).then(() => next(o)))")
+            page.keyboard.press("v")
+            page.keyboard.press("End")
+            picked = box.get_attribute("aria-activedescendant")
+            page.locator(fresh).wait_for(timeout=5000)
+            after = box.get_attribute("aria-activedescendant")
+            check("91 speed: the picked ticket stays active when the answer arrives",
+                  picked == f"swh-palette-opt-ticket-{raw}" and after == picked, f"{picked!r} -> {after!r}")
+            page.keyboard.press("Escape")
+    finally:
+        wpcli(f"post delete {raw} --force")
+        if body_only.isdigit():
+            wpcli(f"post delete {body_only} --force")
 
 
 def test_92_drawer_focus(page: Page):
@@ -8801,6 +9042,10 @@ def test_93_admin_dark_contrast(page: Page):
           "'label' => 'CLAUDE-TEST-contrast-93', 'scope' => 'read', 'prefix' => 'swh_abcdefgh', 'hash' => 'x', "
           "'created_at' => time(), 'created_by' => 1, 'last_used_at' => 0, 'rate_limit' => null, "
           "'revoked_at' => time() ) ) );\"")
+    saved_tools = wpcli("eval \"echo base64_encode( serialize( array( swh_get_option( 'tools', 'canned_responses', array() ), "
+                        "swh_get_option( 'tools', 'ticket_templates', array() ) ) ) );\"").strip()
+    wpcli("eval \"swh_set_option( 'tools', 'canned_responses', array( array( 'title' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) ); "
+          "swh_set_option( 'tools', 'ticket_templates', array( array( 'label' => 'CLAUDE-TEST-93', 'body' => 'Body' ) ) );\"")
     inbox_ids = [wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
                        f"--post_title='CLAUDE-TEST-contrast-93-inbox-{n}' --post_author=1 --porcelain").strip()
                  for n in (1, 2)]
@@ -8817,6 +9062,12 @@ def test_93_admin_dark_contrast(page: Page):
             _navigate_settings(page)
             bg = ch.canvas_background(page, "#wpcontent")
             check("93 light: #wpcontent keeps rgb(240, 240, 241)", bg == "rgb(240, 240, 241)", bg)
+            _tab_gap_checks(page, "light")
+            # v4.3.0 #663: light mode. The revoked row must not dim its own "Revoked" label.
+            page.locator("#swh-tab-integrations").click(force=True)
+            sel = ".swh-api-key-revoked-label"
+            if ch.must_exist(page, "93 light: revoked key label exists", sel):
+                ch.assert_contrast(page, "93 light: revoked key label ≥ 4.5:1", sel)
 
         # Dark canvas is limited to plugin screens.
         wpcli("option update swh_admin_theme dark")
@@ -8879,8 +9130,7 @@ def test_93_admin_dark_contrast(page: Page):
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble meta", f"{sel} .swh-bubble-meta")
                             ch.assert_contrast(page, f"93 editor {tag}: {kind} bubble timestamp", f"{sel} .swh-bubble-timestamp")
                     # v4.2.3 (Extended 7.5): the Comments list, the Categories terms and the internal-note box.
-                    page.locator("#commentsdiv #show-comments a").click()
-                    page.locator("#the-comment-list tr").first.wait_for(timeout=10000)
+                    _load_comments_box(page)
                     ch.assert_contrast(page, f"93 editor {tag}: Comments list activity text",
                                        "#the-comment-list .comment p", nth=0)
                     ch.sweep_contrast(page, f"93 editor {tag}: Comments list", "#commentsdiv",
@@ -8921,6 +9171,8 @@ def test_93_admin_dark_contrast(page: Page):
         wpcli("eval \"foreach ( get_terms( array( 'taxonomy' => 'helpdesk_category', 'name' => 'CLAUDE-TEST-contrast-93-cat', "
               "'hide_empty' => false ) ) as \\$t ) { wp_delete_term( \\$t->term_id, 'helpdesk_category' ); }\"")
         wpcli("eval \"swh_set_option( 'integrations', 'api_keys', unserialize( base64_decode( '" + saved_keys + "' ) ) );\"")
+        wpcli("eval \"\\$s = unserialize( base64_decode( '" + saved_tools + "' ) ); swh_set_option( 'tools', 'canned_responses', \\$s[0] ); "
+              "swh_set_option( 'tools', 'ticket_templates', \\$s[1] );\"")
         wpcli(f"option update swh_admin_theme {saved['theme'] or 'light'}")
         wpcli(f"user meta update {ADMIN_USER} admin_color {saved['color'] or 'fresh'}")
         _set_swh_option("general", "use_violet_theme", "true" if _on(saved["violet"]) else "false")
@@ -8947,8 +9199,7 @@ def _portal_form_combo(page: Page, tag: str, theme: str, device: str, violet: bo
     ch.assert_contrast(page, f"94 {tag}: submit button text", ".swh-helpdesk-wrapper .swh-btn")
     # v4.2.3 (Extended 7.5): the "Allowed file types" hint sat at 3.8:1 / 4.2:1 in dark.
     if ch.must_exist(page, f"94 {tag}: file-types hint exists", "#swh-file-hint"):
-        if expect_dark:
-            ch.assert_contrast(page, f"94 {tag}: 'Allowed file types' hint", "#swh-file-hint")
+        ch.assert_contrast(page, f"94 {tag}: portal file hint ≥ 4.5:1", "#swh-file-hint")
     # Ticket-lookup ("Resend my ticket links") form lives in the same wrapper.
     toggle = page.locator("#swh-toggle-lookup")
     if toggle.count() > 0:
@@ -9824,6 +10075,285 @@ def _ticket_files_permanent_delete_98():
             check("98 delete: the folder is not world-writable again", _upload_dir_exec(f"test \"$(stat -c %a {folder})\" != 777"))
 
 
+# ── Section 100: inbound email attachments ───────────────────────────────────
+
+# A 1x1 PNG and the smallest thing finfo calls a PDF.
+_PNG_100 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+_PDF_100 = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+
+
+def _php_as_web(php: str) -> str:
+    """Run PHP with WordPress loaded, as the web server's user (docker mode only).
+
+    `wp eval` in the CLI container runs as a user that cannot write to the uploads folder,
+    so a file sent to the inbound handler there could not be stored. The code goes in on
+    stdin, so its size has no command-line limit. Returns what follows the SWH100 marker.
+    """
+    repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    result = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.test.yml", "exec", "-T", "-u", "www-data", "wordpress", "php"],
+        input=f"<?php require '{WP_PATH}/wp-load.php';\n{php}",
+        capture_output=True, text=True, timeout=60, cwd=repo_root, check=False,
+    )
+    _, marker, out = result.stdout.partition("SWH100:")
+    if result.returncode != 0 or not marker:
+        raise RuntimeError(f"PHP failed ({result.returncode}): {result.stdout[-300:]} {result.stderr[-300:]}")
+    return out.strip()
+
+
+def _inbound_post_100(ticket_id: str, params: dict) -> dict:
+    """Give the params to the inbound handler; returns its answer and the newest reply."""
+    encoded = base64.b64encode(json.dumps(params).encode()).decode()
+    return json.loads(_php_as_web(f"""
+$old = get_option( 'swh_inbound_secret' );
+update_option( 'swh_inbound_secret', 'CLAUDE-TEST-secret-100' );
+$req = new WP_REST_Request( 'POST', '/swh/v1/inbound-email' );
+$req->set_header( 'Authorization', 'Bearer CLAUDE-TEST-secret-100' );
+foreach ( json_decode( base64_decode( '{encoded}' ), true ) as $k => $v ) {{ $req->set_param( $k, $v ); }}
+$resp = swh_handle_inbound_email( $req );
+false === $old ? delete_option( 'swh_inbound_secret' ) : update_option( 'swh_inbound_secret', $old );
+$c = get_comments( array( 'post_id' => {ticket_id}, 'type' => 'helpdesk_reply', 'orderby' => 'comment_ID', 'order' => 'DESC', 'number' => 1 ) );
+$id = $c ? $c[0]->comment_ID : 0;
+echo 'SWH100:', wp_json_encode( array(
+    'data'    => is_wp_error( $resp ) ? array( 'error' => $resp->get_error_code() ) : $resp->get_data(),
+    'content' => $c ? $c[0]->comment_content : '',
+    'files'   => $id ? count( array_filter( (array) get_comment_meta( $id, '_attachments', true ) ) ) : 0,
+) );
+"""))
+
+
+def test_100_inbound_email_attachments(page: Page):
+    """v4.3.0 #386 — files sent with an inbound email: stored, shown as chips, downloadable; refusals named."""
+    print("\n[100] Inbound email attachments (#383, #386)")
+
+    if WP_MODE != "docker":
+        skip("100 inbound attachments", "docker mode only (needs PHP as the web server's user)")
+        return
+
+    b64 = lambda data: base64.b64encode(data).decode("ascii")
+    ticket_id = ""
+    try:
+        token = f"CLAUDE-TEST-tok100-{_ts}"
+        ticket_id = _php_as_web(f"""
+$id = wp_insert_post( array( 'post_type' => 'helpdesk_ticket', 'post_status' => 'publish', 'post_title' => 'CLAUDE-TEST-inbound-100 fixture', 'post_author' => 1 ) );
+$meta = array( '_ticket_uid' => 'TKT-' . ( 900000 + $id ), '_ticket_status' => 'Open', '_ticket_priority' => 'Medium',
+    '_ticket_email' => '{_php_str(CLIENT1_EMAIL)}', '_ticket_name' => 'CLAUDE-TEST client', '_ticket_token' => '{token}', '_ticket_token_created' => time() );
+foreach ( $meta as $k => $v ) {{ update_post_meta( $id, $k, $v ); }}
+echo 'SWH100:', $id;
+""")
+        check("100 fixture ticket created", ticket_id.isdigit(), repr(ticket_id))
+        if not ticket_id.isdigit():
+            return
+        subject = f"Re: CLAUDE-TEST-100 [TKT-{900000 + int(ticket_id)}]"
+
+        def ours(text, *files):
+            params = {"sender": CLIENT1_EMAIL, "subject": subject, "body-plain": text}
+            if files:
+                params["attachments"] = [
+                    {"filename": n, "content_type": "application/octet-stream", "content": b64(d)} for n, d in files
+                ]
+            return params
+
+        # Our format with a PNG.
+        r = _inbound_post_100(ticket_id, ours("CLAUDE-TEST-100 png reply", ("CLAUDE-TEST-100-shot.png", _PNG_100)))
+        check("100 PNG: accepted with one file saved",
+              r["data"] == {"success": True, "attachments_saved": 1, "attachments_refused": 0}, str(r["data"]))
+        check("100 PNG: the reply carries the file", r["files"] == 1 and r["content"] == "CLAUDE-TEST-100 png reply", str(r))
+
+        # Postmark format with a PDF.
+        r = _inbound_post_100(ticket_id, {
+            "From": f"CLAUDE-TEST client <{CLIENT1_EMAIL}>", "Subject": subject, "TextBody": "CLAUDE-TEST-100 pdf reply",
+            "Attachments": [{"Name": "CLAUDE-TEST-100-doc.pdf", "ContentType": "application/pdf", "Content": b64(_PDF_100)}],
+        })
+        check("100 Postmark PDF: accepted with one file saved",
+              r["data"] == {"success": True, "attachments_saved": 1, "attachments_refused": 0}, str(r["data"]))
+        check("100 Postmark PDF: the reply carries the file", r["files"] == 1 and r["content"] == "CLAUDE-TEST-100 pdf reply", str(r))
+
+        # A PHP script named .jpg and a file over the size limit: the reply is kept and names both.
+        max_mb = int(_php_as_web("echo 'SWH100:', swh_get_int_option( 'swh_max_upload_size', 5 );"))
+        r = _inbound_post_100(ticket_id, ours(
+            "CLAUDE-TEST-100 refused reply",
+            ("CLAUDE-TEST-100-evil.jpg", b"<?php echo 'CLAUDE-TEST'; ?>\n"),
+            ("CLAUDE-TEST-100-big.txt", b"a" * (max_mb * 1024 * 1024 + 1)),
+        ))
+        check("100 refused: the reply is kept, both files refused",
+              r["data"] == {"success": True, "attachments_saved": 0, "attachments_refused": 2}, str(r["data"]))
+        note = r["content"]
+        check("100 refused: the note follows the text",
+              note.startswith("CLAUDE-TEST-100 refused reply\n\n[Some attached files were not added to this reply:]"), note[:200])
+        check("100 refused: the note names the script", "- CLAUDE-TEST-100-evil.jpg: the file type is not allowed" in note, note)
+        check("100 refused: the note names the big file",
+              f"- CLAUDE-TEST-100-big.txt: the file is larger than {max_mb} MB" in note, note)
+        check("100 refused: nothing attached", r["files"] == 0, str(r["files"]))
+
+        # Text only: the reply is as before.
+        r = _inbound_post_100(ticket_id, ours("CLAUDE-TEST-100 text only"))
+        check("100 text only: answer", r["data"] == {"success": True, "attachments_saved": 0, "attachments_refused": 0}, str(r["data"]))
+        check("100 text only: reply unchanged", r["content"] == "CLAUDE-TEST-100 text only" and r["files"] == 0, str(r))
+
+        wanted = (("CLAUDE-TEST-100-shot.png", _PNG_100), ("CLAUDE-TEST-100-doc.pdf", _PDF_100))
+
+        # Admin ticket editor: chips, download, note.
+        _clear_rate_limits()
+        wp_logout(page)
+        wp_login(page, ADMIN_USER, ADMIN_PASS)
+        _navigate_ticket_editor(page, ticket_id)
+        for name, data in wanted:
+            chip = page.locator(".swh-bubble-attachments a", has_text=name)
+            check(f"100 admin: chip for {name}", chip.count() == 1, f"{chip.count()} chip(s)")
+            if chip.count() == 1:
+                dl = page.request.get(chip.get_attribute("href") or "")
+                check(f"100 admin: {name} downloads", dl.status == 200 and dl.body() == data, f"HTTP {dl.status}")
+        bubble = page.locator(".swh-bubble", has_text="[Some attached files were not added to this reply:]")
+        check("100 admin: the refusal note is shown", bubble.count() == 1, f"{bubble.count()} bubble(s)")
+        screenshot(page, "100_admin_inbound_attachments")
+
+        # Client portal v2, without a login.
+        wp_logout(page)
+        _clear_rate_limits()
+        page.goto(wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip())
+        portal_root(page).wait_for(timeout=10000)
+        for name, data in wanted:
+            chip = page.locator("a.swh-msg-file", has_text=name)
+            check(f"100 portal: chip for {name}", chip.count() == 1, f"{chip.count()} chip(s)")
+            if chip.count() == 1:
+                dl = page.request.get(chip.get_attribute("href") or "")
+                check(f"100 portal: {name} downloads under its name",
+                      dl.status == 200 and dl.body() == data and name in dl.headers.get("content-disposition", ""),
+                      f"HTTP {dl.status} {dl.headers.get('content-disposition', '')}")
+        check("100 portal: the refusal note is shown", page.get_by_text("CLAUDE-TEST-100-evil.jpg: the file type is not allowed").count() == 1)
+        screenshot(page, "100_portal_inbound_attachments")
+    finally:
+        # Deleted as the web server's user, so that the ticket's files go with it.
+        if ticket_id.isdigit():
+            _php_as_web(f"wp_delete_post( {ticket_id}, true ); echo 'SWH100:';")
+        _clear_rate_limits()
+
+
+@pytest.mark.slow
+def test_101_toast_timing(page: Page):
+    """v4.3.0 #666 (WCAG 2.2.1) — a toast pauses on hover and focus; warnings and errors stay until dismissed."""
+    print("\n[101] Toast timing (#666)")
+
+    def _toast(mark: str, kind: str):
+        page.evaluate("([m, k]) => { window.swhToast(m, k); }", [mark, kind])
+        loc = page.locator(".swh-toast", has_text=mark)
+        page.locator(".swh-toast.swh-toast--visible", has_text=mark).wait_for(timeout=3000)
+        return loc
+
+    def _shown(mark: str) -> bool:
+        return page.locator(".swh-toast.swh-toast--visible", has_text=mark).count() == 1
+
+    def _closes_after(loc) -> float:
+        start = time.monotonic()
+        with suppress(PlaywrightTimeoutError):
+            loc.wait_for(state="detached", timeout=7000)
+        return time.monotonic() - start
+
+    with as_user(page, ADMIN_USER, ADMIN_PASS):
+        _navigate_settings(page)
+        # Count how often each toast enters the page or changes: each is one live-region announcement.
+        page.evaluate("""() => { window.swhToastSeen = [];
+            new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
+                const t = (n.nodeType === 1 ? n : n.parentElement)?.closest('.swh-toast');
+                if (t) window.swhToastSeen.push(t.querySelector('.swh-toast__message').textContent);
+            }))).observe(document.body, { childList: true, subtree: true }); }""")
+
+        mark = "CLAUDE-TEST-toast-101-hover"
+        loc = _toast(mark, "success")
+        role, live = loc.get_attribute("role"), loc.get_attribute("aria-live")
+        loc.hover()
+        page.wait_for_timeout(5000)
+        stayed = _shown(mark)
+        page.mouse.move(5, 5)
+        took = _closes_after(loc)
+        check("101 success toast stays while hovered past 4 s, then closes about 4 s after leave",
+              stayed and loc.count() == 0 and 2.5 <= took <= 5.5, f"stayed={stayed}, closed after {took:.1f}s")
+        seen = page.evaluate("m => window.swhToastSeen.filter(t => t === m).length", mark)
+        check("101 the live-region announcement still happens once",
+              role == "status" and live == "polite" and seen == 1, f"role={role}, aria-live={live}, insertions={seen}")
+
+        mark = "CLAUDE-TEST-toast-101-remaining"
+        loc = _toast(mark, "success")
+        page.wait_for_timeout(2000)
+        loc.hover()
+        page.wait_for_timeout(3000)
+        stayed = _shown(mark)
+        page.mouse.move(5, 5)
+        took = _closes_after(loc)
+        check("101 the timer resumes with the remaining time",
+              stayed and loc.count() == 0 and 0.8 <= took <= 3.0, f"stayed={stayed}, closed after {took:.1f}s (about 2 s)")
+
+        mark = "CLAUDE-TEST-toast-101-focus"
+        loc = _toast(mark, "success")
+        loc.locator("button").focus()
+        loc.hover()
+        page.mouse.move(5, 5)  # the pointer leaving must not restart the clock while focus is inside
+        page.wait_for_timeout(5000)
+        stayed = _shown(mark)
+        ratio, ring, around = 0.0, "", ""
+        if stayed:
+            ratio, ring, around = ch.focus_ring_contrast(page, ".swh-toast button")
+            page.evaluate("() => document.activeElement.blur()")
+        took = _closes_after(loc)
+        check("101 focused toast stays", stayed and loc.count() == 0, f"stayed={stayed}, closed {took:.1f}s after blur")
+        check("101 dismiss button focus ring >= 3:1", ratio >= 3.0, f"{ring} on {around} = {ratio:.2f}:1")
+
+        warn = _toast("CLAUDE-TEST-toast-101-warning", "warning")
+        err = _toast("CLAUDE-TEST-toast-101-error", "error")
+        page.wait_for_timeout(9000)  # past the old 4 s and 8 s timers
+        stayed = [_shown("CLAUDE-TEST-toast-101-warning"), _shown("CLAUDE-TEST-toast-101-error")]
+        for loc in (err, warn):  # the error is on top
+            if loc.count():
+                loc.locator("button").click()
+                _closes_after(loc)
+        check("101 warning and error toasts stay until dismissed",
+              all(stayed) and warn.count() == 0 and err.count() == 0, f"stayed [warning, error]={stayed}")
+
+        # Keyboard dismissal keeps focus: next toast's button, then where focus was before the toasts.
+        first = _toast("CLAUDE-TEST-toast-101-kb-1", "error")
+        second = _toast("CLAUDE-TEST-toast-101-kb-2", "error")
+        page.locator("#swh-tab-general").focus()
+        second.locator("button").focus()
+        page.keyboard.press("Enter")
+        on_first = first.locator("button").evaluate("b => b === document.activeElement")
+        first.locator("button").focus()
+        page.keyboard.press("Enter")
+        back = page.evaluate("document.activeElement.id || document.activeElement.tagName")
+        check("101 keyboard dismiss moves focus to the remaining toast, then back",
+              on_first and back == "swh-tab-general", f"on remaining toast={on_first}, then {back}")
+
+
+def test_102_portal_title(page: Page):
+    """v4.3.0 #662 — the portal page's title names the ticket, for its token's holder only (WCAG 2.4.2)."""
+    print("\n[102] Portal page title (#662)")
+    subject = "CLAUDE-TEST-title-102 printer jam"
+    token = f"CLAUDE-TEST-tok102-{_ts}"
+    ticket_id = wpcli("post create --post_type=helpdesk_ticket --post_status=publish "
+                      f"--post_title='{subject}' --post_author=1 --porcelain").strip()
+    check("102 title: fixture ticket created", ticket_id.isdigit(), f"wp post create returned {ticket_id!r}")
+    if not ticket_id.isdigit():
+        return
+    try:
+        for key, val in (("_ticket_status", "Open"), ("_ticket_uid", "TKT-0102"), ("_ticket_email", CLIENT1_EMAIL),
+                         ("_ticket_token", token), ("_ticket_token_created", str(int(time.time())))):
+            wpcli(f"post meta update {ticket_id} {key} '{val}'")
+        wp_logout(page)
+        portal_url = wpcli(f'eval "echo swh_get_secure_ticket_link({ticket_id});"').strip()
+
+        page.goto(portal_url)
+        portal_root(page).wait_for(timeout=10000)
+        check("102 title: a valid token names the ticket",
+              page.title().startswith(f"[TKT-0102] {subject}"), page.title())
+        page.goto(portal_url.replace(token, "wrong-token"))
+        check("102 title: a wrong token names no ticket",
+              "TKT-0102" not in page.title() and subject not in page.title(), page.title())
+    finally:
+        wpcli(f"post delete {ticket_id} --force")
+
+
 SECTIONS = [
     test_01_admin_auth,               # 1
     test_02_plugin_verification,      # 2
@@ -9911,6 +10441,7 @@ SECTIONS = [
     test_87_restrict_assigned_everywhere,      # 87 — v4.2.0 restrict-to-assigned covers inbox, drawer, REST
     test_90_reports_csat_tile,                 # 90 — v4.2.3 Reports CSAT tile (#596)
     test_91_palette_keyboard,                   # 91 — v4.2.3 palette combobox keyboard (#596)
+    test_palette_suggestions_appear_within_200ms,  # 91 — v4.3.0 palette shows results within 200 ms (#661)
     test_92_drawer_focus,                       # 92 — v4.2.3 drawer focus, trap, return (#596)
     test_93_admin_dark_contrast,               # 93 — v4.2.3 admin dark contrast sweep (#596, #593)
     test_94_portal_dark_contrast,              # 94 — v4.2.3 portal dark contrast sweep (#596, #593)
@@ -9919,6 +10450,9 @@ SECTIONS = [
     test_97_portal_v2_guards,                  # 97 — v4.2.3 portal v2 guards: closed-ticket refusal, chip at 375 px (Tasks 6.6/6.7 add more)
     test_98_ticket_files_lifecycle,            # 98 — v4.2.3 ticket files: uploads-folder fallback (Task 6.8); 6.9 and 6.13 add more
     test_99_reply_length_limit,                # 99 — v4.2.3 reply length limit (#593) and the Site Health damaged-list check (Task 6.10)
+    test_100_inbound_email_attachments,        # 100 — v4.3.0 files sent with an inbound email (#386)
+    test_101_toast_timing,                     # 101 — v4.3.0 toast pause and persistence (#666)
+    test_102_portal_title,                     # 102 — v4.3.0 portal page title names the ticket (#662)
     test_28_cleanup,                  # 28 — always last
 ]
 

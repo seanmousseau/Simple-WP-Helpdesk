@@ -6,8 +6,9 @@
  * `assets/swh-admin.js` so future v4.x JS work can be authored as ES modules
  * and bundled via `@wordpress/scripts`.
  *
- * The public global `window.swhToast` retains its original signature and
- * visual behaviour — CSS lives in `assets/swh-admin.css` and is unchanged.
+ * The public global `window.swhToast` retains its original signature; CSS
+ * lives in `assets/swh-admin.css`. Since 4.3.0 the timer pauses while the toast
+ * is hovered or focused, and warnings and errors have no timer (WCAG 2.2.1).
  *
  * @since 3.7.0
  * @package Simple_WP_Helpdesk
@@ -15,18 +16,22 @@
 
 /* global swhAdmin */
 
+// Where focus was before it last entered a toast.
+let focusBeforeToasts = null;
+
 /**
- * Displays a transient toast notification in the bottom-right corner.
+ * Displays a toast notification in the bottom-right corner.
  *
  * @param {string}                     message    Text to display.
  * @param {'success'|'error'|'info'|'warning'} [type] Visual variant. Defaults to 'success'.
- * @param {number}                     [duration] Auto-dismiss delay in milliseconds. Defaults to 4000, or 8000 for 'warning'.
+ * @param {number}                     [duration] Auto-dismiss delay for 'success' and 'info', in milliseconds. Defaults to 4000.
+ *                                               'warning' and 'error' stay until dismissed.
  */
 function swhToast( message, type, duration ) {
 	const allowed = [ 'success', 'error', 'info', 'warning' ];
 	type = ( allowed.indexOf( type ) !== -1 ) ? type : 'success';
-	// A warning is longer than the other kinds, so it can be read before it goes.
-	duration = duration || ( 'warning' === type ? 8000 : 4000 );
+	const activeAtCreation = document.body.ownerDocument.activeElement;
+	const persistent = 'warning' === type || 'error' === type;
 
 	const dismissLabel = ( typeof swhAdmin !== 'undefined' && swhAdmin.i18n && swhAdmin.i18n.dismissNotification )
 		? swhAdmin.i18n.dismissNotification
@@ -53,14 +58,74 @@ function swhToast( message, type, duration ) {
 	document.body.appendChild( toast );
 
 	let timer;
+	let startedAt;
+	let remaining = duration || 4000;
+	let hovered = false;
+	let focused = false;
+	let dismissed = false;
+
+	function pause() {
+		if ( undefined !== timer ) {
+			clearTimeout( timer );
+			timer = undefined;
+			remaining = Math.max( 0, remaining - ( Date.now() - startedAt ) );
+		}
+	}
+
+	function resume() {
+		if ( persistent || dismissed || hovered || focused || undefined !== timer ) {
+			return;
+		}
+		startedAt = Date.now();
+		timer = setTimeout( dismiss, remaining );
+	}
+
+	// Removing the focused toast would drop focus to <body>.
+	function moveFocus() {
+		if ( ! toast.contains( toast.ownerDocument.activeElement ) ) {
+			return;
+		}
+		const next = document.querySelector( '.swh-toast:not([data-swh-dismissed]) .swh-toast__dismiss' );
+		const target = next || [ focusBeforeToasts, activeAtCreation ].find(
+			( el ) => el && el.isConnected && el !== document.body && ! el.closest( '.swh-toast' )
+		);
+		if ( target ) {
+			target.focus();
+		}
+	}
 
 	function dismiss() {
+		dismissed = true;
 		clearTimeout( timer );
+		toast.dataset.swhDismissed = '1';
+		moveFocus();
 		toast.classList.remove( 'swh-toast--visible' );
 		toast.addEventListener( 'transitionend', function () { toast.remove(); }, { once: true } );
 	}
 
 	btn.addEventListener( 'click', dismiss );
+	toast.addEventListener( 'mouseenter', function () {
+		hovered = true;
+		pause();
+	} );
+	toast.addEventListener( 'mouseleave', function () {
+		hovered = false;
+		resume();
+	} );
+	toast.addEventListener( 'focusin', function ( event ) {
+		const from = event.relatedTarget;
+		if ( from && ! from.closest( '.swh-toast' ) ) {
+			focusBeforeToasts = from;
+		}
+		focused = true;
+		pause();
+	} );
+	toast.addEventListener( 'focusout', function ( event ) {
+		if ( ! toast.contains( event.relatedTarget ) ) {
+			focused = false;
+			resume();
+		}
+	} );
 
 	requestAnimationFrame( function () {
 		requestAnimationFrame( function () {
@@ -68,7 +133,7 @@ function swhToast( message, type, duration ) {
 		} );
 	} );
 
-	timer = setTimeout( dismiss, duration );
+	resume();
 }
 
 // Expose globally for legacy callers (inline scripts, swh-admin.js, etc.).

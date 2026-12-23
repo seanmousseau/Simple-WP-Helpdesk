@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SWH\Tests\Unit\Concurrency;
 
 use PHPUnit\Framework\TestCase;
+use SWH\Concurrency\HookFailedAfterCommit;
 use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
 use SWH\Tests\Support\QueryFilterSpy;
@@ -663,7 +664,8 @@ final class TicketTransactionTest extends TestCase {
 		}
 	}
 
-	public function test_a_listener_that_throws_stops_the_replay_and_the_error_is_not_a_rollback(): void {
+	/** Two hooks queued by one write; the first listener throws. */
+	private function run_with_two_hooks(): HookFailedAfterCommit {
 		$this->load_helpers();
 		$this->row_with_version();
 		$this->throw_on = 'swh_ticket_status_changed';
@@ -674,17 +676,70 @@ final class TicketTransactionTest extends TestCase {
 				function () {
 					swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
 					swh_do_ticket_action( 'swh_ticket_closed', 42, 'Open' );
+					return 'written';
 				}
 			);
-			$this->fail( 'The listener failure must propagate.' );
-		} catch ( \LogicException $e ) {
-			$this->assertSame( 'listener failed', $e->getMessage(), 'The listener error itself, not a transaction-failed message.' );
+		} catch ( HookFailedAfterCommit $e ) {
+			return $e;
 		}
-		$this->assertSame( array( 'swh_ticket_status_changed' ), array_column( $this->actions, 0 ), 'The later hook did not run.' );
+		$this->fail( 'The listener failure must be reported.' );
+	}
+
+	public function test_replay_runs_every_hook_when_one_throws(): void {
+		$e = $this->run_with_two_hooks();
+
+		$this->assertSame( array( 'swh_ticket_status_changed', 'swh_ticket_closed' ), array_column( $this->actions, 0 ), 'The later hook still runs.' );
+		$this->assertSame(
+			array(
+				'won'    => true,
+				'result' => 'written',
+			),
+			$e->outcome()
+		);
+		$this->assertSame( 42, $e->ticket_id() );
+		$this->assertInstanceOf( \LogicException::class, $e->getPrevious() );
+		$this->assertSame( 'listener failed', $e->getPrevious()->getMessage() );
 		$this->assertContains( 'COMMIT', $this->db->queries, 'The data is committed.' );
 		$this->assertNotContains( 'ROLLBACK', $this->db->queries );
 		$this->assertSame( '4', $this->stored_version() );
 		$this->assertFalse( TicketVersion::claimed( 42 ), 'The claim is released even though a listener threw.' );
+	}
+
+	public function test_a_hook_failure_is_logged_once_with_the_ticket_id(): void {
+		$this->listener = static function (): void {
+			throw new \LogicException( 'customer secret' );
+		};
+		$this->run_with_two_hooks();
+
+		$this->assertSame( 1, substr_count( $this->log(), 'ticket 42' ), 'One line, however many listeners failed.' );
+		$this->assertStringContainsString( 'Cause: LogicException at TicketTransactionTest.php:', $this->log() );
+		$this->assertStringNotContainsString( 'customer secret', $this->log() );
+	}
+
+	public function test_a_direct_run_caller_still_sees_the_exception(): void {
+		$this->assertInstanceOf( \RuntimeException::class, $this->run_with_two_hooks() );
+	}
+
+	public function test_a_listener_failure_after_a_failed_plain_write_does_not_hide_the_write_error(): void {
+		$this->load_helpers();
+		$this->engines['engines'] = array( 'MyISAM', 'MyISAM', 'MyISAM', 'MyISAM' );
+		$this->row_with_version();
+		$this->throw_on = 'swh_ticket_status_changed';
+
+		try {
+			TicketTransaction::run(
+				42,
+				3,
+				function () {
+					swh_do_ticket_action( 'swh_ticket_status_changed', 42, 'Open', 'Closed' );
+					throw new \DomainException( 'write failed' );
+				}
+			);
+			$this->fail( 'The write threw.' );
+		} catch ( \DomainException $e ) {
+			$this->assertSame( 'write failed', $e->getMessage(), 'A failed write is never reported as saved.' );
+		}
+		$this->assertStringContainsString( 'ticket 42', $this->log(), 'The listener failure is still logged.' );
 	}
 
 	public function test_a_listener_that_runs_the_same_ticket_again_keeps_the_claim_for_the_listeners_after_it(): void {
@@ -968,5 +1023,91 @@ final class TicketTransactionTest extends TestCase {
 		$this->assertTrue( $outcome['won'] );
 		$this->assertNotContains( 'SET autocommit = 0', $this->trace() );
 		$this->assertNotContains( 'COMMIT', $this->trace() );
+	}
+
+	public function test_on_end_runs_after_commit_and_after_rollback(): void {
+		$this->row_with_version();
+		$seen = array();
+		$end  = function ( string $label ) use ( &$seen ): \Closure {
+			return function () use ( &$seen, $label ): void {
+				$seen[] = array( $label, in_array( 'COMMIT', $this->db->queries, true ), in_array( 'ROLLBACK', $this->db->queries, true ) );
+			};
+		};
+
+		TicketTransaction::run( 42, 3, function () use ( &$seen, $end ) {
+			TicketTransaction::on_end( 42, $end( 'commit' ) );
+			$this->assertSame( array(), $seen, 'Held while the transaction is open.' );
+		} );
+		$this->assertSame( array( array( 'commit', true, false ) ), $seen );
+
+		$seen              = array();
+		$this->db->queries = array();
+		try {
+			TicketTransaction::run( 42, 4, function () use ( $end ) {
+				TicketTransaction::on_end( 42, $end( 'rollback' ) );
+				throw new \LogicException( 'boom' );
+			} );
+			$this->fail( 'A RuntimeException was expected.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array( array( 'rollback', false, true ) ), $seen );
+		}
+	}
+
+	public function test_on_end_runs_when_a_listener_fails_after_the_commit(): void {
+		$this->row_with_version();
+		$this->throw_on = 'swh_test';
+		$ended          = 0;
+		try {
+			TicketTransaction::run( 42, 3, function () use ( &$ended ) {
+				TicketTransaction::on_end( 42, function () use ( &$ended ) {
+					++$ended;
+				} );
+				TicketTransaction::defer( 'swh_test', array() );
+			} );
+			$this->fail( 'HookFailedAfterCommit was expected.' );
+		} catch ( HookFailedAfterCommit $e ) {
+			$this->assertSame( 1, $ended );
+		}
+	}
+
+	public function test_on_end_of_a_ticket_inside_another_run_waits_for_the_outer_commit(): void {
+		$this->row_with_version();
+		$this->add_version_row( 43, '3' );
+		$committed = null;
+		TicketTransaction::run( 42, 3, function () use ( &$committed ) {
+			$this->session['autocommit'] = 0; // As on a real server: the outer transaction holds the session.
+			TicketTransaction::run( 43, 3, function () use ( &$committed ) {
+				TicketTransaction::on_end( 43, function () use ( &$committed ) {
+					$committed = in_array( 'COMMIT', $this->db->queries, true );
+				} );
+			} );
+			$this->assertNull( $committed );
+		} );
+		$this->assertTrue( $committed );
+	}
+
+	public function test_on_end_runs_at_shutdown_after_the_rollback(): void {
+		$this->row_with_version();
+		$rolled_back = null;
+		$write       = function () use ( &$rolled_back ) {
+			TicketTransaction::on_end( 42, function () use ( &$rolled_back ) {
+				$rolled_back = in_array( 'ROLLBACK', $this->db->queries, true );
+			} );
+			TicketTransaction::shutdown_rollback(); // What an `exit` here would run.
+		};
+		try {
+			TicketTransaction::run( 42, 3, $write );
+		} catch ( \RuntimeException $e ) {
+			unset( $e ); // Unlike after a real `exit`, the run goes on and finds its transaction gone.
+		}
+		$this->assertTrue( $rolled_back );
+	}
+
+	public function test_on_end_outside_a_run_runs_at_once(): void {
+		$ran = false;
+		TicketTransaction::on_end( 42, function () use ( &$ran ) {
+			$ran = true;
+		} );
+		$this->assertTrue( $ran );
 	}
 }

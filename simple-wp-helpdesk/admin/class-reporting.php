@@ -377,9 +377,10 @@ function swh_report_weekly_trend_query( string $start, string $end ): array {
 				'fields'         => 'ids',
 				'date_query'     => array(
 					array(
-						'column' => 'post_date_gmt',
-						'after'  => $week_start,
-						'before' => $week_end,
+						'column'    => 'post_date_gmt',
+						'after'     => $week_start,
+						'before'    => $week_end,
+						'inclusive' => true,
 					),
 				),
 			)
@@ -393,9 +394,10 @@ function swh_report_weekly_trend_query( string $start, string $end ): array {
 				'fields'         => 'ids',
 				'date_query'     => array(
 					array(
-						'column' => 'post_modified_gmt',
-						'after'  => $week_start,
-						'before' => $week_end,
+						'column'    => 'post_modified_gmt',
+						'after'     => $week_start,
+						'before'    => $week_end,
+						'inclusive' => true,
 					),
 				),
 				'meta_query'     => array(
@@ -618,10 +620,6 @@ function swh_report_kpi_data( ?string $range_start = null, ?string $range_end = 
  * @return array{total: int, open: int, avg_resolution: int, avg_first_response: int, csat_avg: float, csat_count: int}
  */
 function swh_report_kpi_data_query( string $start, string $end ): array {
-	$defs            = swh_get_defaults();
-	$closed_status   = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
-	$resolved_status = swh_get_string_option( 'swh_resolved_status', is_string( $defs['swh_resolved_status'] ) ? $defs['swh_resolved_status'] : '' );
-
 	$total = (int) ( new WP_Query(
 		array(
 			'post_type'      => 'helpdesk_ticket',
@@ -638,6 +636,7 @@ function swh_report_kpi_data_query( string $start, string $end ): array {
 		)
 	) )->found_posts;
 
+	$done = swh_done_statuses();
 	// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 	$open = (int) ( new WP_Query(
 		array(
@@ -653,16 +652,10 @@ function swh_report_kpi_data_query( string $start, string $end ): array {
 				),
 			),
 			'meta_query'     => array(
-				'relation' => 'AND',
 				array(
 					'key'     => '_ticket_status',
-					'value'   => $closed_status,
-					'compare' => '!=',
-				),
-				array(
-					'key'     => '_ticket_status',
-					'value'   => $resolved_status,
-					'compare' => '!=',
+					'value'   => $done ? $done : array( '' ),
+					'compare' => 'NOT IN',
 				),
 			),
 		)

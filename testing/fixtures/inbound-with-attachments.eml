@@ -1,0 +1,40 @@
+From: Test Client One <client1@example.com>
+To: support@example.com
+Subject: Re: CLAUDE-TEST- inbound attachments [TKT-0001]
+Date: Tue, 22 Dec 2026 12:00:00 +0000
+Message-ID: <claude-test-attachments@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============1342292728314178425=="
+
+--===============1342292728314178425==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+CLAUDE-TEST- reply with a PDF and an inline picture.
+
+> quoted line that the webhook removes
+
+--===============1342292728314178425==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="CLAUDE-TEST-report.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAw
+IG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8
+PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCA3MiA3Ml0+PgplbmRvYmoKeHJl
+ZgowIDQKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTQg
+MDAwMDAgbiAKMDAwMDAwMDEwNSAwMDAwMCBuIAp0cmFpbGVyCjw8L1NpemUgNC9Sb290IDEgMCBS
+Pj4Kc3RhcnR4cmVmCjE2OAolJUVPRgo=
+
+--===============1342292728314178425==
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-Disposition: inline; filename="CLAUDE-TEST-inline.png"
+Content-ID: <claude-test-inline>
+MIME-Version: 1.0
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLv
+AAAAAElFTkSuQmCC
+
+--===============1342292728314178425==--

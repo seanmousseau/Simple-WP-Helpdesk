@@ -50,7 +50,7 @@ Any failure during the runbook blocks the RC. File an issue with the section num
 | Test mailbox (SMTP) | `$MAIL_SMTP_ADDRESS:$MAIL_SMTP_PORT` | same |
 | Webmail (visual confirmation) | `$MAIL_WEB` | same |
 | Webhook inbound addresses | comma-separated list in `$WP_WEBHOOK_TIED_TO` | (no auth — wired to the plugin's inbound endpoint) |
-| WP-CLI bridge (read/write) | `ssh $SSH_TARGET → docker exec $WP_CONTAINER → wp --path=$WP_PATH` | SSH key from the operator's machine. For a host that accepts only short-lived certificates, set `SSH_KEY_FILE` to the key; its `-cert.pub` file is used with it. |
+| WP-CLI bridge (read/write) | `ssh $SSH_TARGET → docker exec $WP_CONTAINER → wp --path=$WP_PATH` | SSH key from the operator's machine. For a host that accepts only short-lived certificates, set `SSH_KEY_FILE` to the key; its `-cert.pub` file is read for every connection. Keep it fresh as `testing/extended/README.md` describes. |
 
 **Env file gotcha:** values containing `$` must be **single-quoted** in `dev-secrets.env`. Double quotes trigger shell variable expansion when the file is sourced — `$1xyz` becomes empty (or whatever `$1` is set to), silently mangling passwords. The verifier in section 0 cross-checks runtime length against the literal value-length in the file and will flag any mismatch.
 
@@ -140,9 +140,11 @@ This is the most-critical-and-most-likely-to-break surface. We have a dedicated 
 
 ### 2.4 — Sender mismatch is rejected
 
+Steps 2.4–2.6 need the [reference adapter](../examples/inbound-email/README.md) on the mail server (as in 2.8). The script shows only that no reply appeared. The adapter log (`SWH_WEBHOOK_LOG`) shows why: the plugin itself logs nothing for these rejections.
+
 - **Do:** `python3 testing/extended/webhook_roundtrip.py --expect-rejection sender_mismatch`. The script auto-uses `$WP_TESTING_CLIENT_EMAIL_2` as the sender (a different authorized alias from the same SMTP account, since the relay rejects MAIL FROM addresses it doesn't own).
 - **Expect:** `PASS — webhook correctly rejected sender_mismatch`.
-- **Verify:** Paste output.
+- **Verify:** The adapter log line written at the time of this run is `swh-inbound: HTTP 200 {"success":false,"error":"sender_mismatch"}`. A different `error`, or no line, fails the step. Paste the script output and the log line.
 
 > **SMTP relay constraint (#444):** The `--sender-override` option cannot use an arbitrary external address (e.g. `nobody@example.invalid`). Credentialed SMTP relays — including cowmail.ca and most providers — reject such addresses at the MAIL FROM stage with `5.7.1 Sender address rejected: not owned by user`, so the script can't even deliver the message to test WP's rejection path. Use a different alias of the **same authenticated account** (e.g. `$WP_TESTING_CLIENT_EMAIL_2`) so the relay accepts the envelope and WP's `hash_equals` check on `_ticket_email` becomes the rejection point.
 
@@ -150,13 +152,13 @@ This is the most-critical-and-most-likely-to-break surface. We have a dedicated 
 
 - **Do:** `python3 testing/extended/webhook_roundtrip.py --expect-rejection no_ticket_id`. The script builds its own subject without a `[TKT-` tag (`Plain subject, no tag <marker>`), as `ticket_not_found` builds a `[TKT-999999]` one. `--subject-override` is still accepted if you want a particular subject.
 - **Expect:** `PASS — webhook correctly rejected no_ticket_id (no comment appeared within 60s).`
-- **Verify:** Paste output.
+- **Verify:** The adapter log line written at the time of this run is `swh-inbound: HTTP 200 {"success":false,"error":"no_ticket_id"}`. A different `error`, or no line, fails the step. Paste the script output and the log line.
 
 ### 2.6 — Subject references a non-existent ticket UID
 
 - **Do:** `python3 testing/extended/webhook_roundtrip.py --expect-rejection ticket_not_found`. The script crafts a subject like `Re: [TKT-999999] …` referencing a UID that doesn't exist.
 - **Expect:** `PASS — webhook correctly rejected ticket_not_found`.
-- **Verify:** Paste output.
+- **Verify:** The adapter log line written at the time of this run is `swh-inbound: HTTP 200 {"success":false,"error":"ticket_not_found"}`. A different `error`, or no line, fails the step. Paste the script output and the log line.
 
 ### 2.7 — Auth-layer rejections (bypassing SMTP)
 
@@ -172,6 +174,44 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
       --no-auth-header --expect-status 401
   ```
 - **Expect:** Both return `PASS` with HTTP 401 and `code: "swh_unauthorized"`.
+- **Verify:** Paste output.
+
+### 2.8 — Real mail round trip with an attachment (4.3.0)
+
+Needs the [reference adapter](../examples/inbound-email/README.md) installed on the mail server (mailcow: Dovecot Sieve). `webhook_roundtrip.py` sends text only, so this step is by hand.
+
+- **Do:** On a `CLAUDE-TEST-` ticket, reply from the ticket's client mailbox to an address in `$WP_WEBHOOK_TIED_TO`, keeping `[TKT-NNNN]` in the subject. Attach a small PNG and a PDF.
+- **Expect:** One new reply with both files as download links in the admin editor and in the portal. Both download and open. The adapter log shows `"attachments_saved":2,"attachments_refused":0`. A signature logo, if your mail client adds one, is saved as a third file.
+- **Verify:** Paste the adapter log line.
+
+### 2.9 — A post larger than `post_max_size` (4.3.0)
+
+- **Do:** Read **Tools → Site Health → Info → Server → PHP post max size**. Make a file larger than that (here for 8M) and post it:
+  ```bash
+  head -c 9000000 /dev/urandom > /tmp/CLAUDE-TEST-big.bin
+  python3 testing/extended/webhook_direct_post.py --post-id <any-real-ticket-id> \
+      --attach /tmp/CLAUDE-TEST-big.bin --expect-status 413 --expect-error payload_too_large
+  ```
+- **Expect:** `PASS`, and one line in the PHP error log that names `post_max_size`. No reply is added. If the web server's own body limit is lower, it answers 413 itself with no JSON body; note that in the PR.
+- **Verify:** Paste output.
+
+### 2.10 — Postmark-shaped post (4.3.0)
+
+- **Do:** Post Postmark's field names, with the secret and the ticket's client address in the environment (`SWH_INBOUND_SECRET`, `CLIENT`), so neither is on a command line:
+  ```bash
+  TICKET_UID=TKT-NNNN python3 - <<'PY'
+  import base64, os, requests
+  r = requests.post(os.environ["WP_TESTING_URL"].rstrip("/") + "/wp-json/swh/v1/inbound-email",
+      headers={"Authorization": "Bearer " + os.environ["SWH_INBOUND_SECRET"]},
+      json={"From": os.environ["CLIENT"], "Subject": "CLAUDE-TEST-postmark [%s]" % os.environ["TICKET_UID"],
+            "TextBody": "CLAUDE-TEST Postmark-shaped reply",
+            "Attachments": [{"Name": "CLAUDE-TEST-note.txt", "ContentType": "text/plain",
+                             "Content": base64.b64encode(b"CLAUDE-TEST").decode()}]},
+      timeout=60)
+  print(r.status_code, r.text)
+  PY
+  ```
+- **Expect:** `200 {"success":true,"attachments_saved":1,"attachments_refused":0}`; the reply and its file show on the ticket.
 - **Verify:** Paste output.
 
 - [ ] Section 2 complete.
@@ -263,11 +303,13 @@ SMTP can't exercise the bearer-auth code paths because by the time SMTP complete
 - **Expect:** Both default to the documented "All" view (NOT "Unassigned" — that v4.0.0 default regression must not return).
 - **Verify:** Read the active view label at the top of the left rail.
 
-### 5.2 — Filters apply client-side
+### 5.2 — Filters apply client-side ("My Open")
 
-- **Do:** Click `Status: Open` filter. Observe the active view label change in the left rail and the inbox table refresh to filtered rows.
-- **Expect:** The active view label flips to `Open` (or equivalent) and the table updates to show only open tickets. The URL bar does **not** change — filter state is client-side only.
-- **Verify:** Inspect the left rail's active view label and confirm the rendered rows match the filter. Reload the page and confirm the view **snaps back to "All"** — this is intentional per the section 5.1 default-view contract (the v4.0.0 fix that locked the default to "All"). URL-hash filter persistence is not a v4.1 behavior; if it ever lands, it would be re-introduced as a scoped feature decision (see #504).
+The status chips in the inbox are read-only labels, so use a saved view.
+
+- **Do:** Assign two `CLAUDE-TEST-` tickets to yourself, one with status **Open** and one with status **In Progress**. Leave an **Open** ticket assigned to someone else. Click **My Open** in the left rail.
+- **Expect:** **My Open** becomes the active view and the page does not reload. Both tickets assigned to you, **Open** and **In Progress**, are listed (#678); the other person's ticket is not. A **Resolved** or **Closed** ticket assigned to you is not listed.
+- **Verify:** Note the active view label and that My Open lists both statuses. Reload the page: the view goes back to **All**, as in 5.1 (see #504).
 
 ### 5.3 — Saved views (read-only in 4.2.x)
 
@@ -453,6 +495,7 @@ curl -sS -D - "$SITE/wp-json/swh/v1/tickets?per_page=5&priority=Medium" \
 - **Do:** Open `$SITE/wp-json/swh/v1/openapi.json` in a browser tab.
 - **Expect:** Valid JSON with top-level `openapi`, `info`, `paths` fields.
 - **Do:** WP-admin → Tools → Helpdesk API Reference.
+Run this check and the next one with other plugins off. If they must stay on, ignore requests from their asset handles: Elementor, for example, loads Google Fonts on every admin page (`elementor-one-admin-fonts-css`).
 - **Expect:** Redoc viewer renders the full spec. No CDN warnings in the DevTools network tab — every request resolves against the WP host.
 - **Do (4.2.3):** Reload the page with the network tab recording and save the list of hosts.
 - **Expect:** No third-party host appears, and no web font is fetched. The only exception is WordPress-core Gravatar, if an avatar shows.
@@ -474,26 +517,26 @@ curl -sS -D - "$SITE/wp-json/swh/v1/tickets?per_page=5&priority=Medium" \
 
 ## Section 8.6 — Outbound webhooks against a real receiver (v4.2+) (≈5 min)
 
-Sections 83–86 of the Playwright suite cover webhooks against a mock receiver in Docker. This step covers what a mock cannot: a real HTTPS receiver on the public internet.
+Sections 83–86 of the Playwright suite cover webhooks against a mock receiver in Docker. This step covers what a mock cannot: a real receiver outside the Docker test stack.
 
-### 8.6.1 — Test event reaches a real HTTPS receiver
+### 8.6.0 — Allow a test receiver (private-network site)
 
-- **Do:** Open a temporary receiver (for example a request-capture page you control). Add a webhook for its `https://` URL under Settings → Integrations → Outbound webhooks. Copy the secret from the dialog.
+Webhooks refuse plain HTTP and private or loopback addresses, so a receiver on the dev host is refused. Skip this step if your receiver has a public HTTPS URL.
+
+- **Do:** On the test site only, save this as `wp-content/mu-plugins/swh-test-receiver.php`, with your receiver's exact host name:
+  ```php
+  <?php
+  // Test only. Remove after section 8.6.
+  add_filter( 'swh_webhook_allowed_hosts', fn( $hosts ) => array_merge( $hosts, array( 'receiver.internal' ) ) );
+  ```
+- **Expect:** The host is matched exactly, with any port; there is no wildcard or CIDR. For that host the HTTPS and public-address checks are skipped. See [`swh_webhook_allowed_hosts`](../hooks.md#swh_webhook_allowed_hosts).
+- **Warning:** The filter lets anyone who manages webhooks make the server send a request to that host. Remove it in 8.6.5.
+
+### 8.6.1 — Test event reaches a real receiver
+
+- **Do:** Open a temporary receiver (a request-capture page you control, or one on the dev host allowed in 8.6.0). Add a webhook for its URL under Settings → Integrations → Outbound webhooks. Copy the secret from the dialog.
 - **Expect:** Saving shows "Enabled", and the receiver shows one `ping` request with the five `X-SWH-*` headers plus `Content-Type` and `User-Agent`.
 - **Verify:** Recompute the signature from `X-SWH-Timestamp` and the raw body with the secret. It matches `X-SWH-Signature`.
-
-### 8.6.1a — No public receiver? (private-network site)
-
-Webhooks refuse plain HTTP and private or loopback addresses, so a receiver on a private network is refused. To test against one, add the receiver's exact host name through `swh_webhook_allowed_hosts` in a small mu-plugin:
-
-```php
-add_filter( 'swh_webhook_allowed_hosts', fn( $h ) => array_merge( $h, array( 'receiver.internal' ) ) );
-```
-
-- **Do:** Save the mu-plugin, then add a webhook for the receiver's URL as in 8.6.1. Remove the mu-plugin after the test. `docker/webhook-allowed-hosts.php` is a working example (it exempts the mock receiver of the Docker test stack).
-- **Expect:** The host is matched exactly, with any port; there is no wildcard or CIDR. For that host the HTTPS and public-address checks are skipped, so the receiver gets the `ping` over plain HTTP. See [`swh_webhook_allowed_hosts`](../hooks.md#swh_webhook_allowed_hosts).
-- **Verify:** After you remove the mu-plugin, a test event to the same URL fails again (`blocked_address` or `https_required` in the delivery log).
-- **Warning:** The filter lets anyone who manages webhooks make the server send a request to that host. Use it on a test site and remove it afterwards.
 
 ### 8.6.2 — Real system cron delivers a ticket event
 
@@ -511,15 +554,56 @@ add_filter( 'swh_webhook_allowed_hosts', fn( $h ) => array_merge( $h, array( 're
 - **Verify:** After the warning on a pause, wait until the retry time of each queued delivery has passed (up to five minutes; a delivery in its retry delay is not picked up before it is due), then check that the log shows the rest as failed. This needs the dispatcher cron event, which is cleared when no webhook is enabled and nothing is sending. So keep a second, enabled webhook (any URL) while you test the pause; if the paused one was the only enabled webhook, enable or create another one first, which schedules the event again. Keep the paused webhook until you have checked this.
 - **Then:** Delete the webhook. The webhook and its log are gone. If a database error stops part of the clean-up, the screen instead shows: "The webhook was deleted, but some of its delivery log could not be removed. ..."
 
+### 8.6.5 — Remove the test receiver
+
+- **Do:** Delete any webhook left from this section. If you added the mu-plugin in 8.6.0, save one more webhook for the same URL, delete `wp-content/mu-plugins/swh-test-receiver.php`, send a test event, then delete that webhook.
+- **Expect:** The test event fails (`blocked_address` or `https_required` in the delivery log).
+- **Verify:** `wp plugin list --status=must-use` no longer lists `swh-test-receiver`.
+
 - [ ] Section 8.6 complete.
 
 ## Section 8.7 — Upgrade from an old version (v4.2.1+) (≈10 min)
 
 Unit tests fake the database. This step checks a real update from an old release.
 
+### 8.7.0 — Set up a disposable 4.0.1 site and a snapshot
+
+Run this on your own machine with Docker, in an empty folder. Never use the shared dev site. The passwords are throwaway and the site listens on `127.0.0.1` only.
+
+```bash
+gh release download v4.0.1 -R seanmousseau/Simple-WP-Helpdesk -p simple-wp-helpdesk.zip
+docker network create swh-upg
+docker run -d --name swh-upg-db --network swh-upg -e MARIADB_DATABASE=wp -e MARIADB_USER=wp \
+  -e MARIADB_PASSWORD=wp -e MARIADB_ROOT_PASSWORD=root mariadb:11.4
+docker run -d --name swh-upg-wp --network swh-upg -p 127.0.0.1:8089:80 -e WORDPRESS_DB_HOST=swh-upg-db \
+  -e WORDPRESS_DB_USER=wp -e WORDPRESS_DB_PASSWORD=wp -e WORDPRESS_DB_NAME=wp wordpress:latest
+upg() { docker run --rm --network swh-upg --volumes-from swh-upg-wp --user 33:33 -e WORDPRESS_DB_HOST=swh-upg-db \
+  -e WORDPRESS_DB_USER=wp -e WORDPRESS_DB_PASSWORD=wp -e WORDPRESS_DB_NAME=wp wordpress:cli wp "$@"; }
+sleep 30   # wait for the database
+upg core install --url=http://localhost:8089 --title=CLAUDE-TEST-upgrade --admin_user=admin \
+  --admin_password=CLAUDE-TEST-pass --admin_email=admin@example.com --skip-email
+docker cp simple-wp-helpdesk.zip swh-upg-wp:/var/www/html/swh-4.0.1.zip
+upg plugin install /var/www/html/swh-4.0.1.zip --activate
+```
+
+After you have added the data a step needs (still on 4.0.1), take the snapshot:
+
+```bash
+docker exec swh-upg-db mariadb-dump -uroot -proot wp > swh-upg-snapshot.sql
+```
+
+To go back to it, restore the database and the old plugin:
+
+```bash
+docker exec -i swh-upg-db mariadb -uroot -proot wp < swh-upg-snapshot.sql
+upg plugin install /var/www/html/swh-4.0.1.zip --force
+```
+
+When section 8.7 is done: `docker rm -f -v swh-upg-wp swh-upg-db && docker network rm swh-upg`.
+
 ### 8.7.1 — Update a 4.0.1 site
 
-- **Do:** On a **disposable site or a restored snapshot** (never the shared dev site): (1) install the v4.0.1 release ZIP from `https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/tag/v4.0.1` (the asset is `simple-wp-helpdesk.zip`; confirm with `gh release view v4.0.1 --json assets`); (2) create a ticket and assign it in the inbox; (3) upload the current version's ZIP over it (Plugins, Add New, Upload Plugin, Replace current with uploaded); (4) open any admin page.
+- **Do:** On the site from 8.7.0 (`http://localhost:8089/wp-admin`; `upg` stands for `wp` on it): (1) add the data for 8.7.3 and 8.7.4 (below); (2) create a ticket and assign it in the inbox, then take the snapshot; (3) upload the current version's ZIP over it (Plugins, Add New, Upload Plugin, Replace current with uploaded); (4) open any admin page.
 - **Expect:** The ticket shows its assignee in the inbox and in the ticket editor.
 - **Verify:** `wp option get swh_db_version` prints the new version, `wp option get swh_settings_version` prints `4.1.0`, and `wp option get swh_assignee_merge_v1` prints `1`.
 
@@ -530,12 +614,26 @@ Unit tests fake the database. This step checks a real update from an old release
 
 ### 8.7.3 — Damaged attachment list in Site Health (v4.2.3)
 
-- **Do:** On a disposable site, set `swh_retention_attachments_days` to 30. Give a ticket older than that a cut-off `_ticket_attachments` value, run `wp eval 'swh_process_retention_attachments();'`, then open Tools > Site Health.
+- **Before the snapshot (8.7.0):** Make an old ticket with a cut-off attachment list. The value needs a `/`, or it is not treated as a list of files:
+  ```bash
+  ID=$(upg post create --post_type=helpdesk_ticket --post_status=publish --post_title=CLAUDE-TEST-damaged \
+    --post_date='2020-01-01 00:00:00' --porcelain)
+  upg post meta update "$ID" _ticket_attachments 'a:1:{i:0;s:99:"https://example.com/cut'
+  ```
+- **Do:** On the updated site, set attachment retention to 30 days (Settings → Tools), run `upg eval 'swh_process_retention_attachments();'`, then open Tools > Site Health.
 - **Expect:** The Status tab shows "Helpdesk attachment lists" under recommended improvements, with an edit link for the ticket and the text about the `uploads/swh-helpdesk` folder.
 
 ### 8.7.4 — Old CSAT ratings on updated sites (v4.2.3)
 
-- **Do:** On a disposable site that has a renamed closed status, restore a snapshot with a rating on a reopened ticket and a rating on a ticket in the renamed closed status. Update to 4.2.3 and open any admin page.
+- **Before the snapshot (8.7.0):** In the settings, rename the closed status to `Done`. Make two tickets with a rating, one reopened and one closed:
+  ```bash
+  for s in Open Done; do
+    ID=$(upg post create --post_type=helpdesk_ticket --post_status=publish --post_title="CLAUDE-TEST-csat-$s" --porcelain)
+    upg post meta update "$ID" _ticket_status "$s"
+    upg post meta update "$ID" _ticket_csat 5
+  done
+  ```
+- **Do:** Update to the version under test (8.7.1) and open any admin page. `upg post meta get <ID> _ticket_csat` reads a rating.
 - **Expect:** The rating on the reopened ticket is gone. The rating on the ticket in the renamed closed status is kept.
 - **Verify:** `tests/Integration/Installer/StaleCsatCleanupTest.php` covers the same cases.
 

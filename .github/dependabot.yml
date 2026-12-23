@@ -26,6 +26,17 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
 
+  # The gate's hash-pinned Semgrep. Semgrep pins several of its dependencies, so
+  # those usually move only when Semgrep does.
+  - package-ecosystem: "pip"
+    directory: "/docker/phptest"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "dev"

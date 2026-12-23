@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SWH\Rest\V1;
 
 use SWH\Admin\ApiAccessLog;
+use SWH\Concurrency\HookFailedAfterCommit;
 use SWH\Concurrency\TicketTransaction;
 use SWH\Concurrency\TicketVersion;
 use SWH\Rest\Bootstrap;
@@ -471,6 +472,8 @@ final class TicketsController extends WP_REST_Controller {
 						$result = $this->write_fields( $id, $fields, $request );
 					}
 				);
+			} catch ( HookFailedAfterCommit $e ) {
+				$outcome = $e->outcome(); // The change is stored (and logged): a listener's failure is not the client's (#652).
 			} catch ( \RuntimeException $e ) {
 				// A database failure is not a conflict: the client must not retry as if it lost a race.
 				return Errors::respond( Errors::SERVER_ERROR, 500, __( 'The ticket could not be updated. Please try again.', 'simple-wp-helpdesk' ) );

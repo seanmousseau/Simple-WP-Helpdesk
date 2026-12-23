@@ -39,6 +39,7 @@ class LifecycleActionsTest extends TestCase {
 		require_once SWH_PLUGIN_DIR . 'src/Concurrency/TicketVersion.php';
 		require_once dirname( __DIR__, 2 ) . '/Support/VersionWpdb.php';
 		require_once SWH_PLUGIN_DIR . 'includes/helpers.php';
+		require_once SWH_PLUGIN_DIR . 'includes/class-ticket.php'; // swh_csat_lock() used by the reopen path.
 		// v4.0.B: swh_set_ticket_status() now calls TicketVersion::bump() which
 		// reads and writes _swh_version. Register permissive catch-all mocks so
 		// existing lifecycle tests do not fail on unexpected argument errors.

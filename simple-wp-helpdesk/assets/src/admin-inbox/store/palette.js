@@ -14,6 +14,11 @@ const DEFAULT_STATE = {
 
 const RECENTS_LIMIT = 8;
 
+// Requests can answer out of order: an answer older than the one already
+// shown is dropped, so it never replaces a newer list.
+let requested = 0;
+let applied = 0;
+
 const actions = {
 	open: () => ( { type: 'OPEN' } ),
 	close: () => ( { type: 'CLOSE' } ),
@@ -24,6 +29,7 @@ const actions = {
 		() =>
 		async ( { select, dispatch } ) => {
 			const q = select.getQuery();
+			const seq = ++requested;
 			dispatch( { type: 'FETCH_START' } );
 			try {
 				const data = await apiFetch( {
@@ -31,13 +37,19 @@ const actions = {
 						q
 					) }`,
 				} );
+				if ( seq < applied ) {
+					return;
+				}
+				applied = seq;
 				dispatch( {
 					type: 'FETCH_SUCCESS',
 					tickets: data.tickets,
 					q,
 				} );
 			} catch ( err ) {
-				dispatch( { type: 'FETCH_ERROR', error: err.message } );
+				if ( seq === requested ) {
+					dispatch( { type: 'FETCH_ERROR', error: err.message } );
+				}
 			}
 		},
 };
@@ -59,7 +71,7 @@ const reducer = ( state = DEFAULT_STATE, action ) => {
 				error: null,
 			};
 		case 'SET_QUERY':
-			return { ...state, query: action.q };
+			return { ...state, query: action.q, error: null };
 		case 'FETCH_START':
 			return { ...state, loading: true, error: null };
 		case 'FETCH_SUCCESS':

@@ -42,7 +42,7 @@ The `composer install` post-script wires up `core.hooksPath .githooks` so the pr
 ### Run the test gate locally
 
 ```bash
-make test-docker           # required before every push (pre-push hook enforces)
+make test-docker           # required before every push (pre-push hook enforces); also runs each unit test file alone
 make e2e-docker            # E2E suite in self-contained Docker
 make phpunit-isolated      # each unit test file in its own process (CI runs it too)
 make test-integration-docker  # wp-phpunit suite against a real database, in Docker

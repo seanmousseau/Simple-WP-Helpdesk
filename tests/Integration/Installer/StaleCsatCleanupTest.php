@@ -61,6 +61,12 @@ class StaleCsatCleanupTest extends DbTestCase {
 		$this->assertSame( 'Open', get_post_meta( $open, '_ticket_status', true ) );
 	}
 
+	public function test_cleanup_removes_a_rating_from_a_resolved_ticket(): void {
+		$resolved = $this->ticket( 'Resolved' );
+		$this->assertTrue( swh_cleanup_stale_csat() );
+		$this->assertSame( 0, $this->rows( $resolved ), 'Resolved is not closed.' );
+	}
+
 	public function test_cleanup_keeps_the_rating_of_a_closed_ticket(): void {
 		$closed = $this->ticket( 'Closed', 5 );
 		$other  = $this->ticket( 'Open', 3, 'post' );

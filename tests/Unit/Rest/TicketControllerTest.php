@@ -335,4 +335,30 @@ final class TicketControllerTest extends TestCase {
 		$this->assertSame( 'resolve_failed', $response->get_data()['error'] );
 		$this->assertSame( array( array( 'post_meta', 42, '_swh_version', 6 ) ), $this->events, 'Only the version claim was written.' );
 	}
+
+	public function test_patch_answers_200_with_the_ticket_when_a_listener_throws_after_commit(): void {
+		$this->fake_wordpress(
+			array(
+				42 => array(
+					'_ticket_status' => 'Open',
+					'_swh_version'   => 5,
+				),
+			)
+		);
+		$this->options['swh_ticket_statuses'] = 'Open, Closed';
+		WP_Mock::userFunction( 'sanitize_key', array( 'return' => static fn( $v ) => strtolower( (string) $v ) ) );
+		$this->on_plain_action = static function (): void {
+			throw new \LogicException( 'listener failed' );
+		};
+
+		$req = new WP_REST_Request( 'PATCH', '/swh-admin/v1/tickets/42' );
+		$req->set_param( 'id', 42 );
+		$req->set_param( 'expected_version', 5 );
+		$req->set_param( 'patch', array( 'status' => 'Closed' ) );
+		$response = ( new TicketController() )->update_item( $req );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 6, $response->get_data()['version'] );
+		$this->assertSame( 'Closed', $this->post_meta[42]['_ticket_status'] );
+	}
 }

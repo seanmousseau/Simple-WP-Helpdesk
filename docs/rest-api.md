@@ -38,8 +38,9 @@ Converts an inbound email reply into a `helpdesk_reply` comment on the matching 
 Quick summary:
 
 - **Auth:** `Authorization: Bearer <secret>` where `<secret>` matches **Tickets → Settings → Integrations → Webhook Secret**.
-- **Body:** form-encoded or JSON. Must contain `subject` (with `[TKT-XXXX]`), `body-plain` (or `text`), and `sender` (or `from`).
-- **Returns:** `200 {"success":true}` on accept; `200 {"success":false,"error":"..."}` for soft failures; `401`/`503` for auth/config errors.
+- **Body:** JSON or form-encoded. Must contain `subject` (with `[TKT-XXXX]`), `sender` (or `from`), and `body-plain` (or `text`) unless files are sent. Postmark's `Subject`, `From`, `TextBody` and `Attachments` are also read.
+- **Files (since 4.3.0):** `attachments[]` with `filename`, `content_type` and base64 `content`, in JSON.
+- **Returns:** `200 {"success":true,"attachments_saved":N,"attachments_refused":M}` on accept; `200 {"success":false,"error":"..."}` for soft failures; `413` when the request is over `post_max_size`; `401`/`503` for auth and configuration errors.
 
 ---
 

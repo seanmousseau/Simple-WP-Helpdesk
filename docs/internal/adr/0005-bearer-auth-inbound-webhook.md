@@ -64,6 +64,8 @@ These are restated in `contract-inbound-webhook.md`:
 
 When the v4.2 outbound webhook system lands (HMAC-signed event subscriptions with per-key delivery logs), the inbound side will get a similar upgrade: per-provider keys, signed payloads, audit log. That will likely be a new ADR superseding parts of this one — but only if it ships with materially better operator UX. The current bearer flow is the floor, not the ceiling.
 
+> **Note (v4.3.0):** HTTP Basic auth as a second way in, for providers that cannot send a bearer header, is parked in [issue #673](https://github.com/seanmousseau/Simple-WP-Helpdesk/issues/673). The decision above is unchanged.
+
 ## See also
 
 - `contract-inbound-webhook.md` — full handler contract.

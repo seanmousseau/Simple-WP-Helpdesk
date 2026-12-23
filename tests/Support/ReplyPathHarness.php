@@ -106,6 +106,9 @@ trait ReplyPathHarness {
 	/** When true, versioned writes run in a transaction (the stand-in database answers its statements); off, they take the plain claim path. */
 	private bool $use_transactions = false;
 
+	/** A third-party listener on the deferred ticket actions (it may throw). */
+	private ?\Closure $on_ticket_action = null;
+
 	/** When set, wp_set_post_terms() throws it (a write that fails half way). */
 	private ?\Throwable $set_terms_throws = null;
 
@@ -276,6 +279,9 @@ trait ReplyPathHarness {
 			'wp_installing'         => fn() => ! $this->use_transactions,
 			'do_action_ref_array'   => function ( $tag, $args ) {
 				do_action( $tag, ...$args );
+				if ( null !== $this->on_ticket_action ) {
+					( $this->on_ticket_action )( $tag, $args );
+				}
 			},
 			'get_post_status'       => fn( $id = 0 ) => $this->post_status[ $id ] ?? 'publish',
 			'get_post_type'         => fn( $id = 0 ) => isset( $this->post_meta[ $id ] ) ? 'helpdesk_ticket' : false,

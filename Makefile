@@ -117,7 +117,7 @@ semgrep: ## SAST security scan
 	echo "$$summary"
 	@echo "✓ Semgrep passed"
 
-test: lint phpcs phpstan phpunit test-invariants matrix-lint semgrep ## Full local gate — run before opening a PR
+test: lint phpcs phpstan phpunit phpunit-isolated test-invariants matrix-lint semgrep ## Full local gate — run before opening a PR
 	@echo ""
 	@echo "✅ All gate checks passed. Safe to push."
 

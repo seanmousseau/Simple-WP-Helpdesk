@@ -28,15 +28,15 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 	public function test_hash_equals_call_sites_are_present(): void {
 		$pattern = '/hash_equals\s*\(/';
 		// Allow-list — every legitimate constant-time comparison in the plugin:
-		//   class-portal.php:221 — portal page render
-		//   class-portal.php:757 — portal reply
-		//   class-portal.php:913 — portal close
-		//   class-portal.php:1010 — portal reopen
-		//   class-portal.php:1102 — portal v2 CSAT redirect
+		//   class-portal.php:225 — portal page render and document title (swh_portal_requested_ticket_id)
+		//   class-portal.php:821 — portal reply
+		//   class-portal.php:977 — portal close
+		//   class-portal.php:1074 — portal reopen
+		//   class-portal.php:1166 — portal v2 CSAT redirect
 		//   class-ticket.php:434 — merged-file grant fingerprint (a file hash, not a token)
 		//   class-ticket.php:570 — file proxy token check
-		//   class-email.php:249  — inbound-email bearer auth
-		//   class-email.php:312  — inbound-email From-address match
+		//   class-email.php:251  — inbound-email bearer auth
+		//   class-email.php:330  — inbound-email From-address match
 		//   src/Rest/ApiKeys.php:157 — API key prefix comparison (v4.1.0 #365;
 		//   line shifted from 154 to 157 in CR #526 #7 when persist() grew a
 		//   verify-write retry + @throws docblock)
@@ -44,15 +44,15 @@ class TokenComparisonInvariantTest extends SourceScanTestCase {
 		// the portal v2 wrapper added an unconditional CSAT render block to close
 		// the gap that the v4.0.3 settings UI couldn't surface; no semantic change.
 		$allow = array(
-			'frontend/class-portal.php:221',
-			'frontend/class-portal.php:757',
-			'frontend/class-portal.php:913',
-			'frontend/class-portal.php:1010',
-			'frontend/class-portal.php:1102',
+			'frontend/class-portal.php:225',
+			'frontend/class-portal.php:821',
+			'frontend/class-portal.php:977',
+			'frontend/class-portal.php:1074',
+			'frontend/class-portal.php:1166',
 			'includes/class-ticket.php:434',
 			'includes/class-ticket.php:570',
-			'includes/class-email.php:249',
-			'includes/class-email.php:312',
+			'includes/class-email.php:251',
+			'includes/class-email.php:330',
 			'src/Rest/ApiKeys.php:157',
 		);
 		$this->assertSourceMatchesAllowList(

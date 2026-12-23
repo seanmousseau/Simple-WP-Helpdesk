@@ -704,7 +704,7 @@ function swh_normalize_files_array( $files ) {
 /**
  * Redirects WordPress uploads to the protected swh-helpdesk subdirectory.
  *
- * Used as a temporary filter around wp_handle_upload() in swh_handle_multiple_uploads().
+ * Used as a temporary filter around the store loop in swh_store_files().
  *
  * @param array<string, string> $dirs The current upload directory info array.
  * @return array<string, string> Modified upload directory info pointing to swh-helpdesk/.
@@ -815,7 +815,7 @@ function swh_utf8_cut_bytes( string $text, int $bytes ): string {
 /**
  * Picks the stored name of a new upload: `<sanitized stem>-<16 hex><ext>`.
  *
- * Used as the `unique_filename_callback` of wp_handle_upload(). The random suffix means a name
+ * Used as the `unique_filename_callback` of wp_handle_upload() and wp_handle_sideload(). The random suffix means a name
  * that was issued once (and whose file retention later deleted) is never issued again, so an old
  * link can never open a different ticket's file that happens to carry the same name (#619).
  * Draws again up to 5 times if the name already exists in $dir, then falls back to
@@ -855,8 +855,7 @@ function swh_unique_upload_name( $dir, $name, $ext ) {
 /**
  * Handles uploading one or more files from a $_FILES sub-array to the protected directory.
  *
- * Validates file count, size, and MIME type. Uses wp_handle_upload() with a temporary
- * upload_dir filter to route files into swh-helpdesk/. Logs errors via error_log().
+ * Normalizes the sub-array and stores it with swh_store_files().
  *
  * Pass a reference as $orig_names to receive a url→original_name map for display purposes.
  * Pass a reference as $skipped_count to receive the number of files skipped due to size limit.
@@ -872,26 +871,17 @@ function swh_unique_upload_name( $dir, $name, $ext ) {
  * @return string[] Array of successfully uploaded file URLs.
  */
 function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skipped_count = 0, &$rejected = null ) {
-	$rejected = array(
-		'size'  => 0,
-		'count' => 0,
-		'other' => 0,
-	);
-	$files    = swh_normalize_files_array( $file_array );
-	if ( empty( $files ) ) {
-		return array();
-	}
-	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
-	if ( $max_count > 0 && count( $files ) > $max_count ) {
-		$rejected['count'] = count( $files ) - $max_count;
-		$files             = array_slice( $files, 0, $max_count );
-	}
-	if ( ! function_exists( 'wp_handle_upload' ) ) {
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-	}
-	$max_size_mb   = swh_get_int_option( 'swh_max_upload_size', 5 );
-	$max_bytes     = $max_size_mb * 1048576;
-	$allowed_mimes = array(
+	return swh_store_files( swh_normalize_files_array( $file_array ), 'upload', $orig_names, $rejected, $skipped_count );
+}
+
+/**
+ * The file types the helpdesk accepts.
+ *
+ * @since 4.3.0
+ * @return array<string, string> Extension pattern => MIME type, as wp_handle_upload() takes it.
+ */
+function swh_allowed_upload_mimes() {
+	return array(
 		'jpg|jpeg|jpe' => 'image/jpeg',
 		'gif'          => 'image/gif',
 		'png'          => 'image/png',
@@ -900,9 +890,47 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 		'docx'         => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 		'txt'          => 'text/plain',
 	);
-	$overrides     = array(
+}
+
+/**
+ * Stores files in the protected directory: the one path for form uploads and sideloads.
+ *
+ * Validates file count, size, and MIME type, with a temporary upload_dir filter to route files
+ * into swh-helpdesk/. Logs errors via error_log().
+ *
+ * @since 4.3.0
+ * @param array<int, array<string, mixed>> $files         Per-file arrays with name, type, tmp_name, error, size.
+ * @param string                           $mode          'upload' (wp_handle_upload) for files PHP received,
+ *                                                        'sideload' (wp_handle_sideload) for files the plugin wrote itself.
+ * @param array<string, string>|null       $orig_names    Populated with url→original_name map, unless $files is empty.
+ * @param-out array<string, string> $orig_names
+ * @param array<string, int>|null          $rejected      Populated with the number of refused files per reason.
+ * @param-out array{size: int, count: int, other: int} $rejected
+ * @param int                              $skipped_count Optional. Increased by the files over the plugin's size limit.
+ * @return string[] Array of stored file URLs.
+ */
+function swh_store_files( array $files, string $mode, ?array &$orig_names, ?array &$rejected, &$skipped_count = 0 ) {
+	$rejected = array(
+		'size'  => 0,
+		'count' => 0,
+		'other' => 0,
+	);
+	if ( empty( $files ) ) {
+		return array();
+	}
+	$max_count = swh_get_int_option( 'swh_max_upload_count', 5 );
+	if ( $max_count > 0 && count( $files ) > $max_count ) {
+		$rejected['count'] = count( $files ) - $max_count;
+		$files             = array_slice( $files, 0, $max_count );
+	}
+	if ( ! function_exists( 'wp_handle_' . $mode ) ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+	}
+	$max_size_mb = swh_get_int_option( 'swh_max_upload_size', 5 );
+	$max_bytes   = $max_size_mb * 1048576;
+	$overrides   = array(
 		'test_form'                => false,
-		'mimes'                    => $allowed_mimes,
+		'mimes'                    => swh_allowed_upload_mimes(),
 		'unique_filename_callback' => 'swh_unique_upload_name',
 	);
 	/* @var string[] $uploaded_urls */ // phpcs:ignore Squiz.PHP.CommentedOutCode.Found -- PHPStan type annotation
@@ -911,39 +939,45 @@ function swh_handle_multiple_uploads( $file_array, &$orig_names = null, &$skippe
 	$url_name_map = array();
 	swh_ensure_upload_protection();
 	add_filter( 'upload_dir', 'swh_custom_upload_dir' );
-	foreach ( $files as $file ) {
-		$file_size = is_scalar( $file['size'] ) ? intval( $file['size'] ) : 0;
-		if ( $file_size > $max_bytes ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs oversized uploads for admin troubleshooting.
-			error_log( sprintf( 'SWH upload skipped: "%1$s" exceeds %2$dMB limit.', is_string( $file['name'] ) ? $file['name'] : '', $max_size_mb ) );
-			++$skipped_count;
-			++$rejected['size'];
-			continue;
+	try {
+		foreach ( $files as $file ) {
+			$file_size = is_scalar( $file['size'] ) ? intval( $file['size'] ) : 0;
+			if ( $file_size > $max_bytes ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs oversized uploads for admin troubleshooting.
+				error_log( sprintf( 'SWH upload skipped: "%1$s" exceeds %2$dMB limit.', is_string( $file['name'] ) ? $file['name'] : '', $max_size_mb ) );
+				++$skipped_count;
+				++$rejected['size'];
+				continue;
+			}
+			$original_name = is_string( $file['name'] ) ? sanitize_text_field( $file['name'] ) : '';
+			$typed_file    = array(
+				'name'     => is_string( $file['name'] ) ? $file['name'] : '',
+				'type'     => is_string( $file['type'] ) ? $file['type'] : '',
+				'tmp_name' => is_string( $file['tmp_name'] ) ? $file['tmp_name'] : '',
+				'error'    => is_scalar( $file['error'] ) ? intval( $file['error'] ) : UPLOAD_ERR_NO_FILE,
+				'size'     => $file_size,
+			);
+			// PHP refuses files above its own limit before the plugin sees their size.
+			$over_php_limit = in_array( $typed_file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true );
+			$movefile       = 'sideload' === $mode
+				? wp_handle_sideload( $typed_file, $overrides )
+				: wp_handle_upload( $typed_file, $overrides );
+			if ( $movefile && ! isset( $movefile['error'] ) && isset( $movefile['url'] ) && is_string( $movefile['url'] ) ) {
+				$file_url                  = $movefile['url'];
+				$uploaded_urls[]           = $file_url;
+				$url_name_map[ $file_url ] = $original_name;
+				continue;
+			}
+			++$rejected[ $over_php_limit ? 'size' : 'other' ];
+			if ( isset( $movefile['error'] ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs upload failures for admin troubleshooting.
+				error_log( 'SWH upload failed for "' . $original_name . '": ' . $movefile['error'] );
+			}
 		}
-		$original_name = is_string( $file['name'] ) ? sanitize_text_field( $file['name'] ) : '';
-		$typed_file    = array(
-			'name'     => is_string( $file['name'] ) ? $file['name'] : '',
-			'type'     => is_string( $file['type'] ) ? $file['type'] : '',
-			'tmp_name' => is_string( $file['tmp_name'] ) ? $file['tmp_name'] : '',
-			'error'    => is_scalar( $file['error'] ) ? intval( $file['error'] ) : UPLOAD_ERR_NO_FILE,
-			'size'     => $file_size,
-		);
-		// PHP refuses files above its own limit before the plugin sees their size.
-		$over_php_limit = in_array( $typed_file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true );
-		$movefile       = wp_handle_upload( $typed_file, $overrides );
-		if ( $movefile && ! isset( $movefile['error'] ) && isset( $movefile['url'] ) && is_string( $movefile['url'] ) ) {
-			$file_url                  = $movefile['url'];
-			$uploaded_urls[]           = $file_url;
-			$url_name_map[ $file_url ] = $original_name;
-			continue;
-		}
-		++$rejected[ $over_php_limit ? 'size' : 'other' ];
-		if ( isset( $movefile['error'] ) ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; logs upload failures for admin troubleshooting.
-			error_log( 'SWH upload failed for "' . $original_name . '": ' . $movefile['error'] );
-		}
+	} finally {
+		// A throwing upload filter must not leave later uploads of the request in the plugin's folder.
+		remove_filter( 'upload_dir', 'swh_custom_upload_dir' );
 	}
-	remove_filter( 'upload_dir', 'swh_custom_upload_dir' );
 	$orig_names = $url_name_map;
 	return $uploaded_urls;
 }
@@ -1699,6 +1733,34 @@ const SWH_CSAT_BUSY = -1;
 /** Result of swh_record_csat(): the write failed and no rating is on file. */
 const SWH_CSAT_FAILED = -2;
 
+/** Result of swh_record_csat(): the ticket was no longer closed once the lock was held, nothing was stored. */
+const SWH_CSAT_NOT_CLOSED = -3;
+
+/**
+ * Takes the per-ticket (and per-site) database lock that a rating and a reopen share. Each successful call needs one
+ * swh_csat_unlock().
+ *
+ * @since 4.3.0
+ * @param int $ticket_id Ticket post ID.
+ * @param int $timeout   Seconds to wait.
+ * @return bool False on timeout or database error.
+ */
+function swh_csat_lock( int $ticket_id, int $timeout ): bool {
+	global $wpdb;
+	return 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $wpdb->prefix . 'swh_csat_' . $ticket_id, $timeout ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+}
+
+/**
+ * Releases the lock of swh_csat_lock().
+ *
+ * @since 4.3.0
+ * @param int $ticket_id Ticket post ID.
+ */
+function swh_csat_unlock( int $ticket_id ): void {
+	global $wpdb;
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $wpdb->prefix . 'swh_csat_' . $ticket_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+}
+
 /**
  * Stores a ticket's CSAT rating once per closure and fires `swh_csat_submitted`.
  *
@@ -1711,23 +1773,26 @@ const SWH_CSAT_FAILED = -2;
  * @param int $rating    Rating, 1 to 5.
  * @return int 0 when this call stored the rating; 1 to 5 when a rating was already stored (that rating);
  *             SWH_CSAT_BUSY when the lock could not be taken (nothing stored); SWH_CSAT_FAILED when the
- *             write failed with no rating on file.
+ *             write failed with no rating on file; SWH_CSAT_NOT_CLOSED when the ticket is not closed any more.
  */
 function swh_record_csat( int $ticket_id, int $rating ): int {
-	global $wpdb;
-
 	// add_post_meta( ..., true ) checks and then inserts, so two first ratings sent together
 	// could both be stored. A database lock per ticket (and per site) makes them take turns.
-	$lock   = $wpdb->prefix . 'swh_csat_' . $ticket_id;
-	$locked = 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 5 )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-	if ( ! $locked ) {
+	// A reopen holds the same lock until it has committed (swh_set_ticket_status()).
+	if ( ! swh_csat_lock( $ticket_id, 5 ) ) {
 		// Without the lock the one-rating rule cannot be kept, so nothing is stored.
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional; a rating was not stored.
 		error_log( sprintf( 'SWH CSAT: could not take the rating lock for ticket %d.', $ticket_id ) );
 		return SWH_CSAT_BUSY;
 	}
+	// The status may have changed since the caller looked: read it again, past this request's cache.
+	wp_cache_delete( $ticket_id, 'post_meta' );
+	if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), swh_closed_statuses(), true ) ) {
+		swh_csat_unlock( $ticket_id );
+		return SWH_CSAT_NOT_CLOSED;
+	}
 	$added = add_post_meta( $ticket_id, '_ticket_csat', $rating, true );
-	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	swh_csat_unlock( $ticket_id );
 	if ( ! $added ) {
 		wp_cache_delete( $ticket_id, 'post_meta' );
 		$kept = get_post_meta( $ticket_id, '_ticket_csat', true );
@@ -1779,14 +1844,14 @@ function swh_submit_csat_ajax() {
 		wp_send_json_error( array( 'message' => 'Invalid ticket.' ), 400 );
 	}
 
-	$defs          = swh_get_defaults();
-	$closed_status = swh_get_string_option( 'swh_closed_status', is_string( $defs['swh_closed_status'] ) ? $defs['swh_closed_status'] : '' );
-	$ticket_status = swh_get_string_meta( $ticket_id, '_ticket_status' );
-	if ( $ticket_status !== $closed_status ) {
+	if ( ! in_array( swh_get_string_meta( $ticket_id, '_ticket_status' ), swh_closed_statuses(), true ) ) {
 		wp_send_json_error( array( 'message' => __( 'Ticket is not closed.', 'simple-wp-helpdesk' ) ), 400 );
 	}
 
 	$stored = swh_record_csat( $ticket_id, $rating );
+	if ( SWH_CSAT_NOT_CLOSED === $stored ) {
+		wp_send_json_error( array( 'message' => __( 'Ticket is not closed.', 'simple-wp-helpdesk' ) ), 400 );
+	}
 	if ( SWH_CSAT_BUSY === $stored ) {
 		wp_send_json_error( array( 'message' => __( 'Please try again in a moment.', 'simple-wp-helpdesk' ) ), 503 );
 	}

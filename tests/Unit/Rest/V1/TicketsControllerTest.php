@@ -290,7 +290,6 @@ final class TicketsControllerTest extends TestCase {
 		$this->assertSame( 201, $response->get_status() );
 	}
 
-
 	// -----------------------------------------------------------------------
 	// swh_ticket_created (#565)
 	// -----------------------------------------------------------------------
@@ -993,6 +992,21 @@ final class TicketsControllerTest extends TestCase {
 		) );
 		WP_Mock::userFunction( 'get_userdata', array( 'return' => null ) );
 	}
+
+	/** A listener exception after COMMIT is not a failed write (#652). */
+	public function test_patch_answers_200_with_the_ticket_when_a_listener_throws_after_commit(): void {
+		$this->boot_rest_update();
+		$this->on_ticket_action = static function (): void {
+			throw new \LogicException( 'listener failed' );
+		};
+
+		$response = ( new TicketsController() )->update_item( $this->patch_request( array( 'expected_version' => 5, 'status' => 'Resolved' ) ) );
+
+		$this->assertInstanceOf( \WP_REST_Response::class, $response );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 6, $response->get_data()['version'] );
+		$this->assertSame( 'Resolved', $this->post_meta[42]['_ticket_status'] );
+	}
 }
 
 if ( ! function_exists( 'SWH\Tests\Unit\Rest\V1\wp_json_encode_safe' ) ) {
@@ -1000,4 +1014,5 @@ if ( ! function_exists( 'SWH\Tests\Unit\Rest\V1\wp_json_encode_safe' ) ) {
 		$encoded = json_encode( $value );
 		return is_string( $encoded ) ? $encoded : '';
 	}
+
 }

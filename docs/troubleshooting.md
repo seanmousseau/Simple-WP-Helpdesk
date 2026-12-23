@@ -46,7 +46,7 @@ Tokens also rotate automatically on each lookup. If a client bookmarks a link, i
 
 ## File uploads are failing
 
-1. Check **Settings → General → Max Upload Size** — the PHP `upload_max_filesize` and `post_max_size` ini values must be at least as large.
+1. Check **Settings → General → Max File Upload Size** — the PHP `upload_max_filesize` and `post_max_size` ini values must be at least as large.
 2. Confirm the WordPress uploads directory is writable: `wp-content/uploads/swh-helpdesk/`.
 3. Check the browser console for JavaScript errors during upload.
 4. The default allowed types are: jpg, jpeg, jpe, png, gif, pdf, doc, docx, txt. Use the [`swh_allowed_file_types`](hooks#swh_allowed_file_types) filter to extend this list.

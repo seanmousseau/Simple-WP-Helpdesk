@@ -458,3 +458,10 @@ Each fix has a PHPUnit test next to its code; the browser-visible ones are in Pl
 | Merge keeps reply and note HTML; a merged source's file link keeps its original name | N/A | N/A | ✓ `MergeTicketsTest` | ✓ test_98 | N/A |
 | Greek labels ending in sigma match whatever the case | N/A | N/A | ✓ `LabelNormalizeTest`, `LabelRepairTest` | N/A | N/A |
 | Retention logs a failed trim once; a reply is parked; the orphan cursor keeps ticket and reply positions apart | N/A | N/A | ✓ `DataDeletionTest::test_a_failed_trim_is_logged_once`, `test_a_reply_whose_file_cannot_be_deleted_is_parked_and_keeps_its_marker`, `test_the_orphan_cursor_keeps_ticket_and_reply_positions_apart` | N/A | N/A |
+
+## Appendix — v4.3.0 inbound email attachments (#383, #386)
+
+| Surface | L1 | L2 | L3 | L4 | L5 |
+|---|---|---|---|---|---|
+| Files sent with an inbound email: stored, linked in admin and portal, refusals named in the reply | N/A | N/A | ✓ `InboundEmailTest`; integration `InboundAttachmentsTest`, `InboundReplyTest` | ✓ test_100 | R |
+| Reference adapter: sender, URL and undecodable-header handling | N/A | N/A | ✓ `testing/scripts/test_webhook_notify.py` | N/A | N/A |

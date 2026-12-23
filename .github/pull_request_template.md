@@ -11,12 +11,12 @@
 
 ## Pre-PR gate — run `make test-docker` (or `make test`) locally before opening
 
-All five steps must exit 0:
+All steps must exit 0, including the run of each unit test file on its own:
 
 - [ ] `make test-docker` — full gate in Docker (preferred; no host PHP/semgrep needed)
 - [ ] OR `make test` — fallback if Docker is unavailable (requires host PHP 8.1+, semgrep)
 
-Individual targets if you need to run one at a time: `make lint`, `make phpcs`, `make phpstan`, `make phpunit`, `make semgrep`
+Individual targets if you need to run one at a time: `make lint`, `make phpcs`, `make phpstan`, `make phpunit`, `make phpunit-isolated`, `make semgrep`
 
 ---
 

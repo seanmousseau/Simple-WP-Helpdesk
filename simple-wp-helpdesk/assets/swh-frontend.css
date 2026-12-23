@@ -199,6 +199,11 @@
 	white-space: pre-line;
 }
 
+/* The "Allowed file types" hint is small text: --swh-color-muted is 4.43:1 on the light form. */
+#swh-file-hint {
+	color: var( --swh-color-text-secondary );
+}
+
 .swh-text-muted {
 	color: var( --swh-color-muted );
 }

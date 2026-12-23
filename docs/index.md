@@ -11,7 +11,7 @@ permalink: /
 
 A lightweight, full-featured ticketing system built natively for WordPress. No third-party services, no subscriptions, no custom database tables — all data stays on your server.
 
-**Version:** 4.2.3 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
+**Version:** 4.3.0 &nbsp;|&nbsp; **WordPress:** 6.0+ &nbsp;|&nbsp; **PHP:** 8.0+
 
 [Download Latest Release](https://github.com/seanmousseau/Simple-WP-Helpdesk/releases/latest){: .btn .btn-primary .mr-2 }
 [View on GitHub](https://github.com/seanmousseau/Simple-WP-Helpdesk){: .btn }
@@ -42,7 +42,7 @@ See the [Installation Guide](installation) for full details and the [Configurati
 | **10-tab settings panel** | General · Assignment & Routing · Portal · Email Templates · Messages · Anti-Spam · Integrations · Canned Responses · Templates · Tools |
 | **16 email templates** | Fully customizable HTML + plain-text, dynamic placeholders, conditional `{if}` blocks |
 | **Outbound webhooks** | Send signed JSON requests to your own service when tickets are created, replied to, assigned, closed and more. Retries, a delivery log and Resend. See [Receiving webhooks](developer/webhooks) |
-| **Inbound email webhook** | Accept replies from Mailgun, SendGrid, Postmark or any provider via `POST /wp-json/swh/v1/inbound-email` with HMAC bearer auth |
+| **Inbound email webhook** | Accept replies and their attachments from your mail server or provider via `POST /wp-json/swh/v1/inbound-email` with bearer-secret auth |
 | **Anti-spam** | Honeypot, Google reCAPTCHA v2, Cloudflare Turnstile |
 | **Rate limiting** | CDN/proxy-aware, persistent, per-action keys, survives cache flushes |
 | **File uploads** | XHR progress bar, drag-and-drop, proxy-served, configurable limits |

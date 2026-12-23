@@ -106,7 +106,9 @@
 	font-size: 12px;
 }
 
-.swh-api-key-row--revoked {
+/* A revoked key's row is dimmed per cell. The last cell (the "Revoked" label and
+ * Delete button) stays opaque: row-level opacity left the label at about 2:1. */
+.swh-api-key-row--revoked > td:not( :last-child ) {
 	opacity: 0.55;
 }
 
@@ -115,7 +117,7 @@
 }
 
 .swh-api-key-revoked-label {
-	color: var( --swh-color-muted, #767676 );
+	color: var( --swh-color-text-secondary, #555 ); /* muted is 4.23:1 on the striped row */
 	font-style: italic;
 	font-size: 12px;
 }
