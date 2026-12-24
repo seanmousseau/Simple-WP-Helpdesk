@@ -27,7 +27,9 @@ updates:
     open-pull-requests-limit: 5
 
   # The gate's hash-pinned Semgrep. Semgrep pins several of its dependencies, so
-  # those usually move only when Semgrep does.
+  # bumping one of them alone fails `pip install --require-hashes` (#710, #712-#715,
+  # #717). Only Semgrep is watched: its PR is the signal to regenerate the whole file
+  # as the header of docker/phptest/semgrep-requirements.txt describes.
   - package-ecosystem: "pip"
     directory: "/docker/phptest"
     target-branch: "dev"
@@ -36,6 +38,8 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    allow:
+      - dependency-name: "semgrep"
 
   - package-ecosystem: "github-actions"
     directory: "/"
