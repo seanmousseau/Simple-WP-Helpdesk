@@ -57,6 +57,7 @@ jobs:
           config.model: "gpt-6.1-sol"
           config.fallback_models: '["gpt-6-luna"]'
           github_action_config.auto_review: "true"
-          github_action_config.auto_improve: "true"
+          # From 0.51, /improve runs /review, so auto_improve would only repeat auto_review.
+          github_action_config.auto_improve: "false"
           # /describe rewrites the PR title and body, which our PR template fills in: run it by hand only.
           github_action_config.auto_describe: "false"

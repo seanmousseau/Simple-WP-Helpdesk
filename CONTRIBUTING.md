@@ -144,7 +144,7 @@ Three merge gates (feature → release → dev → main), all non-negotiable, al
 - Use the PR template (auto-populated). Fill out every section that applies.
 - Run `make test-docker` and `make e2e-docker` locally before opening.
 - Respond to CodeRabbit findings substantively — don't blindly apply. If you push back, get user approval first.
-- PR-Agent (self-hosted, `.github/workflows/pr-agent.yml`) also reviews each PR when it is opened or marked ready; it skips draft PRs, PRs from forks and PRs opened by bots. Treat its findings the same way. Owners, members and collaborators can request a review on any PR with a `/review` or `/improve` comment.
+- PR-Agent (self-hosted, `.github/workflows/pr-agent.yml`) also reviews each PR when it is opened or marked ready; it skips draft PRs, PRs from forks and PRs opened by bots. Treat its findings the same way. Owners, members and collaborators can request a review on any PR with a `/review` comment (`/improve` does the same from PR-Agent 0.51).
 
 ---
 
