@@ -48,7 +48,7 @@ def _require(name):
 def _optional(name, default=""):
     return os.environ.get(name, default).strip()
 
-CHROME_HOST   = _optional("CHROME_HOST", "192.168.80.15")
+CHROME_HOST   = _optional("CHROME_HOST", "192.168.80.28")  # claude-chrome on komodo-dev (moved 2026-12-16)
 CHROME_PORT   = int(_optional("CHROME_PORT", "9224"))
 WP_URL        = _require("WP_URL").rstrip("/")
 WP_LOGIN_URL  = _require("WP_LOGIN_URL")
