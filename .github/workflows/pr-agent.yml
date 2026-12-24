@@ -22,6 +22,10 @@ jobs:
     # Automatic runs: non-draft PRs from branches of this repo only (fork PRs get no secrets anyway).
     # Comment commands (/review, /improve, /ask ...): only from the owner, members and collaborators,
     # so nobody else can spend the API key by commenting on a PR.
+    # Comment commands: only PR-Agent's own (/review, /improve, /ask, /describe), matched at a word
+    # boundary so other slash commands such as /code-review do not start it; the trailing space that
+    # format() appends lets a bare `/review` match. Keep comments out of the folded `if` block below:
+    # YAML does not strip `#` lines inside a block scalar, so they would become part of the expression.
     if: >-
       github.event.sender.type != 'Bot' && (
         (github.event_name == 'pull_request' &&
@@ -29,9 +33,6 @@ jobs:
           github.event.pull_request.head.repo.full_name == github.repository) ||
         (github.event_name == 'issue_comment' &&
           github.event.issue.pull_request &&
-          # Only PR-Agent's own commands, matched at a word boundary (`/review` or `/review …`), so other
-          # slash commands such as /code-review do not start it. The trailing space appended by format()
-          # lets a bare `/review` match too.
           (startsWith(format('{0} ', github.event.comment.body), '/review ') ||
            startsWith(format('{0} ', github.event.comment.body), '/improve ') ||
            startsWith(format('{0} ', github.event.comment.body), '/ask ') ||
