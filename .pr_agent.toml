@@ -29,10 +29,9 @@ This is Simple WP Helpdesk, a WordPress plugin. The load-bearing rules are the "
 - Docs: a change to settings, hooks, REST routes, the inbound webhook, the portal or the ticket lifecycle must update the internal doc named in CLAUDE.md "PR-time gates".
 - Tests: PHPUnit with WP_Mock (no patchwork, no DB); Playwright E2E in testing/scripts uses semantic selectors.
 - Workflows: actions pinned by full SHA or digest, least-privilege permissions, secrets only via secrets.*.
-Report real defects; skip style nits that PHPCS or PHPStan would catch.
+Report real defects; skip style nits that PHPCS or PHPStan would catch. When a finding carries a code fix, prefer fixes for defects or security gaps over stylistic rewrites.
 """
 
-[pr_code_suggestions]
-extra_instructions = """
-Follow the same rules as the review (CLAUDE.md "Hot invariants"). Prefer suggestions that fix a defect or a security gap over stylistic rewrites.
-"""
+# No [pr_code_suggestions] section: from PR-Agent 0.51, /improve runs /review, and code fixes come with
+# the review's findings. 0.51 still adds pr_code_suggestions.extra_instructions to the review, but this
+# repo keeps all review instructions in [pr_reviewer] above, in one place.
