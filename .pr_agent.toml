@@ -32,5 +32,6 @@ This is Simple WP Helpdesk, a WordPress plugin. The load-bearing rules are the "
 Report real defects; skip style nits that PHPCS or PHPStan would catch. When a finding carries a code fix, prefer fixes for defects or security gaps over stylistic rewrites.
 """
 
-# No [pr_code_suggestions] section: from PR-Agent 0.51, /improve runs /review and those settings are
-# gone. Code fixes come with the review's findings, so [pr_reviewer] above is the one that applies.
+# No [pr_code_suggestions] section: from PR-Agent 0.51, /improve runs /review, and code fixes come with
+# the review's findings. 0.51 still adds pr_code_suggestions.extra_instructions to the review, but this
+# repo keeps all review instructions in [pr_reviewer] above, in one place.
